@@ -661,8 +661,8 @@ class _Console:
             })
         if self.turn_sessions:
             if action == "messages":
-                planning = payload.get("planning", False)
-                if type(planning) is not bool:
+                planning = payload.get("planning")
+                if planning is not None and type(planning) is not bool:
                     raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "planning"})
                 if upload is None:
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -740,7 +740,7 @@ class _Console:
             execution = await start_bound_execution(
                 runtime, session_id, _text(payload, "prompt"), principal=self.principal,
                 idempotency_key=request_id,
-                planning=payload.get("planning", False), thinking=payload.get("thinking"),
+                planning=payload.get("planning"), thinking=payload.get("thinking"),
             )
             return _json({"execution_id": execution.execution_id}, 202)
         session = await runtime.sessions.get(session_id, principal=self.principal)

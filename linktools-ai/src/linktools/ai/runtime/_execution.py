@@ -794,7 +794,7 @@ class DefaultExecutionService(TaskExecutionService):
             or execution.session_context != request.session_context
             or execution.binding_digest != binding.binding_digest
             or execution.planning is not request.planning
-            or execution.thinking is not request.thinking
+            or execution.thinking != request.thinking
         ):
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 

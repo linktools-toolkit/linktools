@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 from linktools.ai.persistence import Persistence
+import json
 """Default management owners remain independent of retained conversation."""
 from ._runtime_test_helpers import model_features
 
@@ -73,7 +74,7 @@ async def test_disabled_session_does_not_disable_independent_execution_or_cold_r
         with pytest.raises(AIError) as bound:
             await agent.session('session').start('question')
         assert bound.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
-        execution = await agent.start('question', idempotency_key='request')
+        execution = await agent.start('question', idempotency_key='request', thinking=json.loads('"max"'))
         result = (await execution.wait(timeout_seconds=5)).result
         assert result.output == {'text': 'answer'}
         assert result.usage.model_requests > 0
@@ -81,7 +82,7 @@ async def test_disabled_session_does_not_disable_independent_execution_or_cold_r
     async with Persistence.open('owner-contract', storage=PersistenceStorage.sqlite(path)) as persistence_70, Runtime.open(authorization=_HostAuthorization(), persistence=persistence_70, features=model_features(models, features)) as runtime:
         restored = await runtime.executions.result(execution_id, principal=runtime.default_principal)
         assert restored.output == result.output and restored.usage == result.usage
-        same = await runtime.agents.get().start('question', idempotency_key='request')
+        same = await runtime.agents.get().start('question', idempotency_key='request', thinking=json.loads('"max"'))
         assert same.execution_id == execution_id
         assert len(calls) == 1
         with pytest.raises(AIError) as conflict:

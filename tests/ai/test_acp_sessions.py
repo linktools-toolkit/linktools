@@ -258,6 +258,29 @@ async def test_embedded_sql_acp_replays_default_workspace_tool_with_session_chec
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retain_history", (None, False))
+async def test_acp_application_owns_its_feature_declarations(tmp_path: Path, retain_history) -> None:
+    from linktools.ai.acp import ACPApplication
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import RuntimeFeatures
+    from linktools.ai.workspace import Workspace
+
+    from ._runtime_test_helpers import RuntimeUsageModels
+
+    defaults = {} if retain_history is None else {"execution": {"retain_history": retain_history}}
+    features = RuntimeFeatures(defaults=defaults)
+    application = ACPApplication.for_workspace(
+        Workspace.load(tmp_path), features=features, storage=PersistenceStorage.in_memory(),
+    )
+    features.model("other", RuntimeUsageModels())
+    resolved = await application.features.resolve()
+    assert resolved.workspace is application.workspace
+    assert features.workspace is None
+    assert "other" not in resolved.models
+    assert resolved.defaults["execution"]["retain_history"] is (True if retain_history is None else retain_history)
+
+
+@pytest.mark.asyncio
 async def test_acp_application_can_serve_again_after_transport_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

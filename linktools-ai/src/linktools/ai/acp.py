@@ -480,7 +480,7 @@ class ACPApplication:
         authorization: AuthorizationPolicy | None = None,
         list_session_ids: Callable[[Principal], Awaitable[Sequence[str]]] | None = None,
     ) -> "ACPApplication":
-        """Assemble workspace capabilities into the given features."""
+        """Build application-owned workspace declarations from the supplied features."""
         return cls(workspace, features, storage, authorization, list_session_ids)
 
     def __post_init__(self) -> None:
@@ -490,7 +490,7 @@ class ACPApplication:
         assert isinstance(execution, dict)
         if "retain_history" not in execution:
             defaults["execution"] = {**execution, "retain_history": True}
-            object.__setattr__(self, "features", self.features.with_defaults(defaults))
+        object.__setattr__(self, "features", self.features.with_defaults(defaults))
         self.features.capability(FileSystemCapability(self.workspace))
         from .capability import ShellCapability
         self.features.capability(ShellCapability())
