@@ -136,7 +136,7 @@ async def test_canonical_sql_planning_reads_one_authorized_snapshot(tmp_path, bo
                 event.remove(engine.sync_engine, "before_cursor_execute", capture)
 
 
-@pytest.mark.parametrize("entry", ("loaded", "lazy", "direct"))
+@pytest.mark.parametrize("entry", ("loaded", "lazy"))
 async def test_non_sql_bound_session_planning_retains_execution_result(entry):
     async with Persistence.open("session-start-preparation", storage=PersistenceStorage.in_memory()) as state:
         async with Runtime.open(persistence=state, features=_features(_answer), metrics=None) as runtime:
@@ -144,11 +144,8 @@ async def test_non_sql_bound_session_planning_retains_execution_result(entry):
             kwargs = {"idempotency_key": "request"}
             if entry == "loaded":
                 target = await runtime.sessions.get("session", principal=runtime.default_principal)
-            elif entry == "lazy":
-                target = runtime.agents.get().session("session")
             else:
-                target = runtime.agents.get()
-                kwargs["session_id"] = "session"
+                target = runtime.agents.get().session("session")
             result = await target.plan("question", **kwargs)
             assert result.result.output == {"text": "answer"}
 

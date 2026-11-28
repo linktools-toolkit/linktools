@@ -73,15 +73,18 @@ class _StreamingAgent:
     def __init__(self, events: tuple[ExecutionTreeEvent, ...]) -> None:
         self._events = events
 
+    def session(self, session_id: str) -> "_StreamingAgent":
+        assert session_id == "session"
+        return self
+
     async def start(
         self,
         prompt: str,
         *,
-        session_id: str,
         planning: bool,
         thinking: bool,
     ) -> _StreamingExecution:
-        del prompt, session_id, planning, thinking
+        del prompt, planning, thinking
         return _StreamingExecution(self._events)
 
 
@@ -353,13 +356,21 @@ def _acp_result(status: ExecutionStatus) -> ExecutionResult:
     )
 
 
+@pytest.fixture(autouse=True)
+def stub_acp_admission(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def admit(runtime, *args, **kwargs):
+        return await runtime.start_bound_execution(*args, **kwargs)
+
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
+
+
 class _ACPAgentRuntime:
     def __init__(self, execution: _ACPExecution) -> None:
         self._execution = execution
-        self.sessions = SimpleNamespace(start=self._start_session)
+        self.sessions = SimpleNamespace()
         self.request_id: str | None = None
 
-    async def _start_session(
+    async def start_bound_execution(
         self,
         session_id: str,
         prompt: str,

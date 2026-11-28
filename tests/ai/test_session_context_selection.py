@@ -144,7 +144,7 @@ async def test_session_selects_context_before_prior_body_read_and_preserves_time
         assert len(page["timeline"]["items"]) == 2
 
 
-async def test_current_turn_requires_a_session_and_rejects_unknown_selection(tmp_path):
+async def test_session_turn_rejects_unknown_context_selection(tmp_path):
     async def model(messages, info):
         raise AssertionError("invalid context selection must fail before the model")
 
@@ -152,7 +152,11 @@ async def test_current_turn_requires_a_session_and_rejects_unknown_selection(tmp
         async with Runtime.open(
             persistence=state, features=_features(model), metrics=None, authorization=_SessionAuthorization(),
         ) as runtime:
-            for kwargs in ({"session_context": "current_turn"}, {"session_id": "session", "session_context": "unknown"}):
-                with pytest.raises(AIError) as error:
-                    await runtime.agents.get().start("question", **kwargs)
-                assert error.value.code == ErrorCode.REQUEST_FIELD_INVALID
+            principal = runtime.default_principal
+            await runtime.sessions.create_turn_session("session", principal=principal)
+            with pytest.raises(AIError) as error:
+                await runtime.sessions.start_turn(
+                    "session", "question", agent="default", principal=principal,
+                    idempotency_key="invalid-context", session_context="unknown",
+                )
+            assert error.value.code == ErrorCode.REQUEST_FIELD_INVALID

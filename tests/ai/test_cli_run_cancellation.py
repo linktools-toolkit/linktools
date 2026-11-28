@@ -62,6 +62,10 @@ async def test_ai_run_json_interrupt_cancels_owned_execution() -> None:
     execution = Execution()
 
     class Agent:
+        def session(self, session_id: str) -> "Agent":
+            assert session_id == "session"
+            return self
+
         async def start(self, *args, **kwargs):
             del args, kwargs
             return execution
@@ -103,7 +107,7 @@ async def test_ai_run_native_json_returns_canonical_turn_without_readback(capsys
         assert len(kwargs["idempotency_key"]) == 12 and kwargs["idempotency_key"].isascii()
         subscription[0]({"type": "terminal", "turn_id": "canonical-turn", "state": "succeeded",
                          "output": {"text": "answer"}})
-        return "canonical-turn"
+        return SimpleNamespace(key=SimpleNamespace(turn_id="canonical-turn"))
 
     runtime = SimpleNamespace(
         default_principal=object(),

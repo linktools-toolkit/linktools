@@ -12,7 +12,7 @@ from linktools.ai.core import ExecutionStatus, Principal
 @pytest.mark.asyncio
 @pytest.mark.parametrize('dispatch', [False, True])
 @pytest.mark.parametrize('linked', [False, True])
-async def test_acp_baseline_content_preserves_context_and_routes_principal(dispatch: bool, linked: bool) -> None:
+async def test_acp_baseline_content_preserves_context_and_routes_principal(dispatch: bool, linked: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     acp = pytest.importorskip('acp')
     schema = pytest.importorskip('acp.schema')
     from acp.agent.router import build_agent_router
@@ -20,10 +20,11 @@ async def test_acp_baseline_content_preserves_context_and_routes_principal(dispa
     calls = []
     async def wait(**kwargs):
         return SimpleNamespace(result=SimpleNamespace(status=ExecutionStatus.SUCCEEDED), observation_error=None)
-    async def start(session_id, prompt, *, principal, idempotency_key):
+    async def start(_runtime, session_id, prompt, *, principal, idempotency_key):
         calls.append((session_id, prompt, principal, idempotency_key))
         return SimpleNamespace(execution_id='execution', wait=wait)
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(start=start)), principal=principal)
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", start)
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=principal)
     response = await agent.initialize(acp.PROTOCOL_VERSION)
     assert not response.agent_capabilities.prompt_capabilities.embedded_context
     blocks = [{'type': 'text', 'text': 'before'}]

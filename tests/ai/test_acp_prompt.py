@@ -16,7 +16,7 @@ from linktools.ai.session import ToolProcessItem
 
 
 @pytest.mark.asyncio
-async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connection_owns() -> None:
+async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connection_owns(monkeypatch: pytest.MonkeyPatch) -> None:
     acp = pytest.importorskip("acp")
     started, admit, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     principal = Principal("caller", "tenant")
@@ -37,7 +37,11 @@ async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connectio
         await admit.wait()
         return execution
 
-    runtime = SimpleNamespace(sessions=SimpleNamespace(start=start))
+    async def admit(_runtime, *args, **kwargs):
+        return await start(*args, **kwargs)
+
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
+    runtime = SimpleNamespace(sessions=SimpleNamespace())
     agent, other = ACPAgent(runtime, principal=principal), ACPAgent(runtime, principal=principal)
     agent.on_connect(connection)
     other.on_connect(SimpleNamespace(session_update=AsyncMock()))
@@ -64,11 +68,15 @@ async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connectio
 
 
 @pytest.mark.asyncio
-async def test_acp_admission_busy_is_a_safe_protocol_error() -> None:
+async def test_acp_admission_busy_is_a_safe_protocol_error(monkeypatch: pytest.MonkeyPatch) -> None:
     acp = pytest.importorskip("acp")
     error = AIError(ErrorCode.SESSION_BUSY, "private provider error", safe_details={"owner": "other execution"})
     start = AsyncMock(side_effect=error)
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(start=start)), principal=Principal("caller", "tenant"))
+    async def admit(_runtime, *args, **kwargs):
+        return await start(*args, **kwargs)
+
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
     await agent.initialize(acp.PROTOCOL_VERSION)
     with pytest.raises(acp.RequestError) as failed:
         await agent.prompt("session", [SimpleNamespace(text="hi")])
@@ -130,7 +138,7 @@ async def test_acp_load_replays_only_committed_public_history_in_turn_order(tmp_
 
 
 @pytest.mark.asyncio
-async def test_acp_prompt_streams_sdk_thinking_and_tool_status_without_private_payloads() -> None:
+async def test_acp_prompt_streams_sdk_thinking_and_tool_status_without_private_payloads(monkeypatch: pytest.MonkeyPatch) -> None:
     acp = pytest.importorskip("acp")
 
     async def wait(*, on_event, **kwargs):
@@ -147,7 +155,11 @@ async def test_acp_prompt_streams_sdk_thinking_and_tool_status_without_private_p
         return SimpleNamespace(result=SimpleNamespace(status=ExecutionStatus.SUCCEEDED), observation_error=None)
 
     start = AsyncMock(return_value=SimpleNamespace(execution_id="execution", wait=wait))
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(start=start)), principal=Principal("caller", "tenant"))
+    async def admit(_runtime, *args, **kwargs):
+        return await start(*args, **kwargs)
+
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
     connection = SimpleNamespace(session_update=AsyncMock())
     agent.on_connect(connection)
     await agent.initialize(acp.PROTOCOL_VERSION)
@@ -237,7 +249,7 @@ async def test_acp_native_prompt_streams_only_its_canonical_turn() -> None:
             subscription[0]({"type": "delta", "turn_id": turn_id, "delta_kind": kind, "text": value})
         subscription[0]({"type": "terminal", "turn_id": "canonical-turn", "state": "succeeded",
                          "output": {"text": "answer"}})
-        return "canonical-turn"
+        return SimpleNamespace(key=SimpleNamespace(turn_id="canonical-turn"))
 
     runtime = SimpleNamespace(
         sessions=SimpleNamespace(
@@ -279,7 +291,7 @@ async def test_acp_native_preview_reset_does_not_append_a_replacement_to_partial
             )
         subscription[0]({"type": "delta", "turn_id": "turn", "delta_kind": "text", "text": "partial"})
         await produce()
-        return "turn"
+        return SimpleNamespace(key=SimpleNamespace(turn_id="turn"))
 
     runtime = SimpleNamespace(
         sessions=SimpleNamespace(_uses_turn_sessions=True, start_turn=start_turn, observe_turn_session=subscribe),

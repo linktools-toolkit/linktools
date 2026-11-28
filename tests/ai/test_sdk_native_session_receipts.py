@@ -52,9 +52,9 @@ async def test_native_lookup_and_wait_follow_the_authoritative_turn(tmp_path, mo
         with pytest.raises(AIError) as denied:
             await sessions.lookup_admission("missing", principal=principal, idempotency_key="send")
         assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
-        turn = await sessions.start_turn(
+        turn = (await sessions.start_turn(
             "chat", "Original input", agent="default", principal=principal, idempotency_key="send",
-        )
+        )).key.turn_id
         await entered.wait()
         assert await sessions.lookup_admission(
             "chat", principal=principal, idempotency_key="send",

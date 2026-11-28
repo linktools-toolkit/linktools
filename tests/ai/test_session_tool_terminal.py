@@ -166,7 +166,7 @@ async def _native_session_tool_turn_commits_terminal_and_history(
         principal = Principal("owner", runtime.tenant_id)
         await runtime.sessions.create_turn_session("session", principal=principal)
         turns = runtime.sessions
-        owner = await turns.start("session", "inspect", agent="default", principal=principal, idempotency_key="turn-1")
+        owner = await turns.start_turn("session", "inspect", agent="default", principal=principal, idempotency_key="turn-1")
         result = await owner.wait_final(timeout_seconds=10)
         assert result.status is ExecutionStatus.SUCCEEDED and calls == ["lookup"]
         assert result.view["conversation_committed"]
@@ -193,9 +193,9 @@ async def _native_session_tool_turn_commits_terminal_and_history(
         assert all(not {"purpose", "content", "args", "arguments", "result", "output", "text", "error_diagnostics"}
                    .intersection(item) for item in projected)
 
-        replay = await turns.start("session", "inspect", agent="default", principal=principal, idempotency_key="turn-1")
+        replay = await turns.start_turn("session", "inspect", agent="default", principal=principal, idempotency_key="turn-1")
         assert replay.key == owner.key and (await replay.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
-        second = await turns.start("session", "continue", agent="default", principal=principal, idempotency_key="turn-2")
+        second = await turns.start_turn("session", "continue", agent="default", principal=principal, idempotency_key="turn-2")
         assert (await second.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
         page = await runtime.history.turn_session("session", principal=principal)
         assert [item["turn_id"] for item in page["timeline"]["items"]] == [owner.key.turn_id, second.key.turn_id]
