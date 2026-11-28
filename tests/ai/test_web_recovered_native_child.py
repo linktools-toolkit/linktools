@@ -185,27 +185,20 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
 
             monkeypatch.setattr(commands, "settle_native_subagent_result", lose_settlement_ack)
 
-        recovered = await http.post("/api/session/recover", params=params, headers=_HEADERS,
-                                    json={"turn_id": turn_id, "request_id": "recover", "mode": "resume"})
+        recovered = await http.post(
+            "/api/session/recover", params=params, headers=_HEADERS,
+            json={"turn_id": turn_id, "request_id": "recover"},
+        )
         children = await state.execution.executions.list_children(turn_id, tenant_id=tenant_id)
         receipt = await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant_id)
         row = await turns.get_turn(key)
         settled = await state.checkpoint.tools.get_operation(original.tool_operation_id, tenant_id=tenant_id)
         if missing:
-            assert recovered.status_code == 503 and recovered.json()["code"] == "STORAGE_RECOVERY_REQUIRED", recovered.text
-            assert recovered.json()["safe_details"] == {
-                "recovery_stage": "subagent", "reason": "native_child_reservation_missing",
-                "abandonable": True, "generation": 2,
-            }
-            assert row["state"] == "accepted" and row["generation"] == 2 and settled == original
+            assert recovered.status_code == 200 and recovered.json() == {"accepted": True}, recovered.text
+            assert row["state"] == "failed" and row["generation"] == 2
+            assert settled == original
             assert not children and receipt is None
-            ended = await http.post("/api/session/recover", params=params, headers=_HEADERS, json={
-                "mode": "end", "turn_id": turn_id, "expected_generation": 2, "request_id": "end-after-blocked-recovery",
-            })
-            assert ended.status_code == 200 and ended.json() == {"accepted": True}, ended.text
-            assert (await turns.get_turn(key))["state"] == "failed"
             assert (await turns.get_session(key.session_id))["active_turn_id"] is None
-            assert await state.checkpoint.tools.get_operation(original.tool_operation_id, tenant_id=tenant_id) == original
             assert calls == ["parent dispatch"] and returned_children == []
             return
         [same_child] = children

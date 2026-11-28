@@ -675,10 +675,21 @@ class _Console:
                 turn_id = turn.key.turn_id
                 return _json({"turn_id": turn_id}, 202)
             if action == "recover":
-                accepted = await runtime.sessions.recover_turn(
-                    session_id, _text(payload, "turn_id"), principal=self.principal,
-                    mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
-                )
+                turn_id = _text(payload, "turn_id")
+                try:
+                    accepted = await runtime.sessions.recover_turn(
+                        session_id, turn_id, principal=self.principal,
+                        mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
+                    )
+                except AIError as error:
+                    generation = error.safe_details.get("generation")
+                    if ("mode" in payload or error.safe_details.get("abandonable") is not True
+                            or type(generation) is not int):
+                        raise
+                    accepted = await runtime.sessions.recover_turn(
+                        session_id, turn_id, principal=self.principal, mode="end",
+                        expected_generation=generation,
+                    )
                 return _json({"accepted": accepted})
             if action == "cancel":
                 accepted = await runtime.sessions.cancel_turn(

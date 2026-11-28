@@ -61,9 +61,9 @@ returned by a tool, dynamically loaded skills, or shell commands. The console
 shows the tool status and public preview, not raw parameters or results.
 
 **Continue** attempts to recover the interrupted turn without a confirmation
-dialog. If Runtime verifies that the turn cannot continue but can be ended,
-the same button becomes **End turn**. Ending is explicit: previous history is
-kept, and the model and tools for that turn are not rerun. Runtime still
+dialog. If Runtime verifies that the turn cannot continue and can be ended,
+the same request ends that turn without replay. Earlier history is kept.
+Other failures leave the turn unchanged. Runtime still
 verifies permission, the exact producer generation, an expired lease, and any
 existing child dispositions before ending the turn.
 
