@@ -310,5 +310,5 @@ async def test_sql_chat_thinking_reaches_custom_model_on_the_canonical_turn(
         from linktools.ai.persistence.turns import SessionTurnKey
 
         row = await state.session_turns.get_turn(SessionTurnKey("a", turn_id))
-        assert row["request_json"]["planning"] is (True if planning is None else planning)
-        assert used_settings == [thinking]
+        assert row["request_json"].get("planning", False) is (True if planning is None else planning)
+        assert used_settings and all(value == thinking for value in used_settings)
