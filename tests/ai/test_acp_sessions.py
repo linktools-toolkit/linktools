@@ -99,7 +99,7 @@ async def test_acp_workspace_uses_explicit_execution_coordination(
     from pydantic_ai.models.test import TestModel
 
     from linktools.ai.acp import ACPApplication
-    from linktools.ai.capability import ExecutionCapability
+    from linktools.ai.runtime import RuntimeFeatures
     from linktools.ai.core import ExecutionStatus, TenantAuthorizationPolicy
     from linktools.ai.persistence import PersistenceStorage
     from linktools.ai.workspace import Workspace
@@ -129,18 +129,16 @@ async def test_acp_workspace_uses_explicit_execution_coordination(
 
     cache = _CombinedCache()
     streams = _CountingStreamBackend()
-    declaration = (
-        None if coordination == "none" else ExecutionCapability(
-            retain_history=retain_history,
-        )
+    features = model_features(
+        _Models(TestModel(call_tools=[])),
+        RuntimeFeatures(defaults={"execution": {"retain_history": coordination == "none" or retain_history}}),
     )
-    features = model_features(_Models(TestModel(call_tools=[])))
     features.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
     application = ACPApplication.for_workspace(
         Workspace.load(tmp_path), features=features,
         storage=PersistenceStorage.sqlite(tmp_path / "state.db", cache=cache,
                                           coordination=None if coordination == "none" else streams if coordination == "stream" else cache),
-        execution=declaration, authorization=HostAuthorization(),
+        authorization=HostAuthorization(),
     )
     served = False
 
@@ -165,7 +163,7 @@ async def test_acp_workspace_uses_explicit_execution_coordination(
         assert (await execution.wait(timeout_seconds=5)).result.status is ExecutionStatus.SUCCEEDED
         record = await runtime._state.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
         assert record is not None
-        assert record.conversation is (True if declaration is None else retain_history)
+        assert record.conversation is (coordination == "none" or retain_history)
         served = True
 
     monkeypatch.setattr("linktools.ai.acp.serve_stdio", serve)
@@ -260,6 +258,29 @@ async def test_embedded_sql_acp_replays_default_workspace_tool_with_session_chec
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retain_history", (None, False))
+async def test_acp_application_owns_its_feature_declarations(tmp_path: Path, retain_history) -> None:
+    from linktools.ai.acp import ACPApplication
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import RuntimeFeatures
+    from linktools.ai.workspace import Workspace
+
+    from ._runtime_test_helpers import RuntimeUsageModels
+
+    defaults = {} if retain_history is None else {"execution": {"retain_history": retain_history}}
+    features = RuntimeFeatures(defaults=defaults)
+    application = ACPApplication.for_workspace(
+        Workspace.load(tmp_path), features=features, storage=PersistenceStorage.in_memory(),
+    )
+    features.model("other", RuntimeUsageModels())
+    resolved = await application.features.resolve()
+    assert resolved.workspace is application.workspace
+    assert features.workspace is None
+    assert "other" not in resolved.models
+    assert resolved.defaults["execution"]["retain_history"] is (True if retain_history is None else retain_history)
+
+
+@pytest.mark.asyncio
 async def test_acp_application_can_serve_again_after_transport_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -317,6 +338,8 @@ async def test_acp_application_can_serve_again_after_transport_failure(
     )
     assert all(capture.models["default"] is binding for capture in captures)
     assert all(capture.workspace is application.workspace for capture in captures)
+    assert all(capture.defaults["execution"] == {"retain_history": True} for capture in captures)
+    assert "execution" not in features.defaults
 
 
 @pytest.mark.asyncio

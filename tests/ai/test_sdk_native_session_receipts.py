@@ -7,7 +7,6 @@ import asyncio
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 
-from linktools.ai.capability import ExecutionCapability
 from linktools.ai.core import AuthorizationAction, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceStorage
@@ -27,8 +26,7 @@ class _Authorization(TenantAuthorizationPolicy):
 
 
 def _features(model):
-    features = RuntimeFeatures("native-session-receipts")
-    features.capability(ExecutionCapability(retain_history=True), scope="runtime")
+    features = RuntimeFeatures("native-session-receipts", defaults={"execution": {"retain_history": True}})
     features.agent("default", allow_tools=(), allow_capabilities=())
     return model_features(_Models(_UsageFunctionModel(model)), features)
 
@@ -54,9 +52,9 @@ async def test_native_lookup_and_wait_follow_the_authoritative_turn(tmp_path, mo
         with pytest.raises(AIError) as denied:
             await sessions.lookup_admission("missing", principal=principal, idempotency_key="send")
         assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
-        turn = await sessions.start_turn(
+        turn = (await sessions.start_turn(
             "chat", "Original input", agent="default", principal=principal, idempotency_key="send",
-        )
+        )).key.turn_id
         await entered.wait()
         assert await sessions.lookup_admission(
             "chat", principal=principal, idempotency_key="send",
@@ -159,7 +157,7 @@ async def test_native_inactivity_rechecks_remote_sqlite_without_notice_bridge(tm
     ):
         caller = producer.default_principal
         await producer.sessions.create_turn_session("chat", principal=caller)
-        turn = await producer.sessions.start(
+        turn = await producer.sessions.start_turn(
             "chat", "remote", agent="default", principal=caller, idempotency_key="send",
         )
         await entered.wait()

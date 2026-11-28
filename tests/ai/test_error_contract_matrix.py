@@ -349,15 +349,18 @@ class _ResultAgent:
     def __init__(self, result: ExecutionResult) -> None:
         self._result = result
 
+    def session(self, session_id: str) -> "_ResultAgent":
+        assert session_id == "session"
+        return self
+
     async def start(
         self,
         prompt: str,
         *,
-        session_id: str,
         planning: bool,
         thinking: bool,
     ) -> _ResultExecution:
-        del prompt, session_id, planning, thinking
+        del prompt, planning, thinking
         return _ResultExecution(self._result)
 
 
@@ -420,15 +423,18 @@ class _StreamingExecution:
 
 
 class _StreamingAgent:
+    def session(self, session_id: str) -> "_StreamingAgent":
+        assert session_id == "session"
+        return self
+
     async def start(
         self,
         prompt: str,
         *,
-        session_id: str,
         planning: bool,
         thinking: bool,
     ) -> _StreamingExecution:
-        del prompt, session_id, planning, thinking
+        del prompt, planning, thinking
         return _StreamingExecution()
 
 

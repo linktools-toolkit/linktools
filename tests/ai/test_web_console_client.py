@@ -197,9 +197,9 @@ def thinking_request_json() -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("thinking", (None, False, "max"))
+@pytest.mark.parametrize(("thinking", "planning"), ((None, None), (False, False), ("max", True)))
 async def test_non_sql_plan_and_thinking_reach_custom_binding(
-    thinking, thinking_request_json: str,
+    thinking, planning, thinking_request_json: str,
 ) -> None:
     import json
     from pydantic_ai.models.test import TestModel
@@ -212,11 +212,15 @@ async def test_non_sql_plan_and_thinking_reach_custom_binding(
 
     payload = json.loads(thinking_request_json)
     payload["thinking"] = thinking
+    if planning is None:
+        del payload["planning"]
+    else:
+        payload["planning"] = planning
     models = _ModelBinding(TestModel(custom_output_text="ok", profile={
         "supports_thinking": True, "thinking_always_enabled": True,
     }))
     features = RuntimeFeatures("custom")
-    features.agent("default", model="default", allow_tools=())
+    features.agent("default", model="default", allow_tools=(), planning=True)
     async with Persistence.open('custom', storage=PersistenceStorage.in_memory()) as persistence_193, Runtime.open(persistence=persistence_193, features=model_features(models, features)) as runtime:
         await runtime.agents.get("default").create_session("a")
         async with _client(create_app(runtime=runtime)) as http:
@@ -231,14 +235,14 @@ async def test_non_sql_plan_and_thinking_reach_custom_binding(
             record = await runtime._state.execution.executions.get(
                 execution.execution_id, tenant_id=runtime.tenant_id)
             assert record.thinking == thinking
-            assert record.planning is True, "the visible Plan mode reaches durable admission"
+            assert record.planning is (True if planning is None else planning)
 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("thinking", (None, False, "max"))
+@pytest.mark.parametrize(("thinking", "planning"), ((None, None), (False, False), ("max", True)))
 async def test_sql_chat_thinking_reaches_custom_model_on_the_canonical_turn(
-    tmp_path: Path, thinking, thinking_request_json: str,
+    tmp_path: Path, thinking, planning, thinking_request_json: str,
 ) -> None:
     import asyncio
     import json
@@ -269,11 +273,13 @@ async def test_sql_chat_thinking_reaches_custom_model_on_the_canonical_turn(
     payload = json.loads(thinking_request_json)
     assert payload.pop("planning") is True  # SQL chat is not the standalone Plan operation.
     payload.update(thinking=thinking, agent_id="default")
+    if planning is not None:
+        payload["planning"] = planning
     model = CapturingModel(custom_output_text="ok", profile={
         "supports_thinking": True, "thinking_always_enabled": True,
     })
     features = RuntimeFeatures("custom")
-    features.agent("default", model="default", allow_tools=())
+    features.agent("default", model="default", allow_tools=(), planning=True)
     async with (
         Persistence.open("custom", storage=PersistenceStorage.from_root(tmp_path)) as state,
         Runtime.open(persistence=state, features=model_features(_ModelBinding(model), features),
@@ -301,4 +307,8 @@ async def test_sql_chat_thinking_reaches_custom_model_on_the_canonical_turn(
         exact = await http.get("/api/session", params={"session_id": "a", "turn_id": turn_id})
         assert exact.status_code == 200, exact.text
         assert exact.json()["status"] == "SUCCEEDED" and exact.json()["conversation_committed"]
-        assert used_settings == [thinking]
+        from linktools.ai.persistence.turns import SessionTurnKey
+
+        row = await state.session_turns.get_turn(SessionTurnKey("a", turn_id))
+        assert row["request_json"].get("planning", False) is (True if planning is None else planning)
+        assert used_settings and all(value == thinking for value in used_settings)
