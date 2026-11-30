@@ -5,7 +5,7 @@
 import binascii
 import json
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -472,6 +472,13 @@ def _decode_model_message_values(values: list[JsonValue]) -> tuple[ModelMessage,
 
 
 def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: bool = False) -> list[ModelMessage]:
+    """Carry host input descriptors through native TextContent metadata."""
+    return list(iter_native_checkpoint_messages(messages, restore=restore))
+
+
+def iter_native_checkpoint_messages(
+    messages: Iterable[ModelMessage], *, restore: bool = False,
+) -> Iterator[ModelMessage]:
     """Carry host input descriptors through native TextContent metadata.
 
     Only explicit supported input positions are adapted. Opaque application JSON
@@ -528,10 +535,9 @@ def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: boo
                 ) from error
         return value
 
-    result: list[ModelMessage] = []
     for message in messages:
         if not isinstance(message, ModelRequest):
-            result.append(message)
+            yield message
             continue
         parts = []
         changed = False
@@ -550,8 +556,7 @@ def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: boo
                     ) from error
                 changed = True
             parts.append(part)
-        result.append(replace(message, parts=parts) if changed else message)
-    return result
+        yield replace(message, parts=parts) if changed else message
 
 
 def _system_prompt(part: SystemPromptPart) -> SystemPromptPart:
@@ -1070,7 +1075,7 @@ def substitute_turn_input(
     ])
 
 
-__all__ = ['restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
+__all__ = ['restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
 
 from ._attachment import (binary_attachment_text, bind_tool_return_attachments, file_tool_result_metadata, has_binary_attachment_metadata, input_attachment_views, is_binary_attachment_text, request_attachment_facts)
 

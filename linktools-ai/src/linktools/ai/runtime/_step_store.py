@@ -18,7 +18,7 @@ from pydantic_ai_harness.step_persistence import (
 from ._tool import RuntimeToolOperationBridge, ToolOperationBridge
 from ..core import ToolOperationStatus, deterministic_id
 from ..errors import AIError, ErrorCode
-from ..model.messages import native_checkpoint_messages
+from ..model.messages import iter_native_checkpoint_messages, native_checkpoint_messages
 from ..observe.turn_diagnostics import turn_phase
 from ..capability.steps import AtomicStepStore
 from ..persistence import MessageArchive, MessageSnapshot, SqlStepStore, StepWriteReceipt
@@ -413,11 +413,13 @@ class RuntimeStepStore:
             source = self._message_archive.snapshot(snapshot.messages, eager_digest=False)
             previous = self._checkpoint_messages
             shared = 0 if previous is None else source.shared_prefix_length(previous[0])
-            suffix = native_checkpoint_messages(source[shared:])
+            suffix = iter_native_checkpoint_messages(source[shared:])
             if self._canonical_turn_boundary and isinstance(self._tool_operations, RuntimeToolOperationBridge):
                 suffix = self._tool_operations.checkpoint_interruptions(suffix)
+            # Freeze each projected message before decoding the next attachment.
+            projected = self._message_archive.snapshot(suffix)
             messages = self._message_archive.concatenate(
-                () if previous is None else previous[1][:shared], suffix,
+                () if previous is None else previous[1][:shared], projected,
             )
             self._checkpoint_messages = source, messages
         else:

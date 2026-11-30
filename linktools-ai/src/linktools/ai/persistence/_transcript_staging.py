@@ -219,7 +219,7 @@ class MessageArchive:
         result._prefix_digest = (len(first), first._digest_state, first._encoded_size)
         return result
 
-    def snapshot(self, messages: Sequence[ModelMessage], *, eager_digest: bool = True) -> MessageSnapshot:
+    def snapshot(self, messages: Iterable[ModelMessage], *, eager_digest: bool = True) -> MessageSnapshot:
         """Freeze mutable input; comparison-only readers can defer its aggregate digest."""
         if isinstance(messages, MessageSnapshot):
             return messages
