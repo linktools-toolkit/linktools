@@ -230,11 +230,11 @@ class ExecutionContextArchive:
                 root = NativeMessageRoot.from_json(wire)
                 if self._native is None:
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                message_bytes = (await self._native.read_message_roots((root,)))[0]
+                history = await self._native.read_combined_message_root(root)
             else:
                 root = ArchiveRoot.from_json(wire)
                 message_bytes = (await archive.read_ranges((root,), codec="model-message"))[0]
-            history = combine_model_message_payloads(message_bytes)
+                history = combine_model_message_payloads(message_bytes)
             references: list[Mapping[str, JsonValue]] = []
             maps: dict[str, list[tuple[str, int]] | None] = {}
             for name in ("session_metadata", "memory"):

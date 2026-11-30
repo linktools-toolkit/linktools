@@ -36,7 +36,7 @@ from ..model.attachments import read_attachment_payload
 from ._archive_closure import NativeMessageClosure, validate_native_message_content
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
 from ._step_message_content import (
-    CommittedNativeMessages, NativeMessageContent, NativeMessageReceipt, PreparedMessagePayload,
+    CommittedNativeMessages, NativeMessageContent, NativeMessageReadback, NativeMessageReceipt, PreparedMessagePayload,
     PreparedNativeMessages,
 )
 from ._transcript_staging import MessageArchive, MessageSnapshot
@@ -1541,6 +1541,31 @@ class SqlStepStore:
         reserve: Callable[[int], None] | None = None,
     ) -> Callable[[], Awaitable[tuple[tuple[bytes, ...], ...]]]:
         """Capture SQL rows with their owners; decode objects after the read scope."""
+        hydrate = await self._capture_message_readbacks(roots, transaction=transaction, reserve=reserve)
+
+        async def load() -> tuple[tuple[bytes, ...], ...]:
+            readbacks = await hydrate()
+            for result in readbacks:
+                self._confirm_message_readback(result)
+            return tuple(result.payloads for result in readbacks)
+
+        return load
+
+    async def read_combined_message_root(self, root: NativeMessageRoot) -> bytes:
+        """Return the same canonical bytes used to prove this scoped read."""
+        result, = await (await self._capture_message_readbacks((root,)))()
+        return self._confirm_message_readback(result)
+
+    def _confirm_message_readback(self, result: NativeMessageReadback) -> bytes:
+        raw = combine_model_message_payloads(result.payloads)
+        self._remember_message_proof(self._message_content.adopt_read(result),
+                                     integrity=(hashlib.sha256(raw).hexdigest(), len(raw)))
+        return raw
+
+    async def _capture_message_readbacks(
+        self, roots: Sequence[NativeMessageRoot], *, transaction: SqlStateRowReader | None = None,
+        reserve: Callable[[int], None] | None = None,
+    ) -> Callable[[], Awaitable[tuple[NativeMessageReadback, ...]]]:
         from .state import active_state_transaction
 
         roots = tuple(roots)
@@ -1588,9 +1613,9 @@ class SqlStepStore:
                 sizes[row["message_sha256"]] = size
             reserve(sum(sizes.values()))
 
-        async def hydrate() -> tuple[tuple[bytes, ...], ...]:
+        async def hydrate() -> tuple[NativeMessageReadback, ...]:
             try:
-                readbacks = await self._message_content.read_hydrated_ranges(
+                return await self._message_content.read_hydrated_ranges(
                     roots, rows, read_object=(None if self._message_archive is None
                                              else self._message_archive.read_payload_object),
                 )
@@ -1599,11 +1624,6 @@ class SqlStepStore:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "step_message_read", "reason": "message_payload_reference_invalid"},
                 ) from error
-            for result in readbacks:
-                raw = combine_model_message_payloads(result.payloads)
-                self._remember_message_proof(self._message_content.adopt_read(result),
-                                             integrity=(hashlib.sha256(raw).hexdigest(), len(raw)))
-            return tuple(result.payloads for result in readbacks)
         return hydrate
 
     async def prepare_step(

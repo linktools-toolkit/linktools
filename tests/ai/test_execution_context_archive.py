@@ -108,7 +108,33 @@ async def test_accepted_context_reuses_verified_same_group_history_without_prefi
         assert not reads
         assert not reused.records.records and not reused.records.native_messages
         assert reused.reference == first.reference
-        assert await service.load(reused.reference) == context
+
+        from linktools.ai.inputs import _context_archive
+        from linktools.ai.persistence import _step_store
+
+        assembled = []
+
+        def observe_assembly(original):
+            def combine(payloads):
+                raw = original(payloads)
+                assembled.append(len(raw))
+                return raw
+
+            return combine
+
+        with monkeypatch.context() as patch:
+            for module in (_context_archive, _step_store):
+                patch.setattr(module, "combine_model_message_payloads",
+                              observe_assembly(module.combine_model_message_payloads))
+            sql_reads.clear()
+            event.listen(engine, "before_cursor_execute", capture_sql)
+            try:
+                assert await service.load(reused.reference) == context
+            finally:
+                event.remove(engine, "before_cursor_execute", capture_sql)
+        assert assembled == [len(context.history)]
+        assert len(sql_reads) == 1
+
         changed_messages = list(context.model_messages())
         changed_messages[-1].parts[0].content = "different"
         changed = ExecutionInputContext.from_messages(changed_messages)
@@ -204,7 +230,7 @@ async def test_instruction_read_does_not_materialize_history_or_other_components
 
         monkeypatch.setattr(ContentArchive, "read_contents", read_contents)
         monkeypatch.setattr(ContentArchive, "read_ranges", reject_history)
-        monkeypatch.setattr(SqlStepStore, "read_message_roots", reject_history)
+        monkeypatch.setattr(SqlStepStore, "read_combined_message_root", reject_history)
         assert await cold.load_repository_instructions(prepared.reference) == instructions
         component = prepared.reference.payload.decode()["repository_instructions"]
         assert reads == ([] if component is None else [component["content_id"]])
