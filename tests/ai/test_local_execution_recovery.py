@@ -310,6 +310,11 @@ async def test_local_worker_failure_is_consumed_and_observable() -> None:
         "phase": "local_execution_worker",
         "execution_id": "execution",
     }
+    assert failure.diagnostics is not None
+    assert failure.diagnostics.exception_type == "RuntimeError"
+    assert failure.diagnostics.exception_chain is None
+    assert failure.diagnostics.traceback is None
+    assert "worker failed" not in str(failure)
     assert completed == []
 
 

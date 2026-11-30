@@ -3,7 +3,7 @@
 """Local AgentRun execution primitives."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol
 
 from ..core import JsonValue
@@ -23,6 +23,14 @@ class _WorkerFailure:
     category: str | None = None
     retryable: bool | None = None
     operation_id: str | None = None
+
+    def __post_init__(self) -> None:
+        diagnostics = self.diagnostics
+        if diagnostics is not None and (diagnostics.exception_chain is not None or diagnostics.traceback is not None):
+            object.__setattr__(self, "diagnostics", replace(
+                diagnostics, exception_chain=None, traceback=None,
+                content_omission_reason=diagnostics.content_omission_reason or "local_worker_failure_summary",
+            ))
 
 
 class _AgentRunLifecycle(Protocol):

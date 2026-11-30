@@ -97,11 +97,16 @@ async def test_failed_execution_buffer_admission_is_sticky_without_source_fallba
     backend.fail_read = failure == "append_unknown"
     owner = _ExecutionPayloadBuffer(backend)
     capture = _capture()
-    with pytest.raises((AIError, RuntimeError)):
+    execution_id = capture.execution.execution_id
+    with pytest.raises((AIError, RuntimeError)) as rejected:
         await owner.append(capture)
-    assert owner.failed(capture.execution.execution_id)
+    assert owner.failed(execution_id)
+    saved = owner._scopes[execution_id].failure
+    assert saved is not None and saved.__traceback__ is None
+    assert await owner.settle_rejection(execution_id, rejected.value) is (failure == "capacity")
     with pytest.raises((AIError, RuntimeError)):
-        await owner.read(capture.execution.execution_id)
+        await owner.read(execution_id)
+    assert saved.__traceback__ is None
     assert len(backend.admissions) == 1
     backend.fail_read = False
     owner.discard(capture.execution.execution_id)
@@ -328,6 +333,28 @@ async def test_execution_buffer_rejects_a_snapshot_that_rewrites_an_unconfirmed_
         await owner.read(first.execution.execution_id, seal=True)
     assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
     owner.discard(first.execution.execution_id)
+    await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_execution_buffer_validates_intermediate_snapshots_before_returning_tail() -> None:
+    owner = _ExecutionPayloadBuffer(_Buffer(max_bytes=1024 * 1024))
+    first = _capture()
+    await owner.append(first)
+    await owner.append(replace(first, execution=_capture("rewritten input").execution))
+    await owner.append(replace(first, execution=replace(first.execution, revision=2)))
+    execution_id = first.execution.execution_id
+    with pytest.raises(AIError) as raised:
+        await owner.read(execution_id, seal=True)
+    assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    saved = owner._scopes[execution_id].failure
+    assert saved is not None and saved.__traceback__ is None and saved.__cause__ is None
+    with pytest.raises(AIError) as repeated:
+        await owner.read(execution_id)
+    assert repeated.value.code is raised.value.code
+    assert repeated.value.safe_details == raised.value.safe_details
+    assert saved.__traceback__ is None
+    owner.discard(execution_id)
     await owner.close()
 
 

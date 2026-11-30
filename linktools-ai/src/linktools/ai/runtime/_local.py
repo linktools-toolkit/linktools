@@ -3102,7 +3102,7 @@ class LocalExecutionBackend:
             failure = _WorkerFailure(
                 ErrorCode.INTERNAL_ERROR,
                 {"phase": "local_execution_worker"},
-                ErrorDiagnostics.from_exception(error),
+                ErrorDiagnostics.from_exception(error, content_omission_reason="local_worker_failure_summary"),
             )
         details = dict(failure.safe_details)
         if phase is not None:
@@ -3167,7 +3167,6 @@ class LocalExecutionBackend:
             return None
         return AIError(
             failure.code,
-            str(failure),
             category=failure.category,
             retryable=failure.retryable,
             operation_id=failure.operation_id,
@@ -3799,7 +3798,7 @@ class LocalExecutionBackend:
                     failure = _WorkerFailure(
                         ErrorCode.INTERNAL_ERROR,
                         {"phase": "recovery_reconcile"},
-                        ErrorDiagnostics.from_exception(error),
+                        ErrorDiagnostics.from_exception(error, content_omission_reason="local_worker_failure_summary"),
                     )
                 details = dict(failure.safe_details)
                 details["execution_id"] = execution_id
@@ -5072,7 +5071,6 @@ class LocalExecutionBackend:
             worker_failure = self._worker_failures[sorted(self._worker_failures)[0]]
             raise AIError(
                 worker_failure.code,
-                str(worker_failure),
                 category=worker_failure.category,
                 retryable=worker_failure.retryable,
                 operation_id=worker_failure.operation_id,

@@ -5,15 +5,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, fields, is_dataclass, replace
+from datetime import date, timedelta
 from hashlib import sha256
+from itertools import chain
+from sys import getsizeof
 from typing import TYPE_CHECKING
 
 from linktools.core import environ
 
 from ..persistence.contracts import TranscriptSpanRef
-from ..persistence.runs import ModelInteractionStateStepArchive, StagingAgentRunStore, StepEvent
+from ..persistence.runs import ModelInteractionStateStepArchive, StagedContextSpan, StagingAgentRunStore, StepEvent
 
 if TYPE_CHECKING:
     from ._canonical_trace_interactions import _CapturedTurnInteractions
@@ -80,11 +83,35 @@ class SessionTraceBatch:
     error_code: str | None
 
 
+def _trace_bytes_remaining(value: object, remaining: int, depth: int = 0) -> int:
+    """Charge retained SDK message content without encoding or copying it."""
+    remaining -= getsizeof(value)
+    if remaining < 0 or depth == 64:
+        return -1
+    if value is None or isinstance(value, (str, bytes, int, float, date, timedelta)):
+        return remaining
+    if isinstance(value, (tuple, list)):
+        children = iter(value)
+    elif isinstance(value, Mapping):
+        children = chain.from_iterable(value.items())
+    elif is_dataclass(value) and not isinstance(value, type):
+        children = (getattr(value, member.name) for member in fields(value))
+    else:
+        # Unrecognized opaque content cannot be safely charged.
+        return -1
+    for child in children:
+        remaining = _trace_bytes_remaining(child, remaining, depth + 1)
+        if remaining < 0:
+            break
+    return remaining
+
+
 class LossySessionTrace:
     """Serialize bounded detached batches. A failed write is never retried."""
 
     def __init__(self) -> None:
-        self._queue: asyncio.Queue[tuple[ModelInteractionStateStepArchive, SessionTraceBatch]] = asyncio.Queue(_MAX_BATCHES)
+        self._queue: asyncio.Queue[tuple[ModelInteractionStateStepArchive, SessionTraceBatch, int]] = asyncio.Queue(_MAX_BATCHES)
+        self._retained_bytes = 0
         self._task: asyncio.Task[None] | None = None
         self._closed = False
 
@@ -103,25 +130,61 @@ class LossySessionTrace:
                 _logger.warning("Optional Session Trace capture discarded: %s", type(error).__name__)
 
         def publish(outcome: str, error_code: str | None) -> None:
-            if captured is not None:
-                self.offer(archive, SessionTraceBatch(captured, outcome, error_code))
+            nonlocal captured
+            pending, captured = captured, None
+            if pending is not None:
+                try:
+                    self.offer(archive, SessionTraceBatch(pending, outcome, error_code))
+                except Exception as error:
+                    _logger.warning("Optional Session Trace discarded: %s", type(error).__name__)
 
         return capture, publish
 
     def offer(self, archive: object, batch: SessionTraceBatch) -> None:
-        captured = batch.capture
-        if (self._closed or self._queue.full() or not isinstance(archive, ModelInteractionStateStepArchive)
-                or len(captured.events) + len(captured.interactions) + len(captured.local_messages) > _MAX_BATCH_ENTRIES
-                or sum(len(payload) for payload in captured.payloads.values()) > _MAX_BATCH_PAYLOAD_BYTES):
+        if self._closed or self._queue.full() or not isinstance(archive, ModelInteractionStateStepArchive):
             return
-        self._queue.put_nowait((archive, batch))
+        captured = batch.capture
+        entries = len(captured.events) + len(captured.interactions)
+        if entries > _MAX_BATCH_ENTRIES:
+            return
+        end = 0
+        for interaction in captured.interactions:
+            for projection in chain(
+                (interaction.request_context, interaction.response_context),
+                (attempt.response_context for attempt in interaction.stream_attempts or ()),
+            ):
+                if projection is not None:
+                    for part in projection.items:
+                        # Trace must never resolve bodies from business archives.
+                        if isinstance(part, TranscriptSpanRef):
+                            return
+                        if isinstance(part, StagedContextSpan):
+                            end = max(end, part.end)
+        if end > len(captured.local_messages) or entries + end > _MAX_BATCH_ENTRIES:
+            return
+        # Spans keep their original indices, so retain only the needed prefix.
+        messages = captured.local_messages[:end]
+        remaining = _trace_bytes_remaining(
+            (captured.run, captured.events, captured.interactions, messages, captured.payloads),
+            _MAX_BATCH_PAYLOAD_BYTES,
+        )
+        if remaining < 0:
+            return
+        size = _MAX_BATCH_PAYLOAD_BYTES - remaining
+        if self._retained_bytes + size > _MAX_BATCHES * _MAX_BATCH_PAYLOAD_BYTES:
+            return
+        if end != len(captured.local_messages):
+            batch = replace(batch, capture=replace(captured, local_messages=messages))
+        self._queue.put_nowait((archive, batch, size))
+        self._retained_bytes += size
         if self._task is None:
             self._task = asyncio.create_task(self._write(), name="linktools-session-trace")
 
     async def close(self) -> None:
         self._closed = True
         while not self._queue.empty():
-            self._queue.get_nowait()
+            _, _, size = self._queue.get_nowait()
+            self._retained_bytes -= size
         task, self._task = self._task, None
         if task is not None:
             task.cancel()
@@ -129,25 +192,19 @@ class LossySessionTrace:
 
     async def _write(self) -> None:
         while True:
-            archive, batch = await self._queue.get()
+            archive, batch, size = await self._queue.get()
             try:
                 await self._append(archive, batch)
             except Exception as error:
                 # Trace may carry model/tool payloads. Never log exception text.
                 _logger.warning("Optional Session Trace discarded: %s", type(error).__name__)
             finally:
+                self._retained_bytes -= size
                 del archive, batch
 
     @staticmethod
     async def _append(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
         capture = batch.capture
-        # Optional evidence must not resolve bodies through the business
-        # Conversation/Execution archives. Drop any non-local dependency.
-        for interaction in capture.interactions:
-            for projection in (interaction.request_context, interaction.response_context,
-                               *(attempt.response_context for attempt in interaction.stream_attempts or ())):
-                if projection is not None and any(isinstance(part, TranscriptSpanRef) for part in projection.items):
-                    return
         event = StepEvent(
             capture.run.agent_run_id,
             {"succeeded": "AGENT_RUN_SUCCEEDED", "waiting": "AGENT_RUN_INTERRUPTED"}.get(
