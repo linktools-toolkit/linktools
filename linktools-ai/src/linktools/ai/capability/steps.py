@@ -39,6 +39,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import anyio
 from pydantic_ai import CallToolsNode, DeferredToolRequests, ModelRequestNode
@@ -118,8 +119,16 @@ class _BoundaryModel(WrapperModel):
         history_ready: Callable[[], bool],
     ) -> None:
         super().__init__(wrapped)
-        self._publish = publish
+        self._publish_boundary: Callable[[], Awaitable[None]] | None = publish
         self._history_ready = history_ready
+
+    async def _publish(self) -> None:
+        if self._publish_boundary is None:
+            raise RuntimeError("The model boundary has been released.")
+        await self._publish_boundary()
+
+    def _release(self) -> None:
+        self._publish_boundary = None
 
     async def request(
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
@@ -314,6 +323,9 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
 
     _atomic_model_context: RunContext[AgentDepsT] | None = field(default=None, init=False, repr=False)
     _atomic_model_wrappers: tuple[type[AbstractCapability[Any]], ...] = field(default=(), repr=False)
+    _atomic_boundary_models: WeakValueDictionary[int, _BoundaryModel] = field(
+        default_factory=WeakValueDictionary, init=False, repr=False, compare=False,
+    )
     _atomic_pending_run: RunRecord | None = field(default=None, init=False, repr=False)
     _atomic_pending_events: list[StepEvent] = field(default_factory=list, init=False, repr=False)
 
@@ -380,6 +392,10 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
             self._atomic_model_context = None
             self._atomic_live_history = None
             self._atomic_last_snapshot_messages = None
+            # Retry wrappers can outlive the run through provider/stream cleanup cycles.
+            for boundary in list(self._atomic_boundary_models.values()):
+                boundary._release()
+            self._atomic_boundary_models.clear()
 
     async def prepare_model_request(
         self, ctx: RunContext[AgentDepsT], request_context: ModelRequestContext,
@@ -401,9 +417,11 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
                 confirmed = None
                 raise
 
-        return _BoundaryModel(model, publish, lambda: any(
+        boundary = _BoundaryModel(model, publish, lambda: any(
             event.kind == "model_request_started" for event in self._atomic_pending_events
         ))
+        self._atomic_boundary_models[id(boundary)] = boundary
+        return boundary
 
     @classmethod
     async def publish_model_boundary(cls, model: Model) -> Model | None:
