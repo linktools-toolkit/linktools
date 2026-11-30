@@ -343,21 +343,13 @@ def build_context_projection(
     signatures: dict[bytes, list[int]] = {}
     for index, key in enumerate(keys):
         signatures.setdefault(key, []).append(index)
-    projected_keys = tuple(
-        _message_key(message) for message in projected_values
-    )
-    for message, key in zip(
-        projected_values,
-        projected_keys,
-        strict=True,
-    ):
+    for message in projected_values:
+        key = _message_key(message)
         candidates = signatures.get(key, ())
         source_index = candidates[0] if len(candidates) == 1 else None
         if source_index is not None and append_source(refs[source_index]):
             continue
-        items.append(
-            StagedContextInline(*intern_payload(encode_model_messages((message,))))
-        )
+        items.append(StagedContextInline(*intern_payload(key)))
     return StagedContextProjection(tuple(items))
 
 

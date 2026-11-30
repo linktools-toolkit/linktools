@@ -110,3 +110,29 @@ def test_reading_leaves_preserves_structural_and_semantic_rejections(raw: bytes,
     with pytest.raises(AIError) as caught:
         decode_model_message_payloads([raw])
     assert caught.value.code is code
+
+
+def test_freezing_does_not_reencode_its_own_canonical_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
+    from linktools.ai.model import messages
+
+    content = b"fixture" * 10000
+    original = ModelRequest(parts=[UserPromptPart([BinaryContent(content, media_type="image/png")])])
+    wire = encode_model_messages((original,))
+    expected, = decode_model_messages(wire)
+    encoded_sizes = []
+    encode = messages.canonical_json_bytes
+
+    def measured(value) -> bytes:
+        raw = encode(value)
+        encoded_sizes.append(len(raw))
+        return raw
+
+    monkeypatch.setattr(messages, "canonical_json_bytes", measured)
+    frozen, = messages.freeze_model_messages((original,))
+    assert frozen == expected and frozen is not original
+    assert frozen.parts is not original.parts
+    assert sum(encoded_sizes) <= len(wire)
+    with pytest.raises(AIError) as error:
+        messages.decode_model_messages(b"[ " + wire[1:])
+    assert error.value.safe_details["reason"] == "model_message_json_noncanonical"

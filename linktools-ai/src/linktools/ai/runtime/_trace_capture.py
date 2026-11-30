@@ -129,7 +129,8 @@ class ModelInteractionCapture:
         projection = None
         digest = None
         if prepared:
-            source = frozen if source_messages is None else freeze_model_messages(source_messages)
+            source = (frozen if source_messages is None or source_messages is messages
+                      else freeze_model_messages(source_messages))
             source_refs, source_keys = self._context.source_refs_for(source)
             projection = build_context_projection(
                 source,

@@ -1526,6 +1526,7 @@ class _RegenerableTurnRunner:
         self, turn: _AdmittedTurn, *, binding: AgentBinding, context: AgentContext[object],
         limits: PromptLimits, event_sink: EventSink, thinking: ThinkingValue,
     ) -> None:
+        session_id = turn.key.session_id
         fields = {"turn_id": turn.key.turn_id, "turn_no": turn.number,
                   "generation": turn.generation, "revision": turn.revision}
 
@@ -1542,7 +1543,7 @@ class _RegenerableTurnRunner:
             nonlocal output_preview
             if output_preview == (key, attempt):
                 output_preview = None
-            self._publish(turn.key.session_id, {
+            self._publish(session_id, {
                 **fields, "type": "preview_reset", "model_key": key, "attempt": attempt,
             })
 
@@ -1572,7 +1573,7 @@ class _RegenerableTurnRunner:
                         if output_preview is not None and output_preview != (key, attempt):
                             reset_preview(*output_preview)
                         output_preview = (key, attempt)
-                        self._publish(turn.key.session_id, {
+                        self._publish(session_id, {
                             **fields, **scope, "type": "output_preview", "field": name,
                             "preview_seq": sequence, "text": emission.content,
                         })
@@ -1586,7 +1587,7 @@ class _RegenerableTurnRunner:
                         scope["stream_truncated"] = True
                     if emission.content or scope.get("part_start") is True or scope.get("stream_truncated") is True:
                         kind = "thinking" if emission.event_type is ExecutionDeltaType.ASSISTANT_THINKING_DELTA else "text"
-                        self._publish(turn.key.session_id, {
+                        self._publish(session_id, {
                             **fields, **scope, "type": "delta", "delta_kind": kind, "text": emission.content,
                         })
             elif isinstance(emission, DurableBoundary):
@@ -1602,7 +1603,7 @@ class _RegenerableTurnRunner:
                         run, request = emission.payload.get("agent_run_seq"), emission.payload.get("tool_model_request_seq")
                         if type(run) is int and run > 0 and type(request) is int and request > 0:
                             notice["order"] = [run, request, item.position[1]]
-                    self._publish(turn.key.session_id, notice)
+                    self._publish(session_id, notice)
                 elif (emission.event_type is ExecutionEventType.ASSISTANT_PART_COMPLETED
                       and isinstance(emission.payload, Mapping)):
                     payload = emission.payload
@@ -1611,7 +1612,7 @@ class _RegenerableTurnRunner:
                     elapsed = payload.get("thinking_elapsed_ms")
                     if (key is not None and type(attempt) is int and attempts.get(key) == attempt
                             and type(index) is int and index >= 0 and type(elapsed) is int and elapsed >= 0):
-                        self._publish(turn.key.session_id, {
+                        self._publish(session_id, {
                             **fields, "type": "thinking_completed", "model_key": key, "attempt": attempt,
                             "part_index": index, "elapsed_ms": elapsed,
                         })
@@ -1637,7 +1638,7 @@ class _RegenerableTurnRunner:
                                 reset_preview(key, attempt)
                         elapsed = ({"elapsed_ms": duration // 1_000_000}
                                    if status != "RUNNING" and type(duration) is int and duration >= 0 else {})
-                        self._publish(turn.key.session_id, {
+                        self._publish(session_id, {
                             **fields, "type": "progress",
                             "item": {"kind": "model", "key": key, "status": status, **elapsed},
                         })
@@ -2144,6 +2145,8 @@ class _RegenerableTurnRunner:
         if resolver is None:
             return None
 
+        key, generation, terminal_bytes = turn.key, turn.generation, turn.terminal_bytes
+
         async def check(*, initial, overlay, tool_name, tool_call_id, arguments, path_fields):
             nonlocal scopes
             paths = _instruction_paths(arguments, path_fields)
@@ -2153,14 +2156,14 @@ class _RegenerableTurnRunner:
                 resolver, initial, overlay, paths,
                 fits_overlay=lambda value: len(canonical_json_bytes(
                     SessionInstructionFrontier(value).to_json(),
-                )) <= turn.terminal_bytes,
+                )) <= terminal_bytes,
             )
             if discovered is None:
                 return overlay
             # Expose new instructions only after the fenced transaction commits.
             merged = _merging_instruction_scopes(scopes, discovered)
             await self._store.append_instruction_frontier(
-                turn.key, generation=turn.generation, max_bytes=turn.terminal_bytes,
+                key, generation=generation, max_bytes=terminal_bytes,
                 frontier=SessionInstructionFrontier(discovered),
                 instruction_scopes=None if merged == scopes else merged,
             )

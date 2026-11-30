@@ -370,13 +370,17 @@ def freeze_model_messages(
     messages: Sequence[ModelMessage],
 ) -> tuple[ModelMessage, ...]:
     """Freeze model messages through the canonical persistence codec."""
-    return decode_model_messages(encode_model_messages(messages))
+    # These bytes were just written by this codec; only external bytes need
+    # another full serialization to prove canonical form.
+    return _decode_model_message_values(_parse_model_message_payload(
+        encode_model_messages(messages), require_canonical=False,
+    ))
 
 
-def _parse_model_message_payload(raw: bytes) -> list[JsonValue]:
+def _parse_model_message_payload(raw: bytes, *, require_canonical: bool = True) -> list[JsonValue]:
     try:
         value = json.loads(raw.decode("utf-8"))
-        if canonical_json_bytes(cast(JsonValue, value)) != raw:
+        if require_canonical and canonical_json_bytes(cast(JsonValue, value)) != raw:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "model_message_decode", "reason": "model_message_json_noncanonical"},
@@ -447,9 +451,12 @@ def decode_model_message_payloads(
 
 
 def decode_model_messages(raw: bytes) -> tuple[ModelMessage, ...]:
-    value = _parse_model_message_payload(raw)
+    return _decode_model_message_values(_parse_model_message_payload(raw))
+
+
+def _decode_model_message_values(values: list[JsonValue]) -> tuple[ModelMessage, ...]:
     try:
-        return tuple(_decode_message(item) for item in value)
+        return tuple(_decode_message(item) for item in values)
     except AIError:
         raise
     except ValidationError:

@@ -87,6 +87,7 @@ class AgentRunRecorder:
         history_boundary: Callable[[], Awaitable[None]] | None = None,
         checkpoint_sink: Callable[[AgentRunCheckpoint], Awaitable[None]] | None = None,
         checkpoint_sink_accepts_frozen: bool = False,
+        capture_interactions: bool = True,
     ) -> None:
         if not isinstance(agent_run_id, str) or not agent_run_id:
             raise ValueError("agent_run_id is required")
@@ -117,10 +118,13 @@ class AgentRunRecorder:
         self._restored_pending = False
         self._tool_call_origins: dict[str, tuple[int, int, int]] = {}
         self._model_responses: dict[int, tuple[int, tuple[int, ...]]] = {}
-        self.context_projection = RunContextProjection(agent_run_id, initial_messages, initial_context)
-        self.model_interactions = ModelInteractionCapture(
-            cast(TraceStagingPort, store), agent_run_id, self.context_projection, initial_attachments,
+        self.context_projection = RunContextProjection(
+            agent_run_id, initial_messages if capture_interactions else (),
+            initial_context if capture_interactions else None,
         )
+        self.model_interactions = (ModelInteractionCapture(
+            cast(TraceStagingPort, store), agent_run_id, self.context_projection, initial_attachments,
+        ) if capture_interactions else None)
         self._message_archive = MessageArchive()
         self._transcript_messages = self._message_archive.snapshot(())
         self._pending_parts: dict[str, ModelMessage] = {}
@@ -493,7 +497,8 @@ class AgentRunRecorder:
                 self._tool_results[part.tool_call_id] = part
         local_index = len(self._transcript_messages)
         self._transcript_messages = self._message_archive.append(self._transcript_messages, (frozen,))
-        self.context_projection.append_source(frozen, local_index)
+        if self.model_interactions is not None:
+            self.context_projection.append_source(frozen, local_index)
         self._pending_parts.clear()
         self._restored_pending = False
         self._stage_transcript()
@@ -765,9 +770,10 @@ class AgentRunRecorder:
         self._streaming = streaming
         self._thinking_started.clear()
         self._thinking_elapsed.clear()
-        self.model_interactions.begin_model_interaction(
-            fact, model, messages, model_settings, parameters, streaming, model_id, source_messages,
-        )
+        if self.model_interactions is not None:
+            self.model_interactions.begin_model_interaction(
+                fact, model, messages, model_settings, parameters, streaming, model_id, source_messages,
+            )
 
     def prepare_model_interaction(
         self,
@@ -793,9 +799,10 @@ class AgentRunRecorder:
                 tool.name: field for tool in parameters.function_tools
                 if (field := tool_argument_preview_field(tool.metadata)) is not None
             })
-        self.model_interactions.prepare_model_interaction(
-            fact, model, messages, model_settings, parameters, streaming, model_id, source_messages,
-        )
+        if self.model_interactions is not None:
+            self.model_interactions.prepare_model_interaction(
+                fact, model, messages, model_settings, parameters, streaming, model_id, source_messages,
+            )
 
     def finish_model_interaction(
         self,
@@ -835,11 +842,12 @@ class AgentRunRecorder:
                 response = replace(response, state="interrupted")
                 response = cast(ModelResponse, self.append_transcript_message(response))
                 response_message_index = len(self._transcript_messages) - 1
-        self.model_interactions.finish_model_interaction(
-            fact, model=model, response=response, status=status, error_code=error_code,
-            duration_ns=duration_ns, usage=usage, client_requests=client_requests,
-            response_message_index=response_message_index, stream_attempts=stream_attempts,
-        )
+        if self.model_interactions is not None:
+            self.model_interactions.finish_model_interaction(
+                fact, model=model, response=response, status=status, error_code=error_code,
+                duration_ns=duration_ns, usage=usage, client_requests=client_requests,
+                response_message_index=response_message_index, stream_attempts=stream_attempts,
+            )
         if response_error is not None:
             raise response_error
         if response_message_index is not None:

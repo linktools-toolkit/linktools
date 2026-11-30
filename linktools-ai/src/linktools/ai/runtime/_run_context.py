@@ -132,7 +132,10 @@ class RunContextProjection:
         if baseline.messages:
             if (
                 len(baseline_messages) != len(frozen_initial)
-                or freeze_model_messages(baseline_messages) != frozen_initial
+                or (
+                    not all(left is right for left, right in zip(baseline_messages, initial_messages))
+                    and freeze_model_messages(baseline_messages) != frozen_initial
+                )
             ):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
