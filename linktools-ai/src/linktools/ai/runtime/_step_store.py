@@ -417,7 +417,7 @@ class RuntimeStepStore:
             if self._canonical_turn_boundary and isinstance(self._tool_operations, RuntimeToolOperationBridge):
                 suffix = self._tool_operations.checkpoint_interruptions(suffix)
             # Freeze each projected message before decoding the next attachment.
-            projected = self._message_archive.snapshot(suffix)
+            projected = self._message_archive.snapshot(suffix, eager_digest=shared == 0)
             messages = self._message_archive.concatenate(
                 () if previous is None else previous[1][:shared], projected,
             )
