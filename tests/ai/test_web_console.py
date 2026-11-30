@@ -308,7 +308,8 @@ async def test_session_recover_logs_safe_blocking_reason_without_debug(
     runtime = SimpleNamespace(
         history=None, default_principal=Principal("runtime", "default"),
         sessions=SimpleNamespace(
-            _uses_turn_sessions=True, cancel_turn=None, recover_turn=recover_turn, turn_attachment_limits=None,
+            _uses_turn_sessions=True, turn_phase_logging=False, cancel_turn=None,
+            recover_turn=recover_turn, turn_attachment_limits=None,
         ),
     )
     async with client(create_app(runtime=runtime)) as http:
