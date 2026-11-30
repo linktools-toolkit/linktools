@@ -40,6 +40,29 @@ def test_native_checkpoint_state_roundtrips_original_message_metadata(message) -
     assert NativeCheckpoint.encode(restored, output_retries_used=3) == encoded
 
 
+def test_frozen_checkpoint_decodes_terminal_message_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.persistence import MessageArchive
+    from linktools.ai.persistence import _transcript_staging
+
+    message = ModelRequest(parts=[UserPromptPart("long text " * 104857)], metadata={"application": 1})
+    snapshot = ContinuableSnapshot(run_id="run", step_index=2, messages=MessageArchive().snapshot([message]))
+    encoded = NativeCheckpoint.encode(snapshot, output_retries_used=3)
+    calls = 0
+    original = _transcript_staging.decode_model_messages
+
+    def decode_once(payload: bytes):
+        nonlocal calls
+        calls += 1
+        return original(payload)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_transcript_staging, "decode_model_messages", decode_once)
+        restored = NativeCheckpoint.decode(encoded)
+        assert calls == 1
+    assert restored.messages == [message]
+    assert restored.output_retries_used == 3
+
+
 @pytest.mark.parametrize("extra_metadata", ({}, {"arbitrary": 1}))
 def test_raw_native_snapshot_preserves_same_named_application_metadata(extra_metadata) -> None:
     metadata = {**extra_metadata, "linktools.ai.checkpoint-state": {"version": 999}}
