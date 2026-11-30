@@ -553,7 +553,7 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
         snapshot = None
         step = self._atomic_live_history[1] if self._atomic_live_history is not None else ctx.run_step
         interrupted = isinstance(result.output, DeferredToolRequests)
-        if (self._atomic_last_snapshot_messages != messages or self._atomic_last_snapshot_step != step) and (
+        if (self._atomic_last_snapshot_step != step or self._atomic_last_snapshot_messages != messages) and (
             interrupted or is_provider_valid(messages)
         ):
             # Deferred runs can end with confirmed sibling returns but an incomplete
