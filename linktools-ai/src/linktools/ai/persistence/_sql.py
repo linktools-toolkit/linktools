@@ -1021,11 +1021,19 @@ class SqlStateStorageGroup:
                 f"{frame.tb_frame.f_globals.get('__name__', '?')}:"
                 f"{frame.tb_frame.f_code.co_name}:{frame.tb_lineno}"
             )
+            original = (
+                error.orig
+                if isinstance(error, DBAPIError) and self._context.dialect.name == "sqlite"
+                else None
+            )
             _logger.error(
-                "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s",
+                "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s "
+                "sqlite_errorcode=%s sqlite_errorname=%s",
                 type(error).__name__,
                 code.value,
                 location,
+                getattr(original, "sqlite_errorcode", None),
+                getattr(original, "sqlite_errorname", None),
             )
             if code is ErrorCode.INTERNAL_ERROR:
                 raise AIError(

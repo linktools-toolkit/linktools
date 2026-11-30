@@ -6,7 +6,11 @@ import asyncio
 import sqlite3
 
 import pytest
+from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.migrate import provision_database
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.storage import create_sql_storage_context
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -156,4 +160,38 @@ async def test_sqlite_mutations_do_not_reserve_writer_before_callback(tmp_path) 
     finally:
         release_first.set()
         await context.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_mutation_log_reports_native_error_without_statement(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'diagnostics.db'}")
+    try:
+        await provision_database(engine)
+        store = SqlStateStore(engine)
+        await store.initialize()
+        try:
+            async def mutate(tx):
+                await tx._execute(text("PRAGMA query_only=ON"))
+                await tx._execute(text("DELETE FROM ai_state_records WHERE 0 /* private-sql-marker */"))
+
+            with pytest.raises(AIError) as raised:
+                await store.mutate(mutate)
+
+            assert raised.value.code is ErrorCode.STORAGE_UNAVAILABLE
+            original = raised.value.__cause__.orig
+            assert isinstance(original, sqlite3.OperationalError)
+            native_code = getattr(original, "sqlite_errorcode", None)
+            native_name = getattr(original, "sqlite_errorname", None)
+            if native_name is not None:
+                assert native_name == "SQLITE_READONLY"
+            messages = [r.getMessage() for r in caplog.records
+                        if r.getMessage().startswith("SQL Runtime storage mutation error mapped:")]
+            assert len(messages) == 1
+            assert f"sqlite_errorcode={native_code} sqlite_errorname={native_name}" in messages[0]
+            assert "private-sql-marker" not in messages[0]
+            assert str(original) not in messages[0]
+        finally:
+            await store.close()
+    finally:
         await engine.dispose()
