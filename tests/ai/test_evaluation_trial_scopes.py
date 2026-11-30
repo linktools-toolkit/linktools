@@ -1358,7 +1358,8 @@ async def test_interrupted_scope_entry_closes_local_resources_and_reconciles_the
         recovered_terminal = []
         rejected = AIError(ErrorCode.AUTHORIZATION_DENIED if recovery_boundary == "other_error"
                            else ErrorCode.STORAGE_INTEGRITY_ERROR if recovery_boundary == "read_error"
-                           else ErrorCode.TASK_NOT_READY)
+                           else ErrorCode.TASK_NOT_READY,
+                           "Simulated evaluation graph recovery read failure")
         if recovery_boundary != "native":
             recover = TaskGraphRun.recover
 

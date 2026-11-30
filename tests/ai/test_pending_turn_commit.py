@@ -463,14 +463,14 @@ async def test_native_sql_terminal_keeps_occupancy_and_body_in_one_commit(tmp_pa
         async def injected(self, stores, callback):
             async def rollback_after_real_writes(transaction):
                 assert await callback(transaction)
-                raise AIError(fault)
+                raise AIError(fault, "Simulated failure after terminal turn writes")
 
             if self is not group:
                 return await original(self, stores, callback)
             if not committed:
                 return await original(self, stores, rollback_after_real_writes)
             assert await original(self, stores, callback)
-            raise AIError(fault)
+            raise AIError(fault, "Simulated failure after terminal turn writes")
 
         async def finish():
             return await turns.finish(key, generation=1, turn_no=1, state="succeeded", transcript=_TRANSCRIPT)

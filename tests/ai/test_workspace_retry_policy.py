@@ -89,7 +89,7 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
     tool = capability.get_toolset().tools[name]
 
     for code, message in _RETRY_MESSAGES.items():
-        error = error_type(code)
+        error = error_type(code, safe_details={"phase": "workspace_backend", "reason": "injected_backend_rejection"})
         if code in rejected_codes and (
             not effectful or isinstance(error, WorkspaceOperationRejected)
         ):

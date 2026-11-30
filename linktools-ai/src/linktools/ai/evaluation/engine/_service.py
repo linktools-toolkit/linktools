@@ -1056,8 +1056,15 @@ class Evaluations:
         for intent in record.intents:
             if intent.scorer_slot_id is not None and not intent.released:
                 state = await self._graph_state(intent, principal)
-                if state is not None and (intent.trial, intent.scorer_slot_id) in unhydrated_scores:
-                    next(item for item in state.node_states if item.node_id == "score")
+                if (
+                    state is not None
+                    and (intent.trial, intent.scorer_slot_id) in unhydrated_scores
+                    and not any(item.node_id == "score" for item in state.node_states)
+                ):
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "evaluation_inspect", "reason": "scorer_graph_score_node_missing"},
+                    )
                 if state is not None and state.status is TaskStatus.RECOVERY_REQUIRED:
                     issues.append(EvaluationIssue("recovery_required", "scorer graph requires recovery",
                                                  intent.trial, intent.scorer_slot_id, True))
