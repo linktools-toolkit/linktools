@@ -23,7 +23,7 @@ from ..errors import AIError
 from ..storage import ObjectRef, SqlStorageContext, StoredPayload
 from ._archive import ContentRecord, ImmutableSequenceNode, PreparedArchive
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
-from ._payload import decode_payload_bytes
+from ._payload import decode_payload_bytes, encode_payload_bytes
 from ._step_schema import build_step_sql_metadata
 from ._transcript_staging import MessageSnapshot
 from .state import SqlStateTransaction, StateTransaction
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from sqlalchemy import Table
     from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
     from sqlalchemy.sql import Select
+
+    from ._archive import ContentArchive
 
 
 _MAX_COUNT = (1 << 63) - 1
@@ -81,10 +83,30 @@ class PreparedMessagePayload:
                 raise ValueError("prepared native message payload does not match canonical bytes")
             if payload is not None:
                 raise ValueError("ordinary native message bytes must remain in the database")
-        content = ContentRecord("model-message", identity, len(raw), compression, payload,
+        self._set_content(identity, len(raw), compression, payload, encoded)
+
+    @classmethod
+    async def encode(
+        cls, raw: bytes, identity: str, archive: "ContentArchive | None",
+    ) -> "PreparedMessagePayload":
+        """Encode fresh canonical bytes using the append's existing leaf identity."""
+        if archive is None:
+            compression, encoded = encode_payload_bytes(raw)
+            payload = None
+        else:
+            compression, payload, encoded = await archive.prepare_payload(raw)
+        result = cls.__new__(cls)
+        result._set_content(identity, len(raw), compression, payload, encoded)
+        return result
+
+    def _set_content(
+        self, identity: str, raw_size: int, compression: str,
+        payload: StoredPayload | None, encoded: bytes,
+    ) -> None:
+        content = ContentRecord("model-message", identity, raw_size, compression, payload,
                                 encoded if payload is None else None)
         object.__setattr__(self, "identity", identity)
-        object.__setattr__(self, "raw_size", len(raw))
+        object.__setattr__(self, "raw_size", raw_size)
         object.__setattr__(self, "content", content)
 
 
@@ -313,7 +335,7 @@ class NativeMessageContent:
 
     async def prepare_append(
         self, delta: MessageSnapshot, *,
-        prepare_payload: Callable[[bytes], Awaitable[PreparedMessagePayload]],
+        prepare_payload: Callable[[bytes, str], Awaitable[PreparedMessagePayload]],
         base: CommittedNativeMessages | None = None,
         archive: PreparedArchive | None = None,
         reuse_payload: Callable[[bytes, ContentRecord], Awaitable[PreparedMessagePayload]] | None = None,
@@ -361,7 +383,7 @@ class NativeMessageContent:
                         or candidate.raw_digest != identity or candidate.raw_size != len(raw)):
                     raise ValueError("prepared native message identity or size is corrupt")
                 payload = (await reuse_payload(raw, candidate)
-                           if candidate is not None and reuse_payload is not None else await prepare_payload(raw))
+                           if candidate is not None and reuse_payload is not None else await prepare_payload(raw, identity))
                 if not isinstance(payload, PreparedMessagePayload) or (payload.identity, payload.raw_size) != (identity, len(raw)):
                     raise ValueError("native message payload factory changed canonical content")
                 messages[identity] = payload.content

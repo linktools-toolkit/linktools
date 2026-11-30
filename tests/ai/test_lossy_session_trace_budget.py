@@ -120,3 +120,82 @@ async def test_trace_writer_uses_each_batch_correlation(
                    and f"correlation_id=request-{name}" in record.getMessage()
                    for record in caplog.records)
     assert "correlation_id=writer-host" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_discarded_trace_stops_encoding_without_interrupting_tools_or_checkpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+
+    from linktools.ai.capability import SessionCapability, TraceCapability
+    from linktools.ai.core import ExecutionStatus, TenantAuthorizationPolicy
+    from linktools.ai.runtime import Runtime
+    from linktools.ai.runtime import _trace_capture as capture_module
+    from linktools.ai.workspace import Workspace
+
+    from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features, workspace_features
+
+    class WorkspacePolicy(TenantAuthorizationPolicy):
+        pass
+
+    monkeypatch.setattr(trace_module, "_MAX_BATCH_PAYLOAD_BYTES", 1)
+    hash_count = 0
+    projection_count = 0
+    hash_payload = trace_module.sha256
+    build_projection = capture_module.build_context_projection
+
+    def count_hash(payload):
+        nonlocal hash_count
+        hash_count += 1
+        return hash_payload(payload)
+
+    def count_projection(*args, **kwargs):
+        nonlocal projection_count
+        projection_count += 1
+        return build_projection(*args, **kwargs)
+
+    monkeypatch.setattr(trace_module, "sha256", count_hash)
+    monkeypatch.setattr(capture_module, "build_context_projection", count_projection)
+    counts_at_dispatch: list[tuple[int, int]] = []
+
+    async def model(messages, _info):
+        counts_at_dispatch.append((projection_count, hash_count))
+        if len(counts_at_dispatch) == 1:
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "sample.txt"}, tool_call_id="sample")])
+        assert len(counts_at_dispatch) == 2
+        result, = (part for part in messages[-1].parts if isinstance(part, ToolReturnPart))
+        assert result.outcome == "success" and "sample content" in str(result.content)
+        return ModelResponse(parts=[TextPart("durable answer")])
+
+    (tmp_path / "sample.txt").write_text("sample content", encoding="utf-8")
+    features = workspace_features("trace-cutoff", workspace=Workspace.load(tmp_path))
+    features.capability(SessionCapability(checkpoints=True), scope="runtime")
+    features.capability(TraceCapability(), scope="runtime")
+    features.agent("default", model="default", allow_tools=("read_file",))
+    model_features(_Models(_UsageFunctionModel(model)), features)
+    async with (
+        Persistence.open("trace-cutoff", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as state,
+        Runtime.open(persistence=state, features=features, authorization=WorkspacePolicy()) as runtime,
+    ):
+        principal = runtime.default_principal
+        agent = runtime.agents.get()
+        session = await agent.create_session("chat", principal=principal)
+        turn = await runtime.sessions.start_turn(
+            session.session_id, "Read the file", agent=agent, principal=principal, idempotency_key="turn",
+        )
+        terminal = await turn.wait_final(timeout_seconds=5)
+        assert terminal.status is ExecutionStatus.SUCCEEDED
+        assert terminal.view["output"] == {"text": "durable answer"}
+        assert await runtime.history.turn_result(session.session_id, turn.key.turn_id, principal=principal) == terminal.view
+        assert not (await runtime.history.turn_trace(session.session_id, turn.key.turn_id, principal=principal)).items
+        steps = await state.create_step_store()
+        try:
+            snapshot = await steps.latest_snapshot(run_id=turn.key.turn_id)
+            assert snapshot is not None and snapshot.state == "complete"
+        finally:
+            await steps.close()
+
+    first, second = counts_at_dispatch
+    assert first[0] > 0 and first[1] > 0
+    assert second == first == (projection_count, hash_count)

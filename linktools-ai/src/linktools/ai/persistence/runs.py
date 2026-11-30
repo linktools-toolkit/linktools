@@ -810,6 +810,10 @@ class RuntimeAgentRunStore(AgentRunStore):
     def staged_transcript(self, agent_run_id: str) -> StagedTranscript | None:
         return self._staging.staged_transcript(agent_run_id)
 
+    @property
+    def trace_discarded(self) -> bool:
+        return self._staging.trace_discarded
+
     def intern_payload(self, agent_run_id: str, payload: bytes) -> tuple[str, int]:
         return self._staging.intern_payload(agent_run_id, payload)
 

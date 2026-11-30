@@ -40,7 +40,7 @@ from ._step_message_content import (
     PreparedNativeMessages,
 )
 from ._transcript_staging import MessageArchive, MessageSnapshot
-from ._payload import encode_payload_bytes, decode_payload_bytes
+from ._payload import decode_payload_bytes
 from ..model.messages import combine_model_message_payloads, decode_model_message_payloads, encode_model_messages
 from ._native_checkpoint import NativeCheckpoint
 from ._step_backup import NativeStepBackup
@@ -1414,17 +1414,12 @@ class SqlStepStore:
         self._prepared_messages.clear()
         self._message_inputs.clear()
 
-    async def _prepare_message_payload(
-        self, raw: bytes, existing: ContentRecord | None = None,
-    ) -> PreparedMessagePayload:
-        if self._message_archive is None:
-            compression, encoded = encode_payload_bytes(raw)
-            payload = None
-        else:
-            compression, payload, encoded = (
-                await self._message_archive.prepare_payload(raw) if existing is None
-                else await self._message_archive.prepare_payload(raw, existing=existing)
-            )
+    async def _prepare_message_payload(self, raw: bytes, identity: str) -> PreparedMessagePayload:
+        return await PreparedMessagePayload.encode(raw, identity, self._message_archive)
+
+    async def _reuse_message_payload(self, raw: bytes, existing: ContentRecord) -> PreparedMessagePayload:
+        assert self._message_archive is not None
+        compression, payload, encoded = await self._message_archive.prepare_payload(raw, existing=existing)
         return PreparedMessagePayload(raw, encoded=encoded, compression=compression, payload=payload)
 
     async def prepare_message_content(
@@ -1453,7 +1448,7 @@ class SqlStepStore:
         prepared = await self._message_content.prepare_append(
             messages[start:], prepare_payload=self._prepare_message_payload, base=base,
             archive=archive,
-            reuse_payload=self._prepare_message_payload,
+            reuse_payload=self._reuse_message_payload if self._message_archive is not None else None,
         )
         messages.encoded_digest()
         self._prepared_messages[prepared] = messages

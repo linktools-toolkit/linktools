@@ -31,7 +31,7 @@ from linktools.ai.storage import dialect_for_name
 _STAMP = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
-async def _payload(raw: bytes) -> PreparedMessagePayload:
+async def _payload(raw: bytes, _identity: str) -> PreparedMessagePayload:
     compression, encoded = encode_payload_bytes(raw)
     return PreparedMessagePayload(raw, encoded=encoded, compression=compression, payload=None)
 

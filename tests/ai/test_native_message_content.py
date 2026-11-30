@@ -68,7 +68,7 @@ class _Traffic:
                 )
 
 
-async def _inline(raw: bytes) -> PreparedMessagePayload:
+async def _inline(raw: bytes, _identity: str) -> PreparedMessagePayload:
     compression, encoded = encode_payload_bytes(raw)
     return PreparedMessagePayload(raw, encoded=encoded, compression=compression,
                                   payload=None)
@@ -97,10 +97,10 @@ async def test_frozen_append_prepares_only_delta_and_keeps_bounded_knowledge(tmp
     calls = 0
     reused_evicted_frontier = False
 
-    async def prepare(raw):
+    async def prepare(raw, _identity: str):
         nonlocal calls
         calls += 1
-        return await _inline(raw)
+        return await _inline(raw, _identity)
 
     event.listen(engine.sync_engine, "before_cursor_execute", traffic.capture)
     try:
@@ -285,11 +285,11 @@ async def test_canonical_business_fields_roundtrip_with_binary_body_and_typed_at
         objects[reference.key] = data
         return reference
 
-    async def object_payload(raw):
+    async def object_payload(raw, _identity: str):
         payload = await store_attachment_payload(raw, format="model-messages", write_object=write_object)
         if payload is not None:
             return PreparedMessagePayload(raw, encoded=raw, compression="raw", payload=payload)
-        return await _inline(raw)
+        return await _inline(raw, _identity)
 
     async def read(reference):
         reads.append(reference.key)

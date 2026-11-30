@@ -110,7 +110,7 @@ async def test_native_body_stays_binary_through_publication_and_portable_boundar
     native = store._message_content
     frozen = MessageArchive().snapshot((ModelResponse(parts=[TextPart("message" * 20000)]),))
 
-    async def prepare(raw: bytes) -> PreparedMessagePayload:
+    async def prepare(raw: bytes, _identity: str) -> PreparedMessagePayload:
         compression, encoded = encode_payload_bytes(raw)
         return PreparedMessagePayload(raw, encoded=encoded, compression=compression, payload=None)
 
