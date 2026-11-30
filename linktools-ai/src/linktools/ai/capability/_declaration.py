@@ -198,7 +198,10 @@ async def _load_skills(
                 try:
                     mode = await asyncio.to_thread(_local_skill_resource_mode, path, declaration_path)
                 except (OSError, RuntimeError) as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                        "phase": "capability_resolution", "reason": "skill_resource_mode_read_failed",
+                        "exception_type": type(error).__name__,
+                    }) from error
                 if mode is None:
                     continue
             resources.append(SkillResource(relative, ref, mode))
@@ -256,7 +259,9 @@ def _bind_mcp_declaration(
     if root is None:
         return CapabilityContribution.from_declaration(value)
     if context is None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+            "phase": "capability_resolution", "reason": "skill_declaration_context_missing",
+        })
 
     resources = tuple(
         (relative, candidate.key)
@@ -302,7 +307,9 @@ def _bind_mcp_contribution(
     if root is None:
         return CapabilityContribution.from_mcp_contract(contract, value)
     if context is None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+            "phase": "capability_resolution", "reason": "mcp_declaration_context_missing",
+        })
     source_id = contract.get("asset_source_id")
     if source_id != context.group_id or versions is None:
         raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)

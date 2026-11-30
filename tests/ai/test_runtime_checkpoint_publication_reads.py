@@ -207,7 +207,7 @@ async def test_trace_lost_ack_uses_exact_fact_proof_or_keeps_unknown_fenced(
         async def readback(**kwargs):
             proofs.append(kwargs["after_sequence"])
             if unknown:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await verify(**kwargs)
 
         with monkeypatch.context() as patch:
@@ -299,7 +299,7 @@ async def test_request_projection_advances_only_after_confirmed_trace_commit(
 
         async def unknown_proof(**kwargs):
             if outcome == "unknown":
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await proofs(**kwargs)
 
         with monkeypatch.context() as patch:

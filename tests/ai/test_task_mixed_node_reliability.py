@@ -4847,7 +4847,9 @@ async def test_runtime_reconcile_unknown_exception_and_invalid_stay_recoverable(
             )
         else:
             assert recovered_node.safe_error_details == {
-                "reconcile_outcome": "unknown"
+                "phase": "task_reconcile",
+                "reason": "effect_not_confirmed",
+                "reconcile_outcome": "unknown",
             }
 
 

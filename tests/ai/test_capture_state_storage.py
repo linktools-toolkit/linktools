@@ -214,7 +214,7 @@ async def test_task_binding_capture_publishes_content_and_owner_atomically(tmp_p
 
         async def fail_owner(transaction, record):
             if record.kind == "task_graph_binding_capture":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
             return await insert(transaction, record)
 
         with monkeypatch.context() as patch:

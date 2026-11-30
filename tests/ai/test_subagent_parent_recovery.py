@@ -81,7 +81,7 @@ async def test_child_recovery_readback_preserves_commit_after_parent_stops(monke
             await mutate(stores, callback)
             await repository.compare_and_swap("parent", tenant_id="tenant", expected_revision=parent.revision,
                 next_record=replace(parent, status=ExecutionStatus.CANCELLED, revision=2))
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_acknowledgement)
         resumed = await resume()

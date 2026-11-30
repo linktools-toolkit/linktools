@@ -88,7 +88,10 @@ class RenewingTurnScope:
         if result is not None and result.lease is not None:
             if (result.execution_id != self._identity["execution_id"]
                     or result.owner_id != self._identity["owner_id"]):
-                error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                error = AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "turn_lease_acquire", "reason": "acquired_lease_identity_mismatch"},
+                )
                 await self.__aexit__(type(error), error, None)
                 raise error
             self._cancel_requested = result.cancel_requested

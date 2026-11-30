@@ -214,7 +214,7 @@ async def test_concurrent_preparation_and_uncertain_commit_preserve_owner(
 
         async def lose_response(operation: Callable[[StateTransaction], Awaitable[object]]) -> object:
             await mutate(operation)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(store, "mutate", lose_response)
         assert await services[0].prepare_described_with_disposition(candidate) == (candidate, False)

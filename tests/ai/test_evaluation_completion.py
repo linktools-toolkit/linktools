@@ -123,7 +123,11 @@ async def test_inspect_preserves_scorer_graph_read_boundaries_without_saved_scor
     async def read_trials(value, actor):
         return (TrialView(trial, value.manifest.trials[0].case_ref, "target", 1),), {}
 
-    failure = AIError(ErrorCode.AUTHORIZATION_DENIED if boundary == "author" else ErrorCode.STORAGE_INTEGRITY_ERROR)
+    failure = None
+    if boundary == "author":
+        failure = AIError(ErrorCode.AUTHORIZATION_DENIED)
+    elif boundary == "storage":
+        failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Scorer graph storage record is invalid")
     graph_reads = 0
 
     async def read_graph(intent, actor):
@@ -131,6 +135,7 @@ async def test_inspect_preserves_scorer_graph_read_boundaries_without_saved_scor
         graph_reads += 1
         assert intent == launch
         if boundary == "storage" or boundary == "author" and actor == principal:
+            assert failure is not None
             raise failure
         if boundary == "recovery":
             return TaskGraphState(graph.graph_id, TaskStatus.RECOVERY_REQUIRED, graph.nodes,
@@ -151,8 +156,10 @@ async def test_inspect_preserves_scorer_graph_read_boundaries_without_saved_scor
         assert view.needs_attention[0].trial == trial
         assert graph_reads <= 1
     elif boundary == "score_node":
-        with pytest.raises(RuntimeError, match="coroutine raised StopIteration"):
+        with pytest.raises(AIError) as raised:
             await service._inspect(record.experiment_id, caller)
+        assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert raised.value.safe_details["reason"] == "scorer_graph_score_node_missing"
     else:
         with pytest.raises(AIError) as raised:
             await service._inspect(record.experiment_id, caller)

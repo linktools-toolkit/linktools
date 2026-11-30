@@ -98,7 +98,10 @@ class InMemoryMetricStore:
                     if (current.namespace, current.observation_id) != (
                         namespace, candidate.observation_id,
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "observation_memory_store", "reason": "observation_write_identity_mismatch"},
+                        )
                     if current.payload_digest != candidate.payload_digest:
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
             if any(
@@ -120,7 +123,10 @@ class InMemoryMetricStore:
             if current is None:
                 return None
             if (current.namespace, current.observation_id) != (namespace, observation_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "observation_memory_store", "reason": "observation_read_identity_mismatch"},
+                )
             return current.observation
 
     async def scan_observations(

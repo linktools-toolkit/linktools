@@ -248,7 +248,7 @@ async def test_pending_turn_promotion_lost_ack_requires_committed_readback_for_a
             result = await mutate(self, stores, callback)
             if outer:
                 committed.append(result)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def unavailable_read(self, stores, callback):

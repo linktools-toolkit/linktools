@@ -35,7 +35,10 @@ class ModelProjection:
         existing = self.views.get(view.execution_id)
         if existing is not None:
             if existing[0] != node_id or existing[1].root_execution_id != view.root_execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_projection", "reason": "duplicate_execution_node_or_root_mismatch"},
+                )
             return
         self.views[view.execution_id] = (node_id, view, depth)
         if subscribe and self.history is not None:
@@ -106,19 +109,31 @@ class ModelProjection:
                     execution_id, boundary, after_cutoffs, 200, allow_unavailable=allow_unavailable,
                 )
                 if ranges and not items:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "operation_projection", "reason": "batch_replay_empty"},
+                    )
                 expected = []
                 for run, after, through in ranges:
                     count = sum(item.agent_run_seq == run for item in items)
                     if count > through - after:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "operation_projection", "reason": "batch_replay_count_exceeds_range"},
+                        )
                     expected.extend((run, sequence) for sequence in range(after + 1, after + count + 1))
                 if [(item.agent_run_seq, item.model_request_seq) for item in items] != expected:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "operation_projection", "reason": "batch_replay_sequence_mismatch"},
+                    )
                 for item in items:
                     key = (item.agent_run_seq, item.model_request_seq)
                     if item.execution_id != execution_id or key in prefetched:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "operation_projection", "reason": "batch_replay_owner_or_duplicate_mismatch"},
+                        )
                     prefetched[key] = item
         boundary = await self.capture(execution_id) if boundary is None else boundary
         self.boundaries[execution_id] = boundary
@@ -127,21 +142,33 @@ class ModelProjection:
         if (not boundary.cutoffs and not boundary.local_staging_available
                 and not boundary.durable_history_available):
             if not allow_unavailable:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "operation_projection", "reason": "replay_sources_unavailable"},
+                )
             self.arm(execution_id)
             return
         node_id, view, depth = self.views[execution_id]
         visible_runs = {value.agent_run_seq for value in boundary.cutoffs}
         if any(key[0] == execution_id and key[1] not in visible_runs for key in self.high_waters):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "operation_projection", "reason": "previously_visible_run_missing"},
+            )
         durable = {value.agent_run_seq: value.model_request_seq for value in boundary.durable_cutoffs}
         for cutoff in boundary.cutoffs:
             if cutoff.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "operation_projection", "reason": "cutoff_execution_owner_mismatch"},
+                )
             run_key = (execution_id, cutoff.agent_run_seq)
             previous = self.high_waters.get(run_key, 0)
             if cutoff.model_request_seq < previous:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "operation_projection", "reason": "cutoff_sequence_regressed"},
+                )
             # Previously active requests may finish without increasing the high water.
             ranges = [
                 (sequence - 1, sequence)
@@ -172,11 +199,17 @@ class ModelProjection:
                         limit=min(200, through - after),
                     )
                     if not rows:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "operation_projection", "reason": "operation_replay_page_empty"},
+                        )
                     for item in rows:
                         if (item.execution_id != execution_id or item.agent_run_seq != cutoff.agent_run_seq
                                 or item.model_request_seq != after + 1 or item.model_request_seq > through):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "operation_projection", "reason": "operation_owner_or_sequence_mismatch"},
+                            )
                         after = item.model_request_seq
                         item = replace(item, depth=depth)
                         identity = (execution_id, item.agent_run_seq, item.model_request_seq)
@@ -185,7 +218,10 @@ class ModelProjection:
                             if item.status == "RUNNING":
                                 continue
                             if old.item != item:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "operation_projection", "reason": "settled_operation_changed"},
+                                )
                         is_durable = item.model_request_seq <= durable.get(item.agent_run_seq, 0)
                         if item.status == "RUNNING" or not is_durable and boundary.durable_history_available:
                             self.active.add(identity)
@@ -202,7 +238,10 @@ class ModelProjection:
                             yield node_id, projection
             self.high_waters[run_key] = cutoff.model_request_seq
         if prefetched:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "operation_projection", "reason": "unexpected_unconsumed_batch_rows"},
+            )
         self.arm(execution_id)
 
     def cutoffs(self) -> tuple[UsageReadCutoff, ...]:

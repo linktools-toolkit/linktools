@@ -95,7 +95,7 @@ async def test_terminal_cleanup_requires_confirmed_matching_seal(
                 if isinstance(value, ExecutionTerminalPublication):
                     # The actual transaction committed, but its receipt was lost.
                     lost_acknowledgements.append(value)
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return value
 
             monkeypatch.setattr(group_type, "mutate", lose_ack)

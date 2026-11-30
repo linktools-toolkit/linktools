@@ -131,7 +131,7 @@ async def test_native_message_and_result_owner_rollback_together(tmp_path: Path,
                     {"store": native_store_key("native-result", "tenant")})).scalar_one()
             assert await transaction.run_sql(repository.state_store.storage_group.context, count_messages) == 1
             failed += 1
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
         monkeypatch.setattr(repository, "commit_terminal_in_transaction", abort)
         with pytest.raises(AIError):

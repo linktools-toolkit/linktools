@@ -151,7 +151,7 @@ def task_engine(runtime: Runtime[object]):
             continue
         agent_id = config.get("agent_id")
         if not isinstance(agent_id, str) or task.agent_execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
         build_input = task.build_input
         tasks.append(
             Task.from_agent(

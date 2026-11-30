@@ -54,7 +54,10 @@ class SplitSessionTranscriptReader:
             key = ref.turn_id, ref.session_id, ref.generation, ref.receipt_id
             value = ref.root, ref.terminal_text_bytes
             if expected.setdefault(key, value) != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_session_transcript", "reason": "transcript_identity_mismatch"},
+                )
 
         async def capture(reader):
             if not isinstance(reader, SqlStateRowReader):
@@ -82,13 +85,19 @@ class SplitSessionTranscriptReader:
                                 != expected[receipt]):
                             raise ValueError("source pin differs from the committed transcript")
                     except (KeyError, TypeError, ValueError, AIError) as error:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "split_session_transcript", "reason": "transcript_capture_fields_invalid"},
+                        ) from error
                     observed.add(receipt)
                 if observed != set(batch):
                     # Conversation read and source read are distinct SQL
                     # snapshots. Deletion racing the former may retire a pin
                     # before this snapshot; never substitute another root.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "split_session_transcript", "reason": "source_snapshot_missing_pinned_ranges"},
+                    )
             return await self._capture(tuple(ref.root for ref in references), transaction=reader)
 
         load = await self._store.read(capture)

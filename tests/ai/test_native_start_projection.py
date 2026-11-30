@@ -950,7 +950,7 @@ async def test_two_admitted_buffers_reproject_canonical_metadata_after_reader_in
         cache = InMemoryCacheBackend(max_bytes=4 * 1024 * 1024)
         owner = store.trace_persistence
         owner.configure("run", buffer=cache, terminal=True, batch_size=128, flush_interval=60)
-        marker = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        marker = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def fail_tail(**_kwargs):
             raise marker

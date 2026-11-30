@@ -357,7 +357,7 @@ async def test_scheduler_definitions_publish_only_confirmed_reads(
         async def interrupt(operation):
             if outcome == "confirmed":
                 await original_mutate(operation)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             async def aborted(transaction):
                 await operation(transaction)
@@ -369,7 +369,7 @@ async def test_scheduler_definitions_publish_only_confirmed_reads(
                 return await original_mutate(aborted)
             except AIError as error:
                 if outcome == "unknown":
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from error
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}) from error
                 raise
 
         async def unavailable(operation):

@@ -629,7 +629,10 @@ async def _read_model_interaction_updates(
             after_model_request_seq=after, through_model_request_seq=through, limit=through - after,
         )
         if not rows:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_read_model_interaction_updates", "reason": "model_interaction_update_rows_missing"},
+            )
         items.extend(rows)
     return boundary, tuple(items)
 

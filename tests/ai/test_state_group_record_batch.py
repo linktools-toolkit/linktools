@@ -361,7 +361,7 @@ async def test_physical_partition_unknown_mutation_invalidates_each_handle_cache
 
         context = first.context
         original = type(context).run_mutation
-        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def unknown(
             owner: SqlStorageContext, callback: Callable[[AsyncSession], Awaitable[object]],

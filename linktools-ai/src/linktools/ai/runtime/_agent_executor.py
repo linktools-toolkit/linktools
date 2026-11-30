@@ -336,7 +336,10 @@ class AgentExecutor:
             except UnicodeDecodeError as error:
                 raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN) from error
             if captured.model_content != definition.model_content:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "preload_skill_capture", "reason": "skill_model_content_mismatch"},
+                )
             inputs.append(item.to_payload())
         return tuple(inputs)
 
@@ -539,7 +542,9 @@ class AgentExecutor:
         memory_scope = _runtime_feature_policy(binding.compiled_agent.runtime_contributions).memory_scope
         if memory_scope is not None and memory_names:
             if self._canonical_memory_store is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "agent_memory_attach", "reason": "canonical_memory_store_missing",
+                })
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
             context = replace(context, memory_scope=memory_scope)
         await store.initialize()
@@ -913,7 +918,10 @@ class AgentExecutor:
                     def record_deferred_step(step_index: int) -> None:
                         nonlocal deferred_step_index
                         if deferred_step_index is not None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "deferred_step_capture", "reason": "duplicate_deferred_step"},
+                            )
                         deferred_step_index = step_index
 
                     interaction_high_water = await scope.run_store.model_interaction_count(
@@ -1022,7 +1030,10 @@ class AgentExecutor:
                         output = final_result.output
                         if isinstance(output, DeferredToolRequests):
                             if deferred_step_index is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "deferred_step_capture", "reason": "deferred_requests_missing_step"},
+                                )
                             _validate_deferred_requests(output)
                             return output
                         run = await scope.run_store.get_agent_run(agent_run_id=scope.agent_run_id)
@@ -1061,7 +1072,10 @@ class AgentExecutor:
                             or unresolved
                             or run.agent_conversation_id != scope.agent_conversation_id
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_checkpoint", "reason": "run_checkpoint_or_conversation_mismatch"},
+                            )
                         if binding.output_binding.mode == "text":
                             if not isinstance(output, AssistantTextOutput):
                                 raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)
@@ -1274,7 +1288,16 @@ async def _materialize_agent(
 ]:
     compiled_agent = scope.binding.compiled_agent
     if scope.output_retries_used > compiled_agent.spec.output_retries:
-        raise AIError(ErrorCode.MODEL_RESPONSE_INVALID, retryable=False)
+        raise AIError(
+            ErrorCode.MODEL_RESPONSE_INVALID,
+            retryable=False,
+            safe_details={
+                "phase": "output_retry",
+                "reason": "output_retry_budget_exhausted",
+                "retries_used": scope.output_retries_used,
+                "retry_limit": compiled_agent.spec.output_retries,
+            },
+        )
     repository_boundary = scope.repository_instruction_boundary
     workspace_names: list[str] = []
     workspace_descriptors: dict[str, ManagedToolDescriptor] = {}
@@ -2021,12 +2044,14 @@ def _execution_error(
         return AIError(
             ErrorCode.MODEL_RESPONSE_INVALID,
             retryable=False,
+            safe_details={"phase": "model_response", "reason": "unexpected_model_behavior"},
             diagnostics=diagnostics,
         )
     if isinstance(error, ValidationError):
         return AIError(
             ErrorCode.OUTPUT_VALIDATION_FAILED,
             retryable=False,
+            safe_details={"phase": "output_validation", "reason": "validation_error"},
             diagnostics=diagnostics,
         )
     if isinstance(error, UserError):

@@ -449,7 +449,7 @@ async def test_split_admission_unknown_preserves_only_committed_turn_after_resta
             attempted.append(key)
             if committed:
                 assert await accept(key, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as fault:
             fault.setattr(store, "accept", lose_ack)
@@ -785,7 +785,7 @@ async def test_cancel_intent_replay_readback_preserves_sqlite_state(
                         and value.operation_kind is OperationKind.EXECUTION_CANCEL
                     ):
                         injected = True
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                     return value
 
                 async def unavailable_readback(
@@ -1448,7 +1448,7 @@ async def test_unverified_unknown_effect_write_does_not_terminalize_execution(
 
         async def fail_unknown_write(*_args, **_kwargs):
             attempted.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def read_operation(operation_id, *, tenant_id):
             if attempted.is_set():
@@ -2433,7 +2433,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
             async def rollback(transaction, prepared):
                 assert await finish(transaction, prepared)
                 injected.append(True)
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
             with monkeypatch.context() as fault:
                 fault.setattr(store, "_finish_in_group", rollback)
@@ -2485,7 +2485,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
         result = await original(self, *args, **kwargs)
         if not injected:
             injected = True
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
         return result
 
     monkeypatch.setattr(

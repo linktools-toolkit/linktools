@@ -61,7 +61,10 @@ class _PendingExecutionTurn:
             if self.promoted:
                 return None
             if self.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(
+                    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    safe_details={"phase": "pending_tool_admission", "reason": "pending_turn_commit_unconfirmed"},
+                )
             self.require_active(request.producer_generation or 0, allow_cancelling=False)
             if (request.execution_id != self.execution.execution_id
                     or request.agent_run_id != self.execution.recovery.agent_run_id
@@ -112,7 +115,10 @@ class _PendingExecutionTurn:
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
             if status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
                               ToolOperationStatus.EFFECT_UNKNOWN, ToolOperationStatus.PENDING}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "pending_tool_settlement", "reason": "invalid_terminal_status"},
+                )
             self.tool_operations[operation_id] = replace(
                 current, status=status, owner=None if status is ToolOperationStatus.PENDING else owner,
                 result_payload=result_payload, error_code=error_code, error_payload=error_payload,
@@ -166,7 +172,10 @@ class _PendingExecutionTurn:
         if not self.committing or self.committed is not None:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if committed.execution.status not in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "pending_turn_confirmation", "reason": "execution_not_terminal"},
+            )
         self.committed = committed
         self.execution = committed.execution
 
@@ -227,7 +236,10 @@ class _PendingExecutionTurns:
                 or execution.status is not ExecutionStatus.PENDING_START
                 or execution.revision != 0 or execution.event_seq != 0
                 or execution.agent_run_seq != 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "pending_turn_admission", "reason": "reservation_owner_or_initial_state_mismatch"},
+            )
         session_key = None if session is None else (tenant_id, session.session_id)
         if session is not None:
             if session.status is not SessionStatus.OPEN:
@@ -269,7 +281,10 @@ class _PendingExecutionTurns:
             if turn.failure is not None:
                 raise turn.failure
             if turn.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(
+                    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    safe_details={"phase": "pending_session_observation", "reason": "pending_turn_commit_unconfirmed"},
+                )
         return (None if turn is None else turn.execution), self._session_membership_epoch
 
     def get(self, execution_id: str, *, tenant_id: str) -> _PendingExecutionTurn | None:

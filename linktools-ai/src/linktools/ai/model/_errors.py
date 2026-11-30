@@ -81,7 +81,6 @@ def model_binding_error(
         }
     elif isinstance(error, ModelAPIError):
         if isinstance(error, UnexpectedModelBehavior):
-            # A provider can return an unusable response without a transport failure.
             code = ErrorCode.MODEL_RESPONSE_INVALID
             retryable = False
         else:
@@ -134,6 +133,16 @@ def model_binding_error(
         omit_content=diagnostics is not None and diagnostics.content_omission_reason is not None)
     if provider_details:
         details["provider_error"] = provider_details
+    if code is ErrorCode.MODEL_API_ERROR:
+        details["phase"] = "model_api"
+        details["reason"] = (
+            "unclassified_http_status" if "status_code" in details else "provider_sdk_error"
+        )
+        if isinstance(error, ModelAPIError) and error.in_stream:
+            details["phase"] = "model_response_stream"
+    elif code is ErrorCode.MODEL_RESPONSE_INVALID:
+        details["phase"] = "model_response"
+        details["reason"] = _response_failure_reason(error)
     return AIError(
         code,
         retryable=retryable,
@@ -189,10 +198,24 @@ def model_request_error(
             code = ErrorCode.MODEL_API_ERROR
         else:
             code = ErrorCode.INTERNAL_ERROR
+    if isinstance(classified, FallbackExceptionGroup):
+        details.setdefault("phase", "model_request")
+        details.setdefault("reason", "all_provider_fallbacks_failed")
+    elif code is ErrorCode.MODEL_RESPONSE_INVALID and isinstance(classified, UnexpectedModelBehavior):
+        details.setdefault("phase", "model_response")
+        details.setdefault("reason", _response_failure_reason(classified))
     return AIError(
         code, retryable=classified.retryable if isinstance(classified, AIError) else False,
-        safe_details=details, diagnostics=diagnostics,
+        safe_details=details or {"phase": "model_request"}, diagnostics=diagnostics,
     )
+
+
+def _response_failure_reason(error: Exception) -> str:
+    if isinstance(error, sdk_errors.ModelEmptyResponseError):
+        return "provider_response_empty"
+    if isinstance(error, sdk_errors.ModelInvalidResponseError):
+        return "provider_response_invalid"
+    return "provider_response_unusable"
 
 
 def _bounded_provider_error(value: object, *, omit_content: bool = False) -> dict[str, JsonValue]:

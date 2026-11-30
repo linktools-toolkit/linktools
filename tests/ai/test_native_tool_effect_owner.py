@@ -427,7 +427,7 @@ async def test_failed_admission_retry_does_not_reassert_known_new(state: Persist
 
     async def admission(request, *, observed, event, known_new):
         flags.append(known_new)
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     async def terminal(*args, **kwargs):
         raise AssertionError("no admitted operation")

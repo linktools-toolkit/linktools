@@ -160,7 +160,7 @@ async def test_unconfirmed_terminal_does_not_publish_context(tmp_path, monkeypat
                 return result
             result = await mutate(self, stores, operation)
             entered = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         async def unavailable(self, stores, callback):
             if self is group and entered and failure == "unknown":
                 raise OSError("readback unavailable")

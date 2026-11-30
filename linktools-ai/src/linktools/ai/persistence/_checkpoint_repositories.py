@@ -419,7 +419,10 @@ class ToolRepositoryImpl(_RepositoryBase):
             )
             values = [await self._decode(stored, ToolOperationRecord) for stored in await self._tool_content.expand_many(records)]
             if any(value.execution_id != execution_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_execution_mismatch"},
+                )
             direct = {run_id, source_run_id} - {None}
             selected = {stored.key for stored, value in zip(records, values, strict=True)
                         if value.agent_run_id in direct}
@@ -440,7 +443,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                 result.fence,
             )
             if result.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                raise AIError(
+                    ErrorCode.TOOL_EFFECT_UNKNOWN,
+                    safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+                )
             return result
 
         return await self._retry_storage_conflict(attempt)
@@ -533,7 +539,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
                 return Observed(current, record.storage_revision)
             if now is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_claim_time_missing"},
+                )
             if current.status is ToolOperationStatus.CLAIMED:
                 if current.owner == request.owner:
                     return Observed(current, record.storage_revision)
@@ -583,7 +592,10 @@ class ToolRepositoryImpl(_RepositoryBase):
         values = tuple(records)
         keys = tuple(self._tool_key(record.tool_operation_id) for record in values)
         if len(set(keys)) != len(keys):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_receipt_repository", "reason": "duplicate_tool_receipt_identity"},
+            )
         results: list[ToolOperationRecord] = []
         inserts: list[StoredRecord] = []
         for key, record in zip(keys, values, strict=True):
@@ -770,7 +782,10 @@ class ToolRepositoryImpl(_RepositoryBase):
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         current = await self._decode(stored, ToolOperationRecord)
         if current.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_execution_mismatch"},
+            )
         if (
             current.status is not ToolOperationStatus.EFFECT_UNKNOWN
             or current.fence != expected_fence
@@ -832,7 +847,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                 [await self._decode(record, ToolOperationRecord) for record in await self._tool_content.expand_many(records)]
             )
             if any(value.execution_id != execution_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_execution_mismatch"},
+                )
             return tuple(values)
         return await self._read_content(read)
 
@@ -875,7 +893,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                 if (record.kind != "tool_operation" or record.key != key
                         or value.tool_operation_id != identity or record.subject_id != value.tool_call_id
                         or record.state != value.status.value):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_row_disagrees_with_payload"},
+                    )
                 values.append(value)
             return tuple(values)
         return await self._store.read(read)
@@ -909,12 +930,18 @@ class ToolRepositoryImpl(_RepositoryBase):
             await self._tool_content.prefetch_owners(keys)
             records = await transaction.get_records(keys)
             if any(record.kind != "tool_operation" for record in records.values()):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "stored_record_is_not_tool_receipt"},
+                )
             expanded = await self._tool_content.expand_many(tuple(records[key] for key in keys if key in records))
             values = tuple([await self._decode(record, ToolOperationRecord) for record in expanded])
             if any(value.tool_operation_id != identity for identity, value in zip(
                     (identity for identity, key in zip(ordered, keys, strict=True) if key in records), values, strict=True)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_identity_mismatch"},
+                )
             return values
         return await self._read_content(read)
 
@@ -942,7 +969,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                 [await self._decode(record, ToolOperationRecord) for record in await self._tool_content.expand_many(records)]
             )
             if any(value.agent_run_id != agent_run_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_receipt_repository", "reason": "tool_receipt_agent_run_mismatch"},
+                )
             return tuple(values)
         return await self._read_content(read)
 

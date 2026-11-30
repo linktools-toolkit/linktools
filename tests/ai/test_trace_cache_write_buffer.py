@@ -74,7 +74,7 @@ async def test_trace_callback_failure_surfaces_original_source_error(tmp_path, c
     store = state.run_store
     owner = store.trace_persistence
     original = owner._publish
-    error = AIError(code)
+    error = AIError(code, safe_details={"phase": "fault_injection"})
     attempted = asyncio.Event()
     async def fail(*args, **kwargs):
         attempted.set()

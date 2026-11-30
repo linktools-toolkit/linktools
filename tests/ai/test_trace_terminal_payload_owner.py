@@ -240,7 +240,7 @@ async def test_terminal_payload_unknown_source_keeps_same_plan_until_exact_readb
             result = await mutate(stores, callback)
             if isinstance(result, ExecutionTerminalCommitResult):
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def unavailable(*args, **kwargs):

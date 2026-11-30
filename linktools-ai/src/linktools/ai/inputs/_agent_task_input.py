@@ -99,16 +99,28 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     @classmethod
     def from_mapping(cls, value: Mapping[str, JsonValue]) -> "AgentTaskInput":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "envelope_not_object"},
+            )
         if "version" not in value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "version_missing"},
+            )
         version = value["version"]
         if isinstance(version, bool) or not isinstance(version, int):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "version_not_integer"},
+            )
         if version != 1:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         if not _AGENT_TASK_INPUT_FIELD_SET.issubset(value) or value.get("kind") != "agent-task-input":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "envelope_fields_or_kind_invalid"},
+            )
         prompt = value["prompt"]
         parameters = value["parameters"]
         files = value["files"]
@@ -121,7 +133,10 @@ class AgentTaskInput(Mapping[str, JsonValue]):
             or not isinstance(planning, bool)
             or (thinking is not None and not isinstance(thinking, (bool, str)))
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "prompt_parameter_or_option_type_invalid"},
+            )
         try:
             stored_prompt = None
             if prompt.get("kind") == "stored-user-content-v1":
@@ -142,7 +157,10 @@ class AgentTaskInput(Mapping[str, JsonValue]):
                         for character in source_intent_digest
                     )
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "agent_task_input", "reason": "stored_prompt_envelope_or_source_intent_invalid"},
+                    )
                 from ..persistence.codec import decode_domain
                 from ..execution import StoredUserInput
 
@@ -170,9 +188,15 @@ class AgentTaskInput(Mapping[str, JsonValue]):
         except AIError as error:
             if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
                 raise
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "prompt_codec_rejected"},
+            ) from error
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "prompt_configuration_invalid"},
+            ) from error
 
     @classmethod
     def from_authoring(
@@ -242,10 +266,16 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     @property
     def prompt(self) -> CanonicalUserInput:
         if self._stored_prompt is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "stored_prompt_not_materialized"},
+            )
         prompt = self._values["prompt"]
         if not isinstance(prompt, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "prompt_not_object"},
+            )
         decoded = decode_task_prompt_draft(prompt)
         view = self._values.get("accepted_input_view")
         return MaterializedUserContent(decoded, view) if view is not None and not isinstance(decoded, str) else decoded
@@ -254,14 +284,20 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     def parameters(self) -> Mapping[str, JsonValue]:
         value = self._values["parameters"]
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "parameters_not_object"},
+            )
         return value
 
     @property
     def files(self) -> tuple[str, ...]:
         value = self._values["files"]
         if not isinstance(value, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_task_input", "reason": "files_not_array"},
+            )
         return tuple(value)
 
     @property

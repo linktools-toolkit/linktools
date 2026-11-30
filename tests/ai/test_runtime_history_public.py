@@ -909,7 +909,7 @@ async def test_task_result_requires_matching_durable_execution(
         with pytest.raises(AIError) as raised:
             await request
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
-        assert raised.value.safe_details == {}
+        assert raised.value.safe_details["reason"]
         assert execution_reads == []
 
 

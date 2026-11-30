@@ -184,7 +184,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or stored.tenant_id != self._tenant_id
             or stored.graph_id != graph_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "submission_head_identity_or_state_mismatch"},
+            )
         return record, stored
 
     async def _submission_in_transaction(
@@ -208,7 +211,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 if graph is not None:
                     admission = await transaction.get_record(self._admission_key(submission.graph_id))
                     if admission is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_admission_store", "reason": "admitted_submission_missing_admission"},
+                        )
                     await self._require_committed_admission(transaction, graph, admission)
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
@@ -231,7 +237,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
         records = await transaction.get_records((payload_key, graph_key, admission_key))
         if existing is None:
             if records:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "cancelled_submission_has_graph_records"},
+                )
             return None
         head, reference = existing
         payload = records.get(payload_key)
@@ -239,25 +248,43 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
         admission_record = records.get(admission_key)
         if head.state == "prepared":
             if graph is not None or admission_record is not None or payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "prepared_submission_graph_or_payload_inconsistent"},
+                )
             if payload.kind != "task_submission_payload":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "submission_payload_kind_mismatch"},
+                )
             prepared = await self._decode(payload, TaskGraphSubmission)
             if prepared.ref != reference:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "prepared_submission_reference_mismatch"},
+                )
         else:
             if payload is not None or (graph is None) != (admission_record is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "submission_payload_or_graph_admission_pair_inconsistent"},
+                )
             if graph is None:
                 if head.state != "cancelled":
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "non_cancelled_submission_missing_graph"},
+                    )
             else:
                 self._validate_graph_record(graph, graph_id)
                 self._validate_admission_record(admission_record, graph_id)
                 admission = await self._decode(admission_record, TaskGraphAdmission)
                 derived = TaskSubmissionRef.from_admission(self._namespace, admission)
                 if derived != reference:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "reconstructed_submission_reference_mismatch"},
+                    )
         return reference
 
     async def submission_status(self, submission: TaskSubmissionRef) -> str | None:
@@ -287,7 +314,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 ))
                 operation = await transaction.get_operation(operation_key(self._namespace, self._tenant_id, self._domain.value, submission.admission.operation_id))
                 if records or operation is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "submission_operation_exists_without_prepared_head"},
+                    )
                 await transaction.insert_records((
                     self._stored(
                         "task_submission", (submission.graph.graph_id,),
@@ -324,10 +354,16 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             return candidate
         payload = await transaction.get_record(self._prepared_key(candidate.graph.graph_id))
         if payload is None or payload.kind != "task_submission_payload":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "prepared_submission_payload_missing_or_wrong_kind"},
+            )
         stored = await self._decode(payload, TaskGraphSubmission)
         if stored.ref != candidate.ref:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "stored_submission_differs_from_candidate"},
+            )
         return stored
 
     async def cancel_submission(
@@ -355,14 +391,23 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             if (record.state == "admitted" and not admitted) or (
                 record.state == "prepared" and admitted
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "submission_head_state_differs_from_admission"},
+                )
             if record.state == "prepared":
                 payload = await transaction.get_record(self._prepared_key(submission.graph_id))
                 if payload is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "prepared_submission_payload_missing"},
+                    )
                 prepared = await self._decode(payload, TaskGraphSubmission)
                 if prepared.ref != submission:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "prepared_submission_differs_from_reference"},
+                    )
                 await transaction.delete_record(payload.key)
             if record.state != "cancelled":
                 await self._replace_submission(transaction, record, "cancelled")
@@ -439,7 +484,7 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             DurableCommitState.PARTIAL_INTEGRITY_ERROR,
         } and result.error is not None:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "graph_admission_commit"}) from result.error
 
     async def _current_graph_in_transaction(
         self,
@@ -448,11 +493,17 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
     ) -> tuple[TaskGraphView, tuple[TaskNodeView, ...]]:
         graph_record = await transaction.get_record(self._graph_key(graph_id))
         if graph_record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "admitted_graph_header_missing"},
+            )
         self._validate_graph_record(graph_record, graph_id)
         header = await self._decode(graph_record, TaskGraphView)
         if header.graph_id != graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "graph_header_id_mismatch"},
+            )
         definition_records = await transaction.list_records(
             RecordQuery(
                 parent_key=self._definition_parent(graph_id),
@@ -470,17 +521,26 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             value = await self._decode(record, TaskNode)
             self._validate_definition_record(record, graph_id, value.node_id)
             if value.node_id in definitions:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "duplicate_task_node_definition"},
+                )
             definitions[value.node_id] = value
         states: dict[str, TaskNodeView] = {}
         for record in state_records:
             value = await self._decode(record, TaskNodeView)
             self._validate_state_record(record, graph_id, value.node_id)
             if value.node_id in states:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "duplicate_task_node_state"},
+                )
             states[value.node_id] = value
         if set(definitions) != set(states):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "task_node_definitions_and_states_differ"},
+            )
         nodes = tuple(definitions[node_id] for node_id in sorted(definitions))
         ordered_states = tuple(
             replace(states[node.node_id], dependencies=node.dependencies)
@@ -508,7 +568,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or record.parent_key is not None
             or record.sort_key != record.key
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "graph_record_index_identity_mismatch"},
+            )
 
     def _validate_admission_record(
         self,
@@ -522,7 +585,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or record.parent_key is not None
             or record.sort_key != record.key
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "admission_record_index_identity_mismatch"},
+            )
 
     def _validate_definition_record(
         self,
@@ -537,7 +603,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or record.parent_key != self._definition_parent(graph_id)
             or record.sort_key != record.key
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "task_node_definition_index_identity_mismatch"},
+            )
 
     def _validate_state_record(
         self,
@@ -552,7 +621,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or record.parent_key != self._state_parent(graph_id)
             or record.sort_key != record.key
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "task_node_state_index_identity_mismatch"},
+            )
 
     async def admit(
         self,
@@ -621,7 +693,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             if graph_record is None and admission_record is None:
                 return None
             if graph_record is None or admission_record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_header_and_admission_not_both_present"},
+                )
             self._validate_graph_record(graph_record, graph_id)
             self._validate_admission_record(admission_record, graph_id)
             admission = await self._decode(admission_record, TaskGraphAdmission)
@@ -629,12 +704,18 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 admission.graph_id != graph_id
                 or admission.principal.tenant_id != tenant_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "admission_graph_id_or_tenant_mismatch"},
+                )
             stored_operation = await transaction.get_operation(
                 operation_key(self._namespace, self._tenant_id, self._domain.value, admission.operation_id)
             )
             if stored_operation is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_admission_operation_missing"},
+                )
             existing, _ = await self._require_committed_admission(
                 transaction,
                 graph_record,
@@ -642,7 +723,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 stored_operation=stored_operation,
             )
             if existing != admission:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_admission_readback_differs"},
+                )
             return admission
 
         return await self.state_store.read(read)
@@ -681,7 +765,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                     record.state != header.status.value
                     or header.status.value not in GRAPH_RECOVERY_STATES
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "graph_recovery_index_state_mismatch"},
+                    )
                 headers.append(header)
             admission_keys = tuple(
                 self._admission_key(header.graph_id) for header in headers
@@ -695,14 +782,20 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             for header, admission_key in zip(headers, admission_keys, strict=True):
                 admission_record = admission_records.get(admission_key)
                 if admission_record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "recovery_candidate_admission_missing"},
+                    )
                 self._validate_admission_record(admission_record, header.graph_id)
                 admission = await self._decode(admission_record, TaskGraphAdmission)
                 if (
                     admission.graph_id != header.graph_id
                     or admission.principal.tenant_id != self._tenant_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "recovery_candidate_admission_graph_or_tenant_mismatch"},
+                    )
                 admissions.append(admission)
             operation_keys = tuple(operation_key(
                 self._namespace, self._tenant_id, self._domain.value, admission.operation_id,
@@ -716,7 +809,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             for admission, key in zip(admissions, operation_keys, strict=True):
                 stored_operation = stored_operations.get(key)
                 if stored_operation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "recovery_candidate_operation_missing"},
+                    )
                 operation = decode_operation(stored_operation, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
                 self._validate_operation_identity(operation, admission)
                 if (
@@ -726,7 +822,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                     or not _is_sha256(operation.result_digest)
                     or operation.error_code is not None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_admission_store", "reason": "recovery_candidate_operation_request_or_terminal_receipt_mismatch"},
+                    )
                 launches.append(admission.launch())
             next_cursor = (
                 record_cursor(selected[-1])
@@ -789,7 +888,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             if definition_records or state_records or (
                 head is not None and head.state == "admitted"
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_records_exist_without_admission"},
+                )
             return await self._create_admission(transaction, admission, graph)
 
         if (
@@ -804,10 +906,16 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 admission,
             ):
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "graph_and_admission_exist_without_operation"},
+            )
 
         if graph_record is None or admission_record is None or stored_operation is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "graph_admission_transaction_partially_visible"},
+            )
 
         operation = decode_operation(stored_operation, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
         if operation.request_digest != admission.initial_request_digest:
@@ -820,7 +928,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             stored_operation=stored_operation,
         )
         if existing != admission and not _same_task_admission_contract(existing, admission):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "graph_admission_contract_mismatch"},
+            )
         return await self._repair_aggregate_projection(
             transaction,
             graph_record,
@@ -1004,7 +1115,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                         DurableCommitState.NOT_COMMITTED,
                         error=AIError(ErrorCode.STORAGE_CONFLICT),
                     )
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_admission_readback_partially_visible"},
+                )
             operation = decode_operation(stored_operation, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
             if operation.request_digest != admission.initial_request_digest:
                 return CommitObservation(
@@ -1019,12 +1133,18 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 stored_operation=stored_operation,
             )
             if existing != admission and not _same_task_admission_contract(existing, admission):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_admission_readback_contract_mismatch"},
+                )
             return CommitObservation(DurableCommitState.COMMITTED, view)
         except (KeyError, TypeError, ValueError):
             return CommitObservation(
                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                error=AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_admission_store", "reason": "graph_admission_record_decode_failed"},
+                ),
             )
         except AIError as error:
             return CommitObservation(
@@ -1077,11 +1197,17 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
                 operation_key(self._namespace, self._tenant_id, self._domain.value, existing.operation_id)
             )
         if stored_operation is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "committed_admission_operation_missing"},
+            )
         operation = decode_operation(stored_operation, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
         self._validate_operation_identity(operation, existing)
         if operation.request_digest != existing.initial_request_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "committed_admission_request_digest_mismatch"},
+            )
         self._validate_succeeded_operation(operation, persisted_graph)
         return existing, current
 
@@ -1145,7 +1271,10 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or not _is_sha256(operation.result_digest)
             or operation.error_code is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "admission_operation_success_receipt_invalid"},
+            )
 
     def _validate_operation_identity(
         self,
@@ -1161,6 +1290,9 @@ class TaskAdmissionRepositoryImpl(RepositoryBase):
             or operation.operation_kind is not OperationKind.TASK_NODE
             or operation.compactable
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_admission_store", "reason": "admission_operation_identity_mismatch"},
+            )
 
 __all__ = ["TaskAdmissionRepositoryImpl"]

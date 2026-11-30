@@ -109,7 +109,7 @@ async def test_trace_checkpoint_proof_does_not_swallow_storage_failure(
         )).checkpoints
 
         async def fail(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
         monkeypatch.setattr(archive.state_store, "read", fail)
         with pytest.raises(AIError) as raised:

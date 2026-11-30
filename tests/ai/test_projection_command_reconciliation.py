@@ -43,7 +43,7 @@ async def test_standalone_projection_commands_enlist_authority_and_reconcile(
             assert set(archive.transaction_stores).issubset(stores)
             result = await original(stores, callback)
             if lost_ack:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         with monkeypatch.context() as patch:

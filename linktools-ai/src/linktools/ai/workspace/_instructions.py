@@ -146,19 +146,27 @@ def _read_verified_instruction_file(
         or not isinstance(missing_ok, bool)
         or not isinstance(allow_lexical_symlink, bool)
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={
+            "phase": "repository_instructions", "reason": "invalid_read_options",
+        })
     try:
         lexical_stat = candidate.lstat()
     except (FileNotFoundError, NotADirectoryError) as error:
         if missing_ok:
             return None
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "instruction_file_missing",
+            "exception_type": type(error).__name__,
+        }) from error
     except OSError as error:
         if error.errno == errno.ENAMETOOLONG:
             raise AIError(ErrorCode.STORAGE_PATH_INVALID, safe_details={
                 "reason": "repository_instruction_target_path_too_long",
             }) from error
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "lexical_stat_failed",
+            "exception_type": type(error).__name__,
+        }) from error
     lexical_is_symlink = stat.S_ISLNK(lexical_stat.st_mode)
     if lexical_is_symlink and not allow_lexical_symlink:
         raise AIError(ErrorCode.AGENT_INSTRUCTIONS_OUTSIDE_ROOT)
@@ -168,11 +176,18 @@ def _read_verified_instruction_file(
     try:
         resolved_stat = resolved_source.stat()
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "resolved_stat_failed",
+            "exception_type": type(error).__name__,
+        }) from error
     if not stat.S_ISREG(resolved_stat.st_mode):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={
+            "phase": "repository_instructions", "reason": "instruction_source_not_regular_file",
+        })
     if not lexical_is_symlink and not os.path.samestat(lexical_stat, resolved_stat):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "file_identity_changed_before_open",
+        })
 
     flags = os.O_RDONLY
     if os.name == "nt":
@@ -182,26 +197,38 @@ def _read_verified_instruction_file(
     try:
         fd = os.open(resolved_source, flags)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "instruction_file_open_failed",
+            "exception_type": type(error).__name__,
+        }) from error
 
     with os.fdopen(fd, "rb", closefd=True) as stream:
         opened_before = os.fstat(stream.fileno())
         if not stat.S_ISREG(opened_before.st_mode):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={
+                "phase": "repository_instructions", "reason": "opened_source_not_regular_file",
+            })
 
         revalidated_source = _resolve_existing_path(candidate)
         _require_contained(revalidated_source, containment_roots)
         if revalidated_source != resolved_source:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "target_changed_during_open",
+            })
         try:
             revalidated_stat = revalidated_source.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "revalidation_stat_failed",
+                "exception_type": type(error).__name__,
+            }) from error
         if (
             not stat.S_ISREG(revalidated_stat.st_mode)
             or not os.path.samestat(opened_before, revalidated_stat)
         ):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "source_replaced_during_open",
+            })
 
         data = stream.read(max_bytes + 1)
         opened_after = os.fstat(stream.fileno())
@@ -211,35 +238,50 @@ def _read_verified_instruction_file(
             or opened_before.st_mtime_ns != opened_after.st_mtime_ns
             or opened_before.st_ctime_ns != opened_after.st_ctime_ns
         ):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "source_changed_during_read",
+            })
 
         final_source = _resolve_existing_path(candidate)
         _require_contained(final_source, containment_roots)
         if final_source != resolved_source:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "target_changed_during_read",
+            })
         try:
             final_stat = final_source.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "final_stat_failed",
+                "exception_type": type(error).__name__,
+            }) from error
         if (
             not stat.S_ISREG(final_stat.st_mode)
             or not os.path.samestat(opened_after, final_stat)
         ):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "repository_instructions", "reason": "source_replaced_during_read",
+            })
 
     if len(data) > max_bytes:
         raise AIError(ErrorCode.PROMPT_TOO_LARGE)
     try:
         return data.decode("utf-8", errors="strict")
     except UnicodeDecodeError as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={
+            "phase": "repository_instructions", "reason": "invalid_utf8",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _resolve_existing_path(path: Path) -> Path:
     try:
         return path.resolve(strict=True)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "repository_instructions", "reason": "path_resolution_failed",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _require_contained(path: Path, roots: tuple[Path, ...]) -> None:

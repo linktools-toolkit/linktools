@@ -198,7 +198,7 @@ async def test_child_attempt_readback_keeps_committed_receipt_after_parent_stops
             await mutate(stores, callback)
             await repository.compare_and_swap("parent", tenant_id="tenant", expected_revision=parent.revision,
                 next_record=replace(parent, status=ExecutionStatus.CANCELLED, revision=2))
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_acknowledgement)
         claim = AgentAttemptClaim("child", 1, 0, ExecutionRecoveryState.ADMITTED)
@@ -232,7 +232,7 @@ async def test_reservation_unknown_commit_replays_existing_child_after_parent_st
             await mutate(stores, callback)
             await repository.compare_and_swap("parent", tenant_id="tenant", expected_revision=parent.revision,
                 next_record=replace(parent, status=ExecutionStatus.CANCELLED, revision=2))
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_acknowledgement)
         reservation = _reservation()

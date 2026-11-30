@@ -395,6 +395,7 @@ async def test_runtime_snapshot_rejects_coerced_format_version() -> None:
         )
 
     assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details["reason"] == "snapshot_format_version_invalid"
 
 
 @pytest.mark.asyncio

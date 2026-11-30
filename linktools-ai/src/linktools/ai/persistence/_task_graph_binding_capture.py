@@ -60,7 +60,10 @@ def task_declaration_identity(value: object) -> tuple[str, int]:
         "cancel",
         "config",
     }:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "task_declaration_fields_invalid"},
+        )
     identity = _task_identity(value.get("id"), value.get("revision"))
     output_contract = value.get("output_contract")
     contract_version = value.get("version")
@@ -91,23 +94,38 @@ def task_declaration_identity(value: object) -> tuple[str, int]:
         or not isinstance(output_contract, Mapping)
         or ("config" in value and not isinstance(config, Mapping))
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "task_contract_metadata_invalid"},
+        )
     if output_contract.get("kind") == "json":
         if set(output_contract) != {"kind"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "plain_output_contract_fields_invalid"},
+            )
     elif output_contract.get("kind") == "schema":
         schema = output_contract.get("schema")
         if (
             set(output_contract) != {"kind", "schema"}
             or not isinstance(schema, Mapping)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "schema_output_contract_fields_invalid"},
+            )
         try:
             canonicalize_json_schema(schema)
         except AIError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "schema_output_contract_invalid"},
+            ) from error
     else:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "output_contract_kind_unsupported"},
+        )
     if task_type == "agent":
         if not isinstance(config, Mapping) or set(config) != {
             "agent_id",
@@ -115,7 +133,10 @@ def task_declaration_identity(value: object) -> tuple[str, int]:
             "binding_contract",
             "input_mode",
         }:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "agent_task_config_fields_invalid"},
+            )
         if (
             not isinstance(config.get("agent_id"), str)
             or not config.get("agent_id")
@@ -125,7 +146,10 @@ def task_declaration_identity(value: object) -> tuple[str, int]:
             or config.get("input_mode") not in {"literal", "projected"}
             or not isinstance(config.get("binding_contract"), Mapping)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "agent_task_config_values_invalid"},
+            )
         from ..agent import AgentBindingContract
 
         AgentBindingContract.from_payload(config["binding_contract"])
@@ -138,7 +162,10 @@ def task_expander_declaration_identity(value: object) -> tuple[str, int]:
         "id",
         "revision",
     }:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "expander_declaration_fields_invalid"},
+        )
     identity = _task_identity(value.get("id"), value.get("revision"))
     contract_version = value.get("version")
     if (
@@ -147,7 +174,10 @@ def task_expander_declaration_identity(value: object) -> tuple[str, int]:
         or contract_version != 1
         or identity[0].startswith("linktools.ai.")
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "expander_declaration_metadata_invalid"},
+        )
     return identity
 
 
@@ -156,18 +186,30 @@ def _read_declarations(
     identity_of: Callable[[object], tuple[str, int]],
 ) -> dict[tuple[str, int], Mapping[str, JsonValue]]:
     if not isinstance(values, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_list_invalid"},
+        )
     declarations: dict[tuple[str, int], Mapping[str, JsonValue]] = {}
     for value in values:
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_entry_invalid"},
+            )
         try:
             declaration = ImmutableJsonMapping(value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_identity_invalid"},
+            ) from error
         identity = identity_of(declaration)
         if identity in declarations:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "duplicate_declaration_identity"},
+            )
         declarations[identity] = declaration
     return dict(sorted(declarations.items()))
 
@@ -180,7 +222,10 @@ def _task_identity(task_id: object, revision: object) -> tuple[str, int]:
         or not isinstance(revision, int)
         or revision < 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "task_identity_invalid"},
+        )
     return task_id, revision
 
 

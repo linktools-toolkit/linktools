@@ -24,7 +24,10 @@ def decode_payload_bytes(
     content: bytes, *, codec: str, raw_digest: str, raw_size: int,
 ) -> bytes:
     if type(raw_size) is not int or raw_size < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "payload", "reason": "raw_size_invalid"},
+        )
     if codec == "zlib":
         try:
             decoder = zlib.decompressobj()
@@ -33,13 +36,25 @@ def decode_payload_bytes(
             content = decoder.decompress(content, raw_size + 1)
             if (len(content) > raw_size or not decoder.eof
                     or decoder.unused_data or decoder.unconsumed_tail):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "payload", "reason": "compressed_stream_boundary_invalid"},
+                )
         except (zlib.error, OverflowError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "payload", "reason": "compressed_stream_unreadable"},
+            ) from error
     elif codec != "raw":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "payload", "reason": "codec_unsupported"},
+        )
     if len(content) != raw_size:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "payload", "reason": "decoded_size_mismatch"},
+        )
     return content
 
 

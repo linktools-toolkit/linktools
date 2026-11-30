@@ -232,7 +232,7 @@ async def test_ineligible_pending_writer_keeps_claim_through_legacy_launch_then_
 async def test_admission_errors_release_only_the_acquired_lease(monkeypatch, path, code) -> None:
     async with _writers() as (state, pending, legacy):
         async def fail(*args):
-            raise AIError(code)
+            raise AIError(code, "Simulated pending turn admission failure")
 
         service = pending if path == "pending" else legacy
         if path == "pending":

@@ -99,7 +99,10 @@ async def settle_canonical_deferred_leaf(
 
     current = await repository.get_operation(pending.operation_id, tenant_id=tenant_id)
     if current is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "deferred_tool_settlement", "reason": "tool_operation_record_missing"},
+        )
     if (
         current.execution_id != turn_id or current.agent_run_id != turn_id
         or current.tool_call_id != pending.tool_call_id or current.tool_name != pending.tool_name
@@ -124,7 +127,10 @@ async def settle_canonical_deferred_leaf(
             result = StoredPayload.inline_bytes(encoded)
     else:
         if not isinstance(value, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_tool_settlement", "reason": "succeeded_result_not_text"},
+            )
         error_code, error_payload = _encode_tool_failure(
             ToolCallRetry(value) if kind == "retry" else ToolCallFailed(value),
         )
@@ -477,7 +483,10 @@ class RuntimeToolOperationBridge:
         captured, ref = self._split_approval_args, self._split_approval_ref
         if (captured is None or ref is None or self._producer_generation != 1
                 or (call.tool_call_id, call.tool_name) != captured[:2]):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "tool_admission", "reason": "captured_approval_identity_not_confirmed"},
+            )
         return await self._pending_tool_record(call, captured[3], replay_safe=captured[2], capability_ref=ref)
 
     def configure_canonical_budget(self, scope_id: str, repository) -> None:
@@ -587,7 +596,10 @@ class RuntimeToolOperationBridge:
             if (result_payload is None and (error_code is None or error_payload is None)) or (
                 result_payload is not None and (error_code is not None or error_payload is not None)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_terminal_commit", "reason": "result_and_error_receipts_inconsistent"},
+                )
 
             async def write(transaction):
                 # Stop/expiry does not erase a known leaf outcome. Its retained
@@ -685,7 +697,10 @@ class RuntimeToolOperationBridge:
             if receipt is None or receipt.value.status is not ToolOperationStatus.EFFECT_UNKNOWN:
                 raise
         if receipt is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_tool_admission", "reason": "source_receipt_missing"},
+            )
         await self._publish_native_event(event)
         return receipt
 
@@ -708,10 +723,16 @@ class RuntimeToolOperationBridge:
                 await self._repository.fail_payload(tool_operation_id, tenant_id=tenant_id,
                     owner=owner, fence=fence, error_code=error_code, error_payload=error_payload)
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_tool_settlement", "reason": "success_receipt_has_error_payload"},
+                )
             receipt = await self._repository.observe_operation(tool_operation_id, tenant_id=tenant_id)
             if receipt is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_tool_settlement", "reason": "source_receipt_missing"},
+                )
             cancelled = False
         await self._publish_native_event(event, fixed_error_source=error_payload is not None)
         native = self._native_step_store
@@ -721,7 +742,10 @@ class RuntimeToolOperationBridge:
                 source=NativeToolErrorReference(source.group_id, source.store_key, event.run_id, event.idempotency_key))
             current = await self._repository.observe_operation(tool_operation_id, tenant_id=tenant_id)
             if current is None or current.value != receipt.value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_tool_settlement", "reason": "source_receipt_readback_mismatch"},
+                )
             receipt = current
         return receipt, cancelled
 
@@ -738,7 +762,7 @@ class RuntimeToolOperationBridge:
             return
         if self._canonical_event_writer is not None:
             if readback:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "native_tool_event_publish"})
             await self._canonical_event_writer(event)
         elif fixed_error_source and isinstance(store, SqlStepStore):
             await store.append_event(event, fixed_error_source=True)
@@ -761,7 +785,10 @@ class RuntimeToolOperationBridge:
     ) -> StepEvent:
         started = self._tool_events.get(decision.operation_id)
         if started is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_event", "reason": "terminal_event_missing_start"},
+            )
         kind = "tool_call_failed" if failed else "tool_call_completed"
         return replace(
             started, kind=kind, timestamp=datetime.now(UTC), error=error,
@@ -771,7 +798,10 @@ class RuntimeToolOperationBridge:
     def _unknown_event(self, operation_id: str, fence: int) -> StepEvent:
         started = self._tool_events.get(operation_id)
         if started is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_event", "reason": "unknown_effect_event_missing_start"},
+            )
         return replace(started, kind="tool_call_failed", timestamp=datetime.now(UTC),
             error=ErrorCode.TOOL_EFFECT_UNKNOWN.value,
             idempotency_key=deterministic_id("tool", operation_id, started.step_index, fence, "unknown"))
@@ -970,9 +1000,15 @@ class RuntimeToolOperationBridge:
             existing = await self._repository.admit(admission)
             confirmed = await self._repository.observe_operation(existing.tool_operation_id, tenant_id=self._tenant_id)
             if confirmed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_admission", "reason": "confirmed_claim_receipt_missing"},
+                )
         if existing.tool_call_id != call.tool_call_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_admission", "reason": "tool_call_id_mismatch"},
+            )
         self._effect_receipts[existing.tool_call_id] = confirmed
         if self._operation_observer is not None:
             self._operation_observer(existing.tool_call_id, existing.tool_operation_id)
@@ -1349,7 +1385,10 @@ class RuntimeToolOperationBridge:
             code, payload = _encode_tool_failure(ToolCallFailed(result))
             return None, code, payload
         if child.completed_at is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "subagent_tool_result", "reason": "child_completion_timestamp_missing"},
+            )
         message = ModelRequest(parts=[
             ToolReturnPart("runtime", result, tool_call_id=original.tool_operation_id, timestamp=child.completed_at),
         ], timestamp=child.completed_at)
@@ -1361,7 +1400,10 @@ class RuntimeToolOperationBridge:
         if value.status is ToolOperationStatus.COMPLETED:
             return await self._decode_result(value)
         if value.status is not ToolOperationStatus.FAILED:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_receipt_replay", "reason": "terminal_result_unavailable"},
+            )
         error = await self._decode_error(value)
         if isinstance(error, ToolCallRetry):
             return PydanticToolControlCapability.build_model_retry(error.message)
@@ -1376,11 +1418,17 @@ class RuntimeToolOperationBridge:
                 or existing.replay_safe is not replay_safe and existing.status not in {
                     ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
                 }):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_claim", "reason": "execution_owner_or_replay_policy_mismatch"},
+            )
         replay_safe = existing.replay_safe
         if existing.status is ToolOperationStatus.COMPLETED:
             if existing.result_payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_claim", "reason": "completed_result_payload_missing"},
+                )
             return ToolOperationDecision(
                 existing.tool_operation_id,
                 self._owner,
@@ -1400,7 +1448,10 @@ class RuntimeToolOperationBridge:
                 capability_ref=existing.capability_ref,
             )
         if existing.status is ToolOperationStatus.EFFECT_UNKNOWN:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+            )
         if existing.status is not ToolOperationStatus.CLAIMED or existing.owner != self._owner:
             raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
         return ToolOperationDecision(
@@ -1417,7 +1468,10 @@ class RuntimeToolOperationBridge:
         if error is not None:
             raise error
         if settled is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_completion", "reason": "terminal_receipt_missing"},
+            )
         return settled or cancelled
 
     async def _complete_result(
@@ -1474,7 +1528,10 @@ class RuntimeToolOperationBridge:
             )
             observed = await self._repository.observe_operation(decision.operation_id, tenant_id=self._tenant_id)
             if observed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_completion", "reason": "completion_readback_missing"},
+                )
             return observed
 
         return await self._finish_with_readback(
@@ -1531,7 +1588,10 @@ class RuntimeToolOperationBridge:
             )
             observed = await self._repository.observe_operation(decision.operation_id, tenant_id=self._tenant_id)
             if observed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_failure", "reason": "failure_readback_missing"},
+                )
             return observed
 
         cancelled = await self._finish_with_readback(
@@ -1601,7 +1661,7 @@ class RuntimeToolOperationBridge:
             if observed.execution_id != self._execution_id:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"phase": "tool_effect_readback", "reason": "execution_owner_mismatch"}),
                 )
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 if (
@@ -1668,6 +1728,8 @@ class RuntimeToolOperationBridge:
                     "execution_id": self._execution_id,
                     "operation_id": decision.operation_id,
                     "phase": "tool_effect",
+                    "reason": "tool_started_without_confirmed_outcome",
+                    "exception_type": type(error).__name__,
                 },
             ) from error
         if result.state is DurableCommitState.NOT_COMMITTED:
@@ -1682,13 +1744,16 @@ class RuntimeToolOperationBridge:
                 },
             ) from error
         if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from result.error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_effect_settlement", "reason": "partial_durable_commit"},
+            ) from result.error
         if (
             isinstance(result.error, AIError)
             and result.error.code is ErrorCode.TOOL_OPERATION_CONFLICT
         ):
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_effect_record"}) from result.error
 
     async def defer(self, decision: "ToolOperationDecision") -> bool:
         if (decision.staged and self._pending_tools is not None
@@ -1726,7 +1791,7 @@ class RuntimeToolOperationBridge:
             if observed.execution_id != self._execution_id:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"phase": "tool_pending_readback", "reason": "execution_owner_mismatch"}),
                 )
             if observed.status is ToolOperationStatus.PENDING:
                 if (
@@ -1735,7 +1800,7 @@ class RuntimeToolOperationBridge:
                 ):
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"phase": "tool_pending_readback", "reason": "pending_receipt_owner_or_fence_mismatch"}),
                     )
                 return CommitObservation(
                     DurableCommitState.COMMITTED,
@@ -1779,7 +1844,7 @@ class RuntimeToolOperationBridge:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "tool deferred commit left partial durable state",
             ) from result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_deferred_record"}) from result.error
 
     async def _result_payload(
         self,
@@ -1797,20 +1862,29 @@ class RuntimeToolOperationBridge:
     async def _decode_result(self, record: ToolOperationRecord) -> Any:
         payload = record.result_payload
         if payload is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_result", "reason": "result_payload_missing"},
+            )
         messages = decode_model_messages(await self._payload_bytes(payload))
         if (
             len(messages) != 1
             or not isinstance(messages[0], ModelRequest)
             or len(messages[0].parts) != 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_result", "reason": "result_message_envelope_invalid"},
+            )
         part = messages[0].parts[0]
         if (
             not isinstance(part, ToolReturnPart)
             or part.tool_call_id != record.tool_operation_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_result", "reason": "result_part_or_operation_id_mismatch"},
+            )
         return part.content
 
     async def _decode_error(
@@ -1889,7 +1963,10 @@ class RuntimeToolOperationBridge:
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN),
+                    error=AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
@@ -1920,7 +1997,7 @@ class RuntimeToolOperationBridge:
             ErrorCode.TOOL_EFFECT_UNKNOWN,
         }:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_terminal_readback"}) from result.error
 
     @staticmethod
     def _verify_terminal_payload(
@@ -1961,10 +2038,16 @@ class RuntimeToolOperationBridge:
         if payload.kind == "inline":
             value = payload.decode()
             if not isinstance(value, bytes):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_payload", "reason": "inline_payload_not_bytes"},
+                )
             return value
         if payload.ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_payload", "reason": "object_reference_missing"},
+            )
         return await read_runtime_object(self._checkpoint_objects, payload.ref)
 
     def _run_id(self, ctx: PydanticRunContext[None]) -> str:

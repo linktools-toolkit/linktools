@@ -93,7 +93,9 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
         capture hooks that have not run, commit business state, or drain other runs.
         """
         if self._flush is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "checkpoint_persistence", "reason": "checkpoint_flush_not_bound",
+            })
         await self._flush()
 
     def model_request_seq_for_tool_call(self, tool_call_id: str) -> int | None:
@@ -102,7 +104,9 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
 
     def _bound_service(self) -> AbstractCapability[AgentContext[AppT]]:
         if self._service is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "checkpoint_persistence", "reason": "checkpoint_service_not_bound",
+            })
         return self._service
 
     def get_ordering(self) -> CapabilityOrdering:

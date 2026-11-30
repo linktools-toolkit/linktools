@@ -345,7 +345,7 @@ async def test_unknown_terminal_commit_verifies_semantics_and_seal(
                         "execution", tenant_id="tenant",
                         expected_revision=value.execution.revision, next_record=changed,
                     )
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return value
 
     await repository.acquire_dependency_hold(
@@ -445,7 +445,7 @@ async def test_terminal_rebase_rejects_semantic_changes_without_writes(
 
 
         async def abort_mutation(stores, callback):
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(
             repository.state_store.storage_group, "mutate", abort_mutation

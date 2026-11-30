@@ -417,7 +417,10 @@ def directory_root(locator: str) -> AssetRoot:
     try:
         path = Path(locator).expanduser().resolve()
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "asset_directory", "reason": "root_path_resolution_failed",
+            "exception_type": type(error).__name__,
+        }) from error
     return AssetRoot("file", str(path))
 
 
@@ -523,7 +526,10 @@ def _resolve_path(path: Path, *, strict: bool) -> Path:
     try:
         return path.resolve(strict=strict)
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "asset_directory", "reason": "path_resolution_failed",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _read_many_sync(paths: Mapping[AssetKey, Path]) -> dict[AssetKey, bytes]:

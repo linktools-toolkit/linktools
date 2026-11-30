@@ -33,9 +33,15 @@ def _scan_cursor(occurred_at: datetime, observation_id: str) -> str:
     try:
         validate_resource_id(observation_id)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_scan_cursor", "reason": "cursor_observation_id_invalid"},
+        ) from error
     if occurred_at.tzinfo is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_scan_cursor", "reason": "cursor_timestamp_not_timezone_aware"},
+        )
     return f"{occurred_at.astimezone(timezone.utc).isoformat()}|{observation_id}"
 
 

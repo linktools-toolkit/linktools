@@ -245,7 +245,7 @@ async def test_terminal_archive_batch_preserves_tool_history_and_caller_proofs(
             result = await mutate(stores, callback)
             if lost_ack and not lost and isinstance(result, ExecutionTerminalCommitResult):
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         monkeypatch.setattr(group, "mutate", lose_response)

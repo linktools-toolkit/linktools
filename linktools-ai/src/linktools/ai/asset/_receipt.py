@@ -57,24 +57,39 @@ def decode_asset_batch_receipt(
     idempotency_key: str | None = None,
 ) -> StorageBatchResult[AssetInfo, AssetKey]:
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "batch_receipt_not_object"},
+        )
     version = payload.get("version")
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "batch_receipt_version_invalid"},
+        )
     if version != 1:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     stored_key = _string(payload.get("idempotency_key"))
     try:
         validate_idempotency_key(stored_key)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "batch_idempotency_key_invalid"},
+        ) from error
     if idempotency_key is not None and stored_key != idempotency_key:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "batch_idempotency_key_mismatch"},
+        )
     request_digest = _sha256(payload.get("request_digest"))
     store_revision = StorageRevision(_string(payload.get("store_revision")))
     raw_results = payload.get("results")
     if not isinstance(raw_results, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "batch_receipt_results_not_array"},
+        )
     results = tuple(_decode_result(item, store_revision) for item in raw_results)
     return StorageBatchResult(
         store_revision,
@@ -119,17 +134,26 @@ def _decode_result(
     batch_revision: StorageRevision,
 ) -> StoragePutResult[AssetInfo] | StorageDeleteResult[AssetKey] | StorageResetResult[AssetKey]:
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_not_object"},
+        )
     kind = payload.get("kind")
     store_revision = StorageRevision(_string(payload.get("store_revision")))
     if store_revision != batch_revision:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_store_revision_mismatch"},
+        )
     if kind == "put":
         info = _decode_info(payload.get("info"))
         entry_revision = StorageEntryRevision(_integer(payload.get("entry_revision"), minimum=1))
         changed = _boolean(payload.get("changed"))
         if info.revision != entry_revision or changed and info.store_revision != store_revision:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_receipt_decode", "reason": "result_entry_or_store_revision_mismatch"},
+            )
         return StoragePutResult(info, entry_revision, store_revision, changed)
     if kind == "delete":
         raw_revision = payload.get("entry_revision")
@@ -150,7 +174,10 @@ def _decode_result(
             _boolean(payload.get("reset")),
             store_revision,
         )
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(
+        ErrorCode.STORAGE_INTEGRITY_ERROR,
+        safe_details={"phase": "asset_receipt_decode", "reason": "result_kind_unsupported"},
+    )
 
 
 def _encode_key(key: AssetKey) -> dict[str, JsonValue]:
@@ -159,11 +186,17 @@ def _encode_key(key: AssetKey) -> dict[str, JsonValue]:
 
 def _decode_key(payload: object) -> AssetKey:
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_asset_key_not_object"},
+        )
     try:
         return AssetKey(_string(payload.get("kind")), _string(payload.get("id")))
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_asset_key_invalid"},
+        ) from error
 
 
 def _encode_info(info: AssetInfo) -> dict[str, JsonValue]:
@@ -182,10 +215,16 @@ def _encode_info(info: AssetInfo) -> dict[str, JsonValue]:
 
 def _decode_info(payload: object) -> AssetInfo:
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_asset_info_not_object"},
+        )
     metadata = payload.get("metadata", {})
     if not isinstance(metadata, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_asset_metadata_not_object"},
+        )
     content = payload.get("content")
     try:
         return AssetInfo(
@@ -200,31 +239,46 @@ def _decode_info(payload: object) -> AssetInfo:
             None if content is None else StoredPayload.from_json(content),
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "result_asset_info_fields_invalid"},
+        ) from error
 
 
 def _string(value: object) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "expected_nonempty_text"},
+        )
     return value
 
 
 def _sha256(value: object) -> str:
     text = _string(value)
     if _SHA256.fullmatch(text) is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "expected_sha256_hex"},
+        )
     return text
 
 
 def _integer(value: object, *, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "expected_integer_at_least_minimum"},
+        )
     return value
 
 
 def _boolean(value: object) -> bool:
     if not isinstance(value, bool):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_receipt_decode", "reason": "expected_boolean"},
+        )
     return value
 
 

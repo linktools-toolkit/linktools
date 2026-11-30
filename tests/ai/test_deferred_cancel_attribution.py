@@ -164,7 +164,7 @@ async def test_deferred_readback_accepts_own_cancel_before_later_terminal(
                 expected_execution=cancelled,
             )
             assert final.execution.status is ExecutionStatus.CANCELLED
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", complete_then_lose_ack)
         result = await operation()

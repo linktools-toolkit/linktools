@@ -16,12 +16,18 @@ from ..errors import AIError, ErrorCode, InvalidStoragePathError
 
 def validate_root_path(root: Path, relative: str) -> Path:
     if not relative or "\x00" in relative or "\\" in relative:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_path_resolve", "reason": "invalid_relative_path_syntax"},
+        )
     candidate = (root / relative).resolve()
     try:
         candidate.relative_to(root.resolve())
     except ValueError as exc:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from exc
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_path_resolve", "reason": "resolved_path_outside_storage_root"},
+        ) from exc
     return candidate
 
 
@@ -46,7 +52,10 @@ def write_bytes_atomic(path: Path, value: bytes, *, fsync: bool = False) -> None
     except BaseException as error:
         Path(temporary).unlink(missing_ok=True)
         if replaced:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "atomic_file_replace", "reason": "directory_sync_failed_after_replace"},
+            ) from error
         raise
 
 

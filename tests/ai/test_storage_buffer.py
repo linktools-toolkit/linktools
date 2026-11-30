@@ -201,7 +201,7 @@ async def test_storage_buffer_older_batch_settlement_keeps_newer_pending_value(m
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [
     RuntimeError("write failed"),
-    AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN),
+    AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}),
     StorageBatchPartialError(StorageBatchFailure(1, "write failed", StorageRevision("partial"), ())),
 ])
 async def test_storage_buffer_failed_or_unknown_batch_fails_closed_and_reads_source(failure: Exception, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -404,7 +404,7 @@ async def test_storage_buffer_revalidates_pending_read_after_unknown_commit() ->
     store = _Store()
     store.values["key"] = b"old"
     store.read_release.clear()
-    store.failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+    store.failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     store.fail_after_apply = True
     buffer = StorageBuffer(store, cache=InMemoryCacheBackend(max_bytes=1024), read_pending=True)
     read = asyncio.create_task(buffer.get("key"))

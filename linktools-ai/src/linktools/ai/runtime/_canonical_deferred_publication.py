@@ -40,7 +40,10 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 or operation.producer_generation != turn.generation
                 or operation.arguments_payload is None
             ):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_deferred_publication", "reason": "deferred_tool_receipt_missing_or_mismatched"},
+                )
             metadata = dict(requests.metadata.get(call.tool_call_id, {}))
             if approval and "linktools" in metadata:
                 evidence = metadata.pop("linktools")
@@ -79,7 +82,10 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             item = leaves[0]
             if item.operation_id is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_deferred_publication", "reason": "deferred_operation_id_missing"},
+                )
             approved = bool(continuation.approvals)
             framework_id = deferred_resource_id(
                 "approval-v1" if approved else "external-call-v1",
@@ -124,7 +130,10 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 or record.agent_run_id != turn_id or record.producer_generation != frontier.generation
                 for identity in selected
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_tool_cancellation", "reason": "selected_receipts_missing_duplicated_or_mismatched"},
+                )
 
             async def withdraw(repository, ids, *, prefix, stamp):
                 identities = tuple(

@@ -474,7 +474,7 @@ async def test_unknown_sql_write_invalidates_hot_snapshot_without_replaying_sour
         context = store.context
         original = type(context).run_mutation
         callbacks = 0
-        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def change(tx):
             nonlocal callbacks

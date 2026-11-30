@@ -171,7 +171,7 @@ async def test_live_coordination_without_display_record_stays_busy(tmp_path: Pat
 @pytest.mark.parametrize("source", ("local", "coordination"))
 async def test_unknown_admission_is_not_reported_as_inactive(tmp_path: Path, source: str) -> None:
     async with _state(tmp_path) as state:
-        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         def observe(session_id, *, tenant_id):
             raise failure

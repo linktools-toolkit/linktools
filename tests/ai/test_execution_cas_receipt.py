@@ -94,7 +94,7 @@ async def test_input_context_does_not_publish_unconfirmed_or_retired_owner(outco
                 result = await original(callback)
                 if depth == 1:
                     if outcome == 'unknown':
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                     backend._turn_owners[initial.execution_id] = SimpleNamespace(observed=None)
                 return result
             finally:

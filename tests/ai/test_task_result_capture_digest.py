@@ -56,10 +56,10 @@ async def test_expected_digest_keeps_reader_failures(failure: str) -> None:
     code = ErrorCode.STORAGE_INTEGRITY_ERROR
     if failure == "authorization":
         code = ErrorCode.AUTHORIZATION_DENIED
-        history._task_result_record.side_effect = AIError(code)
+        history._task_result_record.side_effect = AIError(code, "Simulated task result readback failure")
     elif failure == "recovery":
         code = ErrorCode.STORAGE_RECOVERY_REQUIRED
-        history.result.side_effect = AIError(code)
+        history.result.side_effect = AIError(code, "Simulated task result readback failure")
     elif failure == "corrupt":
         history.result.return_value.output = {"result": 2}
     else:

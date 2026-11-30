@@ -299,7 +299,7 @@ async def test_unknown_business_commit_never_cold_retries_or_collects_as_rollbac
             result = await original(context, callback, **kwargs)
             if kwargs.get("domain") == "steps.snapshot":
                 writes += 1
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
         monkeypatch.setattr(type(store.storage_context), "run_mutation", lose_ack)
         current = _snapshot("run", 2, "current")

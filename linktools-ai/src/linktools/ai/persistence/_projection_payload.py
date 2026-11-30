@@ -119,4 +119,7 @@ def decode_projection_payload(content: bytes) -> CapturedExecutionProjection:
     except AIError:
         raise
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "projection_payload", "reason": "projection_payload_fields_invalid"},
+        ) from error

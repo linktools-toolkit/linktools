@@ -367,7 +367,7 @@ async def test_pending_tool_terminal_unknown_readback_keeps_one_effect_and_atomi
 
                 server_tasks.append(asyncio.create_task(server_commit()))
                 dispatched.set()
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await original(owner, stores, callback)
 
         monkeypatch.setattr(type(group), "mutate", delayed)

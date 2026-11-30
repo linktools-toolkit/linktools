@@ -190,7 +190,7 @@ async def test_terminal_unknown_source_requires_receipt_confirmation_without_ree
 
         async def lose_ack(stores, callback):
             await mutate(stores, callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def unavailable(stores, callback):
             raise OSError("source unavailable")
@@ -265,7 +265,7 @@ async def test_terminal_rejection_query_requires_original_error_and_live_owner(t
         assert manager.is_buffer_rejection(scope.run_id, execution_id=scope.execution_id, error=error)
         assert not manager.is_buffer_rejection("other", execution_id=scope.execution_id, error=error)
         assert not manager.is_buffer_rejection(scope.run_id, execution_id="other", error=error)
-        for unrelated in (AIError(ErrorCode.STORAGE_CONFLICT), AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN), OSError()):
+        for unrelated in (AIError(ErrorCode.STORAGE_CONFLICT), AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}), OSError()):
             assert not manager.is_buffer_rejection(scope.run_id, execution_id=scope.execution_id, error=unrelated)
         other, _ = await opened.start()
         assert not manager.is_buffer_rejection(other.writer.scope.run_id, execution_id=other.execution_id, error=error)

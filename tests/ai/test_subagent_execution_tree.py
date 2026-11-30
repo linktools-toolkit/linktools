@@ -754,7 +754,7 @@ async def test_tree_broker_wraps_only_untyped_optional_failures(
 
 @pytest.mark.asyncio
 async def test_tree_stream_durable_error_wins_over_same_round_broker_failure() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
     class BrokenEvents:
         def stream(self, *args, **kwargs):
@@ -783,7 +783,7 @@ async def test_tree_stream_durable_error_wins_over_same_round_broker_failure() -
 
 @pytest.mark.asyncio
 async def test_tree_stream_preserves_authoritative_failure_during_cleanup() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     started = asyncio.Event()
 
     class BrokenEvents:
@@ -820,7 +820,7 @@ async def test_tree_stream_preserves_authoritative_failure_during_cleanup() -> N
 async def test_tree_close_keeps_child_live_cleanup_authoritative_failure():
     from linktools.ai.core import ExecutionDeltaType
     from linktools.ai.execution.events import DefaultEventService, ExecutionDelta, LiveExecutionEventBroker
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     class Subscription:
         def __init__(self, key):
             self.key = key

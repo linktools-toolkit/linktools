@@ -435,7 +435,7 @@ async def test_wait_observed_callback_cleanup_keeps_authority_and_caller_cancel_
     graph.emit = True
     graph.release.clear()
     entered = asyncio.Event()
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     async def stream_events(*args, **kwargs):
         try:
             yield TaskEvent(1, "graph", 1, TaskEventType.GRAPH_CHANGED,
@@ -763,7 +763,7 @@ async def test_nested_stream_failure_is_reported_before_sibling_cleanup_finishes
     stream_started = asyncio.Event()
     close_started = asyncio.Event()
     close_release = asyncio.Event()
-    cause = (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) if kind == "authority" else
+    cause = (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure") if kind == "authority" else
              asyncio.CancelledError("nested cancellation") if kind == "cancellation" else
              ExecutionStreamFailure(RuntimeError("optional stream")))
     async def events(*args, **kwargs):
@@ -826,7 +826,7 @@ async def test_completed_stream_cleanup_error_does_not_wait_for_resistant_siblin
     release = asyncio.Event()
     execution_started = asyncio.Event()
     graph_started = asyncio.Event()
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     class GraphStream:
         first = True
         def __aiter__(self):

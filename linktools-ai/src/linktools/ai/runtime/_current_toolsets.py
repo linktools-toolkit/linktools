@@ -225,7 +225,10 @@ def _candidate_mcp_binding(
     versions = codec.decode_binding_payload(contract, declaration=server)
     source_id = contract.get("asset_source_id")
     if source_id is not None and not isinstance(source_id, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_toolset_binding", "reason": "source_id_not_text"},
+        )
     current_policy = (
         {"version": 1, "boundary": "host-network"} if response_fixture is not None
         else dict(_mcp_execution_policy(server, workspace_backend))
@@ -239,7 +242,10 @@ def _candidate_mcp_binding(
                 {key: value for key, value in policy.items() if key != "tool_effect_policy"} != current_policy):
             raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
     else:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_toolset_binding", "reason": "retained_policy_not_mapping"},
+        )
     return _MCPBinding(versions, source_id, policy)
 
 

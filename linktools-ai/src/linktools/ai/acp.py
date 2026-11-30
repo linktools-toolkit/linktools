@@ -31,7 +31,7 @@ from .core import (
     Principal,
     PrincipalKind,
 )
-from .errors import AIError, ErrorCode
+from .errors import AIError, ErrorCode, public_error_context
 from .execution import ExecutionTreeEvent
 from .session import ListSessionRequest
 from .runtime import Runtime
@@ -385,6 +385,7 @@ class ACPAgent:
                                 await connection.session_update(session_id, _acp_tool_update(schema, execution_id, process))
                     status = ExecutionStatus(str(frame["state"]).upper())
                     error_code = frame.get("error_code")
+                    stored_details = frame.get("safe_error_details")
                     output = frame.get("output")
                     if (
                         not sent_text and connection is not None and connection is self._connection
@@ -410,16 +411,26 @@ class ACPAgent:
                         execution_id, outcome.observation_error.code.value,
                     )
                 status, error_code = result.status, result.error_code if result.status is ExecutionStatus.FAILED else None
+                stored_details = result.safe_error_details if status in (
+                    ExecutionStatus.FAILED, ExecutionStatus.RECOVERY_REQUIRED
+                ) else None
             if status in (ExecutionStatus.WAITING_DEFERRED, ExecutionStatus.WAITING_RETRY):
                 raise AIError(ErrorCode.EXECUTION_NOT_READY)
             if status is ExecutionStatus.RECOVERY_REQUIRED:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details=public_error_context(stored_details)
+                    or {"phase": "acp_prompt", "reason": "execution_recovery_required"},
+                )
             if status is ExecutionStatus.FAILED:
                 try:
                     code = ErrorCode(error_code)
                 except (TypeError, ValueError):
                     code = ErrorCode.EXECUTION_FAILED
-                raise AIError(code)
+                raise AIError(
+                    code, safe_details=public_error_context(stored_details)
+                    or {"phase": "acp_prompt", "reason": "execution_failure_details_unavailable"},
+                )
         except AIError as error:
             raise _acp_error(acp, error, session_id=session_id, operation_id=request_id,
                              execution_id=execution_id) from error
@@ -531,11 +542,10 @@ def _acp_error(
 ) -> Exception:
     if error.code in {ErrorCode.SESSION_NOT_FOUND, ErrorCode.AUTHORIZATION_DENIED}:
         return acp.RequestError(-32002, "Resource not found", {"sessionId": session_id})
-    safe = AIError(
-        error.code, retryable=error.retryable,
-        safe_details={} if execution_id is None else {"execution_id": execution_id},
-    )
-    data = asdict(safe.to_safe_error(operation_id=operation_id or execution_id or uuid4().hex))
+    data = asdict(error.to_safe_error(operation_id=error.operation_id or operation_id or execution_id or uuid4().hex))
+    data["safe_details"] = public_error_context(error.safe_details)
+    if execution_id is not None:
+        data["safe_details"]["execution_id"] = execution_id
     if error.code is ErrorCode.SESSION_BUSY:
         return acp.RequestError(-32901, "Session busy", data)
     if error.code is ErrorCode.REQUEST_FIELD_INVALID:

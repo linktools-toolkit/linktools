@@ -436,7 +436,7 @@ async def test_handoff_commit_unknown_reads_back_waiting_state_before_acknowledg
                 result = await original_mutate(operation)  # type: ignore[arg-type]
                 if not self.injected:
                     self.injected = True
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return result
 
             monkeypatch.setattr(store, "mutate", commit_then_unknown)

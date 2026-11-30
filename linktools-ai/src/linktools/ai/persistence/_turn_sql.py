@@ -75,10 +75,16 @@ class SqlTurnProof:
         try:
             turn_hex(token.decode("ascii"), 32)
         except (UnicodeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "turn_sql", "reason": "live_token_encoding_invalid"},
+            ) from error
         if (not self.active or self.receipt_kind == "claim" and self.receipt_id.encode("utf-8") != token
                 or self.receipt_kind == "cancel" and not self.cancel_requested):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "turn_sql", "reason": "live_token_receipt_mismatch"},
+            )
 
     def coordination(self, scope: TurnScopeIdentity, *, token: str | None = None) -> TurnCoordination:
         lease = None if token is None else Lease(canonical_json_bytes([
@@ -201,7 +207,10 @@ class SqlTurnRows:
                 proof, revision, decode_time(row["turn_expiry"]) <= decode_time(row["observed_at"]),
             )
         except (KeyError, AttributeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "turn_sql", "reason": "standalone_receipt_fields_invalid"},
+            ) from error
 
     def standalone_control_claim_values(self, proof: SqlTurnProof, *, expiry: datetime) -> dict[str, object]:
         """Supply the single authority/receipt to an Execution or hidden-shell INSERT."""

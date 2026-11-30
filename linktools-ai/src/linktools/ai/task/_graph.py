@@ -866,7 +866,10 @@ class TaskGraphAdmission:
 
     def validate_graph(self, graph: TaskGraph) -> None:
         if graph.graph_id != self.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_validate_graph", "reason": "graph_identity_mismatch"},
+            )
         graph.validate_limits(self.limits)
         if (
             _task_graph_request_digest(
@@ -874,7 +877,10 @@ class TaskGraphAdmission:
             )
             != self.initial_request_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_validate_graph", "reason": "initial_request_digest_mismatch"},
+            )
 
 
 @dataclass(frozen=True, slots=True)

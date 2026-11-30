@@ -115,7 +115,7 @@ async def test_lost_ack_confirms_same_budget_and_effect_without_second_charge(
         result = await mutate(stores, callback)
         if not lost:
             lost = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(group, "mutate", lose_ack)
@@ -314,7 +314,7 @@ async def test_native_started_and_budget_share_the_exact_admission_commit(
 
             async def lose_ack(stores, callback):
                 await mutate(stores, callback)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             if outcome == "lost_ack":
                 monkeypatch.setattr(store.storage_group, "mutate", lose_ack)

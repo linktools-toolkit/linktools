@@ -73,14 +73,23 @@ class InMemoryAssetBackend:
         async with self._lock:
             for key, history in self._versions.items():
                 if not history or self._entries.get(key, (None,))[0] != history[-1][0]:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "asset_memory_store", "reason": "current_entry_does_not_match_history_head"},
+                    )
                 if [info.revision.value for info, _ in history] != list(range(1, len(history) + 1)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "asset_memory_store", "reason": "asset_history_entry_revisions_not_contiguous"},
+                    )
                 for info, value in history:
                     if info.status is StorageEntryStatus.NORMAL and (
                         info.digest != _digest(value) or info.size != len(value)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "asset_memory_store", "reason": "asset_content_digest_or_size_mismatch"},
+                        )
 
     async def head_revision(self) -> StorageRevision:
         async with self._lock:
@@ -318,12 +327,18 @@ class InMemoryAssetBackend:
 
     def import_state(self, raw: object) -> None:
         if not isinstance(raw, dict):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_memory_store", "reason": "snapshot_state_not_object"},
+            )
         revision = raw.get("store_revision")
         current = raw.get("entries")
         versions = raw.get("versions")
         if not isinstance(revision, int) or revision < 0 or not isinstance(versions, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_memory_store", "reason": "snapshot_store_revision_or_versions_invalid"},
+            )
         histories: dict[AssetKey, list[tuple[AssetInfo, bytes]]] = {}
         for item in versions:
             info, value = _decode_entry(item, self._root)
@@ -336,7 +351,10 @@ class InMemoryAssetBackend:
                 info, value = _decode_entry(item, self._root)
                 entries[info.key] = (info, value)
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_memory_store", "reason": "snapshot_current_entries_not_array"},
+            )
         self._revision = revision
         self._entries = entries
         self._versions = histories
@@ -418,7 +436,10 @@ def _encode_entry(info: AssetInfo, value: bytes) -> "dict[str, object]":
 
 def _decode_entry(raw: object, root: AssetRoot) -> "tuple[AssetInfo, bytes]":
     if not isinstance(raw, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_memory_store", "reason": "snapshot_entry_not_object"},
+        )
     try:
         value = base64.b64decode(str(raw["content"]), validate=True)
         info = AssetInfo(
@@ -432,9 +453,15 @@ def _decode_entry(raw: object, root: AssetRoot) -> "tuple[AssetInfo, bytes]":
             normalize_storage_metadata(raw.get("metadata")),
         )
     except (KeyError, TypeError, ValueError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_memory_store", "reason": "snapshot_entry_fields_or_content_encoding_invalid"},
+        ) from error
     if len(value) != info.size or _digest(value) != info.digest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_memory_store", "reason": "snapshot_content_digest_or_size_mismatch"},
+        )
     return info, value
 
 

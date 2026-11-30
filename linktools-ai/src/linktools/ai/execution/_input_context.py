@@ -69,7 +69,10 @@ class ExecutionInputContext:
                        value["repository_instructions"], value["replace_history_system_prompt"], value["unavailable_reason"],
                        value.get("preload_skills", ()))
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_input_context", "reason": "stored_input_context_decode_failed"},
+            ) from error
 
 
 __all__ = ["ExecutionInputContext"]

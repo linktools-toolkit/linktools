@@ -284,7 +284,10 @@ class Execution(Generic[AppT]):
                 if durable_seq is not None:
                     previous = sequences.get(event.execution_id, 0)
                     if durable_seq <= previous:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_observation", "reason": "durable_sequence_repeated_or_regressed"},
+                        )
                     sequences[event.execution_id] = durable_seq
                 if isinstance(event.event, SharedStreamEvent):
                     if event.event.position[0]:

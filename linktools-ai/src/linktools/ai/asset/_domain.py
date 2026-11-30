@@ -84,7 +84,10 @@ class AssetVersionRef:
         if not isinstance(data, bytes):
             raise TypeError("asset version content must be bytes")
         if len(data) != self.size or hashlib.sha256(data).hexdigest() != self.digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_content_verify", "reason": "asset_content_digest_or_size_mismatch"},
+            )
 
     def matches_info(self, info: "AssetInfo") -> bool:
         """Check the captured key, entry revision, and byte integrity fields."""

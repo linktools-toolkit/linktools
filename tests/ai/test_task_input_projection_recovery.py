@@ -87,7 +87,7 @@ async def test_projection_outage_recovers_original_graph_after_restart(
 
             async def commit_then_unknown(*args: object, **kwargs: object) -> object:
                 await mutate(*args, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             async def mark_with_unknown(*args: object, **kwargs: object) -> object:
                 with monkeypatch.context() as fault:
@@ -204,7 +204,7 @@ async def test_projection_replays_only_before_prepared_publication(
                 interrupted = True
                 if published:
                     await publish(*args, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await publish(*args, **kwargs)
 
         monkeypatch.setattr(engine._task_node_runtime, "publish_prepared_agent_input", publish_then_interrupt)
@@ -271,7 +271,7 @@ async def test_uncertain_consumer_start_reuses_prepared_prompt(
             execution = await start(*args, **kwargs)
             if accepted is None:
                 accepted = execution.execution_id
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={"reason": "simulated_unconfirmed_start"})
             return execution
 
         monkeypatch.setattr(type(b.agent_execution), "start", start_then_unknown)

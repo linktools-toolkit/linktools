@@ -66,7 +66,9 @@ class AgentCompiler:
         repository_instructions: RepositoryInstructions | None = None,
     ) -> None:
         if models is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "agent_compile", "reason": "model_resolver_missing",
+            })
         settings = ImmutableJsonMapping({} if defaults is None else defaults)
         agent_settings = settings.get("agent", {})
         if not isinstance(agent_settings, dict):

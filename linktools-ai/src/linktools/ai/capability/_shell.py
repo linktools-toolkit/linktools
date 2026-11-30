@@ -183,7 +183,9 @@ class ShellCapability(AbstractCapability[Any]):
 
     def get_toolset(self) -> AbstractToolset[Any] | None:
         if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "shell_toolset", "reason": "worker_not_bound",
+            })
         return self._toolset
 
 

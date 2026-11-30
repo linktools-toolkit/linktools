@@ -56,7 +56,10 @@ class _ExecutionPayloadCapture:
                                   else decode_domain(value["checkpoint_payload"], bytes))
             return cls(execution, reservation, terminal, audit_events, checkpoint_payload)
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_buffer_decode", "reason": "encoded_entry_invalid"},
+            ) from error
 
 
 @dataclass(slots=True)
@@ -136,7 +139,7 @@ class _ExecutionPayloadBuffer:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if abandon:
             if scope.sealed and any(not entry.settled for entry in scope.entries):
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_buffer_retire"})
             self.discard(execution_id)
         elif any(not entry.settled for entry in scope.entries):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -198,12 +201,18 @@ class _ExecutionPayloadBuffer:
             entry = expected.get(id)
             if (entry is None or id in found or key != execution_id or not isinstance(content, bytes)
                     or hashlib.sha256(content).hexdigest() != entry.digest):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_buffer_read", "reason": "entry_id_owner_or_content_digest_mismatch"},
+                )
             found[id] = content
         if tuple(id for id, _key, _content in entries if not expected[id].settled) != tuple(
             entry.id for entry in scope.entries if not entry.settled
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_buffer_read", "reason": "unsettled_entries_missing_or_out_of_order"},
+            )
         return found
 
     async def read(
@@ -211,7 +220,10 @@ class _ExecutionPayloadBuffer:
     ) -> tuple[_ExecutionPayloadCapture, tuple[str, ...]]:
         scope = self._scopes.get(execution_id)
         if scope is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_buffer_read", "reason": "execution_scope_missing"},
+            )
         async with scope.lock:
             if scope.failure is not None and not (
                 rejection is scope.failure and self.is_rejection(execution_id, rejection)
@@ -220,13 +232,19 @@ class _ExecutionPayloadBuffer:
             try:
                 pending = tuple(entry for entry in scope.entries if not entry.settled)
                 if not pending:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_buffer_read", "reason": "pending_entries_missing"},
+                    )
                 found = await self._read_entries(scope, execution_id)
                 ids = tuple(entry.id for entry in pending)
                 captures = tuple(_ExecutionPayloadCapture.decode(found[id]) for id in ids)
                 for index, captured in enumerate(captures):
                     if captured.execution.execution_id != execution_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_owner_mismatch"},
+                        )
                     if index:
                         previous = captures[index - 1]
                         if (captured.execution.stored_user_input.digest != previous.execution.stored_user_input.digest
@@ -246,7 +264,10 @@ class _ExecutionPayloadBuffer:
                                     or captured.execution.input_context.payload.digest
                                     != previous.execution.input_context.payload.digest)
                                 or captured.audit_events[:len(previous.audit_events)] != previous.audit_events):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_identity_changed"},
+                            )
                 scope.audit_verified = len(captures[-1].audit_events)
                 scope.sealed = scope.sealed or seal
                 return captures[-1], ids
@@ -335,7 +356,10 @@ class _ExecutionPayloadBuffer:
         selected = tuple(entry for entry in scope.entries if entry.id in ids)
         if (len(set(ids)) != len(ids) or set(ids) - scope.confirmed - {entry.id for entry in selected}
                 or any(not entry.admitted for entry in selected)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_buffer_confirmation", "reason": "entries_unknown_duplicate_or_unadmitted"},
+            )
         for entry in selected:
             entry.settled = True
         scope.confirmed.update(ids)

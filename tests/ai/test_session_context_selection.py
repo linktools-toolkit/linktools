@@ -66,9 +66,12 @@ async def test_interrupted_turn_retains_the_request_for_continue(tmp_path, state
         if state == "cancelled":
             await asyncio.wait_for(entered.wait(), timeout=5)
             assert await first.cancel()
-        assert (await first.wait_final(timeout_seconds=5)).status is (
-            ExecutionStatus.CANCELLED if state == "cancelled" else ExecutionStatus.FAILED
-        )
+        final = await first.wait_final(timeout_seconds=5)
+        assert final.status is (ExecutionStatus.CANCELLED if state == "cancelled" else ExecutionStatus.FAILED)
+        if state == "failed":
+            assert final.view["error_code"] == ErrorCode.INTERNAL_ERROR.value
+            assert final.view["safe_error_details"]["phase"]
+            assert "synthetic provider failure" not in repr(final.view["safe_error_details"])
         if reopen:
             await stack.aclose()
             runtime = await open_runtime(stack)

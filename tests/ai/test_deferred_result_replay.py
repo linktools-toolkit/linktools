@@ -517,7 +517,7 @@ async def test_external_concurrent_legacy_winner_selects_retry_projection(inline
 async def test_external_supply_reads_durable_outcome_after_uncertain_commit(committed: bool) -> None:
     service, calls, objects, factory, request = _structured_external_service()
     supply = calls.supply
-    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     async def interrupted_supply(*args, **kwargs):
         if committed:

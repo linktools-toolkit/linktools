@@ -98,7 +98,7 @@ async def test_unknown_release_must_not_report_success_without_envelope(tmp_path
         async def lose_release(_key, *, state, **_options):
             assert state == "succeeded"
             rejected.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(state.session_turns, "finish", lose_release)
@@ -217,7 +217,7 @@ async def test_completed_receipt_old_handoff_after_later_turn(tmp_path, monkeypa
 
         async def lose_acknowledgement(key, **options):
             assert await finish(key, **options)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(turns, "finish", lose_acknowledgement)

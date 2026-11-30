@@ -185,7 +185,7 @@ def test_invalid_storage_path_has_stable_code() -> None:
     ],
 )
 def test_error_codes_have_fixed_retryability(code: ErrorCode, retryable: bool) -> None:
-    assert AIError(code).retryable is retryable
+    assert AIError(code, safe_details={"phase": "fault_injection"}).retryable is retryable
 
 
 @pytest.mark.asyncio

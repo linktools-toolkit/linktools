@@ -96,7 +96,7 @@ async def test_wrong_input_bytes_commit_failed_result_and_reopen_without_loading
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), asyncio.CancelledError()))
+@pytest.mark.parametrize("error", (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"), asyncio.CancelledError()))
 async def test_loader_infrastructure_failure_and_cancellation_are_not_reclassified(
     error: BaseException,
 ) -> None:

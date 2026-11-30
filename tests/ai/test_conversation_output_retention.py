@@ -480,7 +480,7 @@ async def test_unknown_terminal_commit_retains_exactly_one_canonical_turn(
             assert kwargs["state"] == "succeeded"
             assert await original(key, **kwargs)
             lost.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(turns, "finish", finish)
         turn = await runtime.sessions.start_turn("session", "original unknown-commit input", agent="default",
@@ -572,7 +572,7 @@ async def test_split_route_never_publishes_completed_output_before_terminal_rece
                 if publication == "confirmed":
                     return committed
                 assert committed
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(_CanonicalSplitStep, "publish_terminal", publish)

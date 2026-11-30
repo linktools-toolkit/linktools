@@ -255,7 +255,7 @@ async def test_state_turn_commit_unknown_is_confirmed_by_original_receipt(tmp_pa
         first = None if operation == "claim" else await _claim(authority)
         mutation = store.mutate
         attempted = 0
-        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         async def lose_response(callback):
             nonlocal attempted
             attempted += 1
@@ -287,7 +287,7 @@ async def test_state_turn_unknown_without_matching_receipt_stays_unknown(tmp_pat
         first = await _claim(authority)
         before = await _authority_records(store)
         mutation = store.mutate
-        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         attempted = 0
         async def uncertain(callback):
             nonlocal attempted

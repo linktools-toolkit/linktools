@@ -306,7 +306,10 @@ class SqlAssetBackend:
         finally:
             await session.close()
         if not rows:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "asset_metadata_row_missing"},
+            )
         current = int(rows[0]["store_revision"])
         if after == current:
             return MetadataLoad(MetadataLoadMode.PATCH, StorageRevision(str(current)), ())
@@ -315,7 +318,10 @@ class SqlAssetBackend:
                 key = _key_from_data(row["payload_json"])
                 if (row["kind"] != key.kind or bytes(row["asset_id"]) != key.id.encode("utf-8")
                         or row["asset_locator"] != _asset_locator(key.id)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "asset_sql", "reason": "metadata_row_asset_identity_or_locator_mismatch"},
+                    )
         return MetadataLoad(
             MetadataLoadMode.PATCH if after is not None and 0 <= after < current else MetadataLoadMode.REPLACE,
             StorageRevision(str(current)),
@@ -475,9 +481,15 @@ class SqlAssetBackend:
         except AIError:
             raise
         except IntegrityError as error:
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
+                "phase": "asset_sql", "reason": "apply_integrity_conflict",
+                "exception_type": type(error).__name__,
+            }) from error
         except Exception as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "asset_sql", "reason": "apply_transaction_failed",
+                "exception_type": type(error).__name__,
+            }) from error
 
     async def _apply_once_transaction(
         self,
@@ -664,7 +676,10 @@ class SqlAssetBackend:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             info = _info_from_data(row.payload_json)
             if info.key != key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "current_entry_asset_identity_mismatch"},
+                )
             result[key] = (int(row.id), info)
         return result
 
@@ -699,7 +714,10 @@ class SqlAssetBackend:
             if bytes(row["asset_id"]) != key.id.encode("utf-8"):
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if _info_from_data(row["payload_json"]).key != key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "version_entry_asset_identity_mismatch"},
+                )
         return tuple(_summary(_info_from_data(row["payload_json"])) for row in rows)
 
     async def get_at_revision(self, key: AssetKey, entry_revision: StorageEntryRevision) -> bytes | None:
@@ -727,7 +745,10 @@ class SqlAssetBackend:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         info = _info_from_data(row["payload_json"])
         if info.key != key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "revision_entry_asset_identity_mismatch"},
+            )
         return (
             None
             if info.status is not StorageEntryStatus.NORMAL
@@ -746,7 +767,10 @@ class SqlAssetBackend:
         finally:
             await session.close()
         if value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "asset_store_revision_missing"},
+            )
         return int(value)
 
     async def validate_integrity(self) -> None:
@@ -761,10 +785,16 @@ class SqlAssetBackend:
             namespace = self._namespace
             head = await self._context.run_statement(session.scalar(select(heads.c.store_revision).where(heads.c.namespace == namespace)))
             if head is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "asset_history_head_missing"},
+                )
             head_revision = int(head)
             if head_revision < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "asset_history_head_revision_negative"},
+                )
             entry_rows = (
                 (
                     await self._context.run_statement(session.execute(
@@ -805,7 +835,10 @@ class SqlAssetBackend:
             checked_objects.add(reference.key)
             stat = await self._object_store.stat(reference.key)
             if stat is None or stat.digest != info.digest or stat.size != info.size:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "retained_object_missing_or_digest_or_size_mismatch"},
+                )
         grouped: dict[AssetKey, list[tuple[Mapping[str, object], AssetInfo]]] = {}
         for row, info in parsed_history:
             grouped.setdefault(info.key, []).append((row, info))
@@ -813,45 +846,83 @@ class SqlAssetBackend:
         for key, rows in grouped.items():
             revisions = [info.revision.value for _, info in rows]
             if revisions != list(range(1, len(revisions) + 1)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "entry_revisions_not_contiguous"},
+                )
             current = current_by_key.get(key)
             if current is None or current[1].revision.value != revisions[-1]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "current_entry_missing_or_revision_mismatched"},
+                )
             if current[1] != rows[-1][1]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "current_entry_differs_from_history_head"},
+                )
             store_revisions = [int(info.store_revision.value) for _, info in rows]
             if store_revisions != sorted(store_revisions) or len(set(store_revisions)) != len(store_revisions):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "store_revisions_unsorted_or_duplicate"},
+                )
         if set(current_by_key) != set(grouped):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "current_entry_set_differs_from_history"},
+            )
         store_revisions = [int(info.store_revision.value) for _, info in (*parsed_entries, *parsed_history)]
         if head_revision == 0 and store_revisions:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "empty_store_head_has_version_history"},
+            )
         if head_revision > 0 and (not store_revisions or max(store_revisions) != head_revision):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "store_head_revision_differs_from_history"},
+            )
         _logger.info("SQL Asset integrity validated")
 
     def _audit_info(self, row: Mapping[str, object], head: int) -> AssetInfo:
         try:
             info = _info_from_data(row["payload_json"])
             if row["kind"] != info.key.kind or row["asset_id"] != info.key.id.encode("utf-8"):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "row_asset_identity_differs_from_payload"},
+                )
             if row["asset_locator"] != _asset_locator(info.key.id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "row_asset_locator_mismatch"},
+                )
             if int(row["entry_revision"]) != info.revision.value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "row_entry_revision_differs_from_payload"},
+                )
             store_revision = int(info.store_revision.value)
             if store_revision < 1 or store_revision > head:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "asset_sql", "reason": "row_store_revision_outside_head"},
+                )
             return info
         except AIError:
             raise
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "asset_sql", "reason": "audit_row_payload_invalid"},
+            ) from error
 
     def _ensure_ready(self) -> None:
         if not self._ready:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "asset_sql", "reason": "store_not_initialized",
+            })
 
 
 def _asset_locator(asset_id: str) -> str:
@@ -878,27 +949,42 @@ def _info_data(info: AssetInfo) -> dict[str, JsonValue]:
 
 def _asset_info_fields(data: Mapping[str, object]) -> Mapping[str, object]:
     if set(data) != {"v", "value"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_envelope_fields_invalid"},
+        )
     version = data["v"]
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_version_invalid"},
+        )
     if version != _ASSET_INFO_VERSION:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     value = data["value"]
     if not isinstance(value, Mapping) or set(value) != _ASSET_INFO_FIELDS:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_fields_missing_or_unknown"},
+        )
     return value
 
 
 def _asset_text(value: object) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_expected_nonempty_text"},
+        )
     return value
 
 
 def _asset_int(value: object, *, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_integer_below_minimum_or_invalid"},
+        )
     return value
 
 
@@ -907,19 +993,31 @@ def _asset_datetime(value: object) -> datetime:
     try:
         parsed = datetime.fromisoformat(raw)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_timestamp_parse_failed"},
+        ) from error
     if parsed.tzinfo is None or parsed.isoformat() != raw:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_timestamp_not_canonical_or_timezone_aware"},
+        )
     return parsed
 
 
 def _info_from_data(data: Mapping[str, object]) -> AssetInfo:
     if not isinstance(data, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_envelope_not_object"},
+        )
     value = _asset_info_fields(data)
     metadata = value["metadata"]
     if not isinstance(metadata, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_metadata_not_object"},
+        )
     content = value["content"]
     try:
         return AssetInfo(
@@ -936,7 +1034,10 @@ def _info_from_data(data: Mapping[str, object]) -> AssetInfo:
     except AIError:
         raise
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_info_fields_invalid"},
+        ) from error
 
 
 def _key_from_data(data: Mapping[str, object]) -> AssetKey:
@@ -944,7 +1045,10 @@ def _key_from_data(data: Mapping[str, object]) -> AssetKey:
     try:
         return AssetKey(_asset_text(value["kind"]), _asset_text(value["id"]))
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "asset_key_fields_invalid"},
+        ) from error
 
 def _next_info(
     change: StorageChange[AssetKey, bytes], previous: AssetInfo | None, store_revision: int, digest: str
@@ -1014,7 +1118,10 @@ async def _put_asset_object(store: ObjectStore, key: str, value: bytes, digest: 
 
 async def _read_asset_object(store: ObjectStore, namespace: str, key: AssetKey, info: AssetInfo) -> bytes:
     if info.key != key:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "object_asset_identity_mismatch"},
+        )
     reference = _asset_object_ref(store, namespace, info)
     return await _read_object_bytes(store, reference.key, reference.digest, reference.size)
 
@@ -1024,7 +1131,10 @@ def _asset_object_ref(store: ObjectStore, namespace: str, info: AssetInfo) -> Ob
     if (content is None or content.kind != "object" or content.ref is None
             or content.ref.store_id != store.store_id
             or content.ref.key != _asset_object_key(namespace, info.digest)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "asset_sql", "reason": "content_reference_missing_or_store_or_key_mismatch"},
+        )
     return content.ref
 
 

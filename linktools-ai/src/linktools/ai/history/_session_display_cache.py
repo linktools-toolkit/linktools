@@ -221,7 +221,10 @@ class SessionDisplayCache:
                 # capture. Only authoritative absence is an integrity failure.
                 records = await self._executions.get_many_fresh(ids, tenant_id=principal.tenant_id)
             if len(records) != len(ids):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_validate", "reason": "cached_turn_record_batch_incomplete"},
+                )
             if current_revision:
                 active = SessionManager.validate_admission(
                     record, records.get(record.active_execution_id) if record.active_execution_id else None,
@@ -246,7 +249,10 @@ class SessionDisplayCache:
                 )
                 retained = {value.execution_id: self._display_commit_identity(value) for value in current_commits}
                 if any(records[key].completed_at is None for key in commits):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_validate", "reason": "committed_turn_not_completed"},
+                    )
                 if any(retained.get(key) != identity for key, identity in commits.items()):
                     return False
             if required_end == 0:

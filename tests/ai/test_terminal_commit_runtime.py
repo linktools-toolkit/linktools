@@ -322,7 +322,7 @@ async def test_pending_unknown_commit_reconciles_without_replaying_model_or_comm
                 writes.append(1)
                 if len(writes) == 1:
                     committed.set()
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
         async def fail_confirmation(owner, stores, callback):
             if owner is storage_group and committed.is_set() and unavailable:

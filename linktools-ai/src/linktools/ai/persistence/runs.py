@@ -308,7 +308,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         if source is None:
             return run
         if replace(run, metadata=source.metadata) != source:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "canonical_trace_source_mismatch"},
+            )
         return source
 
     def _confirm_native_event_projection(self, events: Sequence[StepEvent]) -> None:
@@ -374,7 +377,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 or root.count != len(snapshot)
                 or not native.can_reuse_message_root(root, raw_digest=digest, raw_size=size)):
             if resumed:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "run_persistence", "reason": "resumed_message_root_not_reusable"},
+                )
             return
         offset = self.trace_persistence.offsets.setdefault(agent_run_id, _ProjectionOffset())
         if resumed:
@@ -570,7 +576,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 if str(start) != raw_start or start < 0:
                     raise ValueError("invalid snapshot transcript boundary")
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "context_baseline_decode_failed"},
+                ) from error
             self._checkpoint_transcript_starts[agent_run_id] = start
             self._checkpoint_transcript_runs[agent_run_id] = source_run.metadata.get(
                 "linktools.transcript_run_id", source_run.run_id,
@@ -739,7 +748,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             return
         repository = self._execution_repository
         if repository is None or self._tenant_id is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "execution_repository_or_tenant_missing"},
+            )
 
         await repository.require_active_producer(
             execution_id, tenant_id=self._tenant_id, expected_producer_generation=producer_generation,
@@ -765,14 +777,20 @@ class RuntimeAgentRunStore(AgentRunStore):
         if not self.execution_persistence(agent_run_id)[1]:
             return staged
         if staged is None or staged.context_messages is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "conversation_checkpoint_staged_context_missing"},
+            )
         reader = self.checkpoint_persistence.reader
         native_run = await reader.get_run(run_id=agent_run_id)
         snapshot = await reader.latest_snapshot(run_id=agent_run_id, include_interrupted=include_interrupted)
         if snapshot is None:
             return None
         if native_run is None or native_run.run_id != snapshot.run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "conversation_checkpoint_native_run_mismatch"},
+            )
         checkpoint = reader.project_checkpoint(native_run, snapshot, include_transcript=False)
         try:
             messages = reader.project_checkpoint(native_run, snapshot).messages
@@ -876,7 +894,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             (interaction,), include_client_requests=include_client_requests, include_content=include_content,
         )
         if len(values) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "model_interaction_cardinality_invalid"},
+            )
         return values[0]
 
     async def resolve_model_interactions(
@@ -896,7 +917,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             )
             agent_run_ids = {value.agent_run_id for value in staged}
             if len(agent_run_ids) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "model_interaction_mixed_run_identifiers"},
+                )
             agent_run_id = staged[0].agent_run_id
             transcript = self._staging.staged_transcript(agent_run_id) if include_content else None
             local_messages = (() if transcript is None else transcript.messages)
@@ -906,7 +930,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 for item in projection.items:
                     if isinstance(item, StagedContextSpan):
                         if item.end > len(local_messages):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "run_persistence", "reason": "local_projection_range_out_of_bounds"},
+                            )
                         messages.extend(local_messages[item.start : item.end])
                     elif isinstance(item, StagedContextInline):
                         decoded = decode_model_messages(
@@ -928,7 +955,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                         resolved = await self.resolve_transcript_message_refs(refs)
                         messages.extend(value.message for value in resolved)
                     else:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "run_persistence", "reason": "transcript_reference_not_available"},
+                        )
                 return tuple(messages)
 
             try:
@@ -989,21 +1019,33 @@ class RuntimeAgentRunStore(AgentRunStore):
                         for record, staged_value in zip(archived, staged, strict=True)
                     )
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "archived_interaction_identity_or_count_mismatch"},
+                    )
                 resolved = (await load() if load is not None else await archive.resolve_model_interactions(
                     archived, include_client_requests=include_client_requests, include_content=include_content,
                 ))
                 if len(resolved) != len(staged):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "interaction_resolution_count_mismatch"},
+                    )
                 result: list[object] = []
                 for staged_value, value in zip(staged, resolved, strict=True):
                     if not isinstance(value, tuple) or len(value) != 5:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "run_persistence", "reason": "resolved_interaction_projection_shape_invalid"},
+                        )
                     request, response, envelope, client_requests, stream_responses = value
                     if staged_value.stream_attempts is not None and (
                         stream_responses is None or len(stream_responses) != len(staged_value.stream_attempts)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "run_persistence", "reason": "stream_response_attempt_count_mismatch"},
+                        )
                     result.append(
                         (
                             request,
@@ -1043,7 +1085,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                     owner_id=owner_id,
                 )
             return await archive.load_loaded_model_context(owner_id=owner_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "run_persistence", "reason": "model_context_archive_missing"},
+        )
 
     async def resolve_transcript_message_refs(
         self,
@@ -1051,7 +1096,10 @@ class RuntimeAgentRunStore(AgentRunStore):
     ) -> tuple[LoadedContextMessage, ...]:
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "context_message_reference_archive_missing"},
+            )
         return await archive.resolve_transcript_message_refs(refs)
 
 
@@ -1072,7 +1120,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                    if include_interrupted and checkpoint is not None and checkpoint.state == "interrupted"
                    else self._archive_for_run(PersistenceDomain.CONVERSATION, agent_run_id))
         if run is None or checkpoint is None or archive is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "conversation_checkpoint_archive_or_run_missing"},
+            )
         if isinstance(archive, StateStepArchive):
             checkpoint = await archive.relocate_conversation_checkpoint(
                 run,
@@ -1091,14 +1142,23 @@ class RuntimeAgentRunStore(AgentRunStore):
         if target not in {PersistenceDomain.TRACE, PersistenceDomain.CONVERSATION}:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if target is PersistenceDomain.TRACE and execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_archive_requires_execution_identity"},
+            )
         destination = self._archives.get(target)
         if destination is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "run_persistence", "reason": "destination_archive_missing"},
+            )
         run = await destination.get_agent_run(agent_run_id=agent_run_id)
         checkpoint = await destination.latest_checkpoint(agent_run_id=agent_run_id)
         if run is None or checkpoint is None or checkpoint.state != "complete":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "recovery_run_or_completed_checkpoint_missing"},
+            )
 
     def trace_buffer_failure_settled(
         self, agent_run_id: str, *, execution_id: str, producer_generation: int,
@@ -1143,7 +1203,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         await self._ensure_business()
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "trace_transcript_archive_missing"},
+            )
         failed_agent_run_ids = tuple(
             run_id for run_id, producer in self._execution_producers.items()
             if producer[0] == execution_id and self.trace_persistence.failed_admission_settled(run_id)
@@ -1232,9 +1295,15 @@ class RuntimeAgentRunStore(AgentRunStore):
                                 # No Trace packet was admitted. The execution control
                                 # seal must not manufacture a run from the rejected tail.
                                 break
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "run_persistence", "reason": "terminal_archive_run_missing"},
+                            )
                         if captured_seal is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "run_persistence", "reason": "terminal_capture_seal_missing"},
+                            )
                         captured.append(
                             (
                                 captured_seal,
@@ -1265,7 +1334,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 projection = replace(projection, run=self._canonical_trace_run(projection.run))
                 durable_head = durable_heads.get(projection.run.agent_run_id)
                 if durable_head is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "terminal_durable_head_missing"},
+                    )
                 batch, observation, interaction_archive = await prepare(projection.run)
                 local_base = 0
                 local_count = (projection.target_message_index if projection.transcript is not None
@@ -1354,7 +1426,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         """Prove a clipped Graph suffix from this exact owned Trace terminal seal."""
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "graph_suffix_trace_archive_missing"},
+            )
         matches = tuple(value for value in plan.projections if value.run.agent_run_id == agent_run_id)
         seal = self._terminal_seals.get(agent_run_id)
         if (plan.execution_id != execution_id or len(matches) != 1 or seal is None
@@ -1367,12 +1442,18 @@ class RuntimeAgentRunStore(AgentRunStore):
         start, end = len(approved_prefix), len(messages)
         if (projection.producer_generation != producer_generation or start >= end
                 or messages[:start] != tuple(approved_prefix)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_suffix_generation_or_prefix_mismatch"},
+            )
         observation = projection.observation
         traced_count = (projection.target_transcript_message_count if observation is None
                         else observation.target_message_count)
         if native_alias is not None and native_alias.count != end:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_suffix_native_alias_count_mismatch"},
+            )
         if traced_count == end - start and start:
             # Trace can start at the first request made by this run, whereas
             # the Step checkpoint also includes its accepted conversation prefix.
@@ -1384,7 +1465,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         if (traced_count != end or observation is not None and (
             observation.owner_id != agent_run_id or not 0 <= retained_end <= end
         )):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_suffix_retained_bounds_mismatch"},
+            )
 
         retained = await archive.transcript_repository.capture_raw_native_range(
             agent_run_id, start=0, end=retained_end,
@@ -1395,7 +1479,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         for root, body in retained:
             next_cursor = cursor + root.count
             if tuple(body) != messages[cursor:next_cursor]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "trace_suffix_retained_messages_mismatch"},
+                )
             if next_cursor > start:
                 clipped = root.slice(max(start - cursor, 0), root.count)
                 if native_alias is not None and clipped != native_alias.slice(max(start, cursor), next_cursor):
@@ -1403,7 +1490,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 roots.append(clipped)
             cursor = next_cursor
         if cursor != retained_end:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_suffix_retained_range_incomplete"},
+            )
 
         if observation is not None:
             for chunk in observation.chunks:
@@ -1414,7 +1504,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                         or chunk.content.count != chunk.message_count
                         or MessageArchive().snapshot(messages[cursor:next_cursor]).encoded_digest()
                            != (chunk.raw_digest, chunk.raw_size)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "trace_suffix_chunk_content_mismatch"},
+                    )
                 if next_cursor > start:
                     clipped = chunk.content.slice(max(start - cursor, 0), chunk.message_count)
                     if native_alias is not None and clipped != native_alias.slice(max(start, cursor), next_cursor):
@@ -1424,7 +1517,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         if cursor != end or not roots or any(
             (root.group_id, root.store_key) != (roots[0].group_id, roots[0].store_key) for root in roots
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_suffix_native_roots_inconsistent"},
+            )
         if native_alias is not None and alias_matches:
             return native_alias.slice(start, end)
         # The grouped terminal verifies ordered physical leaf identity when
@@ -1437,7 +1533,10 @@ class RuntimeAgentRunStore(AgentRunStore):
     ) -> None:
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "checkpoint_trace_archive_missing"},
+            )
         projections = {value.run.agent_run_id: value for value in plan.projections}
         for agent_run_id, _token in plan.seal_tokens:
             await self._settle_committed_terminal_projection(
@@ -1483,9 +1582,15 @@ class RuntimeAgentRunStore(AgentRunStore):
             seal = self._terminal_seals.get(agent_run_id)
             flight = self._durability_flights.get(agent_run_id)
             if require_owned and (seal is None or flight is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "owned_terminal_seal_or_flight_missing"},
+                )
             if (seal is None) != (flight is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "terminal_seal_and_flight_disagree"},
+                )
             if seal is not None and (
                 seal.execution_id != plan.execution_id
                 or seal.token != token
@@ -1579,7 +1684,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         offset = self.trace_persistence.offsets.setdefault(agent_run_id, _ProjectionOffset())
         projection = self._staging.capture_projection_local(agent_run_id, offset)
         if projection is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "projection_checkpoint_capture_missing"},
+            )
         return projection
 
     def _ensure_run_mutable(self, agent_run_id: str) -> None:
@@ -1600,7 +1708,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             if not self.execution_persistence(agent_run_id)[1]:
                 run = self._staging.get_agent_run_local(agent_run_id)
                 if run is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "captured_checkpoint_run_missing"},
+                    )
                 checkpoint = self._staging.latest_checkpoint_local(agent_run_id, include_interrupted=include_interrupted)
                 checkpoints = () if checkpoint is None else (checkpoint,)
                 return encode_projection_payload(CapturedExecutionProjection(
@@ -1632,7 +1743,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                         projection.base_checkpoint_offset, projection.base_interaction_offset,
                         projection.target_interaction_offset, projection.base_message_index,
                         projection.target_message_index) != (0, 0, 0, 0, 0, 0, 0)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "checkpoint_projection_identity_or_shape_mismatch"},
+                )
             return projection.run, None if not projection.checkpoints else projection.checkpoints[0]
         try:
             captured = json.loads(content)
@@ -1644,7 +1758,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                     or captured["producer_generation"] != producer_generation):
                 raise ValueError("invalid snapshot reference")
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "checkpoint_capture_decode_failed"},
+            ) from error
         reader = self.checkpoint_persistence.reader
         run = await reader.get_agent_run(agent_run_id=agent_run_id)
         # A terminal reference verifies native context/state, never demands a
@@ -1655,7 +1772,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         )
         if (run is None or captured["snapshot_key"] != (None if checkpoint is None else checkpoint.idempotency_key)
                 or captured["snapshot_state"] != (None if checkpoint is None else checkpoint.state)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "checkpoint_capture_snapshot_metadata_mismatch"},
+            )
         return run, checkpoint
 
     async def capture_buffered_execution_projection(
@@ -2028,7 +2148,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 if (not self.step_store.can_reuse_message_root(resumed[1], raw_digest=digest, raw_size=size)
                         or MessageArchive().snapshot(captured.transcript.messages[:count]).encoded_digest()
                         != resumed[2][left:left + count].encoded_digest()):
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "run_persistence", "reason": "resumed_transcript_prefix_not_reusable"},
+                    )
                 # Carry the old exact scope through any overlap; only this
                 # attempt's tail may go through ordinary native preparation.
                 source = resumed
@@ -2156,7 +2279,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             if prepared.checkpoints and head.checkpoint_count == expected_head.checkpoint_count and head.projection_digest != expected_head.projection_digest:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "run_persistence", "reason": "checkpoint_readback_projection_digest_mismatch"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.COMMITTED,
@@ -2177,7 +2303,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         )
         if result.state is DurableCommitState.COMMITTED:
             if result.value is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "execution_projection_commit_value_missing"},
+                )
             await self.finalize_execution_projection(
                 flight,
                 captured,
@@ -2365,9 +2494,15 @@ class RuntimeAgentRunStore(AgentRunStore):
                         agent_run_id=agent_run_id, include_interrupted=True,
                     )
                     if checkpoint is not None and checkpoint.agent_run_id != agent_run_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "run_persistence", "reason": "terminal_attempt_checkpoint_run_mismatch"},
+                        )
             if checkpoint is None or checkpoint.state != "complete":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "run_persistence", "reason": "terminal_attempt_completed_checkpoint_missing"},
+                )
 
     async def release_execution_staging(self, execution_id: str) -> None:
         """Release only this producer's captured runs after durable handoff."""
@@ -2399,7 +2534,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         await self._ensure_business()
         repository = self._execution_repository
         if repository is None or self._tenant_id is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "execution_repository_or_tenant_missing"},
+            )
         producers = tuple((run_id, producer) for run_id, producer in self._execution_producers.items()
                           if producer[0] == execution_id)
         for agent_run_id, producer in producers:
@@ -2464,7 +2602,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         if not isinstance(archive, StateStepArchive):
             if archive is None and agent_run_id not in self.trace_persistence.dirty:
                 return
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "pending_trace_archive_missing"},
+            )
         await archive.require_revoked_execution_producer(
             execution_id=execution_id, producer_generation=producer_generation,
             terminal_execution=terminal_execution,
@@ -2502,7 +2643,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                         completion = existing.completion
                     else:
                         if agent_run_id in self.trace_persistence.dirty:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "run_persistence", "reason": "released_trace_projection_still_dirty"},
+                            )
                         self._publish_model_interaction_change(agent_run_id)
                         self._staging.release_agent_run_local(agent_run_id)
                         self._run_sources.pop(agent_run_id, None)

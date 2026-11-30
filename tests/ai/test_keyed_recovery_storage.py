@@ -186,7 +186,7 @@ async def test_recovery_receipt_reconciles_lost_commit_acknowledgement(
         result = await original(current_group, stores, callback)
         if current_group is group and not interrupted:
             interrupted = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(type(group), "mutate", lose_ack)

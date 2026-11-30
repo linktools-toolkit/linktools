@@ -213,16 +213,25 @@ class Snapshot:
 
         workspace = manifest.get("workspace")
         if not isinstance(workspace, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_manifest_not_object"},
+            )
         present = workspace.get("present")
         entries = workspace.get("entries")
         if (
             not isinstance(present, bool)
             or not isinstance(entries, list)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_presence_or_entries_invalid"},
+            )
         if not present and entries:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "absent_workspace_contains_entries"},
+            )
         kinds = _validate_workspace_entries(entries)
         workspace_count, workspace_bytes = _workspace_snapshot_usage(workspace)
         total_bytes = (
@@ -238,15 +247,27 @@ class Snapshot:
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
         for raw_object in storage_objects:
             if not isinstance(raw_object, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_snapshot", "reason": "snapshot_object_entry_not_object"},
+                )
             source = _object_ref_from_payload(raw_object.get("source"))
             content = _object_ref_from_payload(raw_object.get("content"))
             if source.digest != content.digest or source.size != content.size:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "runtime_snapshot",
+                        "reason": "snapshot_object_source_and_target_size_or_digest_differ",
+                    },
+                )
             await _verify_object(object_store, content)
         for entry in entries:
             if not isinstance(entry, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_not_object"},
+                )
             if kinds[cast(str, entry["path"])] != "file":
                 continue
             content = _object_ref_from_payload(entry.get("content"))
@@ -275,7 +296,10 @@ class Snapshot:
         storage_manifest = parse_storage_snapshot_manifest(storage_payload)
         storage_objects = storage_manifest.get("objects", [])
         if not isinstance(storage_objects, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "storage_manifest_objects_not_list"},
+            )
         refs.extend(
             _object_ref_from_payload(cast(Mapping[str, object], entry)["content"])
             for entry in storage_objects
@@ -285,7 +309,10 @@ class Snapshot:
         if not isinstance(raw_workspace, Mapping) or not isinstance(
             raw_workspace.get("entries"), list
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_manifest_or_entries_invalid"},
+            )
         entries = cast(list[object], raw_workspace["entries"])
         kinds = _validate_workspace_entries(entries)
         refs.extend(
@@ -392,7 +419,10 @@ class Snapshot:
                     )
                     await asyncio.to_thread(_fsync_tree, staging)
                 except OSError as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_UNAVAILABLE,
+                        safe_details={"phase": "snapshot_filesystem", "reason": "staged_snapshot_write_or_sync_failed"},
+                    ) from error
                 generation_root = root / "generations" / generation
                 generation_root.parent.mkdir(parents=True, exist_ok=True)
                 publish_lock = locks / "publish.lock"
@@ -430,7 +460,10 @@ class Snapshot:
                             )
                             await asyncio.to_thread(_fsync_directory, root)
                         except OSError as error:
-                            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                            raise AIError(
+                                ErrorCode.STORAGE_UNAVAILABLE,
+                                safe_details={"phase": "snapshot_filesystem", "reason": "generation_publish_or_sync_failed"},
+                            ) from error
                         value = {
                             "snapshot_digest": ref.digest,
                             "generation": generation,
@@ -614,7 +647,10 @@ async def _capture_workspace(
         try:
             before = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_before_digest"},
+            ) from error
         remaining = limits.max_bytes - total_bytes
         if before.st_size > remaining:
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
@@ -622,7 +658,10 @@ async def _capture_workspace(
         try:
             after_digest = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_after_digest"},
+            ) from error
         if not _same_file_snapshot(before, after_digest, size):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
@@ -636,7 +675,10 @@ async def _capture_workspace(
         try:
             after_publish = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_after_publish"},
+            ) from error
         if not _same_file_snapshot(before, after_publish, size):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
@@ -669,17 +711,26 @@ async def _restore_workspace(
     limits: SnapshotLimits,
 ) -> Path | None:
     if not isinstance(raw, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_manifest_not_object"},
+        )
     present = raw.get("present")
     entries = raw.get("entries")
     if (
         not isinstance(present, bool)
         or not isinstance(entries, list)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_presence_or_entries_invalid"},
+        )
     if not present:
         if entries:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "absent_workspace_contains_entries"},
+            )
         return None
     if len(entries) > limits.max_entries:
         raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
@@ -703,7 +754,10 @@ async def _restore_workspace(
 
     for entry in entries:
         if not isinstance(entry, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_not_object"},
+            )
         relative = cast(str, entry["path"])
         if kinds[relative] != "file":
             continue
@@ -721,7 +775,10 @@ async def _restore_workspace(
             current_mode = destination.stat().st_mode
             os.chmod(destination, (current_mode & ~0o111) | mode)
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "restore_executable_bits_failed"},
+            ) from error
 
     entry_by_path = {
         cast(str, entry["path"]): entry
@@ -731,7 +788,10 @@ async def _restore_workspace(
     links: list[tuple[Path, str, bool]] = []
     for entry in entries:
         if not isinstance(entry, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_not_object"},
+            )
         relative = cast(str, entry["path"])
         if kinds[relative] != "symlink":
             continue
@@ -809,20 +869,35 @@ def _workspace_entry_kind(entry: Mapping[str, object]) -> str:
     has_symlink = "symlink" in entry
     has_content = "content" in entry
     if sum((is_directory, has_symlink, has_content)) != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_kind_not_unique"},
+        )
     if is_directory:
         if set(entry) - {"path", "directory"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "unexpected_workspace_directory_fields"},
+            )
         return "directory"
     if has_symlink:
         if set(entry) - {"path", "symlink"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "unexpected_workspace_symlink_fields"},
+            )
         return "symlink"
     if set(entry) - {"path", "mode", "content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "unexpected_workspace_file_fields"},
+        )
     mode = entry.get("mode", 0)
     if isinstance(mode, bool) or not isinstance(mode, int) or mode & ~0o111:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_file_executable_bits_invalid"},
+        )
     _object_ref_from_payload(entry.get("content"))
     return "file"
 
@@ -830,13 +905,19 @@ def _workspace_entry_kind(entry: Mapping[str, object]) -> str:
 def _validate_workspace_entry(entry: Mapping[str, object]) -> str:
     value = entry.get("path")
     if not isinstance(value, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_path_not_text"},
+        )
     path = _safe_relative_path(value)
     kind = _workspace_entry_kind(entry)
     if kind == "symlink":
         target = entry.get("symlink")
         if not isinstance(target, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_symlink_target_not_text"},
+            )
         _safe_symlink_target(path, target)
     return kind
 
@@ -847,7 +928,10 @@ def _validate_workspace_entries(entries: list[object]) -> dict[str, str]:
     values: dict[str, Mapping[str, object]] = {}
     for raw_entry in entries:
         if not isinstance(raw_entry, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_not_object"},
+            )
         kind = _validate_workspace_entry(raw_entry)
         path = cast(str, raw_entry["path"])
         if path in kinds:
@@ -866,7 +950,10 @@ def _validate_workspace_entries(entries: list[object]) -> dict[str, str]:
             parent = "/".join(parts[:index])
             parent_kind = kinds.get(parent)
             if parent_kind is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_parent_directory_missing"},
+                )
             if parent_kind != "directory":
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
         if kind == "symlink":
@@ -895,7 +982,10 @@ def _resolve_workspace_entry_kind(
         entry = entries[current]
         target = entry.get("symlink")
         if not isinstance(target, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_symlink_target_not_text"},
+            )
         current = _safe_symlink_target(current, target)
 
 
@@ -917,7 +1007,10 @@ async def _require_restored_writer_profile(restored: RestoredSnapshot, expected:
         if actual != expected:
             raise AIError(ErrorCode.SNAPSHOT_CONFLICT, "Restored SQLite writer profile does not match")
     except (OSError, SQLAlchemyError) as error:
-        primary_error = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        primary_error = AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "restored_sqlite_profile_read_failed"},
+        )
         raise primary_error from error
     except BaseException as error:
         primary_error = error
@@ -944,7 +1037,10 @@ async def _verify_restored_generation(
     namespace = manifest.get("namespace")
     tenant_id = manifest.get("tenant_id")
     if not isinstance(namespace, str) or not isinstance(tenant_id, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "snapshot_manifest_namespace_or_tenant_invalid"},
+        )
     probe_store = InMemoryObjectStore("snapshot-freshness")
     try:
         async with Persistence.open(
@@ -984,14 +1080,20 @@ async def _verify_restored_generation(
     workspace_root = root / "workspace"
     workspace = manifest.get("workspace")
     if not isinstance(workspace, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_manifest_not_object"},
+        )
     present = workspace.get("present")
     expected = workspace.get("entries")
     if (
         not isinstance(present, bool)
         or not isinstance(expected, list)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_presence_or_entries_invalid"},
+        )
     if not present:
         if expected or workspace_root.exists():
             raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -1051,7 +1153,10 @@ def _read_generation_manifest(root: Path) -> Mapping[str, object]:
         payload = (root / "snapshot.json").read_bytes()
         value = json.loads(payload.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "generation_manifest_read_or_decode_failed"},
+        ) from error
     if not isinstance(value, Mapping) or value.get("kind") != "runtime-snapshot":
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     return value
@@ -1072,11 +1177,17 @@ def _workspace_snapshot_usage(
 ) -> tuple[int, int]:
     entries = workspace.get("entries")
     if not isinstance(entries, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "workspace_entries_not_list"},
+        )
     total_bytes = 0
     for entry in entries:
         if not isinstance(entry, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "workspace_entry_not_object"},
+            )
         if "content" in entry:
             total_bytes += _object_ref_from_payload(entry["content"]).size
     return len(entries), total_bytes
@@ -1108,13 +1219,22 @@ async def _verify_object(store: ObjectStore, ref: ObjectRef) -> None:
     size = 0
     async for chunk in store.open(ref.key):
         if not isinstance(chunk, bytes) or not chunk:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "snapshot_object_reader_returned_invalid_chunk"},
+            )
         size += len(chunk)
         if size > ref.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_snapshot", "reason": "snapshot_object_exceeds_declared_size"},
+            )
         digest.update(chunk)
     if size != ref.size or digest.hexdigest() != ref.digest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "snapshot_object_size_or_digest_mismatch"},
+        )
 
 
 async def _copy_object(
@@ -1147,7 +1267,13 @@ async def _write_object_file(
     try:
         async for chunk in store.open(ref.key):
             if not isinstance(chunk, bytes) or not chunk:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "runtime_snapshot",
+                        "reason": "snapshot_object_reader_returned_invalid_chunk",
+                    },
+                )
             size += len(chunk)
             if size > ref.size or size > max_bytes:
                 raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
@@ -1158,14 +1284,20 @@ async def _write_object_file(
     finally:
         await asyncio.to_thread(handle.close)
     if size != ref.size or digest.hexdigest() != ref.digest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "restored_object_size_or_digest_mismatch"},
+        )
 
 
 async def _read_file_digest(path: Path, limit: int) -> tuple[str, int]:
     try:
         return await asyncio.to_thread(_read_file_digest_sync, path, limit)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "source_digest_read_failed"},
+        ) from error
 
 
 def _read_file_digest_sync(path: Path, limit: int) -> tuple[str, int]:
@@ -1208,9 +1340,15 @@ async def _read_manifest(
     try:
         value = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "snapshot_manifest_not_utf8_json"},
+        ) from error
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "snapshot_manifest_not_object"},
+        )
     if value.get("kind") != "runtime-snapshot":
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     _require_snapshot_format_version(value.get("format_version"))
@@ -1219,7 +1357,10 @@ async def _read_manifest(
 
 def _require_snapshot_format_version(value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "snapshot_format_version_invalid"},
+        )
     if value != 1:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
 
@@ -1261,9 +1402,15 @@ def _read_current(path: Path) -> Mapping[str, object] | None:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "current_generation_pointer_read_or_decode_failed"},
+        ) from error
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_snapshot", "reason": "current_generation_pointer_not_object"},
+        )
     return value
 
 
@@ -1275,11 +1422,14 @@ def _write_current(path: Path, value: Mapping[str, object]) -> None:
         os.replace(temporary, path)
     except OSError as error:
         temporary.unlink(missing_ok=True)
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "generation_pointer_write_or_replace_failed"},
+        ) from error
     try:
         _fsync_directory(path.parent)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "snapshot_current_pointer"}) from error
 
 
 def _write_bytes_durable(path: Path, value: bytes) -> None:

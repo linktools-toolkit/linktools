@@ -153,7 +153,10 @@ def _timeline_turn_message_range(
     expected_cursor: ConversationCursor | None,
 ) -> tuple[int, int]:
     if not prepared.checkpoints:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "checkpoints_disabled_for_requested_message_range"},
+        )
     local_start = min(
         (chunk.first_message_index for chunk in prepared.checkpoints[0].chunks),
         default=None,
@@ -163,14 +166,23 @@ def _timeline_turn_message_range(
         start = history.inherited_message_count + local_start
     elif expected_cursor is None:
         if history.inherited_message_count != 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "inherited_messages_on_new_checkpoint_history"},
+            )
         start = 0
     elif expected_cursor.message_count is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "checkpoint_cursor_message_count_missing"},
+        )
     else:
         start = expected_cursor.message_count
     if end <= start:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "checkpoint_message_range_empty_or_reversed"},
+        )
     return start, end
 
 
@@ -293,7 +305,10 @@ class StateCommands:
     async def _load_session(self, session_id: str, *, tenant_id: str) -> SessionRecord | None:
         repository = self._conversation
         if repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "conversation_repository_missing"},
+            )
         return await repository.state_store.read(
             lambda _transaction: repository.get(session_id, tenant_id=tenant_id)
         )
@@ -930,7 +945,10 @@ class StateCommands:
                 if (effect is None or effect.execution_id != execution.execution_id
                         or effect.agent_run_id != pending.source_agent_run_id or effect.tool_call_id != item.tool_call_id
                         or effect.tool_name != item.tool_name or effect.arguments_digest != item.arguments_payload.digest):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_tool_identity_or_argument_digest_mismatch"},
+                    )
                 return effect
 
             def settle_known(effect, result_payload, error_code, error_payload) -> bool:
@@ -962,7 +980,10 @@ class StateCommands:
                     group.transaction(approvals.state_store), approval_id, tenant_id=self._tenant_id,
                 )
                 if (record is None or record.execution_id != execution.execution_id or record.approval_id != approval_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_approval_receipt_missing_or_wrong_owner"},
+                    )
                 if record.status not in {ApprovalStatus.APPROVED, ApprovalStatus.DENIED}:
                     return False
                 effect = await original(item)
@@ -984,13 +1005,19 @@ class StateCommands:
                     group.transaction(calls.state_store), call_id, tenant_id=self._tenant_id,
                 )
                 if record is None or record.execution_id != execution.execution_id or record.call_id != call_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "external_call_receipt_missing_or_wrong_owner"},
+                    )
                 if record.status is not ExternalCallStatus.SUPPLIED or record.resolution_kind not in {"succeeded", "failed"}:
                     return False
                 effect = await original(item)
                 descriptor = record.result_payload
                 if descriptor is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "external_call_tool_descriptor_missing"},
+                    )
                 if descriptor.kind != "inline" or descriptor.encoding not in {"json", "base64", "utf-8"}:
                     # This transaction never opens ObjectStore to hydrate a
                     # decision. The existing external settlement route does.
@@ -1004,17 +1031,26 @@ class StateCommands:
                     if descriptor.encoding == "base64":
                         value = json.loads(value)
                 except (TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "supplied_external_call_result_invalid"},
+                    ) from error
                 if record.resolution_kind == "succeeded":
                     if record.supplied_at is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "supplied_external_call_timestamp_missing"},
+                        )
                     payload = StoredPayload.inline_bytes(encode_model_messages((ModelRequest(parts=[ToolReturnPart(
                         "runtime", value, tool_call_id=effect.tool_operation_id, timestamp=record.supplied_at,
                     )]),)))
                     if not settle_known(effect, payload, None, None):
                         return False
                 elif not isinstance(value, str):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "external_call_error_result_not_text"},
+                    )
                 elif not settle_known(effect, None, ErrorCode.TOOL_EXECUTION_FAILED.value, failure(value)):
                     return False
 
@@ -1148,7 +1184,10 @@ class StateCommands:
                         if not operation_identity_matches(existing, recovery_operation):
                             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                         if execution is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "cancelling_execution_record_missing"},
+                            )
                         return execution
                     validate_recovery_operation(
                         recovery_operation, execution_id=execution_id,
@@ -1308,7 +1347,7 @@ class StateCommands:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "durable command left partial state",
             ) from result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "grouped_runtime_write"}) from result.error
 
     async def _promote_history_in_transaction(
         self,
@@ -1383,7 +1422,10 @@ class StateCommands:
                 if execution is None:
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_readback_execution_missing"},
+                        ),
                     )
                 page = await self._events.list(
                     commit.execution_id,
@@ -1398,7 +1440,10 @@ class StateCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_events_not_contiguous"},
+                        ),
                     )
                 revision_delta = execution.revision - commit.expected_revision
                 sequence_delta = execution.event_seq - commit.expected_event_seq
@@ -1410,7 +1455,10 @@ class StateCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_revision_or_event_watermark_inconsistent"},
+                        ),
                     )
 
                 prefix = items[:len(expected_events)]
@@ -1429,7 +1477,10 @@ class StateCommands:
                     ):
                         return CommitObservation(
                             DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                            error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                            error=AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "cancellation_write_partially_visible"},
+                            ),
                         )
                     if execution.status in {
                         ExecutionStatus.CANCELLING,
@@ -1441,7 +1492,10 @@ class StateCommands:
                         return CommitObservation(DurableCommitState.COMMITTED, value=execution)
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_event_prefix_without_matching_execution"},
+                        ),
                     )
 
                 if revision_delta == 0 and sequence_delta == 0:
@@ -1449,13 +1503,19 @@ class StateCommands:
                         return CommitObservation(DurableCommitState.NOT_COMMITTED)
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_events_without_revision_advance"},
+                        ),
                     )
 
                 if sequence_delta > 0 and not items:
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "cancellation_event_watermark_without_readable_events"},
+                        ),
                     )
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
@@ -1481,7 +1541,10 @@ class StateCommands:
         )
         if outcome.state is DurableCommitState.COMMITTED:
             if outcome.value is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "cancellation_confirmed_without_execution"},
+                )
             if outcome.cancelled:
                 raise asyncio.CancelledError
             return outcome.value
@@ -1490,8 +1553,11 @@ class StateCommands:
                 raise outcome.error
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "cancellation_commit_partially_visible"},
+            ) from outcome.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "cancel_checkpoint_commit"}) from outcome.error
 
     def can_claim_and_reserve_start(
         self, authority: StateTurnCoordination, reservation: ExecutionStartReservation, expected_session: SessionRecord,
@@ -1555,7 +1621,10 @@ class StateCommands:
             record = await self._execution.get(existing.resource_id, tenant_id=self._tenant_id)
             if (record is None or record.session_id != initial.session_id
                     or record.parent_execution_id is not None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "start_receipt_execution_missing_or_wrong_session"},
+                )
             return ExecutionStartReservationResult(record, existing, False)
 
         async def mutate(group: StateGroupTransaction) -> tuple[TurnCoordination | None, ExecutionStartReservationResult | None]:
@@ -1592,7 +1661,10 @@ class StateCommands:
             if replay is not None:
                 if (replay.idempotency.status is IdempotencyStatus.START_UNKNOWN
                         or replay.execution.status is ExecutionStatus.START_UNKNOWN):
-                    raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.EXECUTION_START_UNKNOWN,
+                        safe_details={"phase": "turn_admission", "reason": "receipt_reports_start_unknown"},
+                    )
                 if (replay.idempotency.status is IdempotencyStatus.RESERVED
                         or (replay.execution.status is ExecutionStatus.STARTED and replay.execution.agent_run_seq == 0)):
                     # Original replay/launch owns these incomplete start paths.
@@ -1608,7 +1680,10 @@ class StateCommands:
                 stale = await self._execution.get_in_transaction(execution_tx, session.active_execution_id, tenant_id=self._tenant_id)
                 if (stale is None or stale.session_id != initial.session_id
                         or stale.parent_execution_id is not None):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "stale_start_receipt_execution_missing_or_wrong_session"},
+                    )
                 if stale.status not in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
                     # Leave guarded recovery/old actor replay to its established entry point.
                     raise AIError(ErrorCode.SESSION_BUSY)
@@ -1741,7 +1816,10 @@ class StateCommands:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         transcript_store = turns._transcript_write_binding
         if transcript_store is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "session_transcript_write_binding_missing"},
+            )
         store, archive_provider, native = transcript_store
         if not _same_group((repository.state_store, store, task_repository.state_store)):
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
@@ -2058,7 +2136,10 @@ class StateCommands:
                     kind="tool_operation", parent_key=tools._parent("tool_operation", "execution", (key.turn_id,)), limit=1,
                 ))
                 if existing_effects:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "turn_takeover", "reason": "existing_tool_receipt_prevents_takeover"},
+                    )
             return renewed, generation + 1
 
         # An unknown commit cannot grant launch or a second takeover.
@@ -2101,7 +2182,10 @@ class StateCommands:
             }), limit=1,
         ))
         if unresolved:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "turn_cancel", "reason": "unsettled_tool_receipt"},
+            )
         if marker is None and _write_if_missing:
             await native._record_cold_cancelled_lifecycle(
                 execution_tx, run_id=run_id, conversation_id=conversation_id, occurred_at=await execution_tx.now(),
@@ -2215,7 +2299,10 @@ class StateCommands:
                 or execution.status not in compatible.get(state, ())
                 or active != (state in {"accepted", "cancelling"})
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "graph_turn_execution_identity_status_or_occupancy_mismatch"},
+                )
             return execution, state
 
         return await execution_store.storage_group.read_many(_dedupe_stores((execution_store, store)), observe)
@@ -2261,7 +2348,10 @@ class StateCommands:
                 own = await self._execution.get(initial.execution_id, tenant_id=self._tenant_id)
                 if observed_identity is None:
                     if own is not None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "unexpected_existing_start_identity"},
+                        ) from error
                     if attempt == 0:
                         continue
                     raise
@@ -2271,20 +2361,29 @@ class StateCommands:
                 if observed_identity.resource_id != initial.execution_id:
                     winner = await self._execution.get(observed_identity.resource_id, tenant_id=self._tenant_id)
                     if winner is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "start_reservation_conflict_winner_missing"},
+                        ) from error
                     return ExecutionStartReservationResult(winner, observed_identity, False)
                 started = await self._reconcile_start_unknown(
                     claim, session_id=initial.session_id,
                     expected_cursor=expected_cursor, expected_session=expected_session,
                 )
                 if started is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "start_record_missing_after_acceptance"},
+                    ) from error
                 session = (None if initial.session_id is None else
                        await self._load_session(initial.session_id, tenant_id=self._tenant_id))
                 if initial.session_id is not None and (session is None or session.active_execution_id != initial.execution_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "session_did_not_retain_execution_occupancy"},
+                    ) from error
                 return ExecutionStartReservationResult(started, observed_identity, True, session=session)
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "start_checkpoint_reservation"})
 
     async def _reserve_start_in_transaction(
         self, group: StateGroupTransaction, reservation: ExecutionStartReservation, claim: ExecutionStartClaim, *,
@@ -2328,7 +2427,10 @@ class StateCommands:
             )
         started_identity = await self._execution.get_start_idempotency(claim)
         if started_identity is None or started_identity.status is not IdempotencyStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "start_idempotency_receipt_missing_or_not_started"},
+            )
         admitted_session = (None if initial.session_id is None else
             await self._conversation.get_in_transaction(
                 group.transaction(self._conversation.state_store), initial.session_id,
@@ -2338,7 +2440,10 @@ class StateCommands:
             group.transaction(self._execution.state_store), initial.execution_id, tenant_id=self._tenant_id,
         )
         if observed is None or observed.value != started:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "started_execution_readback_differs"},
+            )
         return ExecutionStartReceipt(
             started, started_identity, True, session=admitted_session,
             observed=observed, turn=turns[0] if turns else None,
@@ -2387,7 +2492,10 @@ class StateCommands:
                             or owner.session_id != session_id
                             or owner.parent_execution_id is not None
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "session_occupant_execution_missing_or_wrong_owner"},
+                            )
                         if owner.status not in {
                             ExecutionStatus.SUCCEEDED,
                             ExecutionStatus.FAILED,
@@ -2644,7 +2752,10 @@ class StateCommands:
                     execution_transaction, claim.execution_id, tenant_id=self._tenant_id,
                 )
             if confirmed is None or confirmed.value != updated_execution:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "updated_agent_attempt_readback_differs"},
+                )
             if _graph_launch is not None:
                 # Match Graph admission's lock order: Execution -> Session -> Task.
                 await self._guard_canonical_graph_launch(group, claim.execution_id, _graph_launch)
@@ -2673,7 +2784,10 @@ class StateCommands:
                 if current_observed is None:
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "agent_attempt_readback_execution_missing"},
+                        ),
                     )
                 return CommitObservation(
                     DurableCommitState.COMMITTED,
@@ -2687,7 +2801,10 @@ class StateCommands:
             )
             if outcome.state is DurableCommitState.COMMITTED:
                 if outcome.value is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "confirmed_agent_attempt_receipt_missing"},
+                    )
                 if outcome.cancelled:
                     raise asyncio.CancelledError
                 return outcome.value
@@ -2696,8 +2813,11 @@ class StateCommands:
                     raise outcome.error
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "agent_attempt_checkpoint_partially_visible"},
+                ) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "agent_attempt_checkpoint_commit"}) from outcome.error
 
         _logger.debug(
             "agent attempt checkpoint requested: execution=%s sequence=%s",
@@ -2761,7 +2881,10 @@ class StateCommands:
             if not (execution_predecessor and recovery_predecessor):
                 if not own_claim:
                     raise AIError(ErrorCode.STORAGE_CONFLICT, retryable=False) from error
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "agent_attempt_checkpoint_predecessors_do_not_match"},
+                ) from error
             return await stores[0].storage_group.mutate(stores, callback)
 
     async def commit_native_subagent_start(
@@ -2800,7 +2923,10 @@ class StateCommands:
         repository = self._execution
         store = turns.transcript_state_store
         if type(tools) is not ToolRepositoryImpl or type(repository) is not ExecutionRepositoryImpl or store is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "tool_or_execution_repository_or_transcript_store_missing"},
+            )
         if (principal.tenant_id != self._tenant_id or original.execution_id != key.turn_id
                 or original.agent_run_id != key.turn_id or original.tool_name != "delegate_task"
                 or original.replay_safe or original.owner is None or original.fence < 1
@@ -2915,9 +3041,15 @@ class StateCommands:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if result_payload is not None:
             if error_code is not None or error_payload is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "successful_tool_terminal_includes_error_fields"},
+                )
         elif error_code is None or error_payload is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "failed_tool_terminal_missing_error_code_or_payload"},
+            )
         else:
             decode_tool_operation_failure(error_code, error_payload)
         expected_status = (
@@ -3018,7 +3150,10 @@ class StateCommands:
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN),
+                    error=AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
@@ -3034,7 +3169,10 @@ class StateCommands:
             cancelled = cancelled or result.cancelled
             if result.state is DurableCommitState.COMMITTED:
                 if result.value is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "confirmed_tool_terminal_receipt_missing"},
+                    )
                 if cancelled:
                     raise asyncio.CancelledError
                 return result.value, cancellation_requested
@@ -3050,14 +3188,17 @@ class StateCommands:
                     raise result.error
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from result.error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "tool_terminal_commit_partially_visible"},
+                ) from result.error
             if isinstance(result.error, AIError) and result.error.code in {
                 ErrorCode.TOOL_OPERATION_CONFLICT,
                 ErrorCode.TOOL_RESULT_CONFLICT,
                 ErrorCode.TOOL_EFFECT_UNKNOWN,
             }:
                 raise result.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_terminal_commit"}) from result.error
 
     async def commit_tool_deferred(
         self,
@@ -3119,7 +3260,7 @@ class StateCommands:
             return result.value
         if result.error is not None:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_deferred_commit"})
 
     async def commit_external_tool_result(
         self, expected: ToolOperationRecord, supplied: ExternalCallRecord, *,
@@ -3423,7 +3564,7 @@ class StateCommands:
                         return CommitObservation(DurableCommitState.NOT_COMMITTED)
                 if write is not None and (readback_write is None or not await readback_write()):
                     return CommitObservation(DurableCommitState.UNRESOLVED,
-                                             error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+                                             error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_boundary_readback"}))
                 return CommitObservation(DurableCommitState.COMMITTED, value=ToolBoundaryReceipt(control, effect, usage))
             if control.value == current and control.storage_revision == execution.storage_revision:
                 return CommitObservation(DurableCommitState.NOT_COMMITTED)
@@ -3447,7 +3588,7 @@ class StateCommands:
                 continue
             if result.error is not None:
                 raise result.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_admission_commit"})
 
     async def commit_tool_terminal_boundary(
         self, tool_operation_id: str, *, tenant_id: str, owner: str, fence: int,
@@ -3464,15 +3605,27 @@ class StateCommands:
         if tools is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if (result_payload is None) == (error_code is None or error_payload is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "tool_terminal_requires_one_complete_result_or_error"},
+            )
         if result_payload is not None and (error_code is not None or error_payload is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "tool_terminal_result_contains_error_fields"},
+            )
         if error_source is not None and (result_payload is not None or write is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "tool_error_source_requires_failed_commit_with_writer"},
+            )
         if result_payload is None:
             decode_tool_operation_failure(error_code, error_payload)
         if observed is not None and observed.value.execution_id != execution.value.execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "observed_tool_receipt_owned_by_different_execution"},
+            )
         participants = _dedupe_stores((tools.state_store, *stores))
         if not _same_group(participants):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -3502,7 +3655,10 @@ class StateCommands:
                         raise
                 effect = await settle(group.transaction(tools.state_store))
                 if effect.value.execution_id != execution.value.execution_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "updated_tool_receipt_owned_by_different_execution"},
+                    )
                 if write is not None and error_source is None:
                     try:
                         await write(group)
@@ -3529,7 +3685,7 @@ class StateCommands:
                                              error=AIError(ErrorCode.TOOL_RESULT_CONFLICT))
                 if write is not None and (readback_write is None or not await readback_write()):
                     return CommitObservation(DurableCommitState.UNRESOLVED,
-                                             error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+                                             error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_boundary_readback"}))
                 return CommitObservation(DurableCommitState.COMMITTED, value=ToolBoundaryReceipt(execution, effect))
             if value.status in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}:
                 retry_observed = effect
@@ -3560,7 +3716,7 @@ class StateCommands:
                 continue
             if result.error is not None:
                 raise result.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_terminal_boundary_commit"})
 
     async def commit_tool_admission(
         self,
@@ -3629,7 +3785,10 @@ class StateCommands:
                 if source is None:
                     return await stores[0].storage_group.mutate(stores, callback)
                 if not _tool_admission_matches(source, request):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "published_tool_admission_differs_from_request"},
+                    ) from error
                 if budget_call_id is not None:
                     if self._tool_budget_call_id(source) != budget_call_id:
                         raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT) from error
@@ -3639,7 +3798,10 @@ class StateCommands:
                     if usage is None:
                         return await commit()
                 if source.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+                    ) from error
                 if source.status is ToolOperationStatus.CANCELLED:
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT) from error
                 if source.status in {
@@ -3654,7 +3816,10 @@ class StateCommands:
             try:
                 result = await attempt()
                 if result.value.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim_readback", "reason": "receipt_marked_effect_unknown"},
+                    )
                 return result
             except AIError as error:
                 if error.code is not ErrorCode.STORAGE_CONFLICT:
@@ -3682,7 +3847,10 @@ class StateCommands:
                 if not _tool_admission_matches(source, request):
                     raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT) from error
                 if source.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+                    ) from error
                 if source.status is ToolOperationStatus.CANCELLED:
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT) from error
                 if source.status in {
@@ -3707,7 +3875,10 @@ class StateCommands:
             or checkpoint.recovery.terminal_handoff is None
             or checkpoint.revision != expected_revision + 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "recovery_handoff_checkpoint_not_prepared_or_successor"},
+            )
         if isinstance(self._execution, ExecutionRepositoryImpl):
             await self._execution.prepare_content(checkpoint)
         stores = (self._execution.state_store,)
@@ -3751,11 +3922,17 @@ class StateCommands:
         if not operations:
             return
         if self._tools is None or execution.agent_run_seq != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "deferred_tools_require_tool_store_and_first_agent_run"},
+            )
         expected_run = agent_run_id(namespace=self._namespace, tenant_id=self._tenant_id,
                                     execution_id=execution.execution_id, agent_run_seq=1)
         if len({value.tool_operation_id for value in operations}) != len(operations):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "duplicate_pending_tool_operation_ids"},
+            )
         batch_tools = (self._tools if transaction is not None and not read_only and terminal
                        and type(self._tools) is ToolRepositoryImpl else None)
         for value in operations:
@@ -3765,19 +3942,28 @@ class StateCommands:
                     or value.owner != (None if value.status is ToolOperationStatus.PENDING else execution.producer_claim_id)
                     or isinstance(value.fence, bool) or not isinstance(value.fence, int) or value.fence < 1
                     or terminal and value.status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_tool_owner_binding_fence_or_state_mismatch"},
+                )
             if batch_tools is not None:
                 continue
             actual = (await self._tools.get_operation(value.tool_operation_id, tenant_id=self._tenant_id)
                       if read_only else await self._tools.reserve(value))
             if actual != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "stored_pending_tool_operation_differs"},
+                )
 
         if batch_tools is not None:
             assert transaction is not None
             actual = await batch_tools.reserve_many_in_transaction(transaction, operations)
             if actual != tuple(operations):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "deferred_tool_frontier_readback_differs"},
+                )
 
     @sql_observation_phase("persistence.terminal.receipt_lookup")
     async def read_pending_turn(
@@ -3787,7 +3973,10 @@ class StateCommands:
         """Confirm a terminal turn from source without retrying its write."""
         if (not reservation.execution.conversation
                 or reservation.execution.session_id != (None if expected_session is None else expected_session.session_id)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_reservation_conversation_or_session_mismatch"},
+            )
         stores = [self._execution.state_store, *self._pending_tool_store(tool_operations)]
         if expected_session is not None:
             stores.append(self._conversation.state_store)
@@ -3821,7 +4010,10 @@ class StateCommands:
         execution = result.execution
         if (not execution.conversation or not execution.retention_closed
                 or execution.session_id != reservation.execution.session_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_execution_not_closed_or_wrong_session"},
+            )
         recovery = execution.recovery
         expected_run_id = (None if execution.agent_run_seq == 0 else agent_run_id(
             namespace=self._namespace, tenant_id=self._tenant_id,
@@ -3829,26 +4021,41 @@ class StateCommands:
         ))
         if (recovery is None or execution.recovery_state is not ExecutionRecoveryState.COMPLETED
                 or recovery.agent_run_id != expected_run_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_recovery_record_missing_incomplete_or_wrong_run"},
+            )
         if execution.durable_trace:
             seal = await self._execution.get_history_seal(execution.execution_id, tenant_id=self._tenant_id)
             run_ids = () if expected_run_id is None else (expected_run_id,)
             heads = await self._execution_run_store.execution_history_heads(run_ids)
             if (seal is None or execution.history_seal_digest != seal.seal_digest
                     or seal.execution_event_high_water != execution.event_seq):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_history_seal_missing_or_wrong_watermark"},
+                )
             empty_failure = not seal.run_heads and execution.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
             if not empty_failure and seal.run_heads != tuple(heads[run_id] for run_id in run_ids):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "history_seal_agent_run_heads_differ"},
+                )
             for run_id in run_ids:
                 run = await self._execution_run_store.get_agent_run(agent_run_id=run_id)
                 if (run is None) != empty_failure:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "run_presence_does_not_match_empty_failure"},
+                    )
         if (expected_session is None and not execution.durable_trace
                 and execution.status is ExecutionStatus.SUCCEEDED):
             archive = self._conversation_run_store
             if archive is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_archive_missing"},
+                )
             run = await archive.get_agent_run(agent_run_id=expected_run_id)
             checkpoint = await archive.latest_checkpoint(agent_run_id=expected_run_id)
             if (run is None or checkpoint is None or checkpoint.state != "complete"
@@ -3858,7 +4065,10 @@ class StateCommands:
                         agent_run_id=run.agent_run_id, checkpoint=checkpoint,
                     )
                     or await archive.transcript_message_count_for_run(run) != len(checkpoint.messages)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_checkpoint_or_transcript_does_not_match_run"},
+                )
         if expected_session is not None:
             transaction = group.transaction(self._conversation.state_store)
             session = await self._conversation.get_in_transaction(
@@ -3870,13 +4080,22 @@ class StateCommands:
             successful = execution.status is ExecutionStatus.SUCCEEDED
             if (session is None or committed is None or session.history_id != expected_session.history_id
                     or (result.result.output is not None) != successful):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "committed_turn_session_history_or_result_mismatch"},
+                )
             if successful:
                 if (execution.conversation_agent_run_id is None
                         or committed.end_message_index <= committed.start_message_index):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "successful_turn_agent_run_or_message_range_missing"},
+                    )
             elif committed.start_message_index != 0 or committed.end_message_index != 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "failed_turn_has_committed_message_range"},
+                )
         if execution.execution_id == reservation.execution.execution_id:
             await self._materialize_pending_tools(execution, tool_operations, read_only=True, terminal=True)
         return result
@@ -3888,10 +4107,16 @@ class StateCommands:
     ) -> ExecutionRecord | None:
         """Confirm only the caller's first durable promotion receipt."""
         if not isinstance(producer_claim_id, str) or not producer_claim_id.strip():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_promotion_claim_id_missing"},
+            )
         initial, identity = reservation.execution, reservation.idempotency
         if initial.session_id != (None if expected_session is None else expected_session.session_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_promotion_session_mismatch"},
+            )
         stores = [self._execution.state_store, *self._pending_tool_store(tool_operations)]
         if expected_session is not None:
             stores.append(self._conversation.state_store)
@@ -3952,7 +4177,10 @@ class StateCommands:
         """Confirm durable producer ownership before a local turn performs effects."""
         producer_claim_id = uuid4().hex if producer_claim_id is None else producer_claim_id
         if not isinstance(producer_claim_id, str) or not producer_claim_id.strip():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_promotion_claim_id_missing"},
+            )
         if expected_session is not None:
             self._require_conversation()
         initial = reservation.execution
@@ -3962,16 +4190,25 @@ class StateCommands:
         if (initial.status is not ExecutionStatus.PENDING_START or initial.revision != 0
                 or initial.event_seq != 0 or initial.agent_run_seq != 0
                 or initial.binding_kind != "agent" or initial.parent_execution_id is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_promotion_not_at_unstarted_root_agent"},
+            )
         if expected_session is None:
             if (initial.session_id is not None or initial.conversation_agent_run_id is not None
                     or initial.previous_execution_id is not None or initial.fork_base_execution_id is not None
                     or initial.lineage_kind is not ExecutionLineageKind.RUN
                     or initial.root_execution_id != initial.execution_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "standalone_pending_turn_has_conversation_lineage"},
+                )
         elif (initial.session_id != expected_session.session_id
               or expected_session.active_execution_id is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_promotion_session_mismatch_or_occupied"},
+            )
         stores = [self._execution.state_store, *self._pending_tool_store(tool_operations)]
         if expected_session is not None:
             stores.append(self._conversation.state_store)
@@ -4024,7 +4261,10 @@ class StateCommands:
             if (captured_input_context is not None
                     and (confirmed_execution.producer_claim_id != producer_claim_id
                          or confirmed_execution.producer_generation != 2)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_promotion_claim_or_generation_not_confirmed"},
+                )
             await self._materialize_pending_tools(confirmed_execution, tool_operations, read_only=False, terminal=False)
             return resolved
 
@@ -4095,7 +4335,10 @@ class StateCommands:
                     or candidate.parent_invocation_id is not None or candidate.requires_task_invocation_capture
                     or candidate.budget_scope_id is not None or candidate.restart_checkpoints
                     or candidate.dependency_hold_ids):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "unsupported_pending_turn_execution_shape"},
+                )
         if (execution.status not in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
                 or reservation.budget is not None
                 or execution.agent_run_seq not in ({1} if successful else {0, 1})
@@ -4103,11 +4346,20 @@ class StateCommands:
                 or reservation.execution.agent_run_seq != 0 or reservation.execution.event_seq != 0
                 or commit.expected_event_seq != 1 or commit.expected_revision < (2 if successful else 1)
                 or commit.operation is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_terminal_candidate_or_predecessor_invalid"},
+            )
         if execution.durable_trace != reservation.execution.durable_trace:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_trace_policy_changed"},
+            )
         if not execution.durable_trace and execution_projections:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pending_turn_trace_projection_when_disabled"},
+            )
         if execution.durable_trace:
             if self._execution_run_store is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -4117,14 +4369,20 @@ class StateCommands:
             ),))
             if ((successful or execution_projections)
                     and tuple(projection.run.agent_run_id for projection in execution_projections) != expected_runs):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_projection_agent_run_order_mismatch"},
+                )
             for projection in execution_projections:
                 if (projection.run.agent_id != execution.agent_id or projection.run.parent_agent_run_id is not None
                         or projection.base_event_offset != 0 or projection.base_checkpoint_offset != 0
                         or projection.base_interaction_offset != 0
                         or not projection.checkpoints and projection.durable_projection_digest != "empty"
                         or projection.producer_generation != commit.producer_generation):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_turn_projection_owner_offsets_or_generation_mismatch"},
+                    )
         seal = (_execution_history_seal(
             commit, audit_events=audit_events, projections=execution_projections,
             current_run=None, current_events=(), current_batch=None,
@@ -4134,13 +4392,19 @@ class StateCommands:
             stores.extend(self._execution_run_store.transaction_stores)
         if expected_session is None:
             if next_cursor is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "cursor_supplied_without_session"},
+                )
             for candidate in (reservation.execution, execution):
                 if (candidate.session_id is not None or candidate.conversation_agent_run_id is not None
                         or candidate.previous_execution_id is not None or candidate.fork_base_execution_id is not None
                         or candidate.lineage_kind is not ExecutionLineageKind.RUN
                         or candidate.root_execution_id != candidate.execution_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "standalone_terminal_candidate_has_conversation_lineage"},
+                    )
             if successful and not execution.durable_trace:
                 if (conversation_agent_run is None or conversation_checkpoint is None
                         or conversation_checkpoint.state != "complete"
@@ -4153,20 +4417,32 @@ class StateCommands:
                         )
                         or any(getattr(conversation_agent_run, name) != getattr(conversation_checkpoint, name)
                                for name in ("agent_run_id", "agent_conversation_id", "agent_id", "parent_agent_run_id"))):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "standalone_terminal_checkpoint_or_agent_run_mismatch"},
+                    )
                 if archive is None:
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 stores.extend(archive.transaction_stores)
             elif conversation_agent_run is not None or conversation_checkpoint is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "conversation_checkpoint_for_failed_standalone_turn"},
+                )
         else:
             if type(self._conversation) is not SessionRepositoryImpl:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             if execution.session_id != expected_session.session_id or expected_session.active_execution_id is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_session_mismatch_or_occupied"},
+                )
             if successful:
                 if (next_cursor is None or conversation_agent_run is None or conversation_checkpoint is None):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "successful_session_turn_missing_cursor_run_or_checkpoint"},
+                    )
                 if (type(archive) not in {StateStepArchive, ModelInteractionStateStepArchive}
                         or self._conversation_history is None):
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -4180,17 +4456,26 @@ class StateCommands:
                         or next_cursor.history_id != expected_session.history_id
                         or next_cursor.agent_run_id != conversation_agent_run.agent_run_id
                         or conversation_checkpoint.agent_run_id != conversation_agent_run.agent_run_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_turn_checkpoint_lineage_or_cursor_mismatch"},
+                    )
                 stores.extend((self._conversation.state_store, archive.state_store))
             else:
                 if any(value is not None for value in (
                     next_cursor, conversation_agent_run, conversation_checkpoint,
                 )) or execution.conversation_agent_run_id is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "failed_session_turn_contains_checkpoint_or_cursor"},
+                    )
                 stores.append(self._conversation.state_store)
         if successful and execution_projections and expected_session is not None:
             if execution_projections[0].run != conversation_agent_run:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "session_checkpoint_and_execution_projection_run_differ"},
+                )
         stores = tuple(_dedupe_stores(stores))
         if not _same_group(stores):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -4206,7 +4491,10 @@ class StateCommands:
                 )
                 try:
                     if not await prefix.readback():
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "capability_prefix_not_confirmed_before_pending_turn_write"},
+                        )
                     await prefix.settle()
                 finally:
                     await prefix.abort()
@@ -4222,9 +4510,15 @@ class StateCommands:
                 archive, conversation_agent_run, conversation_checkpoint, next_cursor.history_id,
             )
             if prepared[0].owner_id != next_cursor.history_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "prepared_checkpoint_owner_differs_from_history_cursor"},
+                )
             if history is None or history.session_id != expected_session.session_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_history_owner_missing_or_wrong_session"},
+                )
             start, end = _timeline_turn_message_range(history, prepared, expected_session.continuation)
             final_cursor = replace(next_cursor, message_count=end)
         elif successful and conversation_agent_run is not None and conversation_checkpoint is not None:
@@ -4281,7 +4575,10 @@ class StateCommands:
             )
             if winner is not None:
                 if capability_prefix is not None and not await capability_prefix.readback():
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_turn_capability_prefix_not_confirmed_in_transaction"},
+                    )
                 return winner
             if expected_session is not None:
                 conversation_transaction = group.transaction(self._conversation.state_store)
@@ -4304,7 +4601,10 @@ class StateCommands:
                 await self._execution_run_store.execution_history_heads(expected_runs)
                 for run_id in expected_runs:
                     if await self._execution_run_store.get_agent_run(agent_run_id=run_id) is not None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "pending_turn_agent_run_already_exists_before_projection"},
+                        )
                 for projection in execution_projections:
                     await self._execution_run_store.sync_projection_in_transaction(
                         group.transaction(self._execution_run_store.state_store), projection.run,
@@ -4316,7 +4616,10 @@ class StateCommands:
                         inserted_terminal=insertion,
                     )
                     if not await self._execution_run_store.verify_execution_projection_head(projection):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "pending_turn_projection_head_not_confirmed"},
+                        )
                 await repository.put_history_seal_in_transaction(execution_transaction, seal)
             if expected_session is not None:
                 if successful:
@@ -4380,7 +4683,10 @@ class StateCommands:
             if resolved is not None and capability_prefix is not None and not await capability_prefix.readback():
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "pending_turn_readback_capability_prefix_not_confirmed"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.COMMITTED if resolved is not None else DurableCommitState.NOT_COMMITTED,
@@ -4403,8 +4709,11 @@ class StateCommands:
                     raise outcome.error
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pending_turn_terminal_commit_partially_visible"},
+                ) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "pending_turn_commit"}) from outcome.error
         finally:
             if capability_prefix is not None:
                 await capability_prefix.abort()
@@ -4419,7 +4728,10 @@ class StateCommands:
                 agent_run_id=cursor.agent_run_id, checkpoint_sequence=sequence,
             )
             if stored != prepared.stored:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "pinned_conversation_cursor_checkpoint_differs"},
+                )
         return replace(cursor, checkpoint_sequence=sequence, projection_digest=prepared.stored.projection_digest)
 
     async def _confirm_conversation_context(
@@ -4427,7 +4739,10 @@ class StateCommands:
         *, archive_records: PreparedArchive | None = None,
     ) -> None:
         if cursor.history_id is None or cursor.message_count is None or cursor.checkpoint_sequence is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "conversation_cursor_missing_history_message_or_checkpoint_position"},
+            )
         await archive.confirm_session_context(
             checkpoint_sequence=cursor.checkpoint_sequence, prepared=prepared, archive_records=archive_records,
         )
@@ -4445,7 +4760,10 @@ class StateCommands:
         await owner.prepare_run_registration(run)
         history_owner = self._conversation_history
         if history_owner is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "conversation_checkpoint_history_owner_missing"},
+            )
         preparation_keys = None
         if (type(history_owner) is ConversationHistoryRepositoryImpl
                 and history_owner.namespace == self._namespace and history_owner.tenant_id == self._tenant_id
@@ -4463,7 +4781,10 @@ class StateCommands:
 
             async def capture_preparation(group: StateGroupTransaction):
                 if not isinstance(group, GroupRecordReader):
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "runtime_state_commands", "reason": "group_record_reader_required_for_capture"},
+                    )
                 captured = await group.get_records(requests)
                 descriptor = await history_owner.get_in_transaction(
                     group.transaction(history_owner.state_store), history_id, tenant_id=self._tenant_id,
@@ -4579,7 +4900,10 @@ class StateCommands:
             state, result = "succeeded", None
             if ((transcript is None and _graph_trace_suffix is None and _native_step_suffix is None)
                     or commit.result.output is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "successful_graph_terminal_missing_output_or_transcript"},
+                )
         elif terminal.status is ExecutionStatus.CANCELLED:
             if initial.status is not ExecutionStatus.CANCELLING:
                 raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
@@ -4587,9 +4911,15 @@ class StateCommands:
         elif terminal.status is ExecutionStatus.FAILED and terminal.error_code is not None:
             state, result = "failed", {"error_code": terminal.error_code}
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "graph_terminal_status_or_failure_code_invalid"},
+            )
         if state != "succeeded" and commit.result.output is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "unsuccessful_graph_terminal_contains_output"},
+            )
 
         if _native_step_suffix is not None and (
             state != "succeeded" or initial.durable_trace or _graph_trace_plan is not None
@@ -4684,7 +5014,10 @@ class StateCommands:
             if state == "succeeded":
                 if (_graph_trace_suffix is None or not _graph_trace_messages
                         or transcript is not None or binding_refs or not projections):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "graph_trace_only_terminal_projection_inconsistent"},
+                    )
                 trace_suffix = (trace_archive, trace_content, _graph_trace_suffix)
             seal = _execution_history_seal(
                 commit, audit_events=pending_events, projections=projections,
@@ -4698,7 +5031,10 @@ class StateCommands:
                              replace(projection.observation, archive=PreparedArchive())),
             ) for projection in projections)
         if trace_suffix is None and (_graph_trace_suffix is not None or _graph_trace_messages):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "graph_trace_messages_require_trace_suffix"},
+            )
         native_suffix = None
         native_messages: Sequence[ModelMessage] = ()
         if _native_step_suffix is not None:
@@ -4825,7 +5161,10 @@ class StateCommands:
                         head = heads[run_id]
                         if (head.event_count or head.checkpoint_count or head.transcript_message_count
                                 or head.interaction_count or head.projection_digest != "empty"):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "graph_terminal_new_projection_head_not_empty"},
+                            )
                     seal = ExecutionHistorySealRecord(
                         key.turn_id, tuple(heads[run_id] for run_id in existing), effective.expected_event_seq + 1,
                     )
@@ -4854,13 +5193,19 @@ class StateCommands:
             )
 
             if not isinstance(committed, ExecutionTerminalWriteReceipt):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "graph_terminal_write_receipt_type_mismatch"},
+                )
             if seal is None:
                 attempted = committed
                 return committed
             observed = await self._execution.confirm_terminal_write_in_transaction(execution_tx, committed)
             if observed is None or observed.value != committed.execution:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "graph_terminal_execution_readback_differs"},
+                )
             attempted = ExecutionTerminalPublication(
                 committed.execution, committed.result, observed=observed, session_released=True, history_seal=seal,
             )
@@ -4914,9 +5259,9 @@ class StateCommands:
         try:
             confirmed = await execution_store.storage_group.read_many(stores, observe)
         except Exception as readback_error:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from readback_error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "graph_terminal_readback", "reason": "readback_failed"}) from readback_error
         if confirmed is None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "graph_terminal_readback", "reason": "expected_receipt_not_observed"})
         return confirmed
 
     @sql_observation_phase("persistence.terminal.durable_commit")
@@ -4955,15 +5300,27 @@ class StateCommands:
         if not commit.execution.durable_trace and (
             execution_run is not None or execution_events or execution_checkpoints or execution_projections
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_trace_content_supplied_when_trace_disabled"},
+            )
         if execution_projections and (
             self._execution_run_store is None or execution_run is None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_execution_projection_missing_run_or_store"},
+            )
         if (conversation_agent_run is None) != (conversation_checkpoint is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_run_and_checkpoint_must_be_paired"},
+            )
         if conversation_agent_run is not None and not commit.execution.conversation:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_checkpoint_supplied_for_non_conversation"},
+            )
         _logger.debug(
             "terminal checkpoint requested: execution=%s session=%s recovery=%s",
             commit.execution.execution_id,
@@ -4981,11 +5338,17 @@ class StateCommands:
             stores.append(self._conversation.state_store)
         if execution_run is not None:
             if self._execution_run_store is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_run_store_missing"},
+                )
             stores.extend(self._execution_run_store.transaction_stores)
         if conversation_agent_run is not None or conversation_checkpoint is not None:
             if self._conversation_run_store is None or conversation_agent_run is None or conversation_checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_store_run_or_checkpoint_missing"},
+                )
             stores.extend(self._conversation_run_store.transaction_stores)
         if turn_fence is not None:
             stores = list(_dedupe_stores((*stores, turn_fence.store)))
@@ -5030,7 +5393,10 @@ class StateCommands:
                 )
             else:
                 if next_cursor is None or next_cursor.history_id is None or self._conversation_history is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_cursor_or_history_store_missing"},
+                    )
                 conversation_checkpoint, prepared_conversation, timeline_history = await self._prepare_conversation_checkpoint(
                     self._conversation_run_store, conversation_agent_run, conversation_checkpoint,
                     next_cursor.history_id, archive=shared_archive,
@@ -5039,7 +5405,10 @@ class StateCommands:
         if prepared_conversation and session_id is not None:
             if (session_id is None or next_cursor is None or timeline_history is None
                     or timeline_history.session_id != session_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "timeline_terminal_history_missing_or_wrong_session"},
+                )
             timeline_range = _timeline_turn_message_range(
                 timeline_history,
                 prepared_conversation,
@@ -5237,7 +5606,10 @@ class StateCommands:
                                 )
                         else:
                             if next_cursor is None or self._conversation_run_store is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_cursor_or_store_missing"},
+                                )
                             sequence = await self._conversation_run_store.materialize_checkpoint_in_transaction(
                                 group.transaction(self._conversation_run_store.state_store),
                                 conversation_agent_run,
@@ -5266,7 +5638,10 @@ class StateCommands:
                                 history_quality="complete",
                             )
                             if timeline_range is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_message_range_missing"},
+                                )
                             turn_commit = await self._conversation.commit_timeline_turn_in_transaction(
                                 conversation_transaction,
                                 session_id,
@@ -5354,7 +5729,10 @@ class StateCommands:
                             execution_transaction, closed_result.execution.execution_id, tenant_id=self._tenant_id,
                         ))
                     if observed is None or observed.value != closed_result.execution:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "terminal_execution_readback_differs_from_closed_result"},
+                        )
                     after_image = None
                     if (isinstance(closed_result, ExecutionTerminalWriteReceipt)
                             and type(self._conversation) is SessionRepositoryImpl and final_session is not None
@@ -5396,7 +5774,10 @@ class StateCommands:
                         if prepared is not None and not await prepared.readback():
                             return CommitObservation(
                                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                                error=AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_checkpoint_prefix_not_confirmed"},
+                                ),
                             )
                         execution = await self._load_execution(
                             commit.execution.execution_id,
@@ -5405,7 +5786,10 @@ class StateCommands:
                         if execution is None:
                             return CommitObservation(
                                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                                error=AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_checkpoint_readback_execution_missing"},
+                                ),
                             )
                         return CommitObservation(
                             DurableCommitState.COMMITTED,
@@ -5442,7 +5826,10 @@ class StateCommands:
                 )
                 if result.state is DurableCommitState.COMMITTED:
                     if result.value is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "confirmed_terminal_checkpoint_receipt_missing"},
+                        )
                     if prepared is not None:
                         await prepared.settle()
                     if publication_confirmed and publish_turn and next_cursor is not None and prepared_conversation:
@@ -5459,7 +5846,7 @@ class StateCommands:
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         "terminal checkpoint left partial durable state",
                     ) from result.error
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "terminal_checkpoint_commit"}) from result.error
             finally:
                 if prepared is not None:
                     await prepared.abort()
@@ -5501,7 +5888,10 @@ class StateCommands:
             )
         if session_id is not None and conversation_agent_run is not None and conversation_checkpoint is not None:
             if next_cursor is None or self._conversation_run_store is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_cursor_or_store_missing"},
+                )
 
             conversation_stores = [
                 self._conversation.state_store,
@@ -5540,7 +5930,10 @@ class StateCommands:
                     history_quality="complete",
                 )
                 if timeline_range is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_message_range_missing"},
+                    )
 
             if _same_group(conversation_stores):
                 for attempt in range(2):
@@ -5596,7 +5989,10 @@ class StateCommands:
                         history_quality="complete",
                     )
                     if timeline_range is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_message_range_missing"},
+                        )
 
                 for attempt in range(2):
                     try:
@@ -5617,7 +6013,10 @@ class StateCommands:
         execution_stores = [self._execution.state_store]
         if execution_run is not None:
             if self._execution_run_store is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_run_store_missing"},
+                )
             execution_stores.extend(self._execution_run_store.transaction_stores)
         execution_run_store_in_transaction = False
         execution_prefix: "PreparedCapabilityWrites | None" = None
@@ -5718,7 +6117,10 @@ class StateCommands:
                         if execution_prefix is not None and not await execution_prefix.readback():
                             return CommitObservation(
                                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                                error=AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_archive_prefix_not_confirmed"},
+                                ),
                             )
                         execution = await self._load_execution(
                             commit.execution.execution_id,
@@ -5727,7 +6129,10 @@ class StateCommands:
                         if execution is None:
                             return CommitObservation(
                                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                                error=AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_reconciliation_execution_missing"},
+                                ),
                             )
                         return CommitObservation(
                             DurableCommitState.COMMITTED,
@@ -5759,7 +6164,10 @@ class StateCommands:
                 )
                 if outcome.state is DurableCommitState.COMMITTED:
                     if outcome.value is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "confirmed_execution_commit_receipt_missing"},
+                        )
                     if execution_prefix is not None:
                         await execution_prefix.settle()
                     if outcome.cancelled:
@@ -5774,7 +6182,7 @@ class StateCommands:
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         "terminal checkpoint left partial durable state",
                     ) from outcome.error
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_commit_reconciliation"}) from outcome.error
 
             finally:
                 if execution_prefix is not None:
@@ -5787,7 +6195,10 @@ class StateCommands:
                 )
                 try:
                     if not await prefix.readback():
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "runtime_commit", "reason": "terminal_archive_prefix_not_confirmed"},
+                        )
                     await prefix.settle()
                 finally:
                     await prefix.abort()
@@ -5796,7 +6207,10 @@ class StateCommands:
                 tenant_id=self._tenant_id,
             )
             if execution is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_readback_record_missing"},
+                )
             result = ExecutionTerminalCommitResult(execution, commit.result)
         elif _same_group(execution_stores):
             execution_run_store_in_transaction = execution_run is not None
@@ -5861,7 +6275,10 @@ class StateCommands:
             await self.verify_conversation_turn(execution, result)
             return
         if result is None or execution.completed_at is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "conversation_turn_completion_result_or_timestamp_missing"},
+            )
         start, end = (0, 0) if message_range is None else message_range
 
         async def finish(transaction: StateTransaction) -> None:
@@ -5885,7 +6302,10 @@ class StateCommands:
         if execution.session_id is None or not execution.conversation:
             return
         if result is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "conversation_turn_readback_result_missing"},
+            )
         value = await self._conversation.state_store.read(
             lambda transaction: self._conversation.pending_turn_commit_in_transaction(
                 transaction, session_id=execution.session_id, execution_id=execution.execution_id,
@@ -5896,7 +6316,10 @@ class StateCommands:
             return
         if (execution.completed_at is None or execution.result != result
                 or value.execution_id != execution.execution_id or value.session_id != execution.session_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "conversation_turn_completion_or_owner_differs"},
+            )
 
     async def _materialize_prepared_checkpoint_with_reconciliation(
         self,
@@ -5907,7 +6330,10 @@ class StateCommands:
         execution_id: str | None = None,
     ) -> None:
         if len(batch) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "materialized_checkpoint_batch_not_singleton"},
+            )
         prepared = batch[0]
         if await self._prepared_checkpoint_visible(archive, run, prepared):
             return
@@ -5954,7 +6380,10 @@ class StateCommands:
         execution_id: str,
     ) -> None:
         if archive is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "prepared_projection_archive_missing"},
+            )
 
         async def sync() -> None:
             await archive.sync_prepared_projection(
@@ -6055,7 +6484,10 @@ class StateCommands:
         checkpoints: Sequence[AgentRunCheckpoint],
     ) -> None:
         if self._execution_run_store is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "execution_projection_archive_missing"},
+            )
         async def operation() -> None:
             await self._execution_run_store.sync_projection(
                 run,
@@ -6087,7 +6519,10 @@ class StateCommands:
             if stored_run is not None and stored_run != run:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "projection_readback_run_differs"},
+                    ),
                 )
             visible = (
                 stored_run == run
@@ -6121,7 +6556,7 @@ class StateCommands:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "execution projection left partial durable state",
             ) from result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_projection_reconciliation"}) from result.error
 
     def _require_conversation(self) -> None:
         if self._conversation is None:
@@ -6178,7 +6613,10 @@ class StateCommands:
             tenant_id=self._tenant_id,
         )
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "start_reconciliation_execution_missing"},
+            )
         if (
             execution.status is ExecutionStatus.PENDING_START
             and execution.revision == claim.expected_revision
@@ -6190,10 +6628,16 @@ class StateCommands:
             or execution.revision != claim.expected_revision + 1
             or execution.event_seq != claim.expected_event_seq + 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "started_execution_state_or_revision_mismatch"},
+            )
         idempotency = await self._execution.get_start_idempotency(claim)
         if idempotency is None or idempotency.status is not IdempotencyStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "started_execution_idempotency_receipt_missing_or_not_started"},
+            )
         started_events = await self._events.list(
             claim.execution_id,
             tenant_id=self._tenant_id,
@@ -6206,12 +6650,18 @@ class StateCommands:
             or started_events.items[0].event_type
             != ExecutionEventType.EXECUTION_STARTED.value
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "execution_started_event_missing_or_inconsistent"},
+            )
         if session_id is not None:
             session = await self._load_session(session_id, tenant_id=self._tenant_id)
             if (session is None or session.session_id != session_id or session.active_execution_id != claim.execution_id
                     or session.continuation != expected_cursor):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "started_session_occupancy_or_cursor_mismatch"},
+                )
             if expected_session is not None:
                 _require_session_capture(session, expected_session)
         return execution
@@ -6239,7 +6689,10 @@ class StateCommands:
             tenant_id=self._tenant_id,
         )
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_readback_execution_missing"},
+            )
         if (
             execution.status not in {
                 ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
@@ -6250,7 +6703,10 @@ class StateCommands:
         ):
             seal = await self._execution.get_history_seal(execution.execution_id, tenant_id=self._tenant_id)
             if execution.history_seal_digest is not None or seal is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "execution_history_seal_without_terminal_receipt"},
+                )
             if expected_execution is not None and not _same_execution_except_hold_metadata(execution, expected_execution):
                 raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
             return False
@@ -6263,15 +6719,24 @@ class StateCommands:
             result=commit.result,
         ).finalize_terminal(commit.result)
         if not _same_execution_except_hold_metadata(execution, expected_terminal):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_execution_does_not_match_candidate"},
+            )
         history_seal = await self._execution.get_history_seal(
             commit.execution.execution_id,
             tenant_id=self._tenant_id,
         ) if execution.durable_trace else None
         if execution.durable_trace and history_seal is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "durable_terminal_history_seal_missing"},
+            )
         if execution.history_seal_digest != (None if history_seal is None else history_seal.seal_digest):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_execution_history_seal_digest_mismatch"},
+            )
         if execution.durable_trace and (execution_projections or execution_run is None):
             expected_seal = _execution_history_seal(
                 commit,
@@ -6282,15 +6747,24 @@ class StateCommands:
                 current_batch=None,
             )
             if history_seal != expected_seal:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_history_seal_differs_from_expected"},
+                )
         if execution_projections:
             if self._execution_run_store is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_run_store_missing"},
+                )
             for projection in execution_projections:
                 if not await self._execution_run_store.verify_execution_projection_head(
                     projection
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "terminal_execution_projection_head_not_confirmed"},
+                    )
         idempotency = await self._execution.get_terminal_idempotency(
             commit.execution.execution_id,
             tenant_id=self._tenant_id,
@@ -6309,10 +6783,16 @@ class StateCommands:
                 or idempotency.result_digest != expected_digest
                 or idempotency.error_code != commit.execution.error_code
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_idempotency_status_result_or_error_mismatch"},
+                )
         if commit.operation is not None:
             if self._operations is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_operation_repository_missing"},
+                )
             operation = await self._operations.get(
                 commit.operation.operation_id,
                 tenant_id=self._tenant_id,
@@ -6324,7 +6804,10 @@ class StateCommands:
                 or operation.result_digest != commit.operation.result_digest
                 or operation.error_code != commit.operation.error_code
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_operation_status_result_or_error_mismatch"},
+                )
         events = await self._events.list(
             commit.execution.execution_id,
             tenant_id=self._tenant_id,
@@ -6342,68 +6825,107 @@ class StateCommands:
                 zip(events.items, expected_events, strict=True)
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "terminal_event_sequence_type_or_payload_mismatch"},
+            )
         if session_id is not None:
             session = await self._load_session(
                 session_id,
                 tenant_id=self._tenant_id,
             )
             if session is None or require_session_release and session.active_execution_id is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_session_missing_or_occupancy_not_released"},
+                )
             if (
                 require_session_release
                 and commit.execution.invalidates_session_history
                 and session.history_quality != "unavailable"
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_session_history_not_marked_unavailable"},
+                )
             if (conversation_agent_run is not None and next_cursor is not None
                     and next_cursor.checkpoint_sequence is None and next_cursor.projection_digest is None
                     and prepared_conversation_checkpoint is not None):
                 archive = self._conversation_run_store
                 if archive is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_archive_missing"},
+                    )
                 next_cursor = await self._pin_conversation_cursor(
                     archive, next_cursor, prepared_conversation_checkpoint, None,
                 )
             if conversation_agent_run is not None and (
                 next_cursor is None or session.continuation != next_cursor
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_session_continuation_cursor_mismatch"},
+                )
         if session_id is not None and commit.execution.conversation and require_session_release:
             await self.verify_conversation_turn(execution, commit.result)
         if conversation_agent_run is not None or conversation_checkpoint is not None:
             archive = self._conversation_run_store
             run, checkpoint = conversation_agent_run, conversation_checkpoint
             if archive is None or run is None or checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_archive_run_or_checkpoint_missing"},
+                )
             stored_run = await archive.get_agent_run(agent_run_id=run.agent_run_id)
             if not await archive.verify_checkpoint_projection(
                 agent_run_id=run.agent_run_id,
                 checkpoint=checkpoint,
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_checkpoint_projection_mismatch"},
+                )
             if stored_run != run:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_agent_run_readback_differs"},
+                )
         if execution_run is not None:
             if self._execution_run_store is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_run_store_missing"},
+                )
             stored_run = await self._execution_run_store.get_agent_run(agent_run_id=execution_run.agent_run_id)
             stored_events = await self._execution_run_store.list_events(agent_run_id=execution_run.agent_run_id)
             if stored_run != execution_run:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_agent_run_readback_differs"},
+                )
             if execution_events and tuple(stored_events[-len(execution_events) :]) != tuple(execution_events):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_event_suffix_mismatch"},
+                )
             stored_checkpoint = await self._execution_run_store.latest_checkpoint(
                 agent_run_id=execution_run.agent_run_id,
                 include_interrupted=True,
             )
             if execution_checkpoints and stored_checkpoint != execution_checkpoints[-1]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_checkpoint_readback_differs"},
+                )
             if execution_checkpoints and not await self._execution_run_store.verify_checkpoint_projection(
                 agent_run_id=execution_run.agent_run_id,
                 checkpoint=execution_checkpoints[-1],
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "terminal_execution_checkpoint_projection_mismatch"},
+                )
         return True
 
     async def _admit_split_start(
@@ -6428,7 +6950,10 @@ class StateCommands:
                 or owner.session_id != session_id
                 or owner.parent_execution_id is not None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "runtime_commit", "reason": "split_start_session_occupant_missing_or_wrong_owner"},
+                )
             if owner.status not in {
                 ExecutionStatus.SUCCEEDED,
                 ExecutionStatus.FAILED,
@@ -6456,7 +6981,10 @@ class StateCommands:
 
 def _require_session_capture(current: SessionRecord, expected: SessionRecord) -> None:
     if current.session_id != expected.session_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "session_capture_identity_mismatch"},
+        )
     if current.owner_principal_id != expected.owner_principal_id:
         raise AIError(ErrorCode.AUTHORIZATION_DENIED)
     if current.agent_id != expected.agent_id:
@@ -6482,7 +7010,10 @@ def _partial_integrity(
 ) -> CommitObservation[object]:
     return CommitObservation(
         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-        error=error or AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+        error=error or AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "durable_commit_partially_visible"},
+        ),
     )
 
 
@@ -6491,7 +7022,10 @@ def _require_durable_record(
 ) -> ExecutionRecord:
     if outcome.state is DurableCommitState.COMMITTED:
         if outcome.value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "confirmed_durable_record_missing"},
+            )
         if outcome.cancelled:
             raise asyncio.CancelledError
         return outcome.value
@@ -6500,8 +7034,11 @@ def _require_durable_record(
             raise outcome.error
         raise AIError(ErrorCode.STORAGE_CONFLICT)
     if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "durable_record_commit_partially_visible"},
+        ) from outcome.error
+    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "durable_record_confirmation"}) from outcome.error
 
 
 def _same_group(stores: Sequence[StateStore]) -> bool:

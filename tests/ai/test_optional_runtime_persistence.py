@@ -988,7 +988,7 @@ async def test_no_trace_terminal_readback_preserves_execution_and_single_metric(
         result = await original_commit(commands, request, **kwargs)
         if not committed_unknown:
             committed_unknown = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(StateCommands, "commit_terminal_checkpoint", commit)

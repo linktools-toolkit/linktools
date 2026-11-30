@@ -239,3 +239,24 @@ async def test_sql_object_locator_collision_never_aliases_content_or_deletes_oth
         assert await store.delete_object("first", expected_digest=_DIGEST)
     finally:
         await engine.dispose()
+
+
+def test_filesystem_object_publish_reports_sync_errno_without_path(tmp_path: Path, monkeypatch) -> None:
+    import errno
+    from linktools.ai.storage import _object_filesystem
+
+    temporary = tmp_path / "staged"
+    temporary.mkdir()
+    destination = tmp_path / "published"
+
+    def fail_sync(path):
+        raise OSError(errno.ENOSPC, "private system error", str(path))
+
+    monkeypatch.setattr(_object_filesystem, "sync_directory", fail_sync)
+    with pytest.raises(AIError) as raised:
+        _object_filesystem._publish_filesystem_object(temporary, destination, "object", 1, _DIGEST)
+    assert destination.is_dir()
+    assert raised.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+    assert raised.value.safe_details == {
+        "phase": "object_publish", "reason": "directory_sync_failed", "errno": errno.ENOSPC,
+    }

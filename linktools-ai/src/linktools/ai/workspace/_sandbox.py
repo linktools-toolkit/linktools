@@ -130,9 +130,14 @@ class WorkspaceResource:
             try:
                 validate_workspace_path(relative)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "invalid_resource_relative_path",
+                    "exception_type": type(error).__name__,
+                }) from error
             if relative == "." or not isinstance(ref, AssetVersionRef):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "invalid_resource_reference",
+                })
         refs = tuple(ref for _relative, ref in ordered)
         paths = await reader.local_paths(tuple(ref.key for ref in refs))
         if any(path is None for path in paths):
@@ -149,19 +154,29 @@ class WorkspaceResource:
         roots: set[Path] = set()
         for (relative, _ref), path in zip(ordered, paths, strict=True):
             if path is None:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "local_resource_path_missing",
+                })
             try:
                 resolved = path.resolve(strict=True)
             except (OSError, RuntimeError) as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "resource_path_resolution_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
             if not resolved.is_file():
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "resource_path_not_regular_file",
+                })
             if executable_bits is not None:
                 expected = executable_bits.get(relative)
                 try:
                     mode = resolved.stat().st_mode & 0o111
                 except OSError as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                        "phase": "sandbox_asset_materialization", "reason": "executable_bits_read_failed",
+                        "exception_type": type(error).__name__,
+                    }) from error
                 if expected is None or mode != expected:
                     raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
             local[relative] = resolved
@@ -171,9 +186,14 @@ class WorkspaceResource:
             try:
                 roots.add(root.resolve(strict=True))
             except (OSError, RuntimeError) as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "sandbox_asset_materialization", "reason": "resource_root_resolution_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
         if executable_bits is not None and set(executable_bits) != set(local):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={
+                "phase": "sandbox_asset_materialization", "reason": "executable_bits_key_set_mismatch",
+            })
         source = next(iter(roots)) if len(roots) == 1 else None
         if source is not None:
             for relative, path in local.items():

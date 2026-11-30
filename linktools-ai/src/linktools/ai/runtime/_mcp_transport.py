@@ -60,7 +60,10 @@ def _create_mcp_transport(
             **options,
         )
     if server.transport != "stdio" or server.command is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_transport", "reason": "stdio_transport_or_command_missing"},
+        )
     if workspace_backend is not None:
         if not isinstance(workspace_backend, SupportsStdio):
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)

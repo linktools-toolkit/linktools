@@ -152,7 +152,7 @@ class _CommitUnknownOnceMetricStore(_FailingMetricStore):
         del namespace
         self.batches.append(observations)
         if len(self.batches) == 1:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     async def get_observation(
         self,
@@ -637,7 +637,7 @@ class _CommitUnknownTaskRepository:
                 ),
             )
         )
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     async def fail(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -787,7 +787,7 @@ async def test_terminal_metric_cancellation_preserves_published_success_and_hist
         result = await original_commit(self, *args, **kwargs)
         if commit_unknown and not committed_unknown:
             committed_unknown = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(StateCommands, "commit_terminal_checkpoint", commit)

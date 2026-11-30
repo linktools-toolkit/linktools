@@ -515,3 +515,28 @@ def test_record_wire_rejects_noncanonical_or_oversized_addresses(wire: object) -
 def test_record_physical_address_rejects_invalid_bounds_and_types(key: object) -> None:
     with pytest.raises(ValueError):
         validate_record_key(key)
+
+
+def test_decode_diagnostics_distinguish_envelope_and_declared_field() -> None:
+    from linktools.ai.persistence.contracts import SessionTurnCommit
+
+    with pytest.raises(AIError) as missing:
+        decode_envelope({"v": CURRENT_DATA_VERSION})
+    assert missing.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert missing.value.safe_details == {
+        "phase": "persistence_decode",
+        "reason": "required_fields_missing",
+        "missing_schema_fields": ["value"],
+    }
+
+    encoded = encode_domain(SessionTurnCommit("session", 1, "execution", 0, 0))
+    encoded["fields"]["turn_seq"] = "private-stored-value"
+    with pytest.raises(AIError) as invalid:
+        decode_domain(encoded, SessionTurnCommit)
+    assert invalid.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert invalid.value.safe_details == {
+        "phase": "persistence_decode",
+        "reason": "field_value_invalid",
+        "field": "turn_seq",
+        "wire_type": "session_turn_commit",
+    }

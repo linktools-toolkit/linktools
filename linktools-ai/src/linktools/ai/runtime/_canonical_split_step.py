@@ -220,7 +220,10 @@ class _CanonicalSplitStep:
                 or operation.producer_generation != generation or operation.status is not ToolOperationStatus.PENDING
                 or operation.owner is not None or operation.arguments_payload is None
             ):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "split_step", "reason": "pending_tool_receipt_missing_or_mismatched"},
+                )
             receipt_id = deferred_resource_id(
                 "approval-v1" if approvals else "external-call-v1",
                 tenant_id, key.turn_id, key.turn_id, operation.tool_call_id,
@@ -233,7 +236,10 @@ class _CanonicalSplitStep:
             )
             pending = ApprovalStatus.PENDING if approvals else ExternalCallStatus.PENDING
             if receipt is None or receipt.execution_id != key.turn_id or receipt.status is not pending:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "split_step", "reason": "pending_decision_receipt_missing_or_mismatched"},
+                )
 
         try:
             await group.mutate(members, mutate)
@@ -335,7 +341,10 @@ class _CanonicalSplitStep:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             result = await settle()
             if not await is_ready():
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "split_step", "reason": "source_resolution_not_confirmed"},
+                )
             return result
 
         try:
@@ -360,7 +369,10 @@ class _CanonicalSplitStep:
         source = await self._read_pin(self._identity(frontier.key, frontier.generation))
         if (source is None or source.pin.waiting is None or source.phase not in ("waiting", "ready")
                 or source.pin.receipt_id != frontier.split_receipt_id):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step", "reason": "source_pin_missing_or_mismatched"},
+            )
         if source.phase == "ready":
             # A previous attempt can have committed at the source but not the
             # target. Only its exact authorized command can finish the handoff.
@@ -374,7 +386,10 @@ class _CanonicalSplitStep:
                 settle=settle, is_ready=is_ready, read_exact=read_exact,
             )
         if not await self._turns.publish_split_ready(frontier, source=ready):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step", "reason": "target_ready_publication_not_confirmed"},
+            )
         return result
 
     async def regrant_waiting(
@@ -387,7 +402,10 @@ class _CanonicalSplitStep:
         if (source is None or source.phase != "ready" or source.pin.waiting is None
                 or source.pin.receipt_id != frontier.split_receipt_id
                 or not await verify_resolved()):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step", "reason": "resolved_source_receipt_not_confirmed"},
+            )
 
         async def confirm():
             return await self._turns.confirmed_split_regrant(
@@ -453,7 +471,10 @@ class _CanonicalSplitStep:
         if (saved is None or saved != approval or saved.execution_id != source.turn_id
                 or saved.status is not ApprovalStatus.APPROVED or saved.decision is not ApprovalDecision.APPROVE
                 or saved.decided_at is None or saved.idempotency_key is None):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step", "reason": "approved_decision_receipt_not_confirmed"},
+            )
         return await tools.admit_in_transaction(
             transaction.transaction(tools.state_store), request, expected_pending=pending,
         )
@@ -1142,7 +1163,10 @@ class _CanonicalSplitStep:
             )
         snapshot = await checkpoint()
         if snapshot.state != "complete" or snapshot.idempotency_key != source.pin.checkpoint_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_recovery", "reason": "terminal_checkpoint_state_or_identity_mismatch"},
+            )
         validated = await self._validate_resume(key, snapshot)
         granted, instructions = await self._regrant(key, source=source, lease_seconds=lease_seconds)
         return ("resumed", validated, instructions) if granted else ("not_acquired", None, None)
@@ -1155,7 +1179,10 @@ class _CanonicalSplitStep:
 
         checkpoint = NativeCheckpoint.decode(snapshot)
         if checkpoint.run_id != key.turn_id or checkpoint.conversation_id != key.session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_resume", "reason": "checkpoint_run_or_conversation_mismatch"},
+            )
         messages = tuple(native_checkpoint_messages(checkpoint.messages, restore=True))
         last = messages[-1] if messages else None
         if (not isinstance(last, ModelResponse) or last.text is None

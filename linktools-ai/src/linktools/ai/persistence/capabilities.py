@@ -76,8 +76,11 @@ class _PartitionMarker:
                     raise outcome.error
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capability_persistence", "reason": "prior_capability_commit_partially_visible"},
+                ) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "capability_buffer_confirm"}) from outcome.error
 
 
 class _BufferRejection(AIError):
@@ -235,8 +238,11 @@ class _WriteScope:
                     raise outcome.error
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capability_persistence", "reason": "capability_flush_partially_visible"},
+                ) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "capability_buffer_flush"}) from outcome.error
         except BaseException as error:
             self.failure = error
             raise
@@ -337,7 +343,10 @@ class PreparedCapabilityWrites:
                 or receipt.sequence != 0 or receipt.state != "committed" or receipt.compactable
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(character not in "0123456789abcdef" for character in digest)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capability_persistence", "reason": "capability_receipt_key_state_or_digest_invalid"},
+            )
         if digest != write.digest:
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
 

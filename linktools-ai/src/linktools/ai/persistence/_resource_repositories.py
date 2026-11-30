@@ -54,14 +54,20 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
         state: str | None = None,
     ) -> StoredRecord:
         if kind != "memory" or not isinstance(value, MemoryRecord):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "memory_record_type_invalid"},
+            )
         path = value.metadata.get("path")
         if (
             not isinstance(path, str)
             or not path
             or not path.isascii()
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "memory_path_invalid"},
+            )
         return replace(
             super()._stored(
                 kind,
@@ -81,11 +87,17 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
                 self._namespace, self._tenant_id, value.memory_scope, value.transient_execution_id,
             )
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "memory_path_key_invalid"},
+            ) from error
         path = value.metadata.get("path")
         if (record.scope_key != scope or not isinstance(path, str)
                 or not path.isascii() or record.sort_key != path.encode("ascii")):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "memory_scope_or_sort_key_mismatch"},
+            )
 
     async def capture_scope(
         self, *, tenant_id: str, memory_scope: str,
@@ -109,7 +121,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
                     return tuple(rows)
         records = await self._store.read(read)
         if any(record.scope_key != scope for record in records):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "captured_memory_scope_mismatch"},
+            )
         return tuple([await self._decode(record, MemoryRecord) for record in records])
 
     async def apply_write(
@@ -126,7 +141,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
             or operation.resource_id != record.memory_id
             or operation.operation_kind is not OperationKind.MEMORY_WRITE
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "write_operation_target_mismatch"},
+            )
 
         async def mutate(
             transaction: StateTransaction,
@@ -139,7 +157,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
             if replayed:
                 return None, True
             if operation_record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "resource_repositories", "reason": "committed_write_operation_missing"},
+                )
             key = self._key("memory", (record.memory_id,))
             current = await transaction.get_record(key)
             if current is None:
@@ -156,7 +177,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
                     or current.storage_revision < 0
                     or value.revision < 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "resource_repositories", "reason": "stored_write_revision_invalid"},
+                    )
                 if expected_revision != value.revision:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 next_value = replace(record, revision=value.revision + 1)
@@ -199,7 +223,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
             limit=limit + 1,
         )
         if any(record.scope_key != scope for record in records):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "listed_memory_scope_mismatch"},
+            )
         values = tuple(
             [await self._decode(record, MemoryRecord) for record in records[:limit]]
         )
@@ -224,7 +251,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
             or operation.resource_id != memory_id
             or operation.operation_kind is not OperationKind.MEMORY_DELETE
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "resource_repositories", "reason": "delete_operation_target_mismatch"},
+            )
 
         async def mutate(transaction: StateTransaction) -> tuple[bool, bool]:
             operation_record, replayed = await _reserve_operation(
@@ -235,7 +265,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
             if replayed:
                 return _memory_delete_replay_result(operation_record), True
             if operation_record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "resource_repositories", "reason": "committed_delete_operation_missing"},
+                )
             key = self._key("memory", (memory_id,))
             current = await transaction.get_record(key)
             if current is None:
@@ -256,7 +289,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
                     or current.storage_revision < 0
                     or value.revision < 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "resource_repositories", "reason": "stored_delete_revision_invalid"},
+                    )
                 await _insert_operation(
                     transaction,
                     self,
@@ -270,7 +306,10 @@ class MemoryRepositoryImpl(_ResourceRepository[MemoryRecord]):
                 or current.storage_revision < 0
                 or value.revision < 1
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "resource_repositories", "reason": "stored_replay_revision_invalid"},
+                )
             if expected_revision is None or value.revision != expected_revision:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if not await transaction.delete_record(
@@ -364,7 +403,10 @@ def _memory_delete_replay_result(operation: OperationLedgerRecord | None) -> boo
         or operation.status is not OperationStatus.SUCCEEDED
         or operation.result_ref is None
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "resource_repositories", "reason": "delete_receipt_incomplete"},
+        )
     try:
         value = json.loads(operation.result_ref)
         if (
@@ -388,7 +430,10 @@ def _memory_delete_replay_result(operation: OperationLedgerRecord | None) -> boo
         ):
             raise ValueError("memory delete receipt is invalid")
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "resource_repositories", "reason": "delete_receipt_payload_invalid"},
+        ) from error
     return result["status"] == "deleted"
 
 

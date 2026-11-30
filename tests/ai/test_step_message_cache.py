@@ -176,7 +176,7 @@ async def test_lost_commit_ack_requires_readback_or_new_owner_before_reuse(
         await original(self, callback, **kwargs)
         if cancelled:
             raise asyncio.CancelledError()
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     first = _snapshot("first", "committed-but-unconfirmed")
     try:

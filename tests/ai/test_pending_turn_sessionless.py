@@ -194,7 +194,7 @@ async def test_sessionless_pending_lost_ack_requires_strong_confirmation(tmp_pat
             result = await original_mutate(self, stores, callback)
             if self is group:
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def read(self, stores, callback):

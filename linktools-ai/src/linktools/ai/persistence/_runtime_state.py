@@ -259,7 +259,10 @@ class Persistence:
                 key = capability_store_key(self.namespace, self.tenant_id, identity)
                 store = await self.execution.executions.state_store.storage_group.open_partition(key, create=True)
                 if store is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "runtime_state_open", "reason": "capability_partition_missing"},
+                    )
                 self.capability_stores[identity] = store
                 if self._plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE:
                     self.durable_capability_ids = self.durable_capability_ids | {identity}
@@ -305,7 +308,10 @@ class Persistence:
             mysql = self._mysql_split_archive
             opened = (mysql[2], mysql[3]) if mysql is not None else await state.storage_group.open_archive(create=True)
             if opened is None or self._objects is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "runtime_state_open", "reason": "step_archive_or_object_store_missing"},
+                )
             scope_id, archive_store = opened
             store.bind_message_archive(ContentArchive(
                 archive_store, scope_id, namespace=self.namespace, tenant_id=self.tenant_id,
@@ -704,7 +710,10 @@ class Persistence:
         group = source.storage_group
         opened = group.opened_archive or await group.open_archive(create=False)
         if opened is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "step_archive_read", "reason": "source_archive_missing"},
+            )
         group_id, archive_store = opened
         native = await self.checkpoint_backup_source(NativeStepSource(
             group_id=group_id, store_key=SqlStepStore.scope_key(namespace=self.namespace, tenant_id=self.tenant_id),
@@ -747,7 +756,10 @@ class Persistence:
         from ._step_store import SqlStepStore
 
         if self._objects is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_open", "reason": "step_object_store_missing"},
+            )
         store = SqlStepStore(state.context, namespace=namespace, tenant_id=tenant_id)
         store.bind_message_archive(ContentArchive(
             opened[1], opened[0], namespace=namespace, tenant_id=tenant_id,

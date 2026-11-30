@@ -268,7 +268,7 @@ async def test_prepare_start_persists_exact_binding_and_execution_policy(
     (
         (ValueError("business"), False),
         (AIError(ErrorCode.OUTPUT_VALIDATION_FAILED), False),
-        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), True),
+        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"), True),
         (AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE), True),
         (AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE), True),
         (AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY), True),
@@ -845,7 +845,8 @@ async def test_cancel_terminal_does_not_rebuild_without_known_cancel_transition(
     current = replace(_record(), recovery=ExecutionRecoveryDetail(agent_run_id="agent-run"))
     backend._execution.executions.record = current
     failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN if boundary == "unknown"
-                      else ErrorCode.EXECUTION_RESULT_CONFLICT)
+                      else ErrorCode.EXECUTION_RESULT_CONFLICT,
+                      "Simulated terminal cancellation write without confirmed receipt")
     dispatched: list[ExecutionRecord] = []
 
     async def no_effects(*args: object, **kwargs: object) -> None:

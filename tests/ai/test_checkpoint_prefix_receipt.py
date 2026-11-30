@@ -112,7 +112,7 @@ async def test_unconfirmed_snapshot_cannot_replace_unknown_readback_with_cached_
             raise OSError("source outcome unavailable")
 
         async def unknown(**kwargs):
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(native, "save_snapshot", uncertain)

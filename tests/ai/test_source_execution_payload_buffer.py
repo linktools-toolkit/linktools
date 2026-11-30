@@ -255,7 +255,7 @@ async def test_source_terminal_confirmation_and_remote_cancel_preserve_buffer_tr
                 await release.wait()
                 value = await command(*args, **kwargs)
                 if interference == "source_unknown":
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return value
 
             monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", source)

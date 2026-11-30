@@ -117,7 +117,10 @@ class RuntimeStepStore:
                 if snapshot is None or snapshot.state != "complete" or snapshot.idempotency_key is None:
                     # Neither an event-only write nor another interrupted draft
                     # can open the source or acknowledge events as persisted.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "session_step_resume", "reason": "split_resume_requires_complete_checkpoint"},
+                    )
             prepared = await native.prepare_step(run=run, events=events, snapshot=snapshot)
 
             async def write(transaction):
@@ -136,7 +139,10 @@ class RuntimeStepStore:
                                            settled.producer_generation)
                             != (pending.tool_operation_id, tool_operations._owner, pending.fence + 1, generation)
                             or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
-                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                        raise AIError(
+                            ErrorCode.TOOL_EFFECT_UNKNOWN,
+                            safe_details={"phase": "tool_checkpoint_resume", "reason": "settled_receipt_missing_or_mismatched"},
+                        )
                 receipt = await split_source.commit_resumed_checkpoint(prepared, source=resume_source)
                 store._split_resume_source = None
                 store._split_resume_approval = None
@@ -186,7 +192,10 @@ class RuntimeStepStore:
     def require_interrupted_checkpoint(self) -> str:
         """Return the exact confirmed checkpoint occurrence, never the latest query."""
         if not self._canonical_turn_boundary or self._interrupted_checkpoint is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "session_step_resume", "reason": "interrupted_checkpoint_not_confirmed"},
+            )
         return self._interrupted_checkpoint
 
     async def bind_canonical_resume(
@@ -218,7 +227,10 @@ class RuntimeStepStore:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         existing = await self._store.get_run(run_id=key.turn_id)
         if existing is None or existing.conversation_id != key.session_id:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "session_step_resume", "reason": "resume_run_missing_or_mismatched"},
+            )
         self._resume_run = existing
         self._resume_generation = generation
         self._resume_step_base = snapshot.step_index
@@ -236,7 +248,10 @@ class RuntimeStepStore:
                 if await self._canonical_split_source._turns.split_target_lease(
                     key, generation=generation, cancelling=False, expired=False,
                 ) is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
+                    )
 
             self._tool_operations._require_active = require_live_target
         self._tool_operations.confirm_native_run(existing)

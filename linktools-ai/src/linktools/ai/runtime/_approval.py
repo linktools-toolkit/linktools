@@ -95,7 +95,10 @@ class DefaultApprovalService:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "approval_list", "reason": "linked_execution_missing"},
+                )
             arguments = await _decode_arguments(self._objects, item.arguments_payload)
             views.append(
                 ApprovalView(
@@ -174,7 +177,10 @@ class DefaultApprovalService:
                 frontier, self._approvals.state_store, settle, read_exact=read_exact,
             )
         if updated is None or updated.decision is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "approval_settlement", "reason": "decision_readback_missing"},
+            )
         _logger.info(
             "approval resolved: execution=%s approval=%s decision=%s",
             execution_id,
@@ -223,7 +229,10 @@ class DefaultApprovalService:
             return None
         if (execution.recovery_state is not ExecutionRecoveryState.WAITING
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "approval_execution", "reason": "pending_checkpoint_missing"},
+            )
         return execution
 
     async def _reconcile(self, execution_id: str, tenant_id: str) -> None:
@@ -274,17 +283,26 @@ def _pending_approval(
 async def _decode_arguments(objects: ObjectStore, payload: StoredPayload) -> object:
     if payload.kind == "inline":
         if payload.encoding not in {"json", "base64"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "approval_arguments", "reason": "inline_payload_encoding_invalid"},
+            )
         try:
             value = payload.decode()
             return normalize_json_value(json.loads(value) if payload.encoding == "base64" else value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "approval_arguments", "reason": "inline_payload_decode_failed"},
+            ) from error
     try:
         raw = await read_runtime_object(objects, payload.ref)
         return normalize_json_value(json.loads(raw.decode("utf-8")))
     except (UnicodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "approval_arguments", "reason": "object_payload_decode_failed"},
+        ) from error
 
 
 def _decision_digest(request: ApprovalDecisionRequest) -> str:

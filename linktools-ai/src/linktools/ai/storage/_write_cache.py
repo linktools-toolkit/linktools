@@ -350,7 +350,7 @@ class BatchWriteScope:
 
     def _raise_backend_failure(self) -> None:
         if self._backend_failure is not None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from self._backend_failure
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "write_cache_backend_failure"}) from self._backend_failure
 
     def _request_flush(self, target: int, *, notify: bool = True) -> None:
         self._flush_target = max(self._flush_target, target)
@@ -885,7 +885,7 @@ class StorageBuffer(Generic[_Key, _Info]):
     async def _get_owned(self, key: _Key, state: _BufferKey[_Key]) -> bytes | None:
         while True:
             if self._scope is not None and self._scope._backend_failure is not None:
-                self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+                self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "write_cache_receipt_load"}))
             if self._failure is None and self._read_pending and state.pending is not None:
                 return state.pending.value
             mutation = state.mutation
@@ -987,7 +987,7 @@ class StorageBuffer(Generic[_Key, _Info]):
             self._raise_failure()
             result = await self._store.apply_batch(changes)
             if len(result.results) != len(changes):
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "write_cache_batch_consume"})
         except BaseException as error:
             self._fail(error)
             raise
@@ -1018,7 +1018,7 @@ class StorageBuffer(Generic[_Key, _Info]):
     def _check_settlement(self) -> None:
         status = None if self._scope is None else self._scope.status()
         if status is not None and status.unconfirmed and self._failure is None:
-            self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+            self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "write_cache_settlement"}))
         self._raise_failure()
 
     def _raise_failure(self) -> None:
@@ -1028,7 +1028,7 @@ class StorageBuffer(Generic[_Key, _Info]):
             # rejected caller through an ever-growing exception traceback.
             raise error.with_traceback(None)
         if error is not None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "write_cache_result"}) from error
 
 
 __all__ = [

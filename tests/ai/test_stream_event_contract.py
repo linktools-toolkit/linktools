@@ -474,7 +474,10 @@ async def test_acp_surfaces_sanitized_execution_failures(
     assert isinstance(error.value.data, dict)
     assert error.value.data["code"] == expected_code.value
     assert runtime.request_id and error.value.data["operation_id"] == runtime.request_id
-    assert error.value.data["safe_details"] == {"execution_id": "execution"}
+    details = error.value.data["safe_details"]
+    assert details["execution_id"] == "execution"
+    if expected_code in (ErrorCode.MODEL_TIMEOUT, ErrorCode.EXECUTION_FAILED):
+        assert details["reason"] == "execution_failure_details_unavailable"
     assert "secret" not in str(error.value.data)
     assert execution.stream_finished
 

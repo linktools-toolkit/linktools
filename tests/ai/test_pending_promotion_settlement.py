@@ -75,13 +75,13 @@ async def _lost_promotion(
 
             loss.server_tasks.append(asyncio.create_task(server_commit()))
             loss.submitted.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         if owner is group and active_state_scope() is None and loss.lose_settlement_ack:
             loss.lose_settlement_ack = False
             await original_mutate(owner, stores, callback)
             loss.settlement_ack_lost = True
             loss.readable = False
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return await original_mutate(owner, stores, callback)
 
     async def unavailable(owner: object, stores: object, callback: object) -> object:

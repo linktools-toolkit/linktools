@@ -231,6 +231,7 @@ async def test_snapshot_rejects_invalid_execute_bits_before_workspace_mutation(
                 namespace="workspace-modes", tenant_id="default", limits=limits,
             )
     assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert rejected.value.safe_details["reason"] == "workspace_file_executable_bits_invalid"
     assert not target.exists()
 
 

@@ -23,7 +23,10 @@ async def has_capability_partition_marker(transaction: _OperationReader) -> bool
     if (marker.key != _KEY or marker.stream_key != _STREAM or marker.sequence != 0
             or marker.compactable or marker.state != "present"
             or marker.data != {"capability_partitions": True}):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capability_partition", "reason": "partition_marker_metadata_mismatch"},
+        )
     return True
 
 

@@ -221,7 +221,7 @@ async def test_submitted_projection_readback_failure_keeps_flight_fenced(
 
         async def failed_readback(*args: str, **kwargs: str) -> "ExecutionRunSealHead":
             if attempted:
-                raise AIError(readback_code)
+                raise AIError(readback_code, "Simulated projection receipt readback failure")
             return await original_head(*args, **kwargs)
 
         with monkeypatch.context() as patch:

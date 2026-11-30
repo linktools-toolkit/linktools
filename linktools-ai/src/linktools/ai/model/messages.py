@@ -56,13 +56,19 @@ def canonical_structured_output_reference(messages: Sequence[ModelMessage]) -> t
     response_index = next((position for position in range(len(messages) - 1, -1, -1)
                            if isinstance(messages[position], ModelResponse)), -1)
     if response_index < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_reference", "reason": "model_response_missing"},
+        )
     calls = [(position, part.tool_call_id) for position, part in enumerate(messages[response_index].parts)
              if isinstance(part, ToolCallPart) and part.tool_name == CANONICAL_OUTPUT_TOOL_NAME]
     if len(calls) == 1:
         return response_index, calls[0][0]
     if not calls:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_reference", "reason": "structured_output_call_missing"},
+        )
 
     # The SDK acknowledges the selected call and also writes successful-looking
     # receipts for skipped alternatives. Match its durable selection, not order.
@@ -77,7 +83,10 @@ def canonical_structured_output_reference(messages: Sequence[ModelMessage]) -> t
         winners = [position for position, call_id in calls if call_id == acknowledged[0]]
         if len(winners) == 1:
             return response_index, winners[0]
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(
+        ErrorCode.STORAGE_INTEGRITY_ERROR,
+        safe_details={"phase": "structured_output_reference", "reason": "structured_output_acknowledgement_ambiguous"},
+    )
 
 
 def canonical_structured_output(
@@ -87,7 +96,10 @@ def canonical_structured_output(
     if (not isinstance(ref, (tuple, list)) or len(ref) != 2
             or any(type(value) is not int or value < 0 for value in ref)
             or tuple(ref) != canonical_structured_output_reference(messages)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_decode", "reason": "structured_output_reference_invalid"},
+        )
     index, part_index = ref
     part = messages[index].parts[part_index]
     acknowledged = sum(
@@ -97,13 +109,22 @@ def canonical_structured_output(
         for returned in request.parts
     )
     if acknowledged != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_decode", "reason": "structured_output_acknowledgement_invalid"},
+        )
     try:
         parsed = normalize_json_value(part.args_as_dict())
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_decode", "reason": "structured_output_arguments_invalid"},
+        ) from error
     if not isinstance(parsed, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "structured_output_decode", "reason": "structured_output_arguments_not_object"},
+        )
     return parsed
 
 
@@ -356,13 +377,22 @@ def _parse_model_message_payload(raw: bytes) -> list[JsonValue]:
     try:
         value = json.loads(raw.decode("utf-8"))
         if canonical_json_bytes(cast(JsonValue, value)) != raw:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_message_decode", "reason": "model_message_json_noncanonical"},
+            )
     except AIError:
         raise
     except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_decode", "reason": "model_message_json_invalid"},
+        ) from error
     if not isinstance(value, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_decode", "reason": "model_message_payload_not_array"},
+        )
     return cast(list[JsonValue], value)
 
 
@@ -375,7 +405,10 @@ def _read_model_message_payloads(
         for raw in payloads:
             leaf = _parse_model_message_payload(raw)
             if len(leaf) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_message_batch_decode", "reason": "model_message_leaf_cardinality"},
+                )
             if len(fragments) > 1:
                 fragments.append(b",")
             fragments.append(memoryview(raw)[1:-1])
@@ -384,9 +417,15 @@ def _read_model_message_payloads(
     except AIError:
         raise
     except ValidationError:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from None
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_batch_decode", "reason": "model_message_schema_invalid"},
+        ) from None
     except (TypeError, ValueError, KeyError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_batch_decode", "reason": "model_message_content_invalid"},
+        ) from error
     fragments.append(b"]")
     return b"".join(fragments), tuple(messages)
 
@@ -414,9 +453,15 @@ def decode_model_messages(raw: bytes) -> tuple[ModelMessage, ...]:
     except AIError:
         raise
     except ValidationError:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from None
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_decode", "reason": "model_message_schema_invalid"},
+        ) from None
     except (TypeError, ValueError, KeyError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_decode", "reason": "model_message_content_invalid"},
+        ) from error
 
 
 def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: bool = False) -> list[ModelMessage]:
@@ -470,7 +515,10 @@ def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: boo
                     raise ValueError("native host input is not a reference descriptor")
                 return decoded
             except (TypeError, ValueError, KeyError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_message_restore", "reason": "native_input_reference_invalid"},
+                ) from error
         return value
 
     result: list[ModelMessage] = []
@@ -489,7 +537,10 @@ def native_checkpoint_messages(messages: Sequence[ModelMessage], *, restore: boo
                 try:
                     part = replace(part, content=value)
                 except (TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "model_message_restore", "reason": "native_input_content_invalid"},
+                    ) from error
                 changed = True
             parts.append(part)
         result.append(replace(message, parts=parts) if changed else message)
@@ -765,7 +816,10 @@ def _decode_message(value: object) -> ModelMessage:
         raise ValueError("message must be an object")
     version = value.get("version")
     if type(version) is not int:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_message_decode", "reason": "model_message_version_invalid"},
+        )
     if version != _MESSAGE_VERSION:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if "kind" not in value or "parts" not in value or not isinstance(value["parts"], list):
@@ -853,7 +907,13 @@ def _decode_message(value: object) -> ModelMessage:
         code = (ErrorCode.STORAGE_VERSION_UNSUPPORTED
                 if all(item["type"] == "union_tag_invalid" for item in error.errors(include_input=False, include_context=False))
                 else ErrorCode.STORAGE_INTEGRITY_ERROR)
-        raise AIError(code) from None
+        raise AIError(
+            code,
+            safe_details={"phase": "model_message_decode", "reason": (
+                "model_message_part_type_unsupported" if code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
+                else "model_message_parts_invalid"
+            )},
+        ) from None
     for supplied, part in zip(wire["parts"], message.parts):
         visibility = supplied.get("ui_visibility")
         if visibility is not None and getattr(part, "ui_visibility", None) != visibility:
@@ -964,7 +1024,10 @@ def restore_turn_context(
                           timestamp=timestamp),
         )
     if not messages:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn messages are missing")
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn messages are missing",
+            safe_details={"phase": "native_user_prompt_restore", "reason": "retained_messages_missing"},
+        )
     restored = prompt if isinstance(prompt, str) else list(prompt)
     return (substitute_turn_input(messages[0], "", restored), *messages[1:])
 
@@ -973,10 +1036,16 @@ def substitute_turn_input(
     message: ModelMessage, expected: str | Sequence[UserContent], value: str | Sequence[UserContent],
 ) -> ModelRequest:
     if not isinstance(message, ModelRequest):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input")
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input",
+            safe_details={"phase": "native_user_prompt_restore", "reason": "admitted_input_mismatch"},
+        )
     prompts = [part for part in message.parts if isinstance(part, UserPromptPart)]
     if len(prompts) != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input")
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input",
+            safe_details={"phase": "native_user_prompt_restore", "reason": "admitted_input_mismatch"},
+        )
     [prompt] = prompts
     content = prompt.content
     same_input = (
@@ -985,7 +1054,10 @@ def substitute_turn_input(
         else tuple(content) == tuple(expected)
     )
     if not same_input:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input")
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no matching admitted input",
+            safe_details={"phase": "native_user_prompt_restore", "reason": "admitted_input_mismatch"},
+        )
     return replace(message, parts=[
         replace(part, content=value) if part is prompt else part for part in message.parts
     ])

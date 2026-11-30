@@ -257,7 +257,10 @@ class TaskGraphRun(Generic[AppT]):
                 details["error_code"] = state.error_code
             raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details=details)
         if state.status is not TaskStatus.SUCCEEDED or state.result_digest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_result_record", "reason": "node_success_receipt_missing"},
+            )
         task_runtime = self._engine._require_task_node_runtime()
         record = await task_runtime.get_result_record(
             self.graph_id,
@@ -269,7 +272,10 @@ class TaskGraphRun(Generic[AppT]):
             or record.result_digest != state.result_digest
             or record.execution_id != state.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_result_record", "reason": "node_result_identity_mismatch"},
+            )
         return record
 
     async def results(
@@ -316,7 +322,10 @@ class TaskGraphRun(Generic[AppT]):
         ):
             raise AIError(ErrorCode.CURSOR_INVALID)
         if graph.graph_id != self.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_results", "reason": "graph_identity_mismatch"},
+            )
         ordered_ids = sorted(
             node.node_id
             for node in graph.nodes
@@ -330,10 +339,16 @@ class TaskGraphRun(Generic[AppT]):
             principal=self._principal,
         )
         if tuple(state.node_id for state in page_states) != page_ids:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_results", "reason": "result_node_order_mismatch"},
+            )
         state_by_id = {state.node_id: state for state in page_states}
         if len(state_by_id) != len(page_states):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_results", "reason": "duplicate_result_node_state"},
+            )
         task_runtime = self._engine._require_task_node_runtime()
         records = await task_runtime.get_result_records(
             self.graph_id,
@@ -367,7 +382,10 @@ class TaskGraphRun(Generic[AppT]):
                     or record.result_digest != node_state.result_digest
                     or record.execution_id != node_state.execution_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_results", "reason": "completed_node_result_identity_mismatch"},
+                    )
                 result_ref = TaskResultRef(
                     self._engine.namespace,
                     self._principal.tenant_id,
@@ -385,7 +403,10 @@ class TaskGraphRun(Generic[AppT]):
                         or not isinstance(declared_size, int)
                         or declared_size < 0
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "graph_results", "reason": "result_payload_size_invalid"},
+                        )
                     if declared_size <= remaining_bytes:
                         output = await task_runtime.read_result_record(
                             record,
@@ -393,7 +414,10 @@ class TaskGraphRun(Generic[AppT]):
                         )
                         actual_size = len(canonical_json_bytes(output))
                         if actual_size != declared_size:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "graph_results", "reason": "result_payload_size_mismatch"},
+                            )
                         remaining_bytes -= actual_size
                         content_included = True
             elif (
@@ -406,7 +430,10 @@ class TaskGraphRun(Generic[AppT]):
                 }
             ):
                 if node_state.execution_id is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_results", "reason": "node_execution_missing"},
+                    )
                 execution_result = await task_runtime.read_execution_failure(
                     node_state.execution_id,
                     principal=self._principal,
@@ -581,7 +608,10 @@ class TaskGraphRun(Generic[AppT]):
         states = {node_state.node_id: node_state for node_state in graph_state.node_states}
         nodes = {node.node_id: node for node in graph_state.nodes}
         if len(states) != len(graph_state.node_states):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_watch", "reason": "duplicate_observed_node_state"},
+            )
         if set(after_execution_event_seqs) - set(states):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
@@ -603,7 +633,10 @@ class TaskGraphRun(Generic[AppT]):
             current = execution_ids.get(node_id)
             if current is not None:
                 if current != execution_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_start_execution", "reason": "node_execution_binding_mismatch"},
+                    )
                 return
             execution_ids[node_id] = execution_id
             node = nodes.get(node_id)
@@ -620,7 +653,10 @@ class TaskGraphRun(Generic[AppT]):
                     or len(refreshed_nodes) != len(snapshot.nodes)
                     or set(refreshed_states) != set(refreshed_nodes)
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_start_execution", "reason": "refreshed_node_set_mismatch"},
+                    )
                 states.clear()
                 states.update(refreshed_states)
                 nodes.clear()
@@ -778,14 +814,20 @@ class TaskGraphRun(Generic[AppT]):
                         pass
                     else:
                         if event.event_seq <= cursor_graph_event_seq:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "graph_watch", "reason": "graph_event_sequence_regressed"},
+                            )
                         if (event.event_seq > graph_state.event_seq
                                 and (event.event_type is TaskEventType.GRAPH_EXPANDED
                                      or event.execution_id is not None
                                      and execution_ids.get(event.node_id) != event.execution_id)):
                             refreshed = await self._state()
                             if refreshed.event_seq < event.event_seq:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "graph_watch", "reason": "snapshot_event_sequence_behind"},
+                                )
                             graph_state = refreshed
                             states = {item.node_id: item for item in refreshed.node_states}
                             nodes = {item.node_id: item for item in refreshed.nodes}
@@ -796,7 +838,10 @@ class TaskGraphRun(Generic[AppT]):
                             )
                         if event.execution_id is not None:
                             if event.node_id is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "graph_watch", "reason": "node_event_identity_missing"},
+                                )
                             await start_execution(event.node_id, event.execution_id)
                         projected_event = TaskGraphRunEvent(
                             self.graph_id,
@@ -848,7 +893,10 @@ class TaskGraphRun(Generic[AppT]):
                         )
                         previous = node_sequences.get(event.execution_id, 0)
                         if durable_seq <= previous:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "graph_watch", "reason": "durable_node_sequence_regressed"},
+                            )
                         node_sequences[event.execution_id] = durable_seq
                     node_sequences = next_execution_event_seqs.get(node_id, {})
                     event_with_cursor = replace(
@@ -969,7 +1017,10 @@ class TaskGraphRun(Generic[AppT]):
             execution_id = node_state.execution_id
             node = nodes.get(node_state.node_id)
             if node is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_capture_replay", "reason": "captured_node_definition_missing"},
+                )
             sequences = prior.get(node_state.node_id, {})
             if execution_id is None:
                 if sequences:
@@ -989,7 +1040,10 @@ class TaskGraphRun(Generic[AppT]):
             )
             for view, depth, cutoff in tree:
                 if view.execution_id in captured:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_capture_replay", "reason": "duplicate_captured_execution"},
+                    )
                 captured[view.execution_id] = (node_state.node_id, view, cutoff, depth)
         return captured
 
@@ -1087,7 +1141,10 @@ class TaskGraphRun(Generic[AppT]):
     ) -> AsyncIterator[TaskGraphRunEvent]:
         graph_cutoff = graph_state.event_seq
         if graph_cutoff < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_replay_events", "reason": "graph_event_cutoff_invalid"},
+            )
         if captured is None:
             captured = await self._capture_replay(graph_state, cursor=cursor, include_content=include_content)
         after_event_seq, prior = (0, {}) if cursor is None else decode_graph_watch_cursor(
@@ -1110,10 +1167,16 @@ class TaskGraphRun(Generic[AppT]):
                 limit=min(200, graph_cutoff - after_event_seq),
             )
             if not page.items:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_replay_events", "reason": "graph_event_page_empty"},
+                )
             for event in page.items:
                 if event.graph_id != self.graph_id or event.event_seq != after_event_seq + 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_replay_events", "reason": "graph_event_identity_or_sequence_mismatch"},
+                    )
                 if event.event_seq > graph_cutoff:
                     break
                 after_event_seq = event.event_seq
@@ -1144,7 +1207,10 @@ class TaskGraphRun(Generic[AppT]):
             ):
                 sequence = event.event.durable_seq
                 if sequence is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_replay_events", "reason": "execution_event_sequence_missing"},
+                    )
                 node_sequences[event.execution_id] = sequence
                 projected = replace(event, cursor=encode_execution_watch_cursor(
                     self._engine.namespace, self._principal.tenant_id, roots[node_id],

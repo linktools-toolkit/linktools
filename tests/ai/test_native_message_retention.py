@@ -355,7 +355,7 @@ async def test_object_gc_invalidates_evidence_before_offline_guard_releases(monk
         if outcome == "cancelled":
             raise asyncio.CancelledError()
         if outcome == "unknown":
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return _object_cleanup.ObjectCleanupResult()
 
     def invalidate(cls, context):

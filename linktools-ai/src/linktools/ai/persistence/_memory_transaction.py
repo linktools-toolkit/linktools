@@ -164,7 +164,10 @@ class _MemoryTransaction:
                     replace(current, data={}) != replace(record, data={})
                     or canonical_json_bytes(dict(current.data)) != canonical_json_bytes(dict(record.data))
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "memory_transaction", "reason": "immutable_record_mismatch"},
+                    )
             for record in values:
                 if record.key not in payload_keys or record.key not in self.records:
                     self.records[record.key] = record
@@ -426,7 +429,10 @@ class _MemoryTransaction:
         assert self.run_counters is not None
         value = self.run_counters.get(owner, (None, None, None))[index]
         if value is not None and (type(value) is not int or value < 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "memory_transaction", "reason": "run_counter_invalid"},
+            )
         return value
 
     def _set_run_counter(self, owner: bytes, index: int, value: int | None) -> None:
@@ -736,13 +742,19 @@ async def _validate_transaction_integrity(
     facts = await transaction.scan_facts()
     for fact in facts:
         if fact.owner_key not in records:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "memory_transaction", "reason": "fact_owner_missing"},
+            )
     fact_sequences: dict[bytes, list[int]] = {}
     for fact in facts:
         fact_sequences.setdefault(fact.stream_key, []).append(fact.sequence)
     for sequences in fact_sequences.values():
         if sorted(sequences) != list(range(1, max(sequences) + 1)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "memory_transaction", "reason": "fact_sequence_gap"},
+            )
 
 
 __all__ = ["_MemoryTransaction", "_validate_transaction_integrity"]

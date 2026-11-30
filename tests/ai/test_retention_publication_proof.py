@@ -180,7 +180,7 @@ async def test_unknown_close_preserves_only_durable_publication_proof(tmp_path, 
                 return await original(callback)
             if committed:
                 await original(callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(repository.state_store, "mutate", unknown)

@@ -335,17 +335,29 @@ class MCPServerSpecCodec:
             payload["execution_policy"] = _execution_policy_payload(execution_policy)
         if value.resource is None:
             if resource_versions is not None or asset_source_id is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "mcp_binding_codec", "reason": "resource_metadata_without_resource"},
+                )
             return payload
         if resource_versions is None or any(
             not isinstance(item, AssetVersionRef) for item in resource_versions
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_version_references_invalid"},
+            )
         versions = tuple(sorted(resource_versions, key=lambda item: (item.key.kind, item.key.id)))
         if len({item.key for item in versions}) != len(versions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_version_keys_duplicate"},
+            )
         if not isinstance(asset_source_id, str) or not asset_source_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "asset_source_id_missing"},
+            )
         payload["resource_versions"] = [item.to_payload() for item in versions]
         payload["asset_source_id"] = asset_source_id
         return payload
@@ -367,7 +379,10 @@ class MCPServerSpecCodec:
     ) -> "tuple[AssetVersionRef, ...] | None":
         semantic, resource_versions = _decode_mcp_binding_contract(raw)
         if semantic["id"] != declaration.id or semantic["revision"] != declaration.revision:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "binding_declaration_identity_mismatch"},
+            )
         return resource_versions
 
     def encode(self, value: MCPServerSpec) -> bytes:
@@ -460,7 +475,10 @@ def _decode_mcp_binding_contract(
         key in raw
         for key in ("command", "url", "env", "headers", "init_timeout", "read_timeout")
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "connection_parameters_in_binding_payload"},
+        )
     identity = raw.get("id")
     revision = _decode_revision(raw)
     transport = raw.get("transport")
@@ -474,9 +492,15 @@ def _decode_mcp_binding_contract(
         or not isinstance(args, list)
         or any(not isinstance(item, str) for item in args)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "binding_identity_transport_or_arguments_invalid"},
+        )
     if transport != "stdio" and (args or resource is not None):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "network_transport_has_stdio_resource_or_arguments"},
+        )
     semantic: dict[str, JsonValue] = {
         "version": 1,
         "id": identity,
@@ -493,26 +517,41 @@ def _decode_mcp_binding_contract(
     raw_versions = raw.get("resource_versions")
     if has_resource_versions:
         if not isinstance(raw_versions, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_versions_not_array"},
+            )
         try:
             parsed = tuple(AssetVersionRef.from_payload(item) for item in raw_versions)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_version_reference_invalid"},
+            ) from error
         keys = tuple(item.key for item in parsed)
         if len(keys) != len(set(keys)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_version_keys_duplicate"},
+            )
         resource_versions = tuple(sorted(parsed, key=lambda item: (item.key.kind, item.key.id)))
     asset_source_id = raw.get("asset_source_id")
     if resource is None:
         if has_resource_versions or "asset_source_id" in raw:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "resource_metadata_without_resource"},
+            )
     elif (
         not has_resource_versions
         or resource_versions is None
         or not isinstance(asset_source_id, str)
         or not asset_source_id
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "resource_versions_or_asset_source_missing"},
+        )
     if "execution_policy" in raw:
         _execution_policy_payload(raw["execution_policy"])
     return semantic, resource_versions
@@ -524,7 +563,10 @@ def _encode(value: "dict[str, object]") -> bytes:
 
 def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "execution_policy_not_object"},
+        )
     policy = dict(value)
     boundary = policy.get("boundary")
     version = policy.get("version")
@@ -533,24 +575,39 @@ def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
         or type(version) is not int
         or version != 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "execution_policy_boundary_or_version_invalid"},
+        )
     tool_effect_policy = policy.pop("tool_effect_policy", None)
     if "tool_effect_policy" in value and (
         not isinstance(tool_effect_policy, str)
         or tool_effect_policy not in {"replay_safe", "non_replay_safe"}
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "tool_effect_policy_invalid"},
+        )
     tool_policy = {} if tool_effect_policy is None else {"tool_effect_policy": tool_effect_policy}
     cwd = policy.pop("cwd", None)
     if cwd is not None and (cwd != "resource" or boundary == "host-network"):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "execution_policy_cwd_incompatible"},
+        )
     if "cwd" in value and cwd is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "explicit_cwd_missing"},
+        )
     cwd_policy = {} if cwd is None else {"cwd": cwd}
     if boundary in {"host-stdio", "host-network"}:
         expected = {"version": 1, "boundary": boundary}
         if policy != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_codec", "reason": "host_execution_policy_mismatch"},
+            )
         return {**expected, **cwd_policy, **tool_policy}
     expected = {
         "version",
@@ -571,7 +628,10 @@ def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
         or any(not isinstance(path, str) or not path for path in hidden_paths)
         or hidden_paths != sorted(set(hidden_paths))
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_binding_codec", "reason": "workspace_execution_policy_invalid"},
+        )
     return {
         "version": 1,
         "boundary": "workspace-stdio",
@@ -602,9 +662,15 @@ def _decode(data: bytes) -> "dict[str, object]":
     try:
         value = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "spec_codec", "reason": "specification_json_invalid"},
+        ) from error
     if not isinstance(value, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "spec_codec", "reason": "specification_not_object"},
+        )
     return value
 
 
@@ -654,9 +720,15 @@ def _reject_json_constant(value: str) -> object:
 def _require_version(raw: Mapping[str, object], supported: set[int]) -> int:
     version = raw.get("version")
     if version is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "spec_codec", "reason": "specification_version_missing"},
+        )
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "spec_codec", "reason": "specification_version_invalid"},
+        )
     if version not in supported:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     return version

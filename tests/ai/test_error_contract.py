@@ -83,7 +83,7 @@ def test_raw_openai_api_error_stays_in_model_domain_without_payload_leak() -> No
         )
     )
     assert mapped.code is ErrorCode.MODEL_API_ERROR
-    assert mapped.safe_details == {}
+    assert mapped.safe_details == {"phase": "model_api", "reason": "provider_sdk_error"}
 
 
 def test_execution_result_enforces_terminal_error_contract() -> None:
@@ -381,3 +381,39 @@ async def test_tool_failure_requires_inline_byte_payload(payload: StoredPayload)
             )
         )
     assert captured.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+
+
+@pytest.mark.parametrize("code", (
+    ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN, ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.STORAGE_INTEGRITY_ERROR,
+    ErrorCode.TOOL_EFFECT_UNKNOWN, ErrorCode.TASK_EFFECT_UNKNOWN,
+))
+def test_fallback_codes_require_message_or_safe_details(code: ErrorCode) -> None:
+    for message, details in (("", None), ("  ", {})):
+        with pytest.raises(ValueError, match="requires a nonempty message or safe_details"):
+            AIError(code, message, safe_details=details)
+    assert str(AIError(code, "Failed to read back the terminal receipt")) == "Failed to read back the terminal receipt"
+    assert AIError(code, safe_details={"phase": "terminal_receipt_readback"}).safe_details == {
+        "phase": "terminal_receipt_readback",
+    }
+
+
+def test_non_fallback_codes_allow_omitting_safe_details() -> None:
+    for error in (AIError(ErrorCode.AUTHORIZATION_DENIED), AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details=None)):
+        assert error.safe_details == {}
+        assert error.to_safe_error(operation_id="operation").safe_details == {}
+
+
+@pytest.mark.parametrize("code", (
+    ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN, ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.STORAGE_INTEGRITY_ERROR,
+    ErrorCode.TOOL_EFFECT_UNKNOWN, ErrorCode.TASK_EFFECT_UNKNOWN,
+))
+def test_durable_errors_without_original_details_keep_their_code(code: ErrorCode) -> None:
+    legacy = AIError.from_durable(code, phase="execution_error_readback")
+    assert legacy.code is code
+    assert legacy.safe_details == {"phase": "execution_error_readback"}
+    populated = AIError.from_durable(
+        code, phase="execution_error_readback", safe_details={"reason": "expected_receipt_missing"},
+    )
+    assert populated.safe_details == {"reason": "expected_receipt_missing"}

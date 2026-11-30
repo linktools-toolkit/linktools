@@ -1186,6 +1186,7 @@ class ExecutionService(Protocol):
         *,
         principal: Principal,
         error_code: str,
+        safe_details: Mapping[str, JsonValue] | None = None,
         attempt: "ExecutionView | None" = None,
     ) -> ExecutionView: ...
     async def cancel_task(

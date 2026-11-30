@@ -39,13 +39,19 @@ def decode_policy(raw: bytes) -> Mapping[str, JsonValue]:
             raise ValueError("invalid Runtime policy owner")
         return value["fields"]
     except (UnicodeError, ValueError, TypeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_policy_content", "reason": "archived_policy_decode_failed"},
+        ) from error
 
 
 def expand_policy(record: StoredRecord, raw: bytes) -> StoredRecord:
     reference = policy_reference(record)
     if reference is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_policy_content", "reason": "archived_policy_reference_missing"},
+        )
     return expand_policy_records((record,), {reference: raw})[0]
 
 
@@ -67,7 +73,10 @@ def expand_policy_records(records: Sequence[StoredRecord], contents: Mapping[tup
         overrides = fields.pop("runtime_overrides", {})
         if (not isinstance(overrides, Mapping) or set(overrides) - set(EXECUTION_POLICY_FIELDS)
                 or set(fields).intersection(EXECUTION_POLICY_FIELDS)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_policy_content", "reason": "policy_overrides_invalid_or_duplicate"},
+            )
         fields.pop("runtime_policy")
         fields.update(values)
         fields.update(overrides)

@@ -58,7 +58,10 @@ def decode_tool_return_content(value: JsonValue) -> ToolReturnContent:
     except AIError:
         raise
     except (TypeError, ValueError, KeyError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "tool_return_decode", "reason": "tool_return_content_invalid"},
+        ) from error
 
 
 def tool_return_content_matches(value: object, stored: JsonValue) -> bool:
@@ -256,7 +259,10 @@ def rehydrate_deferred_tool_results(results: DeferredToolResults) -> DeferredToo
                     cast(JsonValue, normalize_json_value(result))
                 )
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "tool_return_encode", "reason": "tool_return_payload_not_json"},
+                ) from error
         else:
             calls[tool_call_id] = result
     return DeferredToolResults(

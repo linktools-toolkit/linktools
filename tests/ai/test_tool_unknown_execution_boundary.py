@@ -49,4 +49,7 @@ async def test_committed_unknown_effect_raises_boundary_error(
         "execution_id": "execution",
         "operation_id": "operation",
         "phase": "tool_effect",
+        "reason": "tool_started_without_confirmed_outcome",
+        "exception_type": "RuntimeError",
     }
+    assert "unsafe payload" not in repr(raised.value.safe_details)

@@ -119,7 +119,10 @@ class SqlObjectStore:
         try:
             size, digest = await _spool_file(chunks, temporary, expected_size)
             if size != expected_size or digest != expected_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_publish", "reason": "content_size_or_digest_mismatch"},
+                )
             try:
                 await self._insert(key, temporary, size, digest)
             except IntegrityError:
@@ -173,20 +176,22 @@ class SqlObjectStore:
         table = self._metadata.tables["ai_objects"]
         session = self._context.sessions()
         try:
-            row = (
-                (
-                    await self._context.run_statement(session.execute(
-                        select(table).where(
-                            table.c.store_id == self.store_id,
-                            table.c.object_locator == _object_locator(key)
-                        )
-                    ))
+            with self._context.observe_failure("storage.object.stat", "read"):
+                row = (
+                    (
+                        await self._context.run_statement(session.execute(
+                            select(table).where(
+                                table.c.store_id == self.store_id,
+                                table.c.object_locator == _object_locator(key)
+                            )
+                        ))
+                    )
+                    .mappings()
+                    .one_or_none()
                 )
-                .mappings()
-                .one_or_none()
-            )
         finally:
-            await session.close()
+            with self._context.observe_failure("storage.object.stat", "close"):
+                await session.close()
         if row is None:
             return None
         if bytes(row["object_key"]) != key.encode("utf-8"):
@@ -201,47 +206,54 @@ class SqlObjectStore:
 
         session = self._context.sessions()
         try:
-            orphan = (
-                await self._context.run_statement(session.execute(
-                    select(chunks.c.object_id)
-                    .outerjoin(
-                        objects,
-                        objects.c.id == chunks.c.object_id,
-                    )
-                    .where(objects.c.id.is_(None))
-                    .limit(1)
-                ))
-            ).scalar_one_or_none()
+            with self._context.observe_failure("storage.object.validate", "read"):
+                orphan = (
+                    await self._context.run_statement(session.execute(
+                        select(chunks.c.object_id)
+                        .outerjoin(
+                            objects,
+                            objects.c.id == chunks.c.object_id,
+                        )
+                        .where(objects.c.id.is_(None))
+                        .limit(1)
+                    ))
+                ).scalar_one_or_none()
         finally:
-            await session.close()
+            with self._context.observe_failure("storage.object.validate", "close"):
+                await session.close()
         if orphan is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_validate", "reason": "orphan_chunk"},
+            )
 
         cursor = 0
         while True:
             session = self._context.sessions()
             try:
-                headers = (
-                    (
-                        await self._context.run_statement(session.execute(
-                            select(
-                                objects.c.id,
-                                objects.c.object_key,
-                                objects.c.object_locator,
-                            )
-                            .where(
-                                objects.c.store_id == self.store_id,
-                                objects.c.id > cursor,
-                            )
-                            .order_by(objects.c.id)
-                            .limit(128)
-                        ))
+                with self._context.observe_failure("storage.object.validate", "read"):
+                    headers = (
+                        (
+                            await self._context.run_statement(session.execute(
+                                select(
+                                    objects.c.id,
+                                    objects.c.object_key,
+                                    objects.c.object_locator,
+                                )
+                                .where(
+                                    objects.c.store_id == self.store_id,
+                                    objects.c.id > cursor,
+                                )
+                                .order_by(objects.c.id)
+                                .limit(128)
+                            ))
+                        )
+                        .mappings()
+                        .all()
                     )
-                    .mappings()
-                    .all()
-                )
             finally:
-                await session.close()
+                with self._context.observe_failure("storage.object.validate", "close"):
+                    await session.close()
             if not headers:
                 return
 
@@ -250,9 +262,15 @@ class SqlObjectStore:
                     object_key = bytes(header["object_key"]).decode("utf-8")
                     _validate_key(object_key)
                     if header["object_locator"] != _object_locator(object_key):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "object_validate", "reason": "object_locator_mismatch"},
+                        )
                 except (UnicodeDecodeError, TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_validate", "reason": "object_key_encoding_invalid"},
+                    ) from error
                 stream = self._stream_open(object_key)
                 try:
                     async for _chunk in stream:
@@ -278,15 +296,20 @@ class SqlObjectStore:
                 statement = statement.where(table.c.object_locator > after)
             session = self._context.sessions()
             try:
-                rows = (await self._context.run_statement(session.execute(statement))).mappings().all()
+                with self._context.observe_failure("storage.object.list", "read"):
+                    rows = (await self._context.run_statement(session.execute(statement))).mappings().all()
             finally:
                 # Inspection consumers may open manifest bodies using this same
                 # pool, so no SQL connection may remain checked out at a yield.
-                await session.close()
+                with self._context.observe_failure("storage.object.list", "close"):
+                    await session.close()
             for row in rows:
                 key = bytes(row["object_key"]).decode("utf-8")
                 if row["object_locator"] != _object_locator(key):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_list", "reason": "object_locator_mismatch"},
+                    )
                 yield ObjectStat(key, str(row["content_digest"]), int(row["size"]))
             if len(rows) < 128:
                 return
@@ -390,7 +413,8 @@ class SqlObjectStore:
                     .order_by(chunks.c.chunk_index)
                 )
 
-            await self._context.run_statement(start_stream())
+            with self._context.observe_failure("storage.object.open", "stream_open"):
+                await self._context.run_statement(start_stream())
             digest = hashlib.sha256()
             size = 0
             expected_index = 0
@@ -398,11 +422,15 @@ class SqlObjectStore:
             rows = result.mappings()
             while True:
                 try:
-                    row = await self._context.run_statement(rows.__anext__())
+                    with self._context.observe_failure("storage.object.open", "stream_fetch"):
+                        row = await self._context.run_statement(rows.__anext__())
                 except StopAsyncIteration:
                     break
                 if row["chunk_index"] is not None and int(row["chunk_index"]) != expected_index:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_read", "reason": "chunk_sequence_invalid"},
+                    )
                 if header is None:
                     if bytes(row["object_key"]) != key.encode("utf-8"):
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -420,13 +448,18 @@ class SqlObjectStore:
                 size != header.size
                 or digest.hexdigest() != header.digest
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_read", "reason": "content_size_or_digest_mismatch"},
+                )
         finally:
             try:
                 if result is not None:
-                    await self._context.run_statement(result.close())
+                    with self._context.observe_failure("storage.object.open", "stream_close"):
+                        await self._context.run_statement(result.close())
             finally:
-                await session.close()
+                with self._context.observe_failure("storage.object.open", "close"):
+                    await session.close()
 
     async def _stage_open(self, key: str, handle: BinaryIO) -> None:
         stream = self._stream_open(key)

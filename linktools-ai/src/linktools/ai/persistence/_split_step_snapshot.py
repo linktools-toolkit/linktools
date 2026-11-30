@@ -75,7 +75,10 @@ async def capture_split_source_pins(
                 if pin.terminal_state is None:
                     raise ValueError("non-terminal source pin")
             except (ValueError, KeyError, TypeError, AttributeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_step_snapshot_export", "reason": "terminal_source_pin_missing_or_invalid"},
+                ) from error
             captured = {
                 "turn_id": row["run_id"], "session_id": row["conversation_id"],
                 "generation": row["turn_source_generation"], "phase": row["turn_source_phase"],

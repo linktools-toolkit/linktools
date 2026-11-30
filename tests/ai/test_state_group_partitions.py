@@ -110,7 +110,7 @@ async def test_state_group_partition_unknown_write_preserves_source_truth(
             if context is group.context:
                 if committed:
                     await original(context, callback, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await original(context, callback, **kwargs)
 
         with monkeypatch.context() as patch:

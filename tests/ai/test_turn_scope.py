@@ -256,7 +256,7 @@ async def test_cancelled_claim_with_unknown_outcome_still_reports_storage_error(
             await super().claim_turn(*args, **kwargs)
             claimed.set()
             await finish.wait()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     async def run():
         async with scope(Backend(max_bytes=1)):
             pytest.fail("unknown claim must not execute")

@@ -126,7 +126,7 @@ async def test_task_artifact_publication_resolves_only_metadata_commit_uncertain
     import asyncio
     async with Persistence.open("artifact-unknown", storage=PersistenceStorage.in_memory()) as state:
         put = state.artifact.records.put_metadata
-        error = asyncio.CancelledError() if fault == "cancel" else AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        error = asyncio.CancelledError() if fault == "cancel" else AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         async def uncertain(record):
             if fault in {"after", "readback"}:
                 await put(record)

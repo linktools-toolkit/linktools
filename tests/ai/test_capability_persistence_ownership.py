@@ -300,7 +300,7 @@ async def test_trace_and_execution_fence_share_rollback_and_unknown_commit(
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return result
             await mutate(stores, operation)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(group, "mutate", fail)

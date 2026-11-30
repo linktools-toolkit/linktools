@@ -140,7 +140,10 @@ def _capture_views(
             or not isinstance(cutoff, int)
             or cutoff < sequences.get(view.execution_id, 0)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_tree_capture", "reason": "cutoff_invalid_or_regressed"},
+            )
         captured.append((view, depths[view.execution_id], cutoff))
     return tuple(captured)
 
@@ -196,7 +199,10 @@ class ExecutionTreeStreamer:
                     or existing.lineage_kind != child.lineage_kind
                     or existing.parent_invocation_id != child.parent_invocation_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_tree_capture", "reason": "child_lineage_changed"},
+                    )
                 return False
             views[child.execution_id] = child
             depths[child.execution_id] = depths[parent_id] + 1
@@ -222,7 +228,10 @@ class ExecutionTreeStreamer:
             current_id = member_id
             while current_id not in views:
                 if current_id in seen:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_tree_capture", "reason": "ancestry_cycle"},
+                    )
                 seen.add(current_id)
                 view = await self._executions.inspect(current_id, principal=principal)
                 if view.execution_id != current_id:
@@ -258,7 +267,10 @@ class ExecutionTreeStreamer:
         for view, depth, cutoff in captured:
             cursor = sequences.get(view.execution_id, 0)
             if cursor > cutoff:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_tree_replay", "reason": "cursor_exceeds_cutoff"},
+                )
             while cursor < cutoff:
                 page = await self._events.list(
                     view.execution_id, principal=principal, after_event_seq=cursor,
@@ -266,10 +278,16 @@ class ExecutionTreeStreamer:
                 )
                 items = tuple(event for event in page.items if event.event_seq <= cutoff)
                 if not items:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_tree_replay", "reason": "event_page_empty"},
+                    )
                 for event in items:
                     if event.execution_id != view.execution_id or event.event_seq != cursor + 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_tree_replay", "reason": "event_owner_or_sequence_mismatch"},
+                        )
                     cursor = event.event_seq
                     yield ExecutionTreeEvent(
                         view.execution_id, view.agent_id, view.lineage_kind,
@@ -406,7 +424,10 @@ class ExecutionTreeStreamer:
                     or existing.lineage_kind != view.lineage_kind
                     or existing.parent_invocation_id != view.parent_invocation_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_tree_observation", "reason": "child_lineage_changed"},
+                    )
                 return False
             try:
                 subscription = self._broker.subscribe(view.execution_id) if include_descendants else None
@@ -457,7 +478,10 @@ class ExecutionTreeStreamer:
                 return
             child = await self._executions.inspect(child_id, principal=principal)
             if child.execution_id != child_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_tree_observation", "reason": "discovered_child_id_mismatch"},
+                )
             if add_child(parent_id, child):
                 await discover_persisted_children((child_id,))
 
@@ -469,7 +493,10 @@ class ExecutionTreeStreamer:
             current_id = member_id
             while current_id not in views:
                 if current_id in seen:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_tree_cursor", "reason": "ancestry_cycle"},
+                    )
                 seen.add(current_id)
                 view = await self._executions.inspect(current_id, principal=principal)
                 if view.execution_id != current_id:
@@ -512,7 +539,10 @@ class ExecutionTreeStreamer:
                     if child is None:
                         child = await self._executions.inspect(child_id, principal=principal)
                     if child.execution_id != child_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_tree_observation", "reason": "remote_child_id_mismatch"},
+                        )
                     _validate_child(views[parent_id], child)
                 except Exception:
                     # A transport hint is not proof of a child. Re-read the
@@ -804,7 +834,10 @@ def _validate_root(view: ExecutionView, execution_id: str) -> None:
             or not view.parent_invocation_id
             or view.root_execution_id == execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_tree_root", "reason": "subagent_root_lineage_invalid"},
+            )
     elif view.parent_execution_id is not None or view.parent_invocation_id is not None:
         raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
@@ -817,7 +850,10 @@ def _validate_child(root: ExecutionView, child: ExecutionView) -> None:
         or child.root_execution_id != root.root_execution_id
         or not child.parent_invocation_id
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_tree_child", "reason": "child_lineage_invalid"},
+        )
 
 
 def _project_stream_event(

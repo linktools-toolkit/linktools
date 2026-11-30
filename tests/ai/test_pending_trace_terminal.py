@@ -134,7 +134,7 @@ async def test_pending_trace_unknown_commit_uses_sealed_source_readback(tmp_path
             result = await mutate(self, stores, callback)
             if self is group and not committed:
                 committed.append(True)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def read(self, stores, callback):

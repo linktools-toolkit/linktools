@@ -300,13 +300,13 @@ async def close_mcp_resources(
         _raise_cleanup_failure(failure)
 
 
-def _raise_cleanup_failure(
-    error: BaseException,
-    details: Mapping[str, JsonValue] | None = None,
-) -> NoReturn:
+def _raise_cleanup_failure(error: BaseException) -> NoReturn:
     if isinstance(error, (AIError, asyncio.CancelledError)):
         raise error
-    raise AIError(ErrorCode.MCP_CLEANUP_FAILED, safe_details=details) from None
+    raise AIError(
+        ErrorCode.MCP_CLEANUP_FAILED,
+        safe_details={"phase": "mcp_cleanup", "exception_type": type(error).__name__},
+    ) from None
 
 
 def _raise_primary_after_cleanup(
@@ -336,10 +336,16 @@ async def prepare_mcp_projections(
             continue
         binding = bindings.get(server.id)
         if binding is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_prepare", "reason": "frozen_server_binding_missing"},
+            )
         if server.resource is None:
             if binding.versions is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "mcp_binding_prepare", "reason": "resource_versions_without_resource"},
+                )
             projections[server.id] = _MCPProjection(
                 server.id,
                 tuple(server.args),
@@ -347,7 +353,10 @@ async def prepare_mcp_projections(
             )
             continue
         if binding.asset_source_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_binding_prepare", "reason": "bound_asset_source_missing"},
+            )
         reader = asset_readers.get(binding.asset_source_id)
         if reader is None:
             raise AIError(
@@ -425,7 +434,10 @@ async def materialize_mcp_capabilities(
             if binding is None or (
                 response_fixture is None and server.transport == "stdio" and projection is None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "mcp_materialization", "reason": "binding_or_stdio_projection_missing"},
+                )
             if response_fixture is None:
                 current_policy = _mcp_execution_policy(server, workspace_backend)
                 if {key: value for key, value in binding.execution_policy.items()
@@ -528,7 +540,10 @@ def _bound_resource_versions(
             safe_details={"kind": "mcp_resource", "server_id": server.id},
         )
     if server.resource is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "mcp_resource_versions", "reason": "server_resource_missing"},
+        )
     prefix = f"{server.resource.id}/"
     values: dict[str, AssetVersionRef] = {}
     for version in binding.versions:
@@ -536,11 +551,17 @@ def _bound_resource_versions(
             version.key.kind != server.resource.kind
             or not version.key.id.startswith(prefix)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_resource_versions", "reason": "asset_kind_or_key_prefix_mismatch"},
+            )
         relative = version.key.id[len(prefix) :]
         validate_resource_path(relative)
         if relative in values:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_resource_versions", "reason": "duplicate_relative_asset_path"},
+            )
         values[relative] = version
     validate_resource_tree(values)
     for argument in server.args:

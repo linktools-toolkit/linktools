@@ -156,7 +156,7 @@ class MCPToolset(SDKMCPToolset[object]):
 
 def _raise_cleanup_failure(
     error: BaseException,
-    details: Mapping[str, JsonValue] | None = None,
+    details: Mapping[str, JsonValue],
 ) -> NoReturn:
     if isinstance(error, (AIError, asyncio.CancelledError)):
         raise error

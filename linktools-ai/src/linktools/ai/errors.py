@@ -5,9 +5,12 @@
 import hashlib
 import json
 import math
+import re
 import sys
 import traceback
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal, TypeAlias
@@ -30,6 +33,24 @@ _DIAGNOSTIC_EXCEPTION_TYPE_MAX_LENGTH = 256
 _DIAGNOSTIC_EXCEPTION_MESSAGE_MAX_LENGTH = 2048
 
 
+_error_log_id: ContextVar[str | None] = ContextVar("ai_error_log_id", default=None)
+
+
+@contextmanager
+def error_log_scope(correlation_id: str) -> Iterator[None]:
+    """Correlate error logs across awaits using a host-generated opaque ID."""
+    token = _error_log_id.set(correlation_id)
+    try:
+        yield
+    finally:
+        _error_log_id.reset(token)
+
+
+def current_error_log_id() -> str | None:
+    """The diagnostic ID inherited from the initiating operation, if any."""
+    return _error_log_id.get()
+
+
 def _cause_digest(value: Mapping[str, str]) -> str:
     raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -43,15 +64,33 @@ def _is_sha256(value: object) -> bool:
     )
 
 
-def _safe_json_mapping(
+def normalize_safe_error_details(
     value: "Mapping[str, _SafeJsonValue] | None",
 ) -> "dict[str, _SafeJsonValue]":
+    """Validate and copy the safe JSON fields without constructing an exception."""
     if value is None:
         return {}
     normalized = _safe_json_value(value, set())
     if not isinstance(normalized, dict):
         raise TypeError("safe error details must be a mapping")
     return normalized
+
+
+def public_error_context(details: object) -> dict[str, str | int | bool]:
+    """Project only structured diagnostic facts to restricted transport views."""
+    result: dict[str, str | int | bool] = {}
+    if not isinstance(details, Mapping):
+        return result
+    for key in ("phase", "reason", "recovery_stage", "exception_type"):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]{0,95}", value):
+            result[key] = value
+    status = details.get("status_code")
+    if type(status) is int and 100 <= status <= 599:
+        result["status_code"] = status
+    if details.get("cleanup_pending") is True:
+        result["cleanup_pending"] = True
+    return result
 
 
 def _safe_json_value(value: object, seen: set[int]) -> _SafeJsonValue:
@@ -431,8 +470,29 @@ class SafeError:
     cause_digest: str
 
 
+_DIAGNOSTIC_REQUIRED_CODES = frozenset({
+    ErrorCode.INTERNAL_ERROR,
+    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+    ErrorCode.STORAGE_INTEGRITY_ERROR,
+    ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.TOOL_EFFECT_UNKNOWN,
+    ErrorCode.TASK_EFFECT_UNKNOWN,
+})
+
+
+def durable_error_details(
+    code: ErrorCode, *, phase: str,
+    safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
+) -> "Mapping[str, _SafeJsonValue] | None":
+    """Preserve stored error details or identify their readback phase."""
+    return {"phase": phase} if not safe_details and code in _DIAGNOSTIC_REQUIRED_CODES else safe_details
+
+
 class AIError(Error):
-    """An error with a stable machine-readable code."""
+    """A stable error code with optional safe details.
+
+    Selected fallback codes require a message or details.
+    """
 
     def __init__(
         self,
@@ -445,6 +505,9 @@ class AIError(Error):
         safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
         diagnostics: "ErrorDiagnostics | None" = None,
     ) -> None:
+        details = normalize_safe_error_details(safe_details)
+        if code in _DIAGNOSTIC_REQUIRED_CODES and not (message.strip() or details):
+            raise ValueError(f"{code.value} requires a nonempty message or safe_details")
         super().__init__(message or code.value)
         if diagnostics is not None and not isinstance(diagnostics, ErrorDiagnostics):
             raise TypeError("error diagnostics are invalid")
@@ -475,8 +538,16 @@ class AIError(Error):
             else retryable
         )
         self.operation_id = operation_id
-        self.safe_details = _safe_json_mapping(safe_details)
+        self.safe_details = details
         self.diagnostics = diagnostics
+
+    @classmethod
+    def from_durable(
+        cls, code: ErrorCode, *, phase: str,
+        safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
+    ) -> "AIError":
+        """Re-expose a stored error using its actual readback phase if needed."""
+        return cls(code, safe_details=durable_error_details(code, phase=phase, safe_details=safe_details))
 
     def to_safe_error(self, *, operation_id: str) -> SafeError:
         return SafeError(
@@ -553,4 +624,9 @@ __all__ = [
     "SafeError",
     "StorageError",
     "ObservationError",
+    "current_error_log_id",
+    "durable_error_details",
+    "error_log_scope",
+    "normalize_safe_error_details",
+    "public_error_context",
 ]

@@ -109,6 +109,7 @@ def test_task_result_writer_keeps_wire_and_reader_rejects_extra_fields(persisted
     with pytest.raises(AIError) as caught:
         _decode(wire, TaskResultRecord, persisted)
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert caught.value.safe_details["reason"] == "task_result_execution_fields_invalid"
 
 
 @pytest.mark.parametrize("persisted", (False, True))

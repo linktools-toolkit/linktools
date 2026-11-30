@@ -544,12 +544,18 @@ def _execution_history_reader(
 ) -> StepExecutionHistoryReader:
     local_store = run_store.read_store(PersistenceDomain.TRACE, durable=False)
     if not isinstance(local_store, StagingAgentRunStore):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_history_setup", "reason": "local_staging_store_type_mismatch"},
+        )
     transient_store = TransientExecutionHistoryStore(local_store, run_store)
     history_store = run_store.read_store(PersistenceDomain.TRACE)
     if state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.TRANSIENT:
         if not isinstance(history_store, StagingAgentRunStore):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_history_setup", "reason": "transient_trace_store_not_staging"},
+            )
         history_store = TransientExecutionHistoryStore(history_store, run_store)
     return StepExecutionHistoryReader(
         namespace=namespace,
@@ -902,7 +908,10 @@ async def _build_local_components(
             from ._tool import RuntimeToolOperationBridge
 
             if binding_payload is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "tool_receipt_readback", "reason": "execution_binding_missing"},
+                )
             # This unbound bridge only decodes the persisted native leaf. It
             # has no canonical write boundary or ability to dispatch.
             receipt_reader = RuntimeToolOperationBridge(
@@ -1038,7 +1047,10 @@ async def _build_local_components(
         async def cancel_native_subagents(key, admitted: Principal, actor: Principal) -> frozenset[str]:
             repository = state.execution.executions
             if type(repository) is not ExecutionRepositoryImpl:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "native_subagent_cancel", "reason": "canonical_execution_repository_required"},
+                )
             return await dispatcher.cancel_native_children(repository, key, admitted, actor)
 
         native_subagent_topology = (
@@ -1247,7 +1259,10 @@ async def _build_local_components(
                     task_repository=task_repository, node_id=node_id, operation=operation,
                 )
                 if finished.status is not ExecutionStatus.CANCELLED:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_turn_cancel", "reason": "terminal_cancellation_unconfirmed"},
+                    )
                 if turn_runner is not None:
                     turn_runner._gap(key)
                     session_row = await turns.get_session(key.session_id)
@@ -1263,7 +1278,9 @@ async def _build_local_components(
                 if linked is None:
                     return False
                 if turn_runner is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                        "phase": "graph_turn_task_cancel", "reason": "session_turn_runner_missing",
+                    })
                 task_repository = graph_task_repository(state.task.tasks)
                 if task_repository is None:
                     raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
@@ -1273,7 +1290,10 @@ async def _build_local_components(
                     record_task_invocation=input_captures.record_invocation,
                 )
                 if handle is None or handle.execution_id != record.execution_id:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_turn_recovery", "reason": "resumed_execution_not_confirmed"},
+                    )
                 return True
 
             execution._recover_undispatched_graph_turn = recover_undispatched_graph_turn
@@ -1360,7 +1380,10 @@ async def _build_local_components(
                 principal = Principal(record.principal_id, tenant_id, record.principal_kind)
                 captured = await input_captures.read_invocation_node(record.execution_id, principal=principal)
                 if captured is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_turn_recovery", "reason": "task_invocation_capture_missing"},
+                    )
                 graph_id, node = captured
                 if turn["state"] == "ready":
                     if wake_graph is not None:
@@ -1391,11 +1414,17 @@ async def _build_local_components(
                     turns, key, generation = linked
                     turn = await turns.get_turn(key)
                     if turn is None or turn["generation"] != generation:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "graph_turn_resume", "reason": "turn_generation_missing_or_mismatched"},
+                        )
                     if turn["state"] == "waiting":
                         return "waiting"
                     if turn["state"] != "ready":
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "graph_turn_resume", "reason": "turn_not_ready_to_resume"},
+                        )
                     if invocation.task_lease is None:
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     proof = graph_wait_proof(record, turns, key, generation, turn, invocation.task_lease)
@@ -1404,7 +1433,10 @@ async def _build_local_components(
                         task_invocation=invocation, recovery_operation=None,
                     )
                     if handle is None or handle.execution_id != record.execution_id:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "graph_turn_resume", "reason": "resumed_execution_not_confirmed"},
+                        )
                     return "resumed"
 
                 execution._resume_bound_graph_turn = resume_bound_graph_turn

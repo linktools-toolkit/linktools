@@ -561,7 +561,9 @@ class FileSystemCapability(AbstractCapability[AgentContext[object]]):
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
         if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "filesystem_toolset", "reason": "workspace_not_bound",
+            })
         return self._toolset
 
 

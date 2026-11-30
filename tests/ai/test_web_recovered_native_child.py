@@ -172,7 +172,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             async def lose_start_ack(*args, **kwargs):
                 started = await commit(*args, **kwargs)
                 assert started.execution_id == reserved.execution_id
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             monkeypatch.setattr(commands, "commit_recovered_native_subagent_start", lose_start_ack)
         if unknown_settlement:
@@ -181,7 +181,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             async def lose_settlement_ack(*args, **kwargs):
                 completed = await settle(*args, **kwargs)
                 assert completed.status is ToolOperationStatus.COMPLETED
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             monkeypatch.setattr(commands, "settle_native_subagent_result", lose_settlement_ack)
 

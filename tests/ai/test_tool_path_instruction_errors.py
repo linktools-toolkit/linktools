@@ -90,7 +90,7 @@ async def test_runtime_instruction_failure_is_not_model_retry(tmp_path: Path, mo
 
     async def resolve(self, path=".", **kwargs):
         if str(path) == "nested/file.txt" and failure != "malformed_document":
-            raise AIError(expected)
+            raise AIError(expected, safe_details={"reason": "injected_instruction_resolution_failure"})
         return await original(self, path, **kwargs)
 
     monkeypatch.setattr(WorkspaceInstructionResolver, "resolve", resolve)

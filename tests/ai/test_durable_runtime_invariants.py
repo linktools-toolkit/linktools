@@ -128,7 +128,7 @@ def test_custom_output_rejects_non_durable_schema_at_bind_time() -> None:
     with pytest.raises(AIError) as error:
         bind_output(_RecursiveOutput)
     assert error.value.code is ErrorCode.OUTPUT_CONTRACT_INVALID
-    assert error.value.safe_details == {}
+    assert error.value.safe_details["reason"] == "schema_definition_reference_cycle"
 
 
 @pytest.mark.asyncio

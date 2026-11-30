@@ -195,7 +195,7 @@ async def test_public_trace_flush_does_not_report_source_failure_as_visibility(t
     owner = store.trace_persistence
     group = state.execution.executions.state_store.storage_group
     owner.configure("run", buffer=owner._caches["run"], batch_size=128, flush_interval=60)
-    error = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+    error = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     async def fail(*args, **kwargs):
         raise error

@@ -251,7 +251,7 @@ async def test_probe_lease_loss_after_last_check_before_sql_commit(
             await commit_release.wait()
         result = await original(self, reservation, commit, **kwargs)
         if receipt != 'direct' and reservation.execution.execution_id != gated_execution:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(StateCommands, 'commit_pending_turn', gate)

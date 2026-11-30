@@ -128,7 +128,7 @@ async def test_run_only_actor_recovers_native_captured_agent_graph(
             ) -> ExecutionRecord:
                 if execution.execution_id == execution_id:
                     return await backend._commit_recovery_required(
-                        execution, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN), (),
+                        execution, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={"reason": "simulated_unconfirmed_tool_effect"}), (),
                         producer_generation=producer_generation,
                     )
                 return await commit_failure(

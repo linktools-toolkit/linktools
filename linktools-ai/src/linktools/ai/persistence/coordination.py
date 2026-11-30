@@ -186,7 +186,10 @@ class PendingTurnCoordination:
         if coordination.lease is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if record.execution_id != coordination.execution_id or not self._is_pending(record):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_coordination", "reason": "published_execution_not_pending_or_wrong_id"},
+            )
         if self._cache is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
@@ -247,7 +250,10 @@ class PendingTurnCoordination:
             return None
         current = await self._read_execution(owner.execution_id, owner_id=owner.owner_id)
         if current is None:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "turn_admission_readback", "reason": "execution_view_unavailable"},
+            )
         return current
 
     async def _read_state_admission(
@@ -270,7 +276,10 @@ class PendingTurnCoordination:
         if receipt is not None:
             return receipt, None
         if pending is None or not self._same_generation(confirmed, owner):
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "turn_admission_readback", "reason": "pending_view_or_generation_unconfirmed"},
+            )
         return None, pending
 
     async def read_session_owner(

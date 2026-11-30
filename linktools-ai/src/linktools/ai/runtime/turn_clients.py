@@ -224,7 +224,10 @@ async def _watch_turn_occupancy(
         )
         identity, number = value["active_turn_id"], value["last_turn_no"]
         if (identity is not None and not isinstance(identity, str)) or type(number) is not int:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_turn_snapshot", "reason": "turn_identity_or_number_invalid"},
+            )
         return _SessionOccupancy(identity, number)
 
     unsubscribe = runtime.sessions.observe_turn_session(session_id, receive)

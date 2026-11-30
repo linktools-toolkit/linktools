@@ -75,7 +75,7 @@ async def test_changed_native_terminal_uses_previous_source_validation(
 
     async def unavailable(records: tuple[StoredRecord, ...]) -> None:
         reads.append(records)
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
     monkeypatch.setattr(content, "read_payloads", unavailable)
     with pytest.raises(AIError) as raised:

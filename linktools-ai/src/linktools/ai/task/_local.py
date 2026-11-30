@@ -512,7 +512,10 @@ class LocalTaskGraphLauncher:
             value,
         )
         if completion.execution_id != execution_id or completion.retry_at is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_supply_input", "reason": "completion_execution_or_retry_mismatch"},
+            )
         await self._repository.complete(
             None,
             tenant_id=tenant_id,
@@ -527,7 +530,10 @@ class LocalTaskGraphLauncher:
             tenant_id=tenant_id,
         )
         if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_supply_input", "reason": "node_readback_missing"},
+            )
         return view
 
     async def resolve_effect(
@@ -650,10 +656,16 @@ class LocalTaskGraphLauncher:
                     tenant_id=tenant_id,
                 )
                 if view is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_resolve_effect", "reason": "node_view_missing"},
+                    )
                 return view
             if completion.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_resolve_effect", "reason": "completion_execution_mismatch"},
+                )
             if completion.retry_at is not None:
                 if state.status is TaskStatus.RECOVERY_REQUIRED:
                     await self._repository.requeue_recovery(
@@ -685,7 +697,10 @@ class LocalTaskGraphLauncher:
             tenant_id=tenant_id,
         )
         if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resolve_effect", "reason": "node_view_missing"},
+            )
         return view
 
     async def cancel_node(
@@ -718,12 +733,18 @@ class LocalTaskGraphLauncher:
             or node is None
             or state.execution_id != execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_node", "reason": "cancellation_node_binding_mismatch"},
+            )
         key = (tenant_id, graph_id)
         async with self._lock:
             run = self._graphs.get(key)
         if run is not None and run.request != launch:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_node", "reason": "active_launch_request_mismatch"},
+            )
 
         if run is not None and node_id in run.inflight:
             await self._quiesce_node(
@@ -757,13 +778,19 @@ class LocalTaskGraphLauncher:
             tenant_id=tenant_id,
         )
         if refreshed is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_node", "reason": "graph_refresh_missing"},
+            )
         state = next(
             (item for item in refreshed.node_states if item.node_id == node_id),
             None,
         )
         if state is None or state.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_node", "reason": "cancellation_node_binding_mismatch"},
+            )
         if state.status not in _TERMINAL:
             settlement_run = run or _GraphRun(launch, self._owner)
             await self._settle_bound_node(
@@ -778,7 +805,10 @@ class LocalTaskGraphLauncher:
             tenant_id=tenant_id,
         )
         if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_node", "reason": "node_view_missing"},
+            )
         return view
 
     async def _quiesce_node(
@@ -823,7 +853,10 @@ class LocalTaskGraphLauncher:
                 tenant_id=run.request.principal.tenant_id,
             )
             if current_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_quiesce_node_owned", "reason": "node_state_missing"},
+                )
             node = next(
                 (item for item in current_state.nodes if item.node_id == node_id),
                 None,
@@ -837,7 +870,10 @@ class LocalTaskGraphLauncher:
                 None,
             )
             if node is None or state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_quiesce_node_owned", "reason": "node_definition_or_state_missing"},
+                )
         except BaseException as error:  # noqa: BLE001
             cancellation_error = error
         finally:
@@ -914,7 +950,10 @@ class LocalTaskGraphLauncher:
         for node_id, inflight in tuple(run.inflight.items()):
             state = states.get(node_id)
             if state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_quiesce_persisted_nodes", "reason": "persisted_graph_state_missing"},
+                )
             # A resolved deferred turn supersedes its read-only waiter. A
             # scheduled retry still owns its original local cleanup.
             requeued_waiter = (
@@ -952,7 +991,10 @@ class LocalTaskGraphLauncher:
         async with self._lock:
             run = self._graphs.get(key)
         if run is not None and run.request != launch:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_cancel", "reason": "active_launch_request_mismatch"},
+            )
         settlement_run = run or _GraphRun(launch, self._owner)
         graph_state = await self._repository.graph_state(
             graph_id,
@@ -984,7 +1026,10 @@ class LocalTaskGraphLauncher:
                 if node_state.execution_id is not None:
                     node = definitions.get(node_state.node_id)
                     if node is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_settle_cancel", "reason": "admitted_node_missing"},
+                        )
                     if (invoke_effects and cancel_authority is not None
                             and isinstance(self._runner, _LinkedGraphCancellation)):
                         await self._runner.settle_linked_graph_cancel(TaskNodeInvocation(
@@ -1003,7 +1048,10 @@ class LocalTaskGraphLauncher:
                         tenant_id=tenant_id,
                     )
                     if refreshed is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_settle_cancel", "reason": "graph_refresh_missing"},
+                        )
                     graph_state = refreshed
                 continue
             if node_state.execution_id is None:
@@ -1021,7 +1069,10 @@ class LocalTaskGraphLauncher:
                             definitions[node_state.node_id],
                             node_state,
                             lease=inflight.lease_state.lease,
-                            cause=AIError(ErrorCode.TASK_EFFECT_UNKNOWN),
+                            cause=AIError(
+                                ErrorCode.TASK_EFFECT_UNKNOWN,
+                                safe_details={"phase": "task_cancel", "reason": "active_non_replay_safe_attempt"},
+                            ),
                         )
                         unknown_effect = True
                 elif node_state.status is TaskStatus.RUNNING:
@@ -1037,7 +1088,10 @@ class LocalTaskGraphLauncher:
 
             node = definitions.get(node_state.node_id)
             if node is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_cancel", "reason": "admitted_node_missing"},
+                )
             inflight = (
                 None
                 if run is None
@@ -1111,7 +1165,10 @@ class LocalTaskGraphLauncher:
                 tenant_id=tenant_id,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_cancel", "reason": "persisted_graph_state_missing"},
+                )
 
         if run is not None:
             async with self._lock:
@@ -1128,11 +1185,17 @@ class LocalTaskGraphLauncher:
 
         view = await self._repository.get_graph(graph_id, tenant_id=tenant_id)
         if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_cancel", "reason": "node_view_missing"},
+            )
         if view.status in _TERMINAL and isinstance(self._runner, _TaskDependencyPreparation):
             state = await self._repository.graph_state(graph_id, tenant_id=tenant_id)
             if state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_cancel", "reason": "node_state_missing"},
+                )
             await self._runner.release_graph_dependencies(state, tenant_id=tenant_id)
         if unknown_effect:
             raise AIError(
@@ -1329,7 +1392,10 @@ class LocalTaskGraphLauncher:
                         if inflight.get(node_id) is not value or value.quiesce_task is not None:
                             continue
                         if node_id not in persisted_ids:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "task_run_graph", "reason": "scheduled_node_not_persisted"},
+                            )
                         inflight.pop(node_id)
                 now = datetime.now(timezone.utc)
                 fingerprint = _scheduler_observation_fingerprint(view, states, now)
@@ -1378,7 +1444,10 @@ class LocalTaskGraphLauncher:
                         continue
                     node = static.get(state.node_id)
                     if node is None or state.execution_id is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_run_graph", "reason": "node_definition_or_execution_missing"},
+                        )
                     if (
                         node.task is not None
                         and node.task.id == "linktools.ai.input"
@@ -1418,7 +1487,10 @@ class LocalTaskGraphLauncher:
                         continue
                     node = static.get(state.node_id)
                     if node is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_run_graph", "reason": "node_definition_missing"},
+                        )
                     if state.node_id in used or not _runnable(state, now):
                         continue
                     if isinstance(
@@ -1522,14 +1594,20 @@ class LocalTaskGraphLauncher:
                     tenant_id=run.request.principal.tenant_id,
                 )
                 if state is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_close_at_graph_boundary", "reason": "graph_state_missing"},
+                    )
                 return True, state
             state = await self._repository.graph_state(
                 run.request.graph_id,
                 tenant_id=run.request.principal.tenant_id,
             )
             if state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_close_at_graph_boundary", "reason": "graph_state_missing"},
+                )
             if state.status not in _TERMINAL | {TaskStatus.RECOVERY_REQUIRED}:
                 return False, state
             run.closed = True
@@ -1616,9 +1694,15 @@ class LocalTaskGraphLauncher:
             )
             current = next((item for item in states if item.node_id == node_id), None)
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_release_settled", "reason": "held_node_missing"},
+                )
             if current.fence < expected_fence:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_release_settled", "reason": "node_fence_regressed"},
+                )
             settled = current.status in _TERMINAL
             superseded = (current.fence > expected_fence and current.execution_id is not None
                           and current.execution_id != execution_id)
@@ -1796,7 +1880,11 @@ class LocalTaskGraphLauncher:
             cause = (
                 error
                 if isinstance(error, AIError)
-                else AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                else AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "execution_result_settlement",
+                                  "reason": "unexpected_readback_error", "error_type": type(error).__name__},
+                )
             )
             await self._defer_waiting_recovery(
                 run,
@@ -1807,7 +1895,10 @@ class LocalTaskGraphLauncher:
             )
             return
         if completion.execution_id not in {None, execution_id}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_bound_node", "reason": "completion_execution_mismatch"},
+            )
         if completion.deferred:
             await self._notify(run)
             return
@@ -1875,7 +1966,10 @@ class LocalTaskGraphLauncher:
             (value for value in states if value.node_id == node.node_id), None,
         )
         if current_node is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_defer_waiting_recovery", "reason": "waiting_recovery_node_missing"},
+            )
         if (
             current_node.execution_id != execution_id
             or current_node.fence != expected_fence
@@ -1912,11 +2006,13 @@ class LocalTaskGraphLauncher:
             expected_fence=expected_fence,
         )
         _logger.warning(
-            "waiting task graph requires recovery: graph=%s node=%s execution=%s code=%s",
+            "waiting task graph requires recovery: graph=%s node=%s execution=%s code=%s phase=%r reason=%r",
             graph_id,
             node.node_id,
             execution_id,
             code.value,
+            cause.safe_details.get("phase"),
+            cause.safe_details.get("reason"),
         )
         await self._notify(run)
 
@@ -1979,12 +2075,16 @@ class LocalTaskGraphLauncher:
                     heartbeat.result()
                 except asyncio.CancelledError:
                     heartbeat_error: BaseException = AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "task_node_run", "reason": "lease_heartbeat_cancelled"},
                     )
                 except BaseException as error:  # noqa: BLE001
                     heartbeat_error = error
                 else:
-                    heartbeat_error = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    heartbeat_error = AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "task_node_run", "reason": "lease_heartbeat_stopped_before_handoff"},
+                    )
                 if not runner_task.done():
                     runner_task.cancel()
                 await asyncio.gather(runner_task, return_exceptions=True)
@@ -2112,9 +2212,10 @@ class LocalTaskGraphLauncher:
                                 else "node"
                             ),
                             safe_error_details=(
-                                {}
+                                {"phase": "task_node", "reason": "unexpected_node_exception",
+                                 "exception_type": type(error).__name__}
                                 if not isinstance(error, AIError)
-                                or isinstance(error, TaskNodeRunError) and error.error_origin == "execution"
+                                else {} if isinstance(error, TaskNodeRunError) and error.error_origin == "execution"
                                 else error.safe_details
                             ),
                             execution_id=execution_id,
@@ -2144,12 +2245,18 @@ class LocalTaskGraphLauncher:
                     or control.handed_off_execution_id
                 )
                 if execution_id is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_run_node", "reason": "runner_execution_id_missing"},
+                    )
                 if (
                     control.handed_off_execution_id is not None
                     and control.handed_off_execution_id != execution_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_run_node", "reason": "handoff_execution_mismatch"},
+                    )
                 if control.handed_off_execution_id is None:
                     await control.handoff_execution(execution_id)
             await _stop_heartbeat(heartbeat_stop, heartbeat)
@@ -2161,7 +2268,10 @@ class LocalTaskGraphLauncher:
                         return
                     if completion.retry_at is not None:
                         if completion.execution_id is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "task_run_node", "reason": "completion_execution_id_missing"},
+                            )
                         if control.handed_off_execution_id is None:
                             await self._repository.requeue_retry(
                                 lease_state.lease,
@@ -2174,7 +2284,10 @@ class LocalTaskGraphLauncher:
                                 control.handed_off_execution_id
                                 != completion.execution_id
                             ):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "task_run_node", "reason": "handoff_completion_mismatch"},
+                                )
                             await self._repository.requeue_waiting_retry(
                                 graph_id,
                                 node.node_id,
@@ -2228,7 +2341,10 @@ class LocalTaskGraphLauncher:
                         return
                     recovery_error = error
             if recovery_error is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_run_node", "reason": "recovery_error_missing"},
+                )
             await self._defer_recovery(
                 run,
                 node,
@@ -2281,13 +2397,19 @@ class LocalTaskGraphLauncher:
             (value for value in states if value.node_id == node_id), None,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_completion_committed", "reason": "completion_state_missing"},
+            )
         if state.status is TaskStatus.SUCCEEDED:
             if (
                 state.result_digest != completion.result_digest
                 or state.execution_id != completion.execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_completion_committed", "reason": "persisted_completion_mismatch"},
+                )
             return True
         if (
             state.fence != expected_fence
@@ -2419,16 +2541,25 @@ class LocalTaskGraphLauncher:
                     and record.execution_id != state.execution_id
                 )
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_dependency_context", "reason": "dependency_result_reference_mismatch"},
+                )
             result_digest = semantic.result_digest
             if result_digest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_dependency_context", "reason": "dependency_result_digest_missing"},
+                )
             results[dependency_id] = TaskDependencyResult(
                 result_digest,
                 state.execution_id,
             )
         if set(results) != set(successful):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_dependency_context", "reason": "dependency_result_set_mismatch"},
+            )
         return results, states
 
     async def _dependency_states(
@@ -2459,7 +2590,10 @@ class LocalTaskGraphLauncher:
         for dependency_id in node.dependencies:
             state = states.get(dependency_id)
             if state is None or state.status not in _TERMINAL:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_project_dependency_states", "reason": "dependency_state_not_terminal"},
+                )
             values[dependency_id] = TaskDependencyState(
                 state.status,
                 state.result_digest,
@@ -2472,7 +2606,10 @@ class LocalTaskGraphLauncher:
             )
             is not TaskStatus.READY
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_project_dependency_states", "reason": "dependency_policy_not_ready"},
+            )
         return values
 
     async def _notify(self, run: _GraphRun) -> None:
@@ -2518,6 +2655,7 @@ def _copy_ai_error(
 ) -> AIError:
     return AIError(
         error.code,
+        str(error),
         category=error.category,
         retryable=error.retryable,
         operation_id=error.operation_id,

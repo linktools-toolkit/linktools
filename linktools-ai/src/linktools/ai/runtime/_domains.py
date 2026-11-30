@@ -804,7 +804,10 @@ class RuntimeSessions(Generic[AppT]):
                     if active is None:
                         return view
                     if not isinstance(active, str):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "session_wait", "reason": "active_turn_id_not_text"},
+                        )
                     if runner.has_local_producer(SessionTurnKey(session_id, active)):
                         await wake.wait()
                         delay = 1.0

@@ -280,7 +280,10 @@ class RuntimeRecoveryCommands:
                         operation_tx, self._execution_operations, operation,
                     )
                     if replayed:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "recovery_commands", "reason": "replayed_admission_outcome_missing"},
+                        )
                     return admitted
 
                 return await self._execution.record_recovery_cancel_in_transaction(
@@ -408,7 +411,10 @@ class RuntimeRecoveryCommands:
                         tenant_id=self._execution.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "recovery_commands", "reason": "mutation_receipt_missing"},
+                        )
                     return current
                 validate_recovery_operation(
                     recovery_operation, execution_id=execution.execution_id,
@@ -568,7 +574,10 @@ class RuntimeRecoveryCommands:
                     if current is None:
                         raise AIError(ErrorCode.STORAGE_NOT_FOUND)
                     if current.execution_id != operation.execution_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "recovery_commands", "reason": "tool_execution_mismatch"},
+                        )
                     if not _same_resolution_operation(existing_operation, operation):
                         raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                     if not _resolved_tool_matches(
@@ -579,7 +588,10 @@ class RuntimeRecoveryCommands:
                         error_code=error_code,
                         error_payload=error_payload,
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "recovery_commands", "reason": "resolved_tool_outcome_mismatch"},
+                        )
                     return current
 
                 async def admit_operation() -> OperationLedgerRecord:
@@ -700,14 +712,20 @@ def _dedupe_stores(stores: Sequence[StateStore]) -> tuple[StateStore, ...]:
 def _partial(error: BaseException | None = None):
     return CommitObservation(
         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-        error=error or AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+        error=error or AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "recovery_commands", "reason": "recovery_evidence_partially_committed"},
+        ),
     )
 
 
 def _require_committed(outcome):
     if outcome.state is DurableCommitState.COMMITTED:
         if outcome.value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "recovery_commands", "reason": "committed_value_missing"},
+            )
         if outcome.cancelled:
             raise asyncio.CancelledError
         return outcome.value
@@ -716,8 +734,11 @@ def _require_committed(outcome):
             raise outcome.error
         raise AIError(ErrorCode.STORAGE_CONFLICT)
     if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "recovery_commands", "reason": "recovery_commit_partially_applied"},
+        ) from outcome.error
+    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "recovery_write_confirmation"}) from outcome.error
 
 
 __all__ = ["RuntimeRecoveryCommands"]

@@ -162,7 +162,7 @@ async def test_preload_input_admission_fails_before_model_without_fixed_access(t
     else:
         class CorruptStore(AssetStore):
             async def require_retained_versions(self, refs):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
         backend = InMemoryAssetBackend()
         store_class = CorruptStore if failure == "integrity" else AssetStore
         store = store_class(StorageOverlay(backend, writer=backend))

@@ -474,3 +474,19 @@ async def test_associations_validate_each_locator_for_reused_source_fact(tmp_pat
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
     finally:
         await storage.close()
+
+
+def test_history_association_reports_why_the_response_index_is_invalid() -> None:
+    from linktools.ai.history._projection import _request_associations
+
+    invalid = StepEvent(
+        "run", "MODEL_REQUEST_SUCCEEDED", 1, timestamp=datetime.now(timezone.utc),
+        metadata={"linktools.ai.model_request_seq": "1", "linktools.ai.message_seq": "private-invalid-value"},
+    )
+    with pytest.raises(AIError) as caught:
+        _request_associations((invalid,))
+    assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert caught.value.safe_details == {
+        "phase": "model_history_associations",
+        "reason": "model_response_message_sequence_invalid",
+    }

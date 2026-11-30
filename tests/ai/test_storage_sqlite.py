@@ -6,7 +6,11 @@ import asyncio
 import sqlite3
 
 import pytest
+from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.migrate import provision_database
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.storage import create_sql_storage_context
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -156,4 +160,146 @@ async def test_sqlite_mutations_do_not_reserve_writer_before_callback(tmp_path) 
     finally:
         release_first.set()
         await context.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_mutation_log_reports_native_error_without_statement(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'diagnostics.db'}")
+    try:
+        await provision_database(engine)
+        store = SqlStateStore(engine)
+        await store.initialize()
+        try:
+            async def mutate(tx):
+                await tx._execute(text("PRAGMA query_only=ON"))
+                await tx._execute(text("DELETE FROM ai_state_records WHERE 0 /* private-sql-marker */"))
+
+            with pytest.raises(AIError) as raised:
+                await store.mutate(mutate)
+
+            assert raised.value.code is ErrorCode.STORAGE_UNAVAILABLE
+            original = raised.value.__cause__.orig
+            assert isinstance(original, sqlite3.OperationalError)
+            native_code = getattr(original, "sqlite_errorcode", None)
+            native_name = getattr(original, "sqlite_errorname", None)
+            if native_name is not None:
+                assert native_name == "SQLITE_READONLY"
+            messages = [r.getMessage() for r in caplog.records
+                        if r.getMessage().startswith("SQL storage failure:")]
+            assert len(messages) == 1
+            assert "domain=runtime.state.group dialect=sqlite phase=body outcome=failed" in messages[0]
+            assert f"sqlite_errorcode={native_code} sqlite_errorname={native_name}" in messages[0]
+            assert "private-sql-marker" not in messages[0]
+            assert str(original) not in messages[0]
+        finally:
+            await store.close()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_read_logs_driver_identity_without_statement(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'read.db'}")
+    context = create_sql_storage_context(engine)
+    try:
+        with pytest.raises(OperationalError):
+            async with context.read_connection("session.read") as connection:
+                await connection.exec_driver_sql("select * from private_table_marker")
+        messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 1
+        assert "domain=session.read dialect=sqlite phase=read" in messages[0]
+        assert "sqlite_errorcode=1 sqlite_errorname=SQLITE_ERROR" in messages[0]
+        assert "private_table_marker" not in messages[0]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_unknown_commit_keeps_original_exception_and_safe_log(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'commit.db'}")
+    context = create_sql_storage_context(engine)
+    original = sqlite3.OperationalError("private driver text")
+    failure = OperationalError("private SQL", ("private parameter",), original, connection_invalidated=True)
+
+    def fail_commit(_connection):
+        raise failure
+
+    async def write(session):
+        await session.execute(text("CREATE TABLE example(id INTEGER PRIMARY KEY)"))
+
+    try:
+        await context.initialize()
+        event.listen(engine.sync_engine, "commit", fail_commit)
+        with pytest.raises(AIError) as raised:
+            await context.run_mutation(write, domain="session.ready")
+        assert raised.value.code is ErrorCode.STORAGE_COMMIT_UNKNOWN
+        assert raised.value.__cause__ is failure
+        messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 1
+        assert "domain=session.ready dialect=sqlite phase=commit outcome=unknown attempt=1" in messages[0]
+        assert "connection_invalidated=True" in messages[0]
+        assert "private" not in messages[0]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "driver, dialect, expected",
+    [("pymysql.err", "mysql", "mysql_errno=1213"), ("asyncpg.exceptions", "postgresql", "sqlstate=40001")],
+)
+async def test_sql_failure_reports_driver_code_without_message(driver, dialect, expected, caplog) -> None:
+    from linktools.ai.storage import MySQLDialect, PostgreSQLDialect
+
+    module = pytest.importorskip(driver)
+    engine = create_async_engine("sqlite+aiosqlite://")
+    context = create_sql_storage_context(engine)
+    if dialect == "mysql":
+        context.dialect = MySQLDialect()
+        original = module.OperationalError(1213, "private driver detail")
+    else:
+        context.dialect = PostgreSQLDialect()
+        original = module.SerializationError("private driver detail")
+    failure = OperationalError("private statement", ("private parameter",), original)
+    try:
+        with pytest.raises(OperationalError) as raised:
+            with context.observe_failure("storage.initialize", "configure"):
+                raise failure
+        assert raised.value is failure
+        assert expected in caplog.text
+        assert "private" not in caplog.text
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_failure_correlation_is_isolated_between_concurrent_operations(caplog) -> None:
+    from linktools.ai.errors import error_log_scope
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    context = create_sql_storage_context(engine)
+
+    async def read(domain, correlation_id):
+        with error_log_scope(correlation_id):
+            await asyncio.sleep(0)
+            with pytest.raises(OperationalError):
+                async with context.read_connection(domain) as connection:
+                    await connection.exec_driver_sql("SELECT * FROM private_marker")
+
+    try:
+        await asyncio.gather(read("first.read", "first-id"), read("second.read", "second-id"))
+        with pytest.raises(OperationalError):
+            async with context.read_connection("unscoped.read") as connection:
+                await connection.exec_driver_sql("SELECT * FROM private_marker")
+        messages = [record.getMessage() for record in caplog.records
+                    if record.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 3
+        for domain, correlation_id in (
+            ("first.read", "first-id"), ("second.read", "second-id"), ("unscoped.read", None),
+        ):
+            message, = [line for line in messages if f"domain={domain} " in line]
+            assert f"correlation_id={correlation_id!r}" in message
+            assert "private_marker" not in message
+    finally:
         await engine.dispose()

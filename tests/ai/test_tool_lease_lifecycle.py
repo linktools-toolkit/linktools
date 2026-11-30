@@ -215,7 +215,7 @@ async def test_delayed_terminal_commit_and_uncertain_response_preserve_outcome(
             result = await settle(*args, **kwargs)
             if after_commit:
                 await clock.advance(20)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         monkeypatch.setattr(state.checkpoint.tools, method, delayed_response)

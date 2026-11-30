@@ -263,7 +263,7 @@ async def test_terminal_hint_preserves_unresolved_durability_flight() -> None:
     captured = await store.capture_execution_projection("run")
     assert captured is not None
     _, flight = captured
-    unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+    unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     await store._fence_durability_flight(flight, unknown)
     with pytest.raises(AIError) as raised:
         await store.discard_revoked_producer_staging(

@@ -428,7 +428,7 @@ class _LifecycleModel(TestModel):
     ) -> None:
         self.exits.append(exc_value)
         if self.failure in {"exit", "request_and_exit"}:
-            raise AIError(ErrorCode.INTERNAL_ERROR)
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={"phase": "fault_injection"})
 
     @asynccontextmanager
     async def request_stream(

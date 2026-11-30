@@ -186,7 +186,7 @@ async def test_unconfirmed_start_errors_are_not_reclassified(
         authorization = TenantAuthorizationPolicy()
         service = DefaultTaskGraphService(state.task, authorization, _Launcher())
         submission = await service.prepare_submission(_request())
-        source = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) if boundary == "unknown" else SQLAlchemyTimeout("before admit")
+        source = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}) if boundary == "unknown" else SQLAlchemyTimeout("before admit")
 
         async def fail(*args, **kwargs):
             raise source
@@ -310,7 +310,7 @@ async def test_engine_preserves_unknown_or_cancel_when_cleanup_read_is_unavailab
             value = await mutate(operation)
             if armed:
                 unavailable = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return value
 
         async def read_unavailable(operation):
@@ -386,7 +386,7 @@ async def test_preparation_unknown_survives_activation_readback_failure(
             # Lose the acknowledgment only after durable preparation itself.
             if isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], TaskGraphSubmission):
                 unavailable = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def read_unavailable(operation):

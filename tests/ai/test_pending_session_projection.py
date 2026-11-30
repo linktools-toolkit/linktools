@@ -512,7 +512,7 @@ async def test_local_committed_turn_capture_matches_canonical_and_never_claims_o
                     value = await mutate(stores, callback)
                     if not lost and isinstance(value, ExecutionTerminalPublication):
                         lost = True
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                     return value
 
                 monkeypatch.setattr(group, "mutate", lose_terminal_ack)

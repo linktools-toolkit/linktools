@@ -305,7 +305,7 @@ async def test_cached_lost_ack_reconciles_without_replay(tmp_path, monkeypatch):
             result = await original(context, callback, **kwargs)
             writes.append(result)
             if len(writes) == 1:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
         monkeypatch.setattr(SqlStorageContext, "run_mutation", lose_ack)
         execution = await agent.start("question", idempotency_key="turn")

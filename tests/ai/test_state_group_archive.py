@@ -467,7 +467,7 @@ async def test_sql_first_archive_owner_unknown_commit_keeps_scope_with_owner_tru
         if context is group.context:
             if committed:
                 await original(context, callback, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return await original(context, callback, **kwargs)
 
     try:

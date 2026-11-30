@@ -85,14 +85,20 @@ class NativeEventReferences:
     def project(cls, source: NativeStepEvent, *, event_index: int) -> StepEvent:
         if (source.idempotency_key is None or source.tool_call_id is not None or source.tool_name is not None
                 or type(event_index) is not int or event_index < 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "lifecycle_event_identity_invalid"},
+            )
         if isinstance(source, NativeLifecycleEvent):
             source.__post_init__()
             event_type = source.event_type
         elif source.kind == "run_started" and source.error is None:
             event_type = "AGENT_RUN_STARTED"
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "lifecycle_event_kind_unsupported"},
+            )
         return StepEvent(
             agent_run_id=source.run_id, event_type=event_type, step_index=source.step_index,
             timestamp=source.timestamp, agent_conversation_id=source.conversation_id,
@@ -110,12 +116,18 @@ class NativeEventReferences:
                 or not isinstance(reference, Mapping) or set(reference) != {"run", "replay", "index"}
                 or type(reference["index"]) is not int or reference["index"] < 0
                 or reference["replay"] is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "event_reference_fields_invalid"},
+            )
         try:
             validate_resource_id(reference["run"])
             validate_native_replay_key(reference["replay"])
         except (AIError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "event_reference_decode_failed"},
+            ) from error
         return reference
 
     @classmethod
@@ -128,20 +140,32 @@ class NativeEventReferences:
                 expected_store_key=SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id), run=run)
             event = cls.project(source, event_index=reference["index"])
         except (TypeError, ValueError, KeyError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "lifecycle_fact_payload_invalid"},
+            ) from error
         try:
             if ((reference["run"], reference["replay"]) != (source.run_id, source.idempotency_key) or fact.kind != "step_event"
                     or fact.state != event.event_type or fact.subject_id is not None
                     or fact.owner_key != record_key(namespace, tenant_id, "trace", "agent_run", (source.run_id,))
                     or fact.stream_key != stream_key(namespace, tenant_id, "trace", "event", (source.run_id,))):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "native_event_reference", "reason": "lifecycle_fact_identity_mismatch"},
+                )
         except (AIError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "lifecycle_fact_decode_failed"},
+            ) from error
         return replace(fact, data=_encode_step_envelope(event))
 
     async def stage(self, run: RunRecord, source: NativeStepEvent, event: StepEvent) -> None:
         if self._native is None or run.run_id != source.run_id or self.project(source, event_index=event.event_index) != event:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "event_stage_source_mismatch"},
+            )
         started = source.kind == "run_started"
         prepared = await self._native.prepare_step(run=run if started else None, events=(source,), managed_start=started)
         publication = self._runs_pending.setdefault(source.run_id, _RunPublication())
@@ -149,7 +173,10 @@ class NativeEventReferences:
         previous = publication.pending.get(key)
         if previous is not None:
             if previous.prepared != prepared or previous.projection != event:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "native_event_reference", "reason": "staged_event_conflict"},
+                )
             return
         pending = _PreparedEvent(prepared, event)
         receipt = publication.confirmed
@@ -178,7 +205,10 @@ class NativeEventReferences:
         if (source is None or (pending.prepared.run is not None and run is None)
                 or (isinstance(expected, NativeLifecycleEvent) and source != expected)
                 or self.project(source, event_index=pending.projection.event_index) != pending.projection):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "adopted_event_or_run_mismatch"},
+            )
         pending.prepared = replace(pending.prepared, run=run if pending.prepared.run is not None else None, events=(source,))
         pending.receipt = receipt
 
@@ -216,10 +246,16 @@ class NativeEventReferences:
         if pending is None:
             return None
         if pending.receipt is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "native_event_receipt_missing"},
+            )
         source = pending.prepared.events[0]
         if source not in self._native.events_from_receipt(pending.receipt):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "receipt_event_missing"},
+            )
         return encode_envelope({"type": _TYPE, "payload": {
             "run": source.run_id, "replay": source.idempotency_key, "index": event.event_index,
         }})
@@ -230,7 +266,7 @@ class NativeEventReferences:
             pending = self._for_event(event)
             if pending is not None:
                 if pending.receipt is None:
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "native_event_readback"})
                 self._native.confirm_prepared_step(pending.receipt)
                 receipts.append(pending.receipt)
                 pending.trace_confirmed = True
@@ -246,7 +282,10 @@ class NativeEventReferences:
             return
         sources = {source.idempotency_key: source for source in self._native.events_from_receipt(receipt)}
         if not set(receipt.lifecycle_keys).issubset(sources):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "receipt_lifecycle_source_missing"},
+            )
         for key in receipt.lifecycle_keys:
             source = sources[key]
             publication = self._runs_pending.setdefault(source.run_id, _RunPublication())
@@ -361,7 +400,10 @@ class NativeEventReferences:
     ) -> tuple[StoredFact, ...]:
         """Verify joined Native proof and the caller's original Trace rows."""
         if len(rows) != len(facts):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_event_reference", "reason": "trace_fact_batch_size_mismatch"},
+            )
         references = {index: self.decode_reference(fact.data) for index, fact in enumerate(facts)
                       if isinstance(fact.data.get("value"), Mapping)
                       and fact.data["value"].get("type") == _TYPE}
@@ -372,7 +414,10 @@ class NativeEventReferences:
             try:
                 fact, row = facts[index], rows[index]
                 if row["native_store_key"] != self._store_key or row["invalid_native_reference"]:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_event_reference", "reason": "trace_fact_reference_invalid"},
+                    )
                 source_row = {key.removeprefix("native_"): entry for key, entry in row.items()
                               if key.startswith("native_")}
                 if full_source:
@@ -395,7 +440,10 @@ class NativeEventReferences:
                         or fact.kind != "step_event" or fact.state != event.event_type or fact.subject_id is not None
                         or fact.owner_key != record_key(self._namespace, self._tenant_id, "trace", "agent_run", (source.run_id,))
                         or fact.stream_key != stream_key(self._namespace, self._tenant_id, "trace", "event", (source.run_id,))):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_event_reference", "reason": "trace_fact_source_mismatch"},
+                    )
                 if full_source:
                     publication = self._runs_pending.get(reference["run"])
                     pending = None if publication is None else publication.pending.get(reference["replay"])
@@ -406,10 +454,16 @@ class NativeEventReferences:
                         expected_run = (pending.prepared.run if pending.receipt is None
                                         else self._native.run_from_receipt(pending.receipt))
                         if pending.prepared.events[0] != source or expected_run != native_run:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "native_event_reference", "reason": "pending_fact_source_mismatch"},
+                            )
                 output[index] = replace(fact, data=_encode_step_envelope(event))
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "native_event_reference", "reason": "trace_fact_projection_invalid"},
+                ) from error
         return tuple(output)
 
     def _inline_constants(self, statement: "Select") -> "Select":
@@ -487,7 +541,10 @@ class NativeEventReferences:
         if sequences is not None and not sequences:
             return ()
         if not isinstance(transaction, SqlStateFactReader):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "native_event_read", "reason": "fact_reader_transaction_required"},
+            )
         values = []
         for fact, row in await transaction.read_joined_facts(self._state.context, self.statement(
                 query=query, sequences=sequences, scan=scan, full_source=full_source)):
@@ -495,7 +552,10 @@ class NativeEventReferences:
             if isinstance(value, Mapping) and value.get("type") == _TYPE:
                 reference = self.decode_reference(fact.data)
                 if row["invalid_native_reference"]:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_event_reference", "reason": "native_reference_flagged_invalid"},
+                    )
                 try:
                     source_data = {key.removeprefix("native_"): entry for key, entry in row.items()
                                    if key.startswith("native_")}
@@ -510,22 +570,34 @@ class NativeEventReferences:
                         source = SqlStepStore.decode_started_fields(source_data, expected_store_key=self._store_key)
                     event = self.project(source, event_index=reference["index"])
                 except (TypeError, ValueError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_event_reference", "reason": "native_source_fields_invalid"},
+                    ) from error
                 try:
                     if ((reference["run"], reference["replay"]) != (source.run_id, source.idempotency_key) or fact.kind != "step_event"
                             or fact.state != event.event_type or fact.subject_id is not None
                             or fact.owner_key != record_key(self._namespace, self._tenant_id, "trace", "agent_run", (source.run_id,))
                             or fact.stream_key != stream_key(self._namespace, self._tenant_id, "trace", "event", (source.run_id,))):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "native_event_reference", "reason": "native_fact_identity_mismatch"},
+                        )
                 except (AIError, TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_event_reference", "reason": "native_fact_decode_failed"},
+                    ) from error
                 publication = self._runs_pending.get(source.run_id)
                 pending = None if publication is None else publication.pending.get(source.idempotency_key)
                 if full_source and pending is not None:
                     expected_run = (pending.prepared.run if pending.receipt is None
                                     else self._native.run_from_receipt(pending.receipt))
                     if pending.prepared.events[0] != source or expected_run != native_run:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "native_event_reference", "reason": "pending_source_mismatch"},
+                        )
                 fact = replace(fact, data=_encode_step_envelope(event))
             values.append(fact)
         return tuple(values)

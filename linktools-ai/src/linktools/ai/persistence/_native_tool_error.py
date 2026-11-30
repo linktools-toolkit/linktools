@@ -65,7 +65,10 @@ def restore_native_tool_error_payload(
         return StoredPayload.inline_bytes(canonical_json_bytes(
             {"version": 1, "kind": kinds[error_code], "message": event.error}))
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "native_tool_error_restore", "reason": "tool_error_source_invalid_or_owner_mismatched"},
+        ) from error
 
 
 def prepare_native_tool_error(

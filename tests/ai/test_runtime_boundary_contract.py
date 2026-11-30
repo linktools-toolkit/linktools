@@ -576,7 +576,7 @@ async def test_live_stream_missing_base_sequence_is_authoritative(
 
 @pytest.mark.asyncio
 async def test_live_close_authoritative_error_overrides_optional_broker_error():
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     class Live(LiveExecutionEventBroker):
         def __init__(self):
             super().__init__()

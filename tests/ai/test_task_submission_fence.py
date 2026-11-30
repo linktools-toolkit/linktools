@@ -239,7 +239,7 @@ async def test_submission_commit_readback_resolves_lost_response(
             value = await mutate(operation)
             if not failed:
                 failed = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return value
 
         monkeypatch.setattr(store, "mutate", lose_response)
@@ -473,7 +473,7 @@ async def test_prepare_disposition_commit_readback_cannot_prove_creator(
             operation: Callable[[StateTransaction], Awaitable[object]],
         ) -> object:
             await mutate(operation)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(store, "mutate", lose_response)

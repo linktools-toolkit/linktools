@@ -17,7 +17,7 @@ from pydantic_ai.tools import RunContext
 from pydantic_ai.usage import RunUsage, UsageLimits
 
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.model import create_model_binding, model_binding_error
+from linktools.ai.model import create_model_binding, model_binding_error, model_request_error
 from linktools.ai.model._binding import _RetryingModel
 from linktools.ai.runtime._agent_executor import _execution_error
 
@@ -59,7 +59,25 @@ async def test_opaque_error_message_does_not_invent_permanent_category(streaming
     assert caught.value is error and provider.calls == 3
     projected = model_binding_error(error)
     assert projected.code is ErrorCode.MODEL_API_ERROR
-    assert "reason" not in projected.safe_details
+    assert projected.safe_details == {
+        "model_name": "fixture", "phase": "model_api", "reason": "provider_sdk_error",
+    }
+
+
+@pytest.mark.parametrize("category,reason", (
+    (sdk_errors.ModelEmptyResponseError, "provider_response_empty"),
+    (sdk_errors.ModelInvalidResponseError, "provider_response_invalid"),
+    (UnexpectedModelBehavior, "provider_response_unusable"),
+))
+def test_provider_response_faults_preserve_safe_cause_without_provider_body(category, reason) -> None:
+    error = (category("private message", body="private response") if category is UnexpectedModelBehavior
+             else category("fixture", "private provider message"))
+    projected = model_request_error(error, content_omission_reason="request_content_disabled")
+    assert projected.code is ErrorCode.MODEL_RESPONSE_INVALID
+    assert not projected.retryable
+    assert projected.safe_details["phase"] == "model_response"
+    assert projected.safe_details["reason"] == reason
+    assert "private" not in str(projected.safe_details)
 
 
 @pytest.mark.asyncio

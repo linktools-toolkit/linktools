@@ -116,7 +116,10 @@ class AssetMaterializer:
         try:
             root = Path(tempfile.mkdtemp(prefix="linktools-assets-")).absolute()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "asset_materialization", "reason": "temporary_root_create_failed",
+                "exception_type": type(error).__name__,
+            }) from error
         self._roots.add(root)
         try:
             contents = tuple(
@@ -233,7 +236,10 @@ def _write_files(
             path.chmod(0o400 | modes[relative])
             result[relative] = path
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "asset_materialization", "reason": "resource_materialization_failed",
+            "exception_type": type(error).__name__,
+        }) from error
     return result
 
 

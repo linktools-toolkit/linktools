@@ -35,7 +35,7 @@ def _backend():
     backend._pending_turns.coordination = coordinator
     turn = SimpleNamespace(
         tenant_id="tenant", execution=SimpleNamespace(execution_id="old"),
-        failure=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), uncertain=False,
+        failure=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"), uncertain=False,
         committing=False, committed=None, reconcile=None, coordination=object(),
         boundary=asyncio.Lock(), session=None,
         reservation=SimpleNamespace(idempotency=SimpleNamespace(scope="scope", idempotency_key="request")),

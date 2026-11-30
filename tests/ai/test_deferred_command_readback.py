@@ -157,7 +157,7 @@ async def test_deferred_readback_recognizes_lost_ack_with_resolved_members(tmp_p
             await original(stores, callback)
             if phase == "pause":
                 await _resolve_members(state, approvals, calls)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_ack)
         result = await operation()
@@ -199,7 +199,7 @@ async def test_deferred_readback_rejects_inconsistent_target(tmp_path: Path, mon
             monkeypatch.setattr(group, "mutate", original)
             await original(stores, callback)
             await repository.state_store.mutate(break_member)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_ack)
         with pytest.raises(AIError) as caught:
@@ -228,7 +228,7 @@ async def test_deferred_readback_rejects_cancel_target_with_pending_members(tmp_
                 recovery=replace(waiting.recovery, pending_tools=None),
             ))
             # The real execution component committed, but no member cancellation did.
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", partial)
         with pytest.raises(AIError) as caught:
@@ -286,7 +286,7 @@ async def test_deferred_readback_settles_commit_before_caller_cancellation(tmp_p
             entered.set()
             await release.wait()
             await original(stores, callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", blocked)
         task = asyncio.create_task(operation())

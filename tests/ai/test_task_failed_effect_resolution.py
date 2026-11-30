@@ -57,7 +57,7 @@ async def test_failed_effect_resolution_retains_partial_effect_and_reopens(tmp_p
                 async def lost_response(*args, **kwargs):
                     await original_fail(*args, **kwargs)
                     monkeypatch.setattr(owner, method, original_fail)
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 monkeypatch.setattr(owner, method, lost_response)
                 with pytest.raises(AIError) as lost:
                     await run.resolve_effect("n", fence, resolution, idempotency_key="failure")

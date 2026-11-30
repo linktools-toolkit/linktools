@@ -55,7 +55,7 @@ async def test_waiting_settlement_reads_current_node_and_preserves_its_hold(
         assert not released
         await launcher._defer_waiting_recovery(
             run, node, "execution", expected_fence=lease.fence,
-            cause=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN),
+            cause=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}),
         )
         state = await repository.graph_state("graph", tenant_id="tenant")
         assert state is not None
