@@ -9,7 +9,7 @@ from weakref import WeakValueDictionary
 
 from pydantic_ai.messages import ModelMessage
 
-from ..model.messages import decode_model_messages, encode_model_messages
+from ..model.messages import decode_frozen_model_messages, decode_model_messages, encode_model_messages
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +111,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
 
     def __iter__(self) -> Iterator[ModelMessage]:
         for payload in self._payloads():
-            yield decode_model_messages(payload)[0]
+            yield decode_frozen_model_messages(payload)[0]
 
     def __getitem__(self, index: int | slice) -> "ModelMessage | MessageSnapshot":
         if isinstance(index, slice):
@@ -139,7 +139,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
             if lo == 0 and self._prefix_digest is not None and hi == self._prefix_digest[0]:
                 _, result._digest_state, result._encoded_size = self._prefix_digest
             return result
-        return decode_model_messages(self._leaf(index).payload)[0]
+        return decode_frozen_model_messages(self._leaf(index).payload)[0]
 
     def _leaf(self, index: int) -> _MessageTree:
         if index < 0:
@@ -229,6 +229,7 @@ class MessageArchive:
 
     def snapshot_payloads(self, payloads: Sequence[bytes]) -> MessageSnapshot:
         """Validate frozen singleton messages without replacing omitted wire fields."""
+        payloads = tuple(payloads)
         for payload in payloads:
             if type(payload) is not bytes or len(decode_model_messages(payload)) != 1:
                 raise ValueError("frozen message payload must contain exactly one message")

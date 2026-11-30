@@ -190,6 +190,39 @@ def test_encoded_snapshot_keeps_omitted_wire_fields_without_reencoding(monkeypat
             MessageArchive().snapshot_payloads((invalid,))
 
 
+def test_frozen_attachment_reads_do_not_reencode_verified_canonical_bytes(monkeypatch) -> None:
+    from linktools.ai.model import messages as codec
+
+    body = b"\xfb\xff" * 4096
+    original = sdk.ModelRequest(parts=[sdk.UserPromptPart([sdk.BinaryContent(body, media_type="image/png")])])
+    raw = encode_model_messages((original,))
+    archive = MessageArchive()
+    with pytest.raises(AIError) as invalid:
+        archive.snapshot_payloads((raw + b" ",))
+    assert invalid.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    expected = decode_model_messages(raw)
+
+    class ChangingPayloads(list[bytes]):
+        def __iter__(self):
+            while self:
+                yield self.pop()
+            self.append(raw + b" ")
+
+    snapshots = (archive.snapshot((original,)), archive.snapshot_payloads(ChangingPayloads([raw])))
+    assert all(tuple(frozen.encoded_payloads()) == (raw,) for frozen in snapshots)
+
+    def forbid_encoding(_value):
+        raise AssertionError("owned frozen bytes do not need another canonicality check")
+
+    monkeypatch.setattr(codec, "canonical_json_bytes", forbid_encoding)
+    for frozen in snapshots:
+        assert tuple(frozen) == expected
+        first = frozen[0]
+        assert first.parts[0].content[0].data == body
+        first.parts[0].content.clear()
+        assert frozen[0].parts[0].content[0].data == body
+
+
 @pytest.mark.asyncio
 async def test_cold_duplicates_are_idempotent_without_body_reads(tmp_path: Path) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'duplicates.db'}")

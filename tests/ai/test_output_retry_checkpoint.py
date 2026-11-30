@@ -48,7 +48,7 @@ def test_frozen_checkpoint_decodes_terminal_message_once(monkeypatch: pytest.Mon
     snapshot = ContinuableSnapshot(run_id="run", step_index=2, messages=MessageArchive().snapshot([message]))
     encoded = NativeCheckpoint.encode(snapshot, output_retries_used=3)
     calls = 0
-    original = _transcript_staging.decode_model_messages
+    original = _transcript_staging.decode_frozen_model_messages
 
     def decode_once(payload: bytes):
         nonlocal calls
@@ -56,7 +56,7 @@ def test_frozen_checkpoint_decodes_terminal_message_once(monkeypatch: pytest.Mon
         return original(payload)
 
     with monkeypatch.context() as patch:
-        patch.setattr(_transcript_staging, "decode_model_messages", decode_once)
+        patch.setattr(_transcript_staging, "decode_frozen_model_messages", decode_once)
         restored = NativeCheckpoint.decode(encoded)
         assert calls == 1
     assert restored.messages == [message]
