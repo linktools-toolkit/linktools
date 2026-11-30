@@ -49,6 +49,9 @@ if TYPE_CHECKING:
     from ..history import History
     from ..asset import AssetStoreReader
     from ..capability import AssetCapability
+    from ..evaluation.engine import Evaluations
+    from ..task import Task, TaskExpander
+    from ..task.engine import TaskEngine
     from ._factory import _AgentLifecycle
     from ._native_session import _NativeTurnRead
 from .agent_execution import AgentExecutionPort
@@ -78,9 +81,6 @@ from ..session import CloseSessionRequest, CreateSessionRequest, ForkSessionRequ
 from ..session import SessionService
 from ..persistence import Persistence, PersistenceStatus, PersistenceStorage
 from ..persistence.runs import RuntimeAgentRunStore
-from ..task import Task, TaskExpander
-from ..task.engine import TaskEngine
-from ..evaluation.engine import Evaluations
 from ._composition_domains import RuntimeTasks, RuntimeEvaluations
 from ._lifecycle import _RuntimeCloseCoordinator
 
@@ -320,7 +320,9 @@ class Runtime(Generic[AppT]):
             if await engine.wake_owned_graph(graph_id, tenant_id=tenant_id):
                 return
 
-    async def _bind_tasks(self, *definitions: Task[AppT, object] | TaskExpander) -> TaskEngine[AppT]:
+    async def _bind_tasks(self, *definitions: "Task[AppT, object] | TaskExpander") -> "TaskEngine[AppT]":
+        from ..task.engine import TaskEngine
+
         async with self._close_lock:
             self._ensure_open()
             engine = TaskEngine(
@@ -333,8 +335,10 @@ class Runtime(Generic[AppT]):
             return engine
 
     async def _bind_evaluations(
-        self, engine: TaskEngine[AppT], *, assets: Sequence["AssetStoreReader"] = (),
-    ) -> Evaluations:
+        self, engine: "TaskEngine[AppT]", *, assets: Sequence["AssetStoreReader"] = (),
+    ) -> "Evaluations":
+        from ..evaluation.engine import Evaluations
+
         async with self._close_lock:
             self._ensure_open()
             evaluations = await Evaluations.create(engine, assets=assets)
@@ -342,10 +346,10 @@ class Runtime(Generic[AppT]):
             evaluations.add_close_callback(self._release_evaluations)
             return evaluations
 
-    def _release_task_engine(self, engine: TaskEngine[AppT]) -> None:
+    def _release_task_engine(self, engine: "TaskEngine[AppT]") -> None:
         self._task_engines.pop(engine, None)
 
-    def _release_evaluations(self, evaluations: Evaluations) -> None:
+    def _release_evaluations(self, evaluations: "Evaluations") -> None:
         self._evaluations.pop(evaluations, None)
 
     def _metric_controls(self) -> tuple[MetricsControl, ...]:
@@ -995,7 +999,7 @@ class Runtime(Generic[AppT]):
         if errors:
             raise ExceptionGroup("Evaluation cleanup failed", errors)
 
-    async def _close_evaluation(self, evaluation: Evaluations) -> None:
+    async def _close_evaluation(self, evaluation: "Evaluations") -> None:
         try:
             await evaluation.close()
         except Exception as error:
