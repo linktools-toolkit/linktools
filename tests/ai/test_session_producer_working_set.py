@@ -105,6 +105,9 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         assert recorder._captured_request is None and recorder._pending_tool_node is None
         assert recorder.context._last_checkpoint_context is None
         assert store._output_retries_used is None
+        assert store._commit_boundary is None
+        with pytest.raises(RuntimeError, match="canonical step writer has been released"):
+            await store.commit_step()
         assert bridge._operation_observer is None
         assert not bridge._decisions and not bridge._effect_receipts and not bridge._tool_events
         [receipt] = await state.checkpoint.tools.list_by_execution(turn.key.turn_id, tenant_id=runtime.tenant_id)

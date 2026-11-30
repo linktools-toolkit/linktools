@@ -175,8 +175,8 @@ class RuntimeStepStore:
 
         tool_operations.prepare_canonical_boundaries(
             native, state_store=state_store, key=key, generation=generation, guard=guard,
-            prepare_event=lambda event: store._resume_event(event),
-            resuming_approval=resuming_approval if split_source is not None else None,
+            prepare_event=(lambda event: store._resume_event(event)) if generation > 1 else (lambda event: event),
+            resuming_approval=resuming_approval if split_source is not None and generation > 1 else None,
         )
         store = cls(native, tool_operations, commit_boundary=commit, native_boundary=True,
                     output_retries_used=output_retries_used)
@@ -284,6 +284,8 @@ class RuntimeStepStore:
     ) -> None:
         writer = self._commit_boundary
         if writer is None:
+            if self._canonical_turn_boundary:
+                raise RuntimeError("The canonical step writer has been released.")
             writer = (self._store.commit_step_receipt if isinstance(self._store, SqlStepStore)
                       else self._store.commit_step if isinstance(self._store, AtomicStepStore)
                       else self._commit_split_step)
@@ -381,9 +383,11 @@ class RuntimeStepStore:
         return await self._store.list_events(run_id=run_id)
 
     def release_snapshot_working_set(self) -> None:
-        """Drop the delta baseline and capture callback after the producer joins."""
+        """Release the checkpoint working set and the joined producer's writer."""
         self._checkpoint_messages = None
         self._output_retries_used = None
+        if self._canonical_turn_boundary:
+            self._commit_boundary = None
 
     def capture_snapshot(self, snapshot: ContinuableSnapshot) -> ContinuableSnapshot:
         """Capture mutable SDK history once; arbitrary historical edits remain visible.
