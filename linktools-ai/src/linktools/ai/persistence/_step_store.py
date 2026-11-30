@@ -73,6 +73,7 @@ _SNAPSHOT_ADAPTER = TypeAdapter(ContinuableSnapshot)
 _BATCH_SIZE = 128
 _RUN_CACHE_SIZE = 128
 _RUN_CACHE_BYTES = 1024 * 1024
+_MESSAGE_SNAPSHOT_CACHE_BYTES = 4 * 1024 * 1024
 _STEP_TABLE_NAMES = {
     "runs": "ai_step_runs",
     "events": "ai_step_events",
@@ -191,7 +192,8 @@ class SqlStepStore:
         self._message_archive: ContentArchive | None = None
         self._message_proofs: OrderedDict[NativeMessageSequence, CommittedNativeMessages] = OrderedDict()
         self._message_integrity: OrderedDict[NativeMessageSequence, tuple[str, int]] = OrderedDict()
-        self._message_snapshots: dict[NativeMessageSequence, MessageSnapshot] = {}
+        self._message_snapshots: OrderedDict[NativeMessageSequence, tuple[MessageSnapshot, int]] = OrderedDict()
+        self._message_snapshot_bytes = 0
         self._prepared_messages: WeakKeyDictionary[PreparedNativeMessages, MessageSnapshot] = WeakKeyDictionary()
         self._message_inputs: OrderedDict[str, tuple[str, int, int, NativeMessageSequence]] = OrderedDict()
         self._frozen_messages = MessageArchive()
@@ -1408,6 +1410,7 @@ class SqlStepStore:
         self._message_proofs.clear()
         self._message_integrity.clear()
         self._message_snapshots.clear()
+        self._message_snapshot_bytes = 0
         self._prepared_messages.clear()
         self._message_inputs.clear()
 
@@ -1444,7 +1447,7 @@ class SqlStepStore:
             if proof is not None and complete and sequence.count <= len(messages):
                 known = self._message_snapshots.get(sequence)
                 shared = (known is not None and self._message_integrity.get(sequence) == (digest, size)
-                          and messages.shared_prefix_length(known) == sequence.count)
+                          and messages.shared_prefix_length(known[0]) == sequence.count)
                 if shared or messages[:sequence.count].encoded_digest() == (digest, size):
                     base, start = proof, sequence.count
         prepared = await self._message_content.prepare_append(
@@ -1497,11 +1500,22 @@ class SqlStepStore:
         if integrity is not None:
             self._message_integrity[proof.root] = integrity
         if messages is not None:
-            self._message_snapshots[proof.root] = messages
+            _, size = messages.encoded_digest() if integrity is None else integrity
+            previous = self._message_snapshots.pop(proof.root, None)
+            if previous is not None:
+                self._message_snapshot_bytes -= previous[1]
+            if size <= _MESSAGE_SNAPSHOT_CACHE_BYTES:
+                self._message_snapshots[proof.root] = messages, size
+                self._message_snapshot_bytes += size
+                while self._message_snapshot_bytes > _MESSAGE_SNAPSHOT_CACHE_BYTES:
+                    _, (_, evicted_size) = self._message_snapshots.popitem(last=False)
+                    self._message_snapshot_bytes -= evicted_size
         while len(self._message_proofs) > _RUN_CACHE_SIZE:
             root, _proof = self._message_proofs.popitem(last=False)
             self._message_integrity.pop(root, None)
-            self._message_snapshots.pop(root, None)
+            evicted = self._message_snapshots.pop(root, None)
+            if evicted is not None:
+                self._message_snapshot_bytes -= evicted[1]
 
     def can_reuse_message_root(self, root: NativeMessageRoot, *, raw_digest: str, raw_size: int) -> bool:
         """Reuse only an actual same-group committed/readback integrity proof."""

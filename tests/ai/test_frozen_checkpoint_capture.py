@@ -165,3 +165,47 @@ def test_shared_prefix_proof_stops_at_changed_frozen_content() -> None:
     assert changed.shared_prefix_length(original) == 3
     assert changed[:3].shared_prefix_length(original) == 3
     assert original.shared_prefix_length(archive.snapshot([])) == 0
+
+
+@pytest.mark.asyncio
+async def test_sql_step_proof_outlives_evicted_message_bodies(tmp_path: Path, monkeypatch) -> None:
+    import weakref
+
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from linktools.ai.persistence import SqlStepStore
+    from linktools.ai.persistence import _step_store as module
+
+    monkeypatch.setattr(module, "_MESSAGE_SNAPSHOT_CACHE_BYTES", 8192)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'snapshot-budget.db'}")
+    store = SqlStepStore(engine, namespace="snapshot-budget", tenant_id="tenant")
+    archive = MessageArchive()
+
+    def messages(text):
+        return archive.snapshot([ModelRequest(parts=[UserPromptPart(text)])])
+
+    try:
+        await store.initialize(local=True)
+        first = ContinuableSnapshot(run_id="first", step_index=0, messages=messages("a" * 5000))
+        await store.save_snapshot(first)
+        root, = store._message_snapshots
+        retained = weakref.ref(store._message_snapshots[root][0])
+        assert retained() is not None
+        integrity = first.messages.encoded_digest()
+        del first
+        await store.save_snapshot(ContinuableSnapshot(run_id="second", step_index=0, messages=messages("b" * 5000)))
+        assert root not in store._message_snapshots and retained() is None
+        assert root in store._message_proofs and store._message_integrity[root] == integrity
+        await store.save_snapshot(ContinuableSnapshot(run_id="oversized", step_index=0, messages=messages("c" * 12000)))
+        assert len(store._message_snapshots) == 1
+        assert store._message_snapshot_bytes <= 8192
+
+        extended = archive.append(messages("a" * 5000), [ModelRequest(parts=[UserPromptPart("next")])])
+        await store.save_snapshot(ContinuableSnapshot(run_id="first", step_index=1, messages=extended))
+        restored = await store.latest_snapshot(run_id="first")
+        assert restored.messages == list(extended)
+        store.invalidate_message_content()
+        assert not store._message_snapshots and store._message_snapshot_bytes == 0
+    finally:
+        await store.close()
+        await engine.dispose()
