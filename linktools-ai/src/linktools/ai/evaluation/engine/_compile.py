@@ -85,7 +85,7 @@ class EvaluationCompiler:
         graph = TaskGraph("evaluation-template", template.nodes)
         graph.validate_limits(limits)
         if any(node_id not in {node.node_id for node in graph.nodes} for node_id in target.outputs.values()):
-            raise AIError(ErrorCode.TASK_DEPENDENCY_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.TASK_DEPENDENCY_UNKNOWN)
         dynamic = any(node.expander is not None for node in template.nodes)
         tasks = tuple(engine.definition(ref) for ref in dict.fromkeys(
             node.task for node in template.nodes if node.task is not None and node.task != TaskRef.deferred_input()))
@@ -97,7 +97,7 @@ class EvaluationCompiler:
         for declared in template.task_contracts:
             ref = TaskRef(declared["id"], declared["revision"])
             if ref != TaskRef.deferred_input() and task_contract(engine, ref) != dict(declared):
-                raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.BINDING_CONFLICT)
         expanders = tuple(engine.expander_definition(ref) for ref in dict.fromkeys(
             node.expander for node in template.nodes if node.expander is not None))
         if dynamic:
@@ -105,7 +105,7 @@ class EvaluationCompiler:
         expander_contracts = tuple({"version": 1, "id": item.id, "revision": item.revision}
                                    for item in expanders)
         if template.expander_contracts and tuple(template.expander_contracts) != expander_contracts:
-            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.BINDING_CONFLICT)
         template = replace(template, task_contracts=definitions,
                            expander_contracts=expander_contracts)
         return CandidateContract(spec.slot_id, None,
@@ -122,7 +122,7 @@ class EvaluationCompiler:
         self.validate_definition(definition, policy)
         declared_output = definition["output_contract"]
         if declared_output.get("kind") == "schema" and declared_output.get("schema") != schema:
-            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.BINDING_CONFLICT)
         projection: dict[str, JsonValue] = {"kind": "task", "version": 1}
         if definition["type"] == "agent":
             if definition["config"]["input_mode"] == "projected":
@@ -144,9 +144,9 @@ class EvaluationCompiler:
 
     def validate_definition(self, definition: Mapping[str, JsonValue], policy: EvaluationPolicy) -> None:
         if definition["effect_policy"] != "none" and policy.external_effects != "live":
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "external effects require explicit evaluation policy", safe_details={})
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "external effects require explicit evaluation policy")
         if definition["effect_policy"] == "non_replay_safe" and not definition.get("reconcile"):
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "live effects require reconciliation", safe_details={})
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "live effects require reconciliation")
         if definition["type"] != "agent":
             return
         binding = AgentBindingContract.from_payload(definition["config"]["binding_contract"])
@@ -154,7 +154,7 @@ class EvaluationCompiler:
             if policy.model_mode == "fixture_only" and not any(
                 dict(current.model_contract) == dict(fixture) for fixture in policy.model_fixtures
             ):
-                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "model is not an explicitly declared fixture", safe_details={})
+                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "model is not an explicitly declared fixture")
 
     async def graph(
         self, candidate: CandidateContract, case: CaseContract, *, graph_id: str,
@@ -174,14 +174,14 @@ class EvaluationCompiler:
         target = candidate.graph_template
         assert target is not None
         if not isinstance(case.input, GraphInputContract):
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, safe_details={})
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE)
         template = target.template
         if template is None:
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         mapping = case.input.node_mapping
         inputs = {mapping.get(name, name): value for name, value in case.input.inputs.items()}
         if len(inputs) != len(case.input.inputs) or set(inputs) - {node.node_id for node in template.nodes}:
-            raise AIError(ErrorCode.TASK_DEPENDENCY_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.TASK_DEPENDENCY_UNKNOWN)
         nodes = []
         for node in template.nodes:
             value = inputs.get(node.node_id)
@@ -203,7 +203,7 @@ class EvaluationCompiler:
     ) -> TaskNode:
         case_capture = value if isinstance(value, AgentInputCaptureRef) else (value.capture if isinstance(value, TaskCaseInput) else None)
         if case_capture is not None and node.input_capture is not None and case_capture != node.input_capture:
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has two capture owners", safe_details={})
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has two capture owners")
         capture = None
         contract = None
         defaults: dict[str, JsonValue] = {}
@@ -219,14 +219,14 @@ class EvaluationCompiler:
             agent.require_importable()
             source_binding = agent.binding
             if agent_binding is not None and agent.input_context is not None and source_binding is None:
-                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
             if agent.task_input is not None:
                 captured_from = value
                 contract = await self._captures.resolve_task_input(value, principal=principal, input_mode=input_mode,
                                                           exclude_dependencies=excluded)
                 data = {}
             elif input_mode == "reproject_input" and value.source_execution_id is not None:
-                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
             else:
                 defaults = dict(AgentTaskInput(agent.prompt))
                 data = {name: defaults[name] for name in ("prompt", "accepted_input_view") if name in defaults}
@@ -250,7 +250,7 @@ class EvaluationCompiler:
                 data = dict((node.original_input if input_mode == "reproject_input" and node.original_input is not None else node.input)
                             if contract is None else contract.input)
                 if any(name in data and data[name] != item for name, item in value.input.items()):
-                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has conflicting owners", safe_details={})
+                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has conflicting owners")
                 additions = {name: item for name, item in value.input.items() if name not in data}
                 data.update(value.input)
                 if contract is not None:
@@ -258,17 +258,17 @@ class EvaluationCompiler:
                 elif original_input is not None:
                     original_input = {**original_input, **additions}
                 if any(name in references and references[name] != ref for name, ref in value.input_refs.items()):
-                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "input alias has two owners", safe_details={})
+                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "input alias has two owners")
                 references = {**references, **value.input_refs}
         else:
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, safe_details={})
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE)
         if case_capture is not None:
             template_input = dict(node.original_input if input_mode == "reproject_input" and node.original_input is not None else node.input)
             if isinstance(value, AgentInputCaptureRef) and "prompt" in template_input:
                 template_input["prompt"] = AgentTaskInput.from_authoring({"prompt": template_input["prompt"]})["prompt"]
             data = dict(contract.input) if contract is not None else data
             if any(name in data and data[name] != item for name, item in template_input.items()):
-                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has conflicting owners", safe_details={})
+                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "node input has conflicting owners")
             if contract is not None:
                 template_original = node.original_input if node.original_input is not None else node.input
                 original = {name: item for name, item in template_original.items() if name not in data}
@@ -296,7 +296,7 @@ class EvaluationCompiler:
                 contract, source_capture=captured_from, principal=principal, idempotency_key=key)
             if materialize:
                 if owned_captures is None or capture not in owned_captures:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "input capture has no evaluation owner", safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "input capture has no evaluation owner")
                 await self._captures.create_task_input(
                     contract, source_capture=captured_from, principal=principal, idempotency_key=key)
             elif owned_captures is not None:

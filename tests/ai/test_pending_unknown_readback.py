@@ -60,7 +60,7 @@ async def test_native_terminal_unknown_keeps_slot_until_exact_late_commit(tmp_pa
                 return await original(key, **kwargs)
 
             pending.append(asyncio.create_task(commit_later()))
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(turns, "finish", lose_ack)
         try:
@@ -154,7 +154,7 @@ async def test_native_tool_unknown_ack_does_not_dispatch_before_or_after_late_cl
                     return await admission(request, **kwargs)
 
                 pending.append(asyncio.create_task(commit_later()))
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             return original(bridge, admission=lose_ack, terminal=terminal, unknown=unknown)
 

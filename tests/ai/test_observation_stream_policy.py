@@ -64,7 +64,7 @@ async def test_available_authority_outranks_simultaneous_source_fault(authoritat
     sessions = set()
     acknowledged, settled = asyncio.Event(), asyncio.Event()
     result = object()
-    business_error = AIError(ErrorCode.MODEL_UNAVAILABLE, safe_details={})
+    business_error = AIError(ErrorCode.MODEL_UNAVAILABLE)
 
     async def watch(ready):
         ready.set()

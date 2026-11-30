@@ -115,7 +115,7 @@ class SplitSessionTurnTransactions:
                 <= decode_time(row["observed_at"]),
             )
         except (KeyError, AttributeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     async def read(self, *, route, identity, lease=None):
         clock = await self._source_clock()
@@ -208,36 +208,36 @@ class SplitSessionTurnTransactions:
         )))).mappings().one()
         if row["replay_id"] is not None:
             if row["replay_turn_slot_kind"] != SESSION:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             replayed, observation = self.parse_receipt(
                 {col.name: row["replay_" + col.name] for col in replay.c},
                 scope=self._scope, decode_time=self._dialect.decode_database_time,
             )
             if (replayed.session_key, replayed.request_digest) != (session_key, request_digest):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if observation is not None and not observation.expired:
                 return replayed.coordination(self._scope)
         previous, observation = (None, None) if row["id"] is None else self.parse_receipt(row, scope=self._scope, decode_time=self._dialect.decode_database_time)
         if observation is not None and not observation.expired:
             return None
         if previous is not None and previous.request_key == request_key and previous.request_digest != request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if (previous is not None and previous.execution_id != execution_id
                 and row["kind"] == "execution" and row["scan_kind"] != "e:0"):
             # Keep the local anchor recoverable until the published execution
             # has finished its separate Conversation handoff. Otherwise a new
             # request can archive it, then fail to acquire Conversation.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if row["candidate_id"] is not None and (
             previous is None or previous.execution_id != execution_id
             or row["kind"] != EXECUTION_SHELL_KIND or previous.request_key != request_key
         ):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         fence = 1 if previous is None else previous.fence + 1
         if not 1 <= fence <= 2**63 - 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if previous is not None and previous.owner_id == owner_id:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         proof = SqlTurnProof(execution_id, session_key, request_key, request_digest, owner_id,
                              fence, False, token, "claim", True)
         authority = ExecutionAuthority(self._scope, execution_id, session_key, token, fence)
@@ -346,14 +346,14 @@ class SplitSessionTurnTransactions:
             raise StateTransactionNestingError("split session recovery requires its active SQL write boundary")
         result = await self.read(route="execution", identity=execution_id)
         if result is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         row, proof, observed = result
         if (proof.session_key, proof.request_key, proof.request_digest) != (session_key, request_key, request_digest):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if row["turn_slot_kind"] != SESSION or row["kind"] != "execution":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if row["turn_occupied_route"] != row["turn_slot_key"] or proof.owner_id == owner_id:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if observed is not None and not observed.expired:
             return proof.coordination(self._scope)
         request_route = turn_hex(request_key, TURN_REQUEST_MAX_BYTES)
@@ -361,7 +361,7 @@ class SplitSessionTurnTransactions:
         token_key = turn_hex(token, 32)
         fence, revision = proof.fence + 1, row["turn_revision"]
         if fence > 2**63 - 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         replacement = replace(proof, owner_id=owner_id, fence=fence, receipt_id=token,
                               receipt_kind="claim", active=True)
         try:

@@ -18,7 +18,7 @@ from .state import (
 
 class _TaskEventAppendConflict(AIError):
     def __init__(self) -> None:
-        super().__init__(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        super().__init__(ErrorCode.STORAGE_CONFLICT)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +71,7 @@ def _task_node_event_drafts(
     after: TaskNodeView,
 ) -> tuple[_TaskEventDraft, ...]:
     if before.graph_id != after.graph_id or before.node_id != after.node_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if not _task_node_changed(before, after):
         return ()
     return (
@@ -95,7 +95,7 @@ def _task_graph_event_drafts(
     after: TaskGraphView,
 ) -> tuple[_TaskEventDraft, ...]:
     if before.graph_id != after.graph_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if before.status is after.status:
         return ()
     return (
@@ -117,11 +117,11 @@ def _task_completion_event_drafts(
     before_nodes = {node.node_id: node for node in before.node_states}
     after_nodes = {node.node_id: node for node in after.node_states}
     if set(before_nodes) - set(after_nodes):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     source_before = before_nodes.get(source_node_id)
     source_after = after_nodes.get(source_node_id)
     if source_before is None or source_after is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     values = list(_task_node_event_drafts(source_before, source_after))
     if added_node_ids:
         values.append(
@@ -134,7 +134,7 @@ def _task_completion_event_drafts(
         )
     for node_id in sorted(set(after_nodes) - set(before_nodes)):
         if node_id not in added_node_ids:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     for node_id in sorted(before_nodes):
         if node_id == source_node_id:
             continue
@@ -168,7 +168,7 @@ def _task_event_payload(
 def _task_event_head(record: StoredRecord) -> int:
     sequence = record.data.get("task_event_head")
     if type(sequence) is not int or sequence < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return sequence
 
 
@@ -235,7 +235,7 @@ def _decode_task_event(graph_id: str, fact: StoredFact) -> TaskEvent:
         if not isinstance(version, int) or isinstance(version, bool):
             raise TypeError("task event version is invalid")
         if version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         occurred_at = data["occurred_at"]
         status = data["status"]
         previous_status = data.get("previous_status")
@@ -288,4 +288,4 @@ def _decode_task_event(graph_id: str, fact: StoredFact) -> TaskEvent:
     except AIError:
         raise
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error

@@ -87,7 +87,7 @@ async def test_exact_batch_keeps_service_authorization_before_reader_access() ->
     reader, executions, _ = _reader()
     class Deny:
         async def authorize(self, *args):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
     async def forbidden(*args, **kwargs):
         raise AssertionError("denied query reached reader")
     async def header(execution_id, **kwargs):

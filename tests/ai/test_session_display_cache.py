@@ -239,7 +239,7 @@ async def test_display_cache_rechecks_policy_and_deletion_after_authorization(mo
             assert active_state_scope() is None
             calls.append(resource)
             if mode[0] == "deny":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if mode[0] == "delete":
                 async def remove(transaction):
                     records = await transaction.scan_records()

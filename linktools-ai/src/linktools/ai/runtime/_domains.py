@@ -51,7 +51,7 @@ def _snapshot_session_metadata(metadata: "Mapping[str, JsonValue] | None") -> di
     except (TypeError, ValueError, RecursionError) as error:
         raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "metadata"}) from error
     if any(key.startswith("linktools.ai.") for key in values):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return values
 
 
@@ -96,7 +96,7 @@ class RuntimeExecutions(Generic[AppT]):
         self._ensure_open()
         if self._input_captures is None:
             from ..errors import AIError, ErrorCode
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._input_captures.capture_input(execution_id, request)
 
     async def budget_usage(self, execution_id: str, *, principal: Principal) -> BudgetUsage | None:
@@ -339,7 +339,7 @@ class RuntimeSessions(Generic[AppT]):
         validate_session_id(session_id)
         read = self._native_turn_read
         if read is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         async def read_result(key: SessionTurnKey, actor: Principal) -> "_NativeTurnResult":
             return await read(key, actor, local_workspace)
@@ -373,7 +373,7 @@ class RuntimeSessions(Generic[AppT]):
         validate_session_id(target_id)
         validate_session_request_key(idempotency_key)
         if source_id == target_id or type(expected_revision) is not int or expected_revision < 0:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         await self._require_session_available()
         return await runner.fork_session(
             source_id, target_id, principal=principal, tenant_id=runtime.tenant_id,
@@ -406,16 +406,16 @@ class RuntimeSessions(Generic[AppT]):
         runner, runtime = self._require_turn_sessions()
         validate_session_id(session_id)
         if type(expected_revision) is not int or expected_revision < 0:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if principal.tenant_id != runtime.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._require_session_available()
         store = runtime._state.session_turns
         if store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         row = await store.get_session(session_id)
         if row is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await runtime._authorization.authorize(
             principal, action, ResourceRef(ResourceKind.SESSION, session_id, runtime.tenant_id),
         )
@@ -476,7 +476,7 @@ class RuntimeSessions(Generic[AppT]):
         selected_binding = None
         if isinstance(agent, Agent):
             if agent.runtime is not runtime:
-                raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
             agent_id = agent.id
 
             async def resolve_selected_binding():
@@ -489,12 +489,12 @@ class RuntimeSessions(Generic[AppT]):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "agent"})
         resolver = runtime._binding_resolver
         if resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         validate_session_id(session_id)
         validate_agent_id(agent_id)
         validate_session_request_key(idempotency_key)
         if isinstance(prompt, str) and not prompt.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "A nonempty prompt is required", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "A nonempty prompt is required")
         prompt = validate_user_input(prompt)
         await self._require_session_available()
         return await runner.start_session(
@@ -548,7 +548,7 @@ class RuntimeSessions(Generic[AppT]):
             )
         resolver = runtime._binding_resolver
         if resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await runner.recover_session_turn(
             SessionTurnKey(session_id, turn_id), principal=principal, namespace=runtime.namespace,
             tenant_id=runtime.tenant_id, app=runtime.app, authorization=runtime._authorization,
@@ -578,7 +578,7 @@ class RuntimeSessions(Generic[AppT]):
         validate_session_id(session_id)
         validate_execution_id(turn_id)
         if type(revision) is not int or revision < 1 or phase not in ("admitted", "terminal", "cancelling", "waiting"):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         runner.invalidate_session(session_id, turn_id, revision=revision, phase=phase)
 
     @asynccontextmanager
@@ -611,7 +611,7 @@ class RuntimeSessions(Generic[AppT]):
         service = self._service
         if service is None:
             self._require_turn_sessions()
-            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, "Use the native session API on this host", safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, "Use the native session API on this host")
         return service
 
     async def _inspect_native_session(
@@ -621,7 +621,7 @@ class RuntimeSessions(Generic[AppT]):
         await self._require_session_available()
         history = runtime.history
         if history is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         actor = runtime._resolve_principal(principal)
         return actor, await history.turn_session_state(session_id, principal=actor)
 
@@ -736,7 +736,7 @@ class RuntimeSessions(Generic[AppT]):
     ) -> "Session[AppT] | _NativeSession[AppT, _NativeTurnResult]":
         if isinstance(agent_id, CreateSessionRequest):
             if request is not None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "SQL sessions require only a create request", safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "SQL sessions require only a create request")
             request = agent_id
             session = self._bind_native_session(
                 request.session_id, principal=request.principal, local_workspace=False,
@@ -747,7 +747,7 @@ class RuntimeSessions(Generic[AppT]):
             )
             return session
         if not isinstance(agent_id, str) or request is None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "This session backend requires an Agent", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "This session backend requires an Agent")
         view = await self.create_view(agent_id, request)
         return self._bind_session(view, request.principal)
 
@@ -804,7 +804,7 @@ class RuntimeSessions(Generic[AppT]):
                     if active is None:
                         return view
                     if not isinstance(active, str):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if runner.has_local_producer(SessionTurnKey(session_id, active)):
                         await wake.wait()
                         delay = 1.0

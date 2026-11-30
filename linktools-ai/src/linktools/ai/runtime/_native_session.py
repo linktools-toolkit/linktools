@@ -160,7 +160,7 @@ class _NativeSessionTurn(Generic[AppT, ResultT]):
                         return await self.result()
             finally:
                 await events.aclose()
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
     async def _wait_observed(
         self, observer: _NativeMetadataObserver, *, agent_id: str,
@@ -263,7 +263,7 @@ class _NativeSession(Generic[AppT, ResultT]):
     def _history(self) -> History:
         history = self._runtime.history
         if history is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return history
 
     async def inspect(self) -> dict[str, JsonValue]:

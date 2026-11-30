@@ -31,7 +31,7 @@ def map_capture_binding_slots(
             return wire
         fields = wire.get("fields")
         if not isinstance(fields, Mapping) or "binding" not in fields:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         declaration = decode_domain(fields["binding"], dict[str, JsonValue])
         if declaration.get("type") != "agent":
             return wire
@@ -39,7 +39,7 @@ def map_capture_binding_slots(
         if not isinstance(config, Mapping) or "binding_contract" not in config:
             return wire
         if not isinstance(config["binding_contract"], Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         declaration = {**declaration, "config": {**config, "binding_contract": transform(config["binding_contract"])}}
         return {**wire, "fields": {**fields, "binding": encode_domain(declaration)}}
 
@@ -47,7 +47,7 @@ def map_capture_binding_slots(
         binding = payload.get("binding")
         if binding is not None:
             if not isinstance(binding, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             payload["binding"] = transform(binding)
         if payload.get("task_input") is not None:
             payload["task_input"] = contract(payload["task_input"])
@@ -75,7 +75,7 @@ async def prepare_capture_bindings(
     bodies = {}
     def prepare(binding: Mapping[str, JsonValue]) -> JsonValue:
         if binding_reference(binding) is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         contract = AgentBindingContract.from_payload(binding)
         # Preserve additive fields and their exact JSON meaning on reconstruction.
         if canonical_json_bytes(contract.to_payload()) != canonical_json_bytes(binding):
@@ -100,7 +100,7 @@ def expand_capture_bindings(
             return binding
         raw = contents.get(reference)
         if raw is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         contract = decode_agent_binding_content(raw)
         return contract.to_payload()
     return map_capture_binding_slots(key, value, expand)
@@ -109,7 +109,7 @@ def expand_capture_bindings(
 async def restore_capture_bindings(key: str, value: JsonValue, archive: ContentArchive) -> JsonValue:
     references = capture_binding_references(key, value)
     if any(reference[:2] != (archive.scope_id, archive.content_scope) for reference in references):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     raws = await archive.read_contents(tuple(reference[2] for reference in references), codec=BINDING_CODEC) if references else ()
     return expand_capture_bindings(key, value, dict(zip(references, raws, strict=True)))
 

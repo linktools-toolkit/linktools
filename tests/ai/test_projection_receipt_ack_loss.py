@@ -23,7 +23,7 @@ async def test_projection_commit_ack_loss_reads_back_trace_without_delivering_re
     notifications = []
     resolved = []
     lost = []
-    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     import inspect
     raw_records = []
     original_get = _SqlTransaction.get_record

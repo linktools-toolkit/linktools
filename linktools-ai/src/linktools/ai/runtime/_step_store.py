@@ -78,14 +78,14 @@ class RuntimeStepStore:
         group = state_store.storage_group
         context = getattr(group, "context", None)
         if context is None or native.storage_context.engine is not context.engine:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Step and its write authority require one SQL transaction", safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Step and its write authority require one SQL transaction")
         if run_id != key.turn_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if split_source is not None and (
             split_source._turns is not turn_store or split_source._store is not state_store
             or split_source._context is not native.storage_context
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         async def guard(transaction):
             if split_source is None:
@@ -98,7 +98,7 @@ class RuntimeStepStore:
             if not records:
                 return None
             if any(record.run_id != run_id for record in records):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             if store._resume_run is not None:
                 # AtomicStepPersistence emits a run_started draft for every SDK
                 # invocation. The existing native registration owns this turn.
@@ -113,11 +113,11 @@ class RuntimeStepStore:
                 if (split_source is None
                         or (resume_source.turn_id, resume_source.session_id, resume_source.generation)
                         != (key.turn_id, key.session_id, generation)):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 if snapshot is None or snapshot.state != "complete" or snapshot.idempotency_key is None:
                     # Neither an event-only write nor another interrupted draft
                     # can open the source or acknowledge events as persisted.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             prepared = await native.prepare_step(run=run, events=events, snapshot=snapshot)
 
             async def write(transaction):
@@ -136,7 +136,7 @@ class RuntimeStepStore:
                                            settled.producer_generation)
                             != (pending.tool_operation_id, tool_operations._owner, pending.fence + 1, generation)
                             or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
-                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
                 receipt = await split_source.commit_resumed_checkpoint(prepared, source=resume_source)
                 store._split_resume_source = None
                 store._split_resume_approval = None
@@ -153,7 +153,7 @@ class RuntimeStepStore:
             if approved is None:
                 return None
             if source is None or split_source is None:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             checkpoint, approval, pending = approved
 
             async def claim(transaction, request):
@@ -186,7 +186,7 @@ class RuntimeStepStore:
     def require_interrupted_checkpoint(self) -> str:
         """Return the exact confirmed checkpoint occurrence, never the latest query."""
         if not self._canonical_turn_boundary or self._interrupted_checkpoint is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return self._interrupted_checkpoint
 
     async def bind_canonical_resume(
@@ -198,7 +198,7 @@ class RuntimeStepStore:
         if (not self._canonical_turn_boundary or not isinstance(self._tool_operations, RuntimeToolOperationBridge)
                 or self._resume_run is not None or generation < 2
                 or snapshot.run_id != key.turn_id or snapshot.conversation_id != key.session_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if split_proof is not None and (
             self._canonical_split_source is None or split_proof.phase != "resuming"
             or split_proof.pin.waiting is None
@@ -207,18 +207,18 @@ class RuntimeStepStore:
             or snapshot.state != "interrupted" or snapshot.idempotency_key is None
             or snapshot.idempotency_key != split_proof.pin.checkpoint_id
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if settled_only and (split_proof is None or split_approval is not None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if split_approval is not None and (
             split_proof is None or split_proof.pin.waiting is None or split_proof.pin.waiting.kind != "approval"
             or split_approval[0].tools is not self._tool_operations._repository
             or split_approval[2].tool_operation_id != split_proof.pin.waiting.operation_id
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         existing = await self._store.get_run(run_id=key.turn_id)
         if existing is None or existing.conversation_id != key.session_id:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         self._resume_run = existing
         self._resume_generation = generation
         self._resume_step_base = snapshot.step_index
@@ -228,7 +228,7 @@ class RuntimeStepStore:
         if split_approval is not None:
             pending = split_approval[2]
             if self._tool_operations._split_approval_ref != pending.capability_ref:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             self._tool_operations._split_approved_operation = pending
             self._tool_operations._operation_ids[pending.tool_call_id] = pending.tool_operation_id
 
@@ -236,7 +236,7 @@ class RuntimeStepStore:
                 if await self._canonical_split_source._turns.split_target_lease(
                     key, generation=generation, cancelling=False, expired=False,
                 ) is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
             self._tool_operations._require_active = require_live_target
         self._tool_operations.confirm_native_run(existing)

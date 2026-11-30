@@ -38,7 +38,7 @@ async def test_admission_and_takeover_atomically_replace_exact_producer(tmp_path
         async def aborted(tx):
             await repo.claim_next_agent_run_in_transaction(tx, 'execution', tenant_id='tenant',
                 expected_revision=2, expected_agent_run_seq=1, producer_claim_id='aborted')
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         with pytest.raises(AIError):
             await repo.state_store.mutate(aborted)
         assert await repo.get('execution', tenant_id='tenant') == first
@@ -317,7 +317,7 @@ async def test_first_scope_identity_is_published_only_after_confirmed_commit(tmp
         group = store.storage_group
         async def abort(_transaction):
             assert group.opened_archive is None
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         with pytest.raises(AIError):
             await store.mutate(abort)
         assert group.opened_archive is None

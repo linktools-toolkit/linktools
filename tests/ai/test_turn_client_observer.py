@@ -30,7 +30,7 @@ async def test_turn_observer_handles_stopped_producer(case):
     async def read(session_id, turn_id, *, principal, local_workspace, producer_stopped_generation=None):
         if case == "stopped":
             assert producer_stopped_generation == 2
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if case == "stale":
             assert producer_stopped_generation == 2
         if case in ("stale", "remote"):

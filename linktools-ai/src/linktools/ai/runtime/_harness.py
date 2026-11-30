@@ -192,7 +192,7 @@ class ReinjectRuntimeSystemPrompt(AbstractCapability[Any]):
         self, ctx: RunContext[Any], request_context: ModelRequestContext,
     ) -> ModelRequestContext:
         if ctx.agent is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         messages = without_history_system_prompts(request_context.messages)
         current = await ctx.agent.system_prompt_parts(
             deps=ctx.deps, model=ctx.model, message_history=messages,

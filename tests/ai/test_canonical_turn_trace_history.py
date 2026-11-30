@@ -22,7 +22,7 @@ class _TraceAuthorization(TenantAuthorizationPolicy):
     async def authorize(self, principal, action, resource):
         if action is AuthorizationAction.EXECUTION_READ:
             if principal.principal_id == "denied":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if principal.principal_id == "another":
                 resource = replace(resource, owner_principal_id=None)
         await super().authorize(principal, action, resource)

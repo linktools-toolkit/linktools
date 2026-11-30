@@ -145,7 +145,9 @@ async def test_sql_state_group_maps_programming_failure_to_internal(
             await store.storage_group.mutate((store,), fail)
         assert raised.value.code is ErrorCode.INTERNAL_ERROR
         assert raised.value.retryable is False
-        assert raised.value.safe_details == {"phase": "runtime_storage_sql_mutation"}
+        assert raised.value.safe_details == {
+            "phase": "runtime_storage_sql_mutation", "reason": "unexpected_mutation_error",
+        }
     finally:
         await state.close()
         await engine.dispose()

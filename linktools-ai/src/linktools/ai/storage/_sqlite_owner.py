@@ -90,12 +90,12 @@ class _SqliteFileOwner:
 
     async def acquire(self) -> None:
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         await _finish_owned_io(asyncio.create_task(self._lock.acquire()))
 
     def require_open(self) -> None:
         if self._closing or not self._lock.acquired:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
 
     def _require(self, source: _SqliteFile) -> None:
         self.require_open()

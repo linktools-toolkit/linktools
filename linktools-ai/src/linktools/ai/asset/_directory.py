@@ -75,20 +75,20 @@ class PrefixAssetPathAdapter:
     def validate(self, kinds: Sequence[str]) -> None:
         values = tuple(kinds)
         if len(set(values)) != len(values) or any(not isinstance(kind, str) or not kind for kind in values):
-            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
         unknown = set(self._prefixes).difference(values)
         if unknown:
-            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
         self._validate_effective_prefixes(values)
         for kind in values:
             probe = AssetKey(kind, "linktools-probe")
             try:
                 if self.from_path(self.to_path(probe)) != probe:
-                    raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
             except (AIError, ValueError) as error:
                 if isinstance(error, AIError):
                     raise
-                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={}) from error
+                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT) from error
 
     def to_path(self, key: AssetKey) -> str:
         return f"{self.root_path(key.kind)}/{key.id}"
@@ -116,11 +116,11 @@ class PrefixAssetPathAdapter:
         effective = {kind: self._prefixes.get(kind, kind) for kind in kinds}
         prefixes = tuple(effective.values())
         if len(set(prefixes)) != len(prefixes):
-            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
         segments = {kind: prefix.split("/") for kind, prefix in effective.items()}
         for prefix in segments.values():
             if any(prefix != other and _is_parent_path(prefix, other) for other in segments.values()):
-                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
 
 
 def _validate_prefix(prefix: str) -> None:
@@ -319,7 +319,7 @@ class DirectoryAssetBackend:
                 if expected_kind is not None and key.kind != expected_kind:
                     continue
                 if key in values:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "asset path adapter produced duplicate keys", safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "asset path adapter produced duplicate keys")
                 content_path = (
                     _resolve_path(path, strict=True)
                     if self._follow_external_symlinks
@@ -361,10 +361,10 @@ class DirectoryAssetBackend:
             or "\x00" in relative
             or any(part in {"", ".", ".."} for part in pure.parts)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path adapter returned an invalid path", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path adapter returned an invalid path")
         root_parts = _safe_asset_parts(self._path_adapter.root_path(key.kind))
         if pure.parts[: len(root_parts)] != root_parts or len(pure.parts) <= len(root_parts):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path is outside its kind root", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path is outside its kind root")
         return self._directory / Path(*pure.parts)
 
     def _file_path(self, key: AssetKey) -> Path:
@@ -374,12 +374,12 @@ class DirectoryAssetBackend:
         try:
             path.relative_to(self._directory.resolve())
         except ValueError as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path escapes local directory", safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset path escapes local directory") from error
         return path
 
     def _validate_key(self, key: AssetKey) -> AssetKey:
         if self._kinds is not None and key.kind not in self._kinds:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset kind is not registered", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "asset kind is not registered")
         return key
 
     def _info(self, entry: _DirectoryEntry, store_revision: StorageRevision) -> AssetInfo:
@@ -417,7 +417,7 @@ def directory_root(locator: str) -> AssetRoot:
     try:
         path = Path(locator).expanduser().resolve()
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
     return AssetRoot("file", str(path))
 
 
@@ -454,7 +454,7 @@ def _safe_asset_parts(value: str) -> tuple[str, ...]:
         or "\x00" in value
         or any(part in {"", ".", ".."} for part in pure.parts)
     ):
-        raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
     return pure.parts
 
 
@@ -523,7 +523,7 @@ def _resolve_path(path: Path, *, strict: bool) -> Path:
     try:
         return path.resolve(strict=strict)
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
 
 
 def _read_many_sync(paths: Mapping[AssetKey, Path]) -> dict[AssetKey, bytes]:

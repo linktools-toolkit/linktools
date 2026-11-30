@@ -63,13 +63,13 @@ class ExecutionInputContext:
     @classmethod
     def from_payload(cls, value: Mapping[str, JsonValue]) -> "ExecutionInputContext":
         if value.get("version") != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         try:
             return cls(canonical_json_bytes(value["history"]), value["session_metadata"], value["memory"],
                        value["repository_instructions"], value["replace_history_system_prompt"], value["unavailable_reason"],
                        value.get("preload_skills", ()))
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 __all__ = ["ExecutionInputContext"]

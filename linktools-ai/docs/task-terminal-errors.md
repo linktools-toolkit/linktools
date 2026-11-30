@@ -23,6 +23,12 @@ confirming a failed execution does not rerun its body.
 
 ## Finding a reported failure
 
+`safe_details` is optional. New `INTERNAL_ERROR` and
+`STORAGE_COMMIT_UNKNOWN` exceptions must carry either a nonblank message or
+nonempty safe details. Prefer safe details when the information also needs to
+reach API clients; an exception message is not part of the public error response.
+The rule does not change decoding or storage formats.
+
 Start with the error code and the structured `safe_details`. `phase` (or
 `recovery_stage` for session recovery) says where the error arose; `reason`
 names the failed condition when the owner knows it. Use an empty mapping for

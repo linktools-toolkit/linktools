@@ -17,7 +17,7 @@ class AgentCatalog:
         for agent_id, compiled_agent in roots.items():
             validate_agent_id(agent_id)
             if compiled_agent.spec.id != agent_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         self._roots = MappingProxyType(dict(roots))
         self._bindings: dict[str, AgentBinding] = {}
 

@@ -450,7 +450,7 @@ async def test_standalone_runtime_close_propagates_owned_subscription_failure() 
     bundle.tree.release.clear()
     stream = bundle.execution_run.watch(include_model_interactions=True)
     await anext(stream)
-    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     async def fail_close():
         raise failure
     bundle.runtime.history.subscriptions[0].close = fail_close
@@ -469,7 +469,7 @@ async def test_standalone_runtime_close_propagates_owned_subscription_failure() 
 async def test_metadata_read_failure_keeps_authoritative_error_channel() -> None:
     bundle = await _bundle()
     try:
-        failure = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        failure = AIError(ErrorCode.AUTHORIZATION_DENIED)
         async def fail_read(*args, **kwargs):
             raise failure
         bundle.runtime.history.read_model_interaction_metadata = fail_read
@@ -514,7 +514,7 @@ async def test_final_capture_authorization_error_wins_over_subscription_cleanup_
     bundle = await _bundle()
     original = bundle.runtime.history.capture_model_interaction_cutoffs
     calls = 0
-    denied = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    denied = AIError(ErrorCode.AUTHORIZATION_DENIED)
     async def close_failed():
         raise RuntimeError("subscription cleanup")
     async def capture(*args, **kwargs):
@@ -638,7 +638,7 @@ async def test_execution_final_metadata_remains_available_without_live_notificat
         assert isinstance(first.event, TaskModelProjection)
 
         async def unavailable(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
         bundle.runtime.history.subscribe_model_interactions = unavailable
         try:
@@ -859,7 +859,7 @@ async def test_live_events_do_not_wait_for_metadata_reconciliation(
         history.durable = False
         events = asyncio.Queue()
         entered, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
-        failure = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        failure = AIError(ErrorCode.AUTHORIZATION_DENIED)
         captured_positions = []
 
         async def tree(*args, ready=None, **kwargs):
@@ -963,7 +963,7 @@ async def test_tree_completion_drains_metadata_reader_before_final_coverage(clea
         history.rows[0] = initial
         events = asyncio.Queue()
         entered, cancelled = asyncio.Event(), asyncio.Event()
-        failure = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        failure = AIError(ErrorCode.AUTHORIZATION_DENIED)
 
         async def tree(*args, ready=None, **kwargs):
             if ready is not None:

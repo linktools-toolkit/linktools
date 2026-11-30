@@ -140,7 +140,7 @@ def _capture_views(
             or not isinstance(cutoff, int)
             or cutoff < sequences.get(view.execution_id, 0)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         captured.append((view, depths[view.execution_id], cutoff))
     return tuple(captured)
 
@@ -176,10 +176,10 @@ class ExecutionTreeStreamer:
     ) -> tuple[tuple[ExecutionView, int, int], ...]:
         """Freeze one finite visible subtree and its per-execution durable cutoffs."""
         if not isinstance(include_descendants, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         sequences = _normalize_after_event_seqs(after_event_seqs)
         if not include_descendants and (set(sequences) | set(get_preview_positions(sequences))) - {execution_id}:
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         root = await self._executions.inspect(execution_id, principal=principal)
         _validate_root(root, execution_id)
         views = {execution_id: root}
@@ -196,7 +196,7 @@ class ExecutionTreeStreamer:
                     or existing.lineage_kind != child.lineage_kind
                     or existing.parent_invocation_id != child.parent_invocation_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return False
             views[child.execution_id] = child
             depths[child.execution_id] = depths[parent_id] + 1
@@ -222,17 +222,17 @@ class ExecutionTreeStreamer:
             current_id = member_id
             while current_id not in views:
                 if current_id in seen:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 seen.add(current_id)
                 view = await self._executions.inspect(current_id, principal=principal)
                 if view.execution_id != current_id:
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 if (
                     view.lineage_kind is not ExecutionLineageKind.SUBAGENT
                     or not view.parent_execution_id
                     or view.root_execution_id != root.root_execution_id
                 ):
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 chain.append(view)
                 current_id = view.parent_execution_id
             for view in reversed(chain):
@@ -251,14 +251,14 @@ class ExecutionTreeStreamer:
     ) -> AsyncIterator[ExecutionTreeEvent]:
         """Read only the captured durable suffix, failing closed on any gap."""
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         sequences = _normalize_after_event_seqs(after_event_seqs)
         if set(sequences) - {view.execution_id for view, _, _ in captured}:
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         for view, depth, cutoff in captured:
             cursor = sequences.get(view.execution_id, 0)
             if cursor > cutoff:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             while cursor < cutoff:
                 page = await self._events.list(
                     view.execution_id, principal=principal, after_event_seq=cursor,
@@ -266,10 +266,10 @@ class ExecutionTreeStreamer:
                 )
                 items = tuple(event for event in page.items if event.event_seq <= cutoff)
                 if not items:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 for event in items:
                     if event.execution_id != view.execution_id or event.event_seq != cursor + 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     cursor = event.event_seq
                     yield ExecutionTreeEvent(
                         view.execution_id, view.agent_id, view.lineage_kind,
@@ -293,7 +293,7 @@ class ExecutionTreeStreamer:
     ) -> AsyncIterator[ExecutionTreeEvent]:
         if (not isinstance(include_content, bool) or not isinstance(include_output_preview, bool)
                 or not isinstance(include_descendants, bool)):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return self._stream(
             execution_id,
             principal=principal,
@@ -316,7 +316,7 @@ class ExecutionTreeStreamer:
         ready: asyncio.Event | None,
     ) -> AsyncIterator[ExecutionTreeEvent]:
         if not include_descendants and (set(after_event_seqs) | set(get_preview_positions(after_event_seqs))) - {execution_id}:
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         root = await self._executions.inspect(execution_id, principal=principal)
         _validate_root(root, execution_id)
 
@@ -406,7 +406,7 @@ class ExecutionTreeStreamer:
                     or existing.lineage_kind != view.lineage_kind
                     or existing.parent_invocation_id != view.parent_invocation_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return False
             try:
                 subscription = self._broker.subscribe(view.execution_id) if include_descendants else None
@@ -457,7 +457,7 @@ class ExecutionTreeStreamer:
                 return
             child = await self._executions.inspect(child_id, principal=principal)
             if child.execution_id != child_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if add_child(parent_id, child):
                 await discover_persisted_children((child_id,))
 
@@ -469,17 +469,17 @@ class ExecutionTreeStreamer:
             current_id = member_id
             while current_id not in views:
                 if current_id in seen:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 seen.add(current_id)
                 view = await self._executions.inspect(current_id, principal=principal)
                 if view.execution_id != current_id:
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 if (
                     view.lineage_kind is not ExecutionLineageKind.SUBAGENT
                     or not view.parent_execution_id
                     or view.root_execution_id != root.root_execution_id
                 ):
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 chain.append(view)
                 current_id = view.parent_execution_id
             for view in reversed(chain):
@@ -512,7 +512,7 @@ class ExecutionTreeStreamer:
                     if child is None:
                         child = await self._executions.inspect(child_id, principal=principal)
                     if child.execution_id != child_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     _validate_child(views[parent_id], child)
                 except Exception:
                     # A transport hint is not proof of a child. Re-read the
@@ -796,7 +796,7 @@ def _next_event_task(
 
 def _validate_root(view: ExecutionView, execution_id: str) -> None:
     if view.execution_id != execution_id:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     if view.lineage_kind is ExecutionLineageKind.SUBAGENT:
         if (
             not view.parent_execution_id
@@ -804,9 +804,9 @@ def _validate_root(view: ExecutionView, execution_id: str) -> None:
             or not view.parent_invocation_id
             or view.root_execution_id == execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     elif view.parent_execution_id is not None or view.parent_invocation_id is not None:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 def _validate_child(root: ExecutionView, child: ExecutionView) -> None:
@@ -817,7 +817,7 @@ def _validate_child(root: ExecutionView, child: ExecutionView) -> None:
         or child.root_execution_id != root.root_execution_id
         or not child.parent_invocation_id
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _project_stream_event(
@@ -835,7 +835,7 @@ def _normalize_after_event_seqs(
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     result: dict[str, int] = {}
     for execution_id, sequence in value.items():
         if (
@@ -845,7 +845,7 @@ def _normalize_after_event_seqs(
             or not isinstance(sequence, int)
             or sequence < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         result[execution_id] = sequence
     return (ExecutionWatchPositions(result, get_preview_positions(value))
             if isinstance(value, ExecutionWatchPositions) else result)

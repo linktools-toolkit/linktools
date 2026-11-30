@@ -619,7 +619,7 @@ async def test_authoritative_timeout_error_is_never_reclassified_as_sdk_deadline
 async def test_failure_revealed_during_deadline_cleanup_keeps_its_source_priority(failure, raise_on_stream_error) -> None:
     bundle = await _Bundle.create()
     bundle.execution.release.clear()
-    cause = TimeoutError("callback timeout") if failure == "callback" else AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    cause = TimeoutError("callback timeout") if failure == "callback" else AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     async def authority(*args, **kwargs):
         try:
@@ -669,7 +669,7 @@ async def test_failure_revealed_during_deadline_cleanup_keeps_its_source_priorit
 async def test_execution_failure_outranks_simultaneous_callback_failure(winner, raise_on_stream_error) -> None:
     bundle = await _Bundle.create()
     bundle.execution.release.clear()
-    cause = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    cause = AIError(ErrorCode.AUTHORIZATION_DENIED)
     if winner == "authority":
         bundle.execution.error = cause
 
@@ -832,7 +832,7 @@ async def test_execution_wait_keeps_task_bound_authority_instead_of_using_facade
 async def test_optional_root_broker_failure_cannot_skip_execution_cursor_validation(member) -> None:
     bundle = await _Bundle.create()
     optional = OSError("local child notifications unavailable")
-    denied = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    denied = AIError(ErrorCode.AUTHORIZATION_DENIED)
     inspected = []
     opened = []
 
@@ -903,7 +903,7 @@ async def test_optional_first_tree_failure_cannot_skip_later_graph_member_valida
 
     bundle = await _Bundle.create()
     optional = OSError("first tree broker unavailable")
-    cause = AIError(ErrorCode.CURSOR_INVALID if second == "cursor" else ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    cause = AIError(ErrorCode.CURSOR_INVALID if second == "cursor" else ErrorCode.AUTHORIZATION_DENIED)
     checked = []
     closed = []
     nodes = (TaskNode("a"), TaskNode("b"))
@@ -965,7 +965,7 @@ async def test_optional_first_graph_failure_cannot_skip_later_evaluation_member_
 
     bundle = await _Bundle.create()
     optional = OSError("first graph broker unavailable")
-    cause = AIError(ErrorCode.CURSOR_INVALID if second == "cursor" else ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    cause = AIError(ErrorCode.CURSOR_INVALID if second == "cursor" else ErrorCode.AUTHORIZATION_DENIED)
     checked = []
     closed = []
     graph_cursors = {

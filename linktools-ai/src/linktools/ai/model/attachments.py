@@ -183,7 +183,7 @@ async def read_attachment_payload(
             raise ValueError("attachment source bytes are corrupt")
         return raw
     except (KeyError, IndexError, TypeError, ValueError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 __all__ = ["restore_attachment_payload", "store_attachment_payload", "read_attachment_payload", "validate_attachment_payload", "attachment_payload_objects"]

@@ -48,7 +48,7 @@ def test_local_session_observation_preserves_unknown_without_reconciliation() ->
     turns = _PendingExecutionTurns()
     reservation = _reservation()
     turn, _ = turns.admit("tenant", reservation, _session(), now=reservation.execution.created_at)
-    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     turns.fail(turn, failure)
 
     def forbidden_reconcile():
@@ -68,7 +68,7 @@ async def test_session_settlement_reports_only_reconciled_unknown_outcomes() -> 
     reservation = _reservation()
     turn, _ = turns.admit("tenant", reservation, _session(), now=reservation.execution.created_at)
     assert not await turns.settle_session("session", tenant_id="tenant")
-    turns.fail(turn, AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}))
+    turns.fail(turn, AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}))
     assert not await turns.settle_session("session", tenant_id="tenant")
 
     async def reconcile():

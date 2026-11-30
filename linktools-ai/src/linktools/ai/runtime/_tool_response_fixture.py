@@ -29,12 +29,12 @@ async def _load_tool_response_fixture(
         raise TypeError("saved fixture ref must be AssetVersionRef")
     values = await fixture.reader.read_versions((saved_ref,))
     if len(values) != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         payload = json.loads(values[0], object_pairs_hook=_unique_object)
         return _decode_manifest(normalize_json_value(payload))
     except (ValueError, TypeError, UnicodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +86,7 @@ class _ToolResponseManifest:
         for server in self.servers:
             if server.id == server_id:
                 return server
-        raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
 
     def validate_servers(
         self,
@@ -103,13 +103,13 @@ class _ToolResponseManifest:
                 if tool_name is not None:
                     names.add(tool_name)
         if set(selected) != {server.id for server in servers}:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         for declaration in servers:
             server = self.server(declaration.id)
             if server.revision != declaration.revision:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             if not selected[server.id].issubset(tool.name for tool in server.tools):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
 
 class _FixtureToolset(AbstractToolset[object]):
@@ -171,7 +171,7 @@ def _object(value: JsonValue, keys: set[str]) -> dict[str, JsonValue]:
 def _decode_manifest(value: JsonValue) -> _ToolResponseManifest:
     payload = _object(value, {"version", "kind", "servers"})
     if type(payload["version"]) is not int or payload["version"] != 1:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if payload["kind"] != "mcp-tool-responses" or not isinstance(payload["servers"], list):
         raise ValueError("tool response fixture format is invalid")
     servers: list[_FixtureServer] = []
@@ -187,7 +187,7 @@ def _decode_manifest(value: JsonValue) -> _ToolResponseManifest:
         ):
             raise ValueError("fixture MCP reference is invalid")
         if identity in server_ids:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         server_ids.add(identity)
         tools: list[_FixtureTool] = []
         names: set[str] = set()
@@ -195,7 +195,7 @@ def _decode_manifest(value: JsonValue) -> _ToolResponseManifest:
             tool = _decode_tool(identity, tool_row)
             model_name = tool.tool_definition().name
             if tool.name in names or model_name in model_names:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             names.add(tool.name)
             model_names.add(model_name)
             tools.append(tool)
@@ -235,7 +235,7 @@ def _decode_tool(server_id: str, value: JsonValue) -> _FixtureTool:
         outcome = _decode_outcome(response["outcome"])
         previous = responses.get(arguments)
         if previous is not None and previous != outcome:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         responses[arguments] = outcome
     return _FixtureTool(name, encoded, tuple(
         _ToolResponse(arguments, outcome) for arguments, outcome in responses.items()

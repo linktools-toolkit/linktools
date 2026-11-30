@@ -106,41 +106,41 @@ def decode_task_prompt_draft(value: Mapping[str, JsonValue]) -> CanonicalUserInp
     kind = value.get("kind")
     if kind == "text":
         if set(value) != {"kind", "text"} or not isinstance(value.get("text"), str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return cast(str, value["text"])
     if kind == "pydantic-user-content-v1":
         if set(value) != {"kind", "value"} or not isinstance(value.get("value"), Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return decode_user_content_payload(
             cast(Mapping[str, JsonValue], value["value"])
         )
     if kind != "task-user-content-v1":
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     items = value.get("items")
     if set(value) != {"kind", "items", "intent"} or not isinstance(items, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     decoded: list[UserContent | WorkspaceFileInput] = []
     for item in items:
         if not isinstance(item, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         item_kind = item.get("kind")
         if item_kind == "workspace-file":
             if set(item) != {"kind", "path", "media_type", "identifier"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             path = item.get("path")
             media_type = item.get("media_type")
             identifier = item.get("identifier")
             if not isinstance(path, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if media_type is not None and not isinstance(media_type, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if identifier is not None and not isinstance(identifier, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             decoded.append(WorkspaceFileInput(path, media_type, identifier))
             continue
         if item_kind == "text":
             if set(item) != {"kind", "text"} or not isinstance(item.get("text"), str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             decoded.append(cast(str, item["text"]))
             continue
         if item_kind == "native":
@@ -148,21 +148,21 @@ def decode_task_prompt_draft(value: Mapping[str, JsonValue]) -> CanonicalUserInp
                 set(item) != {"kind", "codec", "value"}
                 or item.get("codec") != _USER_CONTENT_CODEC
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             native = item.get("value")
             if not isinstance(native, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             content = decode_user_content_payload(
                 cast(Mapping[str, JsonValue], native)
             )
             if len(content) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             decoded.append(content[0])
             continue
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     result = validate_user_input(tuple(decoded))
     if value["intent"] != _draft_prompt(result):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return result
 
 
@@ -224,7 +224,7 @@ class ExecutionInputMaterializer:
             try:
                 access = self._access
                 if access is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 canonical = normalize_workspace_input_path(
                     await access.canonicalize_path(path)
                 )
@@ -269,7 +269,7 @@ class ExecutionInputMaterializer:
                 mapped = _file_request_error(
                     error
                     if isinstance(error, AIError)
-                    else AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}),
+                    else AIError(ErrorCode.REQUEST_FIELD_INVALID),
                     request_invalid_reason="path_invalid",
                     field="user_prompt",
                 )
@@ -311,16 +311,16 @@ class ExecutionInputMaterializer:
         )
         direct_binary = _binary_parts(canonical)
         if len(direct_binary) + len(workspace_inputs) > self._limits.max_binary_input_parts:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         total_bytes = sum(item.ref.size if isinstance(item, ReferencedContent)
                           else len(item.data) for item in direct_binary)
         if total_bytes > self._limits.max_binary_input_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if (
             len(direct_binary) + len(workspace_inputs) + len(files)
             > self._limits.max_binary_input_parts
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if not files and not workspace_inputs and (
             not direct_binary or isinstance(canonical, MaterializedUserContent)
         ):
@@ -353,24 +353,24 @@ class ExecutionInputMaterializer:
                     continue
                 remaining = self._limits.max_binary_input_bytes - total_bytes
                 if remaining < 0:
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 addition, view = await self._materialize_workspace_file(
                     item,
                     max_bytes=remaining,
                 )
                 total_bytes += int(view["size"])
                 if total_bytes > self._limits.max_binary_input_bytes:
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 materialized_items.extend(addition)
                 file_views.append(view)
         for path in files:
             media_type = self._media_type(path)
             remaining = self._limits.max_binary_input_bytes - total_bytes
             if remaining < 0:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             try:
                 if access is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 body = await access.read_bytes(path, max_bytes=remaining)
             except AIError as error:
                 mapped = _file_request_error(error, request_invalid_reason="file_invalid")
@@ -379,7 +379,7 @@ class ExecutionInputMaterializer:
                 raise mapped from error
             total_bytes += len(body)
             if total_bytes > self._limits.max_binary_input_bytes:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             file_views.append(
                 {
                     "path": path,
@@ -414,7 +414,7 @@ class ExecutionInputMaterializer:
     ) -> tuple[tuple[UserContent, ...], dict[str, JsonValue]]:
         access = self._access
         if access is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         media_type = item.mime_type or self._media_type(
             item.path,
             field="user_prompt",
@@ -487,13 +487,13 @@ class ExecutionInputMaterializer:
             return value
         if self._object_store is None:
             if text:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Large text input requires object storage", safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Large text input requires object storage")
             return value
         from ..persistence.objects import ObjectKeyFactory, put_runtime_object
 
         async def write(data: bytes) -> ObjectRef:
             if not isinstance(self._object_key_factory, ObjectKeyFactory):
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return await put_runtime_object(
                 self._object_store, self._object_key_factory, self._object_domain, tenant_id, data,
             )
@@ -515,22 +515,22 @@ class ExecutionInputMaterializer:
             return prompt
         if stored.codec == "text":
             if prompt:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Turn input has two text owners", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Turn input has two text owners")
             return await read_scalar(stored)
         detached = await self.restore(stored)
         if isinstance(detached, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Detached turn input is not multipart", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Detached turn input is not multipart")
         return (*detached, prompt) if prompt else tuple(detached)
 
     async def restore(self, value: "StoredUserInput") -> CanonicalUserInput:
         from ..execution import StoredUserInput
 
         if not isinstance(value, StoredUserInput):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         payload = value.payload
         if payload.encoding == "json-attachments":
             if self._object_store is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             from ..persistence.objects import read_runtime_object
 
             raw = await read_attachment_payload(
@@ -539,23 +539,23 @@ class ExecutionInputMaterializer:
             decoded = json.loads(raw)
         elif payload.kind == "object":
             if self._object_store is None or payload.ref is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             from ..persistence.objects import read_runtime_object
 
             raw = await read_runtime_object(self._object_store, payload.ref)
             try:
                 decoded = raw.decode("utf-8") if value.codec == _TEXT_CODEC else json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         else:
             decoded = payload.decode()
         if value.codec == _TEXT_CODEC:
             if not isinstance(decoded, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             validate_user_input(decoded)
             return decoded
         if value.codec != _USER_CONTENT_CODEC or not isinstance(decoded, Mapping):
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         content = _decode_user_content(cast(dict[str, JsonValue], decoded))
         return (
             MaterializedUserContent(content, value.view)
@@ -611,9 +611,9 @@ def _require_canonical_files(value: Sequence[str]) -> tuple[str, ...]:
         try:
             canonical = normalize_workspace_input_path(path)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         if canonical != path:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return files
 
 
@@ -692,9 +692,9 @@ def _input_view(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return normalized
 
 
@@ -714,20 +714,20 @@ def captured_input_prompt(original: CanonicalUserInput, accepted: CanonicalUserI
     items = prompt.get("items")
     views = accepted.view.get("files")
     if not isinstance(items, list) or not isinstance(views, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     occurrences: dict[tuple[str, str | None, str | None], list[tuple[UserContent, ...]]] = {}
     independent_files = len(views) - sum(
         isinstance(item, Mapping) and item.get("kind") == "workspace-file"
         for item in items
     )
     if independent_files < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     file_parts = captured_input_files(accepted, independent_files) if independent_files else ()
     position = len(file_parts)
     file_index = 0
     for item in items:
         if not isinstance(item, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if item.get("kind") != "workspace-file":
             if (
                 item.get("kind") == "binary"
@@ -739,12 +739,12 @@ def captured_input_prompt(original: CanonicalUserInput, accepted: CanonicalUserI
             position += 1
             continue
         if file_index >= len(views):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         view = views[file_index]
         parts = tuple(accepted[position:position + 2])
         _validate_captured_file(parts, view)
         if item.get("path") != view.get("path") or item.get("identifier") != view.get("identifier"):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         key = (item["path"], item.get("media_type"), item.get("identifier"))
         occurrences.setdefault(key, []).append(parts)
         position += 2
@@ -763,7 +763,7 @@ def captured_input_prompt(original: CanonicalUserInput, accepted: CanonicalUserI
 
 def _validate_captured_file(parts: tuple[UserContent, ...], view: JsonValue) -> None:
     if not isinstance(view, Mapping) or len(parts) != 2:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     label, content = parts
     path = view.get("path")
     if (not isinstance(content, BinaryContent)
@@ -771,7 +771,7 @@ def _validate_captured_file(parts: tuple[UserContent, ...], view: JsonValue) -> 
         or not is_binary_attachment_text(label, content, path=path)
         or content.media_type != view.get("media_type") or len(content.data) != view.get("size")
         or hashlib.sha256(content.data).hexdigest() != view.get("digest")):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def captured_input_files(value: CanonicalUserInput, count: int) -> tuple[UserContent, ...]:
@@ -780,7 +780,7 @@ def captured_input_files(value: CanonicalUserInput, count: int) -> tuple[UserCon
         raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={"reason": "accepted_file_view_not_retained"})
     views = value.view.get("files")
     if not isinstance(views, list) or len(views) < count or len(value) < 2 * count:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if count == 0:
         return ()
     files = tuple(value[:2 * count])
@@ -804,7 +804,7 @@ def stored_input_attachment_views(
     from ..execution import StoredUserInput
 
     if not isinstance(value, StoredUserInput):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     view = value.view
     if view is None:
         return ()
@@ -812,11 +812,11 @@ def stored_input_attachment_views(
     if raw is None:
         return ()
     if not isinstance(raw, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     result: list[Mapping[str, JsonValue]] = []
     for item in raw:
         if not isinstance(item, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         result.append(dict(item))
     return tuple(result)
 
@@ -825,18 +825,18 @@ def stored_user_input_view(value: "StoredUserInput") -> dict[str, JsonValue]:
     from ..execution import StoredUserInput
 
     if not isinstance(value, StoredUserInput):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if value.view is not None:
         return dict(value.view)
     if value.payload.kind != "inline" or value.payload.encoding == "json-attachments":
-        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
     decoded = value.payload.decode()
     if value.codec == _TEXT_CODEC:
         if not isinstance(decoded, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return _input_view(decoded)
     if value.codec != _USER_CONTENT_CODEC or not isinstance(decoded, Mapping):
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     content = _decode_user_content(cast(dict[str, JsonValue], decoded))
     return _input_view(content)
 
@@ -847,9 +847,9 @@ def _json_object_or_none(value: object) -> JsonValue:
     try:
         normalized = normalize_json_value(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return normalized
 
 
@@ -876,7 +876,7 @@ def _encode_task_prompt_item(item: UserContent | WorkspaceFileInput) -> JsonValu
 
 def _decode_user_content(payload: dict[str, JsonValue]) -> tuple[UserContent, ...]:
     if set(payload) != {"items"} or not isinstance(payload.get("items"), list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         content = tuple(
             decode_user_content_item(item)
@@ -885,9 +885,9 @@ def _decode_user_content(payload: dict[str, JsonValue]) -> tuple[UserContent, ..
     except AIError:
         raise
     except UnsupportedUserContentKind as error:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED) from error
     except (TypeError, ValueError, KeyError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     validate_user_content(content)
     return content
 

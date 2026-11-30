@@ -319,7 +319,7 @@ class _RejectingBackend:
 
     async def prepare_start(self, request: object, execution: object, identity: object) -> None:
         del request, execution, identity
-        raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+        raise AIError(ErrorCode.SESSION_BUSY)
 
     async def abort_start(self, execution: object) -> None:
         self.aborted.append(execution.execution_id)

@@ -93,7 +93,7 @@ async def test_rolled_back_seek_prefetch_cannot_leak_dirty_state(tmp_path, monke
         commit = repository.commit_observation
         async def abort(tx, value):
             await commit(tx, value)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         with monkeypatch.context() as patch:
             patch.setattr(repository, 'commit_observation', abort)
             with pytest.raises(AIError):

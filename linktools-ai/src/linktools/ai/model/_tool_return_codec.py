@@ -46,19 +46,19 @@ def decode_tool_return_content(value: JsonValue) -> ToolReturnContent:
             raise ValueError("tool-return envelope must be an object")
         _require_keys(value, {"contract", "version", "value"})
         if value["contract"] != _TOOL_RETURN_CONTRACT:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         version = value["version"]
         if (
             isinstance(version, bool)
             or not isinstance(version, int)
             or version not in (1, _TOOL_RETURN_VERSION)
         ):
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         return cast(ToolReturnContent, _decode_node(value["value"]))
     except AIError:
         raise
     except (TypeError, ValueError, KeyError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def tool_return_content_matches(value: object, stored: JsonValue) -> bool:
@@ -235,7 +235,7 @@ def _decode_node(
     if node_type == "json-snapshot":
         _require_keys(value, {"type", "value"})
         return normalize_json_value(value["value"])
-    raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+    raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
 
 
 def _require_keys(value: Mapping[object, object], expected: set[str]) -> None:
@@ -256,7 +256,7 @@ def rehydrate_deferred_tool_results(results: DeferredToolResults) -> DeferredToo
                     cast(JsonValue, normalize_json_value(result))
                 )
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         else:
             calls[tool_call_id] = result
     return DeferredToolResults(

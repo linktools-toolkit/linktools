@@ -88,7 +88,7 @@ class RenewingTurnScope:
         if result is not None and result.lease is not None:
             if (result.execution_id != self._identity["execution_id"]
                     or result.owner_id != self._identity["owner_id"]):
-                error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await self.__aexit__(type(error), error, None)
                 raise error
             self._cancel_requested = result.cancel_requested
@@ -114,7 +114,7 @@ class RenewingTurnScope:
         if self._lost:
             if self._failure is not None:
                 raise self._failure
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "turn ownership was lost", safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "turn ownership was lost")
 
     async def wait_signal(self) -> Literal["owner_lost", "cancel_requested"]:
         while True:

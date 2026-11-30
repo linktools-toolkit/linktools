@@ -133,7 +133,7 @@ async def test_reused_frontier_is_rechecked_against_fresh_publication_records(tm
         await state.close()
 
 
-@pytest.mark.parametrize("failure", (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}), asyncio.CancelledError()))
+@pytest.mark.parametrize("failure", (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), asyncio.CancelledError()))
 async def test_frontier_capture_does_not_load_excluded_bodies_or_escape_failed_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException,
 ) -> None:

@@ -54,9 +54,9 @@ class _Session:
         try:
             value = self.values[path]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
         if max_bytes is not None and len(value) > max_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return value
 
     async def close(self) -> None:
@@ -71,12 +71,12 @@ class _ErrorSession(_Session):
 
     async def canonicalize_path(self, path: str) -> str:
         if self.fail_canonicalize:
-            raise AIError(self.error, safe_details={})
+            raise AIError(self.error)
         return path
 
     async def read_bytes(self, path: str, *, max_bytes: int | None = None) -> bytes:
         if not self.fail_canonicalize:
-            raise AIError(self.error, safe_details={})
+            raise AIError(self.error)
         return await super().read_bytes(path, max_bytes=max_bytes)
 
 
@@ -86,13 +86,13 @@ class _ErrorSession(_Session):
 class _UnavailableAccess:
     async def canonicalize_path(self, path: str) -> str:
         del path
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
 
 
 class _DeniedAccess:
     async def canonicalize_path(self, path: str) -> str:
         del path
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 def _request(*, files: tuple[str, ...] = ()) -> ExecutionRequest:

@@ -86,7 +86,7 @@ async def test_owner_observation_cannot_publish_stale_local_permission(tmp_path:
         active = [True]
         def guard(*_args):
             if not active[0]:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return False
         store.bind_pending_producer_guard(guard)
         request = asyncio.create_task(store.require_active_producer('run'))

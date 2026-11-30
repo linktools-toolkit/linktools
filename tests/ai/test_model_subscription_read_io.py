@@ -82,7 +82,7 @@ async def test_model_subscription_fails_closed_before_registering(
             async def authorize(self, principal, action, resource):
                 assert active_state_scope() is None
                 if denial == "policy":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
                 repository = state.execution.executions
                 await repository.state_store.mutate(
@@ -150,7 +150,7 @@ async def test_model_subscription_preserves_custom_reader_override(tmp_path: Pat
         class CustomReader(StepExecutionHistoryReader):
             async def subscribe_model_interactions(self, execution_id: str, *, tenant_id: str):
                 calls.append((execution_id, tenant_id))
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
         with pytest.raises(AIError) as caught:
             await _service(state, reader=_reader(state, reader_type=CustomReader)).subscribe_model_interactions(

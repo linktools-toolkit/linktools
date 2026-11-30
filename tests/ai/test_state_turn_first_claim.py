@@ -49,7 +49,7 @@ async def test_initial_claim_never_commits_incomplete_session(tmp_path, monkeypa
                 return value
             return await original(tx, key, expected_storage_revision=expected_storage_revision, transition=transition)
         def invalid(*args):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         with monkeypatch.context() as patch:
             patch.setattr(cls, "transition_record_lease", fault)
             if failure == "final_validation":
@@ -97,7 +97,7 @@ async def test_initial_sql_claim_rolls_back_native_execution_receipt(tmp_path, m
             if token is not None:
                 assert bound and proof.active and proof.execution_id == "e"
                 faults += 1
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return original_coordination(proof, scope, token=token)
 
         with monkeypatch.context() as patch:

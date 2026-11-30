@@ -66,7 +66,7 @@ async def test_tool_publication_shares_eligible_slots_in_one_cas(
                         fields = decode_envelope(record.data).value["payload"]["fields"]
                         if native_tool_arguments_reference(fields.get("arguments_payload")) is not None:
                             assert native_tool_result_reference(fields.get("result_payload")) is not None
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     return changed
                 patch.setattr(target, "replace_record", reject)
                 with pytest.raises(AIError) as failed:

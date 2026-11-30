@@ -34,10 +34,10 @@ class ExecutionResourcePolicy(SharedSessionPolicy):
             self.execution_resources.append(resource.id)
             if (resource.id in self.existing_owners
                     and resource.owner_principal_id != self.existing_owners[resource.id]):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if (resource.kind is not ResourceKind.EXECUTION or resource.id == "shared"
                     or self.deny_new or resource.id in self.denied):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await super().authorize(principal, action, resource)
 
 

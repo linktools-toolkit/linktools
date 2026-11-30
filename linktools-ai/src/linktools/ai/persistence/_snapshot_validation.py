@@ -92,7 +92,7 @@ def _validate_turn_snapshot(records: tuple[StoredRecord, ...], *, namespace: str
         from ._turn_sql_schema import RUNTIME_TURN_SCOPE
         if any(value.kind in GENERIC_TURN_SNAPSHOT_KINDS and value.data.get("scope") == RUNTIME_TURN_SCOPE
                for value in records):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         decode_turn_snapshot(records, namespace=namespace, tenant_id=tenant_id)
     if old:
         validate_turn_records(records, namespace=namespace, tenant_id=tenant_id)
@@ -229,7 +229,7 @@ def canonical_snapshot_indexes(
             values,
         )
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     return sequences
 
 
@@ -257,7 +257,7 @@ def validate_snapshot_domain(
             values,
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if domain is PersistenceDomain.TASK:
         for record in records:
             if record.kind != "task_graph":
@@ -285,9 +285,9 @@ def validate_snapshot_domain(
                 graph_parents,
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if not _same_physical_identity(record, expected):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
     try:
@@ -309,9 +309,9 @@ def validate_snapshot_domain(
             values,
         )
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if dict(sequences) != dict(expected_sequences):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def validate_snapshot_references(
@@ -337,7 +337,7 @@ def validate_snapshot_references(
         session = sessions.get(turn.session_id)
         if (execution is None or session is None or execution.completed_at is None
                 or execution.session_id != turn.session_id or execution.parent_execution_id is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     transcript_heads: dict[tuple[PersistenceDomain, str], TranscriptHeadRecord] = {}
     interactions: list[ModelInteractionRecord] = []
@@ -358,7 +358,7 @@ def validate_snapshot_references(
                     continue
                 head = transcript_heads.get((item.source_domain, item.owner_id))
                 if head is None or item.end > head.message_count:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     budgets: dict[str, BudgetUsage] = {}
     for record in records.get(PersistenceDomain.EXECUTION, ()):
@@ -366,7 +366,7 @@ def validate_snapshot_references(
             continue
         usage = _decode_enveloped_domain(record.data, BudgetUsage)
         if usage.scope_id in budgets:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         budgets[usage.scope_id] = usage
 
     for record in records.get(PersistenceDomain.TASK, ()):
@@ -382,7 +382,7 @@ def validate_snapshot_references(
             continue
         usage = budgets.get(admission.budget_scope_id)
         if usage is None or usage.limits != admission.budget:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _decode_snapshot_records(
@@ -393,9 +393,9 @@ def _decode_snapshot_records(
     values: dict[bytes, object] = {}
     for record in records:
         if record.key in records_by_key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if record.kind not in _ALLOWED_RECORD_KINDS[domain]:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         records_by_key[record.key] = record
         values[record.key] = _decode_record(record)
     return records_by_key, values
@@ -410,7 +410,7 @@ def _decode_record(record: StoredRecord) -> object:
         return decode_session_turn_commit(record.data)
     target = _RECORD_TYPES.get(record.kind)
     if target is None:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     transform = (
         (lambda payload: restore_lease_fields(payload, target))
         if target in {TaskNodeView, ToolOperationRecord}
@@ -430,7 +430,7 @@ def _decode_record(record: StoredRecord) -> object:
                 **({"lease_expires_at": record.lease_expires_at} if isinstance(value, TaskNodeView) else {}),
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     return value
 
 
@@ -449,11 +449,11 @@ def _validate_trace_events(
         event = _decode_enveloped_domain(fact.data, StepEvent)
         if (not isinstance(run, AgentRunRecord) or event.agent_run_id != run.agent_run_id
                 or fact.state != event.event_type or fact.subject_id is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for family, identity in history_identities(event):
             key = (run.agent_run_id, family, identity)
             if key in identities:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             identities.add(key)
 
 
@@ -479,7 +479,7 @@ def _task_graph_parents(
         )
         previous = result.get(digest)
         if previous is not None and previous != value.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         result[digest] = value.graph_id
     return result
 
@@ -536,7 +536,7 @@ def _expected_record(
             value.namespace != namespace or value.tenant_id != tenant_id
             or record.state not in {"prepared", "admitted", "cancelled"}
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         state = record.state
         if state == "prepared":
             _require_anchor(
@@ -554,16 +554,16 @@ def _expected_record(
             )
     elif isinstance(value, TaskGraphSubmission):
         if value.namespace != namespace or value.admission.principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         key = record_key(
             namespace, tenant_id, domain.value, "task_submission", (value.graph.graph_id,),
         )
         head = records.get(key)
         if head is None or head.state != "prepared" or _decode_record(head) != value.ref:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     elif isinstance(value, TaskGraphAdmission):
         if value.principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _require_anchor(
             namespace, tenant_id, domain, records, "task_graph", value.graph_id
         )
@@ -572,7 +572,7 @@ def _expected_record(
         ))
         if (head is None or head.state not in {"admitted", "cancelled"}
                 or _decode_record(head) != TaskSubmissionRef.from_admission(namespace, value)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         scope = scope_key(
             namespace,
             tenant_id,
@@ -583,14 +583,14 @@ def _expected_record(
         )
     elif isinstance(value, TaskNode):
         if record.parent_key is None or record.parent_key not in graph_parents:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         parent = record.parent_key
         if any(
             reference.namespace != namespace or reference.tenant_id != tenant_id
             for reference in value.input_refs.values()
             if isinstance(reference, TaskResultRef)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     elif isinstance(value, TaskNodeView):
         _require_anchor(
             namespace, tenant_id, domain, records, "task_graph", value.graph_id
@@ -628,7 +628,7 @@ def _expected_record(
         )
         admission_record = records.get(admission_key)
         if admission_record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         admission = _decode_record(admission_record)
         if (
             not isinstance(admission, TaskGraphAdmission)
@@ -640,7 +640,7 @@ def _expected_record(
                 for _name, reference in value.source_refs
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         parent = parent_key(
             namespace,
             tenant_id,
@@ -654,7 +654,7 @@ def _expected_record(
             value.owner_domain.value != domain.value
             or value.pending is not None and value.pending.source_domain is not domain
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         anchor_kind = (
             "conversation_history"
             if domain is PersistenceDomain.CONVERSATION
@@ -665,7 +665,7 @@ def _expected_record(
         )
     elif isinstance(value, TranscriptSeekRecord):
         if value.dimension is not TranscriptSeekDimension.MESSAGE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         parent = record_key(
             namespace,
             tenant_id,
@@ -674,12 +674,12 @@ def _expected_record(
             (value.owner_id,),
         )
         if parent not in records:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         sort_key = f"b:{value.block_start:020d}".encode("ascii")
     elif isinstance(value, ContextProjection):
         agent_run_id = identity[0]
         if not agent_run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         identity = (agent_run_id,)
         parent = record_key(
             namespace,
@@ -691,7 +691,7 @@ def _expected_record(
         anchor_kind = "conversation_history" if domain is PersistenceDomain.CONVERSATION else "agent_run"
         _require_anchor(namespace, tenant_id, domain, records, anchor_kind, agent_run_id)
         if parent not in records:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         sort_key = agent_run_id.encode("ascii")
     elif isinstance(value, ModelInteractionRecord):
         value.validate_storage_domain(domain)
@@ -726,7 +726,7 @@ def _expected_record(
     elif isinstance(value, MemoryRecord):
         path = value.metadata.get("path")
         if not isinstance(path, str) or not path or not path.isascii():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         sort_key = path.encode("ascii")
 
     return project_record(
@@ -772,7 +772,7 @@ def _record_identity(
             else graph_parents.get(record.parent_key)
         )
         if graph_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return (graph_id, value.node_id)
     if isinstance(value, TaskResultRecord):
         return (value.graph_id, value.node_id)
@@ -790,11 +790,11 @@ def _record_identity(
         try:
             return (record.sort_key.decode("ascii"),)
         except UnicodeError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     try:
         return canonical_record_identity(kind, value)
     except TypeError as error:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED) from error
 
 
 def _validate_budget_projections(values: Mapping[bytes, object]) -> None:
@@ -805,7 +805,7 @@ def _validate_budget_projections(values: Mapping[bytes, object]) -> None:
             continue
         usage = observed.get(value.scope_id)
         if usage is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(value, BudgetModelReservation):
             usage = replace(
                 usage, model_requests=usage.model_requests + 1,
@@ -817,7 +817,7 @@ def _validate_budget_projections(values: Mapping[bytes, object]) -> None:
             usage = replace(usage, tool_calls=usage.tool_calls + 1)
         observed[value.scope_id] = usage
     if observed != scopes:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 def _expected_session_turn_commit(
     namespace: str,
@@ -868,7 +868,7 @@ def _require_anchor(
 ) -> None:
     key = record_key(namespace, tenant_id, domain.value, kind, (identity,))
     if key not in records:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _same_physical_identity(left: StoredRecord, right: StoredRecord) -> bool:
@@ -908,21 +908,21 @@ def _validate_facts(
             if previous_owner is not None and previous_fact is not None:
                 _validate_fact_high_water(previous_owner, previous_sequence, previous_fact, records[previous_fact.owner_key])
             if fact.sequence != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             previous_stream = fact.stream_key
             previous_sequence = 1
             pending_keys.clear()
         elif fact.stream_key == previous_stream:
             if fact.sequence != previous_sequence + 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             previous_sequence = fact.sequence
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         owner = values.get(fact.owner_key)
         if fact.owner_key not in records or owner is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if fact.stream_key != _fact_stream(namespace, tenant_id, domain, fact, owner):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(owner, AgentRunRecord) and fact.kind == "step_checkpoint":
             checkpoint = _decode_enveloped_domain(fact.data, StoredAgentRunCheckpoint)
             transcript_owner_id = (
@@ -939,14 +939,14 @@ def _validate_facts(
                 or not isinstance(head, TranscriptHeadRecord)
                 or checkpoint.transcript_message_count > head.message_count
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(owner, TranscriptHeadRecord):
             if fact.kind == "transcript_chunk":
                 transcript_owners.add(fact.owner_key)
             elif fact.kind == "transcript_pending_part":
                 key = cast(str, decode_envelope(fact.data).value["pending_key"])
                 if key in pending_keys:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 pending_keys.add(key)
                 chunk = _decode_enveloped_domain(fact.data, TranscriptChunk)
                 if chunk.first_message_index == owner.message_count:
@@ -960,28 +960,28 @@ def _validate_facts(
 
     for owner_key, owner in values.items():
         if isinstance(owner, TaskGraphView) and owner_key not in fact_owners:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(owner, ExecutionRecord) and owner_key not in fact_owners and owner.event_seq != 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(owner, TranscriptHeadRecord):
             if owner.chunk_count != 0 and owner_key not in transcript_owners:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if owner.pending_part_count != 0 and owner_key not in current_pending_owners:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _validate_fact_high_water(owner: object, sequence: int, fact: StoredFact, record: StoredRecord) -> None:
     if isinstance(owner, TaskGraphView) and _task_event_head(record) != sequence:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if isinstance(owner, ExecutionRecord) and owner.event_seq != sequence:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if isinstance(owner, TranscriptHeadRecord):
         if fact.kind == "transcript_chunk" and owner.chunk_count != sequence:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if fact.kind == "transcript_pending_part":
             chunk = _decode_enveloped_domain(fact.data, TranscriptChunk)
             if chunk.first_message_index == owner.message_count and owner.pending_part_count != sequence:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _fact_stream(
@@ -1000,7 +1000,7 @@ def _fact_stream(
             else chunk.content.content_scope == archive_content_scope(namespace, tenant_id)
         )
         if not scope_matches or chunk.content.count != chunk.message_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return stream_key(
         namespace,
         tenant_id,
@@ -1019,7 +1019,7 @@ def _fact_storage_identity(
         return "execution", (owner.execution_id,)
     if isinstance(owner, SessionRecord):
         if fact.kind != "session_turn":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (
             set(fact.data) != {"version", "execution_id"}
             or isinstance(fact.data.get("version"), bool)
@@ -1027,10 +1027,10 @@ def _fact_storage_identity(
             or fact.data.get("version") != 1
             or not isinstance(fact.data.get("execution_id"), str)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         execution_id = cast(str, fact.data["execution_id"])
         if fact.subject_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return "session_turn", (owner.session_id,)
     if isinstance(owner, TranscriptHeadRecord):
         if fact.kind == "transcript_pending_part":
@@ -1045,13 +1045,13 @@ def _fact_storage_identity(
                 or fact.subject_id is not None
                 or fact.state is not None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return "transcript_pending_parts", (owner.owner_id, str(chunk.first_message_index))
         if fact.kind != "transcript_chunk":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         chunk = _decode_enveloped_domain(fact.data, TranscriptChunk)
         if chunk.owner_id != owner.owner_id or fact.state != chunk.origin.value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         relation = (
             "history_transcript"
             if domain is PersistenceDomain.CONVERSATION
@@ -1064,11 +1064,11 @@ def _fact_storage_identity(
             "step_checkpoint": "checkpoint",
         }.get(fact.kind)
         if relation is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return relation, (owner.agent_run_id,)
     if isinstance(owner, TaskGraphView):
         return "task_event", (owner.graph_id,)
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _canonical_sequences(
@@ -1085,11 +1085,11 @@ def _canonical_sequences(
         if isinstance(value, ModelInteractionRecord):
             admitted = interactions.setdefault(value.agent_run_id, {})
             if value.model_request_seq in admitted:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             admitted[value.model_request_seq] = value
     for agent_run_id, admitted in interactions.items():
         if set(admitted) != set(range(1, len(admitted) + 1)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         key = stream_key(
             namespace, tenant_id, domain.value, "interaction", (agent_run_id,)
         )
@@ -1097,7 +1097,7 @@ def _canonical_sequences(
     for fact in facts:
         owner = values.get(fact.owner_key)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(owner, (ExecutionRecord, TaskGraphView)) or fact.kind == "transcript_pending_part":
             continue
         relation, value = _fact_storage_identity(domain, fact, owner)
@@ -1113,7 +1113,7 @@ def _canonical_sequences(
     for operation in operations:
         value = _decode_enveloped_domain(operation.data, OperationLedgerInput)
         if value.tenant_id != tenant_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         key = stream_key(
             namespace,
             tenant_id,
@@ -1136,7 +1136,7 @@ def _validate_operations(
         try:
             expected_key = operation_key(namespace, tenant_id, domain.value, value.operation_id)
         except (AIError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         expected_stream = stream_key(
             namespace,
             tenant_id,
@@ -1154,7 +1154,7 @@ def _validate_operations(
             or operation.sequence < 1
             or position in positions
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         positions.add(position)
 
 

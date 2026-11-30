@@ -40,7 +40,7 @@ def decode_pending_operation(record: StoredRecord, *, namespace: str, tenant_id:
             raise ValueError("pending operation address mismatch")
         return value
     except (ValueError, TypeError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _arguments_only(record: StoredRecord) -> StoredRecord:
@@ -75,10 +75,10 @@ def pending_operation_values(record: StoredRecord, owners: Mapping[bytes, Stored
         key = record_key(namespace, tenant_id, "checkpoint", "tool_operation", (identity,))
         source = owners.get(key)
         if source is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         operation = decode_pending_operation(source, namespace=namespace, tenant_id=tenant_id)
         if operation.execution_id != fields["execution_id"] or operation.arguments_payload is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         values[("pending-operation", identity)] = operation
     return values
 

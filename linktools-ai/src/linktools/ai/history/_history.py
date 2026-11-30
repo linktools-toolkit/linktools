@@ -206,7 +206,7 @@ def _execution_cutoffs(
     if cutoffs is None:
         return None
     if any(not isinstance(value, UsageReadCutoff) for value in cutoffs):
-        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+        raise AIError(ErrorCode.CURSOR_INVALID)
     return tuple(
         value for value in cutoffs if value.execution_id == execution_id
     )
@@ -389,7 +389,7 @@ class History:
 
     def _require_ordinary_sessions(self) -> _OrdinarySessionHistory:
         if self._closed or self._ordinary_sessions is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._ordinary_sessions
 
     async def turn_sessions(
@@ -502,7 +502,7 @@ class History:
         self, execution_id: str, *, principal: Principal, include_usage: bool = True
     ) -> ExecutionInfo:
         if not isinstance(include_usage, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         record = await self._authorized_record(execution_id, principal)
         return _project_execution_info(
             record,
@@ -540,7 +540,7 @@ class History:
         header = await sessions.get_header(session_id, tenant_id=principal.tenant_id)
         if (header is None or header.kind is not ResourceKind.SESSION
                 or header.id != session_id or header.tenant_id != principal.tenant_id):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
         record = await self._authorized_record(execution_id, principal, refresh_terminal=True, metadata_only=True)
         session = await sessions.get(session_id, tenant_id=principal.tenant_id)
@@ -550,7 +550,7 @@ class History:
             or session.owner_principal_id != header.owner_principal_id
             or record.session_id != session_id
         ):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         result = (
             await self._result_from_record(record.result_record if isinstance(record, ExecutionMetadataRecord) else record, principal=principal)
             if record.status in {
@@ -570,24 +570,24 @@ class History:
     ) -> ExecutionResult:
         if record.status is ExecutionStatus.RECOVERY_REQUIRED:
             if record.error_code is None or record.error_diagnostics is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             try:
                 code = ErrorCode(record.error_code)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
-            raise AIError(code, safe_details=record.safe_error_details)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError.from_durable(code, phase="execution_result_read", safe_details=record.safe_error_details)
         if record.status not in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         }:
-            raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_NOT_READY)
 
         executions, _authorization = self._require_direct_reader()
         stored = (record.result if type(executions) is ExecutionRepositoryImpl else
                   await executions.get_result(record.execution_id, tenant_id=principal.tenant_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if not record.retention_closed and record.conversation and record.session_id is not None:
             sessions, _ = self._require_session_reader()
             await sessions.state_store.read(
@@ -599,7 +599,7 @@ class History:
 
         if record.status is not ExecutionStatus.SUCCEEDED:
             if stored.output is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             error_code = _terminal_error_code(record)
             try:
                 return ExecutionResult(
@@ -612,10 +612,10 @@ class History:
                     record.error_diagnostics,
                 )
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
         if stored.output is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         output = await self._read_payload(stored.output)
         return ExecutionResult(
             record.execution_id,
@@ -637,7 +637,7 @@ class History:
             principal=principal,
         )
         if self._namespace is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return TaskResultRef(
             self._namespace,
             principal.tenant_id,
@@ -664,12 +664,12 @@ class History:
             principal=principal,
         )
         if execution.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         output = execution.output
         if canonical_sha256(output) != record.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if expected_digest is not None and record.result_digest != expected_digest:
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         return output
 
     async def artifacts(
@@ -681,7 +681,7 @@ class History:
         limit: int = 100,
     ) -> Page[ArtifactView]:
         if self._artifacts is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._artifacts.list(
             execution_id,
             principal=principal,
@@ -757,7 +757,7 @@ class History:
         tasks, authorization = self._require_task_reader()
         header = await tasks.get_header(graph_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal,
             AuthorizationAction.TASK_READ,
@@ -768,7 +768,7 @@ class History:
             tenant_id=principal.tenant_id,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         return TaskGraphInfo.from_state(state)
 
     async def list_task_events(
@@ -784,18 +784,18 @@ class History:
             or not isinstance(after_event_seq, int)
             or after_event_seq < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if (
             isinstance(limit, bool)
             or not isinstance(limit, int)
             or limit < 1
             or limit > 1000
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         tasks, authorization = self._require_task_reader()
         header = await tasks.get_header(graph_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal,
             AuthorizationAction.TASK_READ,
@@ -818,7 +818,7 @@ class History:
         limit: int = 100,
     ) -> Page[ExecutionEvent]:
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         validate_page_limit(limit)
         record = await self._authorized_record(execution_id, principal)
         events, signer = self._require_event_reader()
@@ -839,19 +839,19 @@ class History:
                 ),
             )
             if payload.revision != 0:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
             try:
                 high_water_raw, after_raw = payload.position.split(":", 1)
                 high_water = int(high_water_raw)
                 after_event_seq = int(after_raw)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.CURSOR_INVALID) from error
             if (
                 high_water < 0
                 or after_event_seq < 0
                 or after_event_seq > high_water
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
         if after_event_seq >= high_water:
             return Page((), None)
         page_limit = min(limit, high_water - after_event_seq)
@@ -870,7 +870,7 @@ class History:
                 or event.event_seq != expected
                 or event.event_seq > high_water
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             projected.append(
                 ExecutionEvent(
                     event.execution_id,
@@ -882,7 +882,7 @@ class History:
                 )
             )
         if len(projected) != page_limit:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         next_after = after_event_seq + len(projected)
         next_cursor = (
             None
@@ -953,7 +953,7 @@ class History:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             seen.add(current_id)
             if explicit_ids is None or current_id in explicit_ids:
                 values.append(
@@ -969,11 +969,11 @@ class History:
             )
             for child in children:
                 if child.parent_execution_id != current_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if child.execution_id not in seen:
                     pending.append(child.execution_id)
         if explicit_ids is not None and not explicit_ids.issubset(seen):
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         return _merge_usage_summaries(values)
 
     async def graph_usage(
@@ -1017,7 +1017,7 @@ class History:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             seen.add(current_id)
             if explicit_ids is None or current_id in explicit_ids:
                 values.append(
@@ -1033,11 +1033,11 @@ class History:
             )
             for child in children:
                 if child.parent_execution_id != current_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if child.execution_id not in seen:
                     pending.append(child.execution_id)
         if explicit_ids is not None and not explicit_ids.issubset(seen):
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         return _merge_usage_summaries(
             values,
             unrecorded_executions=unrecorded,
@@ -1059,7 +1059,7 @@ class History:
         sessions, authorization = self._require_session_reader()
         signer = self._cursor_signer
         if signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ,
             ResourceRef(ResourceKind.SESSION, "list", principal.tenant_id),
@@ -1119,7 +1119,7 @@ class History:
         """
         sessions, authorization = self._require_session_reader()
         if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ,
             ResourceRef(ResourceKind.SESSION, "list", principal.tenant_id),
@@ -1128,7 +1128,7 @@ class History:
         if record is None:
             return None
         if record.session_id != session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if record.owner_principal_id != principal.principal_id:
             return None
         header = ResourceRef(
@@ -1139,9 +1139,9 @@ class History:
         if current is None:
             return None
         if current.session_id != session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.owner_principal_id != header.owner_principal_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return await self._observed_session_view(current, principal)
 
     async def messages(
@@ -1164,17 +1164,17 @@ class History:
         sessions, authorization = self._require_session_reader()
         signer, store = self._cursor_signer, self._session_transcript_store
         if signer is None or store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         header = await sessions.get_header(session_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
         record = await sessions.get(session_id, tenant_id=principal.tenant_id)
         if (record is None or record.owner_principal_id != header.owner_principal_id
                 or header.id != record.session_id or header.tenant_id != principal.tenant_id):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if record.history_quality == "unavailable":
-            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         digest = canonical_sha256({
             "session_id": session_id,
             "principal": principal_identity_payload(principal),
@@ -1182,7 +1182,7 @@ class History:
         continuation = record.continuation
         if continuation is None:
             if cursor is not None:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
             return Page((), None)
         history_id = continuation.history_id or record.history_id
         agent_run_id = continuation.agent_run_id
@@ -1202,7 +1202,7 @@ class History:
             try:
                 coordinate = json.loads(decoded.position)
             except (ValueError, TypeError) as error:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.CURSOR_INVALID) from error
             if (
                 decoded.revision != 0 or not isinstance(coordinate, list)
                 or len(coordinate) != 4 or coordinate[0] != history_id
@@ -1211,14 +1211,14 @@ class History:
                        for value in coordinate[2:])
                 or coordinate[2] < 0 or not 0 <= coordinate[3] <= coordinate[2]
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
             _, agent_run_id, high_water, start = coordinate
             if history_id is None and agent_run_id != continuation.agent_run_id:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
             if continuation.message_count is not None and high_water > continuation.message_count:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
         if isinstance(high_water, bool) or not isinstance(high_water, int) or high_water < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         end = min(start + limit, high_water)
         if start == end:
             return Page((), None)
@@ -1229,7 +1229,7 @@ class History:
             )
         ])
         if len(messages) != end - start:
-            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         next_cursor = None if end == high_water else encode_runtime_cursor(
             signer, tenant_id=principal.tenant_id,
             resource_kind="SESSION_MESSAGES", filter_digest=digest,
@@ -1302,7 +1302,7 @@ class History:
                 sessions, _ = self._require_session_reader()
                 current = await sessions.get(record.session_id, tenant_id=principal.tenant_id)
                 if current is None or current.owner_principal_id != header.owner_principal_id:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             active = current.active_execution_id
             if active is not None:
                 executions, _ = self._require_direct_reader()
@@ -1336,7 +1336,7 @@ class History:
                         ) if isinstance(sessions, SessionRepositoryImpl) else
                             await sessions.get(record.session_id, tenant_id=principal.tenant_id))
                     if current is None or current.owner_principal_id != header.owner_principal_id:
-                        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                     observed = SessionManager.validate_admission(
                         current, canonical if current.active_execution_id == canonical.execution_id else None,
                     )
@@ -1384,15 +1384,15 @@ class History:
         started = time.time()
         validate_page_limit(limit)
         if self._conversation is None or self._session_transcript_store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         signer = self._session_cursor_signer
         if signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         executions, authorization = self._require_direct_reader()
         sessions = self._conversation.sessions
         header = await sessions.get_header(session_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
         pending = await self._pending_session(header)
         cache_key = None
@@ -1459,7 +1459,7 @@ class History:
         The built-in session and execution repositories must share a storage group.
         """
         if self._conversation is None or self._session_transcript_store is None or self._session_cursor_signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         executions, authorization = self._require_direct_reader()
         return await project_session_turn(
             self._conversation, executions, authorization, self._session_cursor_signer,
@@ -1483,12 +1483,12 @@ class History:
             record = None
             header = await sessions.get_header(session_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
         if record is None:
             record = await sessions.get(session_id, tenant_id=principal.tenant_id)
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return await self._observed_session_view(record, principal)
 
     @classmethod
@@ -1610,7 +1610,7 @@ class History:
         self, execution_id: str, *, principal: Principal,
     ) -> ModelInteractionSubscription | None:
         if self._closed:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         subscription = await self._service.subscribe_model_interactions(execution_id, principal=principal)
         if subscription is None:
             return None
@@ -1618,7 +1618,7 @@ class History:
         self._subscriptions.add(owned)
         if self._closed:
             await owned.close()
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return owned
 
     async def model_interactions(
@@ -1650,33 +1650,33 @@ class History:
         self,
     ) -> tuple[SessionRepository, AuthorizationPolicy]:
         if self._sessions is None or self._authorization is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._sessions, self._authorization
 
     def _require_direct_reader(
         self,
     ) -> tuple[ExecutionRepository, AuthorizationPolicy]:
         if self._executions is None or self._authorization is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._executions, self._authorization
 
     def _require_event_reader(
         self,
     ) -> tuple[EventRepository, CursorSigner]:
         if self._events is None or self._cursor_signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._events, self._cursor_signer
 
     def _require_task_reader(
         self,
     ) -> tuple[TaskRepository, AuthorizationPolicy]:
         if self._authorization is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         tasks = self._tasks
         if tasks is None and self._task_source is not None:
             tasks = self._task_source()
         if tasks is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return tasks, self._authorization
 
     async def _task_result_record(
@@ -1692,7 +1692,7 @@ class History:
             None,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         if state.status in {
             TaskStatus.PENDING,
             TaskStatus.READY,
@@ -1700,7 +1700,7 @@ class History:
             TaskStatus.WAITING,
             TaskStatus.RECOVERY_REQUIRED,
         }:
-            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.TASK_NOT_READY)
         if state.status in {
             TaskStatus.FAILED,
             TaskStatus.BLOCKED,
@@ -1715,7 +1715,7 @@ class History:
                 details["error_code"] = state.error_code
             raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details=details)
         if state.status is not TaskStatus.SUCCEEDED or state.result_digest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         tasks, _authorization = self._require_task_reader()
         records = await tasks.get_results(
             graph_id,
@@ -1728,7 +1728,7 @@ class History:
             or record.result_digest != state.result_digest
             or record.execution_id != state.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return record
 
     async def _read_payload(
@@ -1740,13 +1740,13 @@ class History:
                 value = payload.decode()
             else:
                 if payload.ref is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 if self._object_reader is not None:
                     with runtime_object_source_reads():
                         raw = await self._object_reader(PersistenceDomain.EXECUTION, payload.ref)
                 else:
                     if self._execution_objects is None:
-                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                     raw = await read_object(
                         self._execution_objects,
                         payload.ref.key,
@@ -1758,7 +1758,7 @@ class History:
         except AIError:
             raise
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     async def _authorized_record(
         self,
@@ -1778,7 +1778,7 @@ class History:
             # while this reader still caches the earlier canonical absence.
             header = await executions.get_header_fresh(execution_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.EXECUTION_READ, header)
         source_read = committed or pending is not None and isinstance(executions, ExecutionRepositoryImpl)
         async def read_source() -> ExecutionRecord | ExecutionResultRecord | ExecutionMetadataRecord | None:
@@ -1809,13 +1809,13 @@ class History:
             record = await read_source()
         if record is not None:
             if header.owner_principal_id is not None and record.principal_id != header.owner_principal_id:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             return record
         if pending is not None:
             if header.owner_principal_id is not None and pending.principal_id != header.owner_principal_id:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             return pending
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 
@@ -1826,7 +1826,7 @@ async def _open_runtime_history(
     authorization: AuthorizationPolicy | None,
 ) -> AsyncIterator[History]:
     if not persistence.ready:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
     selected_state = persistence
     resolved_namespace = persistence.namespace
     effective_tenant_id = persistence.tenant_id
@@ -1836,7 +1836,7 @@ async def _open_runtime_history(
     history_store = selected_state.run_store.read_store(PersistenceDomain.TRACE)
     if selected_state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.TRANSIENT:
         if not isinstance(history_store, StagingAgentRunStore):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         history_store = TransientExecutionHistoryStore(history_store, selected_state.run_store)
     reader = StepExecutionHistoryReader(
         namespace=resolved_namespace,
@@ -1905,16 +1905,16 @@ async def _open_runtime_history(
 def _terminal_error_code(record: ExecutionRecord) -> str:
     if record.status is ExecutionStatus.CANCELLED:
         if record.error_code != ErrorCode.EXECUTION_CANCELLED.value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return record.error_code
     if record.status is not ExecutionStatus.FAILED or record.error_code is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         code = ErrorCode(record.error_code)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if code is ErrorCode.EXECUTION_CANCELLED:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return code.value
 
 

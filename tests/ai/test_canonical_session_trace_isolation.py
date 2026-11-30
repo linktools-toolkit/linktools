@@ -69,7 +69,7 @@ async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
         if expected is ExecutionStatus.CANCELLED:
             await asyncio.Event().wait()
         if expected is ExecutionStatus.FAILED:
-            raise AIError(ErrorCode.MODEL_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.MODEL_UNAVAILABLE)
         return ModelResponse(parts=[TextPart("durable answer")])
 
     policy = _SessionPolicy()

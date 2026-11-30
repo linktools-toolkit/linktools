@@ -101,13 +101,13 @@ class InMemoryStreamBackend:
             stream = self._streams.get(key)
             if stream is None:
                 if self.max_bytes == 0:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
                 stream = _MemoryStream(producer)
                 self._streams[key] = stream
                 self._size += stream.charge
                 self._trim(key)
             elif stream.producer != producer:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return _MemoryStreamWriter(self, key, stream.token)
 
     async def read_stream(
@@ -158,19 +158,19 @@ class InMemoryStreamBackend:
         async with self._lock:
             stream = self._streams.get(key)
             if stream is None or stream.token is not token:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if sequence <= stream.sequence:
                 if (
                     stream.records.get(sequence) != payload
                     or seal != (stream.sealed and sequence == stream.sequence)
                 ):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return
             if stream.sealed or sequence != stream.sequence + 1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             charge = max(1, len(payload))
             if charge > self.max_bytes:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             self._size -= stream.charge
             stream.records[sequence] = payload
             stream.size += charge

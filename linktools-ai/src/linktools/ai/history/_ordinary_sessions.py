@@ -83,11 +83,11 @@ def project_ordinary_multipart_prompt(value: StoredUserInput) -> dict[str, JsonV
         content = content.get("content")
     if (value.codec != "user-content-v1" or not isinstance(content, Mapping)
             or not isinstance(items := content.get("items"), list)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     text_items: list[JsonValue] = []
     for item in items:
         if not isinstance(item, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         kind = item.get("kind")
         if kind == "text":
             text = item.get("text")
@@ -99,7 +99,7 @@ def project_ordinary_multipart_prompt(value: StoredUserInput) -> dict[str, JsonV
         else:
             continue
         if not isinstance(text, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         text_items.append({"kind": "text", "text": text})
     return {"kind": "items", "items": text_items}
 
@@ -160,7 +160,7 @@ async def _turn_view(
             output = canonical_structured_output(messages, output_ref)
         else:
             if not messages or not isinstance(messages[-1], ModelResponse) or messages[-1].text is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             output = {"text": messages[-1].text}
         activity = project_ordinary_turn_activity(
             messages, output=output, output_ref=output_ref, local_tool_feedback=local_tool_feedback,
@@ -251,11 +251,11 @@ class _OrdinarySessionHistory:
 
     def _require_access(self, principal: Principal, *, local_workspace: bool) -> None:
         if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if local_workspace and principal.kind != PrincipalKind.LOCAL_TRUSTED.value:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if not local_workspace and type(self._authorization) is TenantAuthorizationPolicy:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, "Ordinary sessions require a session authorization policy", safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, "Ordinary sessions require a session authorization policy")
 
     async def _authorize_session(self, session_id: str, principal: Principal) -> None:
         await self._authorization.authorize(
@@ -269,7 +269,7 @@ class _OrdinarySessionHistory:
         await self._authorize_session(session_id, principal)
         row = await self._store.get_session(session_id)
         if row is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return row
 
     async def _authorize_lineage(
@@ -287,7 +287,7 @@ class _OrdinarySessionHistory:
             cursor, self._signer, tenant_id=self._tenant_id, resource_kind=kind, filter_digest=digest,
         ).position
         if not value.isascii() or not value.isdecimal() or len(value) > 19 or int(value) < 1:
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         return int(value)
 
     def _next_cursor(self, position: int, kind: str, digest: str) -> str:
@@ -307,15 +307,15 @@ class _OrdinarySessionHistory:
             if not local_workspace:
                 policy = self._authorization
                 if not isinstance(policy, SessionListingAuthorization):
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, "Listing requires explicit session IDs", safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, "Listing requires explicit session IDs")
                 prefix = await policy.session_list_prefix(principal)
                 if prefix is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 validate_session_id(prefix)
             selected = None
         else:
             if isinstance(session_ids, (str, bytes)) or len(session_ids) > 1000:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             selected = tuple(sorted({validate_session_id(session_id) for session_id in session_ids}))
         kind = "ORDINARY_SESSIONS"
         digest = canonical_sha256({
@@ -351,7 +351,7 @@ class _OrdinarySessionHistory:
         policy = None
         if tool_return_names is not None:
             if local_workspace or not tool_return_names:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             policy = self._require_tool_return_policy(principal)
         limit = min(validate_page_limit(limit), _TURN_PAGE_MAX)
         row = await self._session(session_id, principal, local_workspace=local_workspace)
@@ -377,7 +377,7 @@ class _OrdinarySessionHistory:
                     and turn["session_key"] == row["session_key"]):
                 owner = turn["owner_principal_id"]
                 if not isinstance(owner, str) or not owner:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 resource = ResourceRef(ResourceKind.EXECUTION, view["turn_id"], self._tenant_id, owner)
                 try:
                     await policy.authorize(principal, AuthorizationAction.EXECUTION_READ, resource)
@@ -395,7 +395,7 @@ class _OrdinarySessionHistory:
     def _require_tool_return_policy(self, principal: Principal) -> SessionToolReturnAuthorization:
         policy = self._authorization
         if principal.kind == PrincipalKind.LOCAL_TRUSTED.value or not isinstance(policy, SessionToolReturnAuthorization):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return policy
 
     async def _authorize_exact_turn(
@@ -406,7 +406,7 @@ class _OrdinarySessionHistory:
         key = SessionTurnKey(session_id, turn_id)
         owner = await self._store.get_turn(key)
         if owner is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         resource = ResourceRef(
             ResourceKind.EXECUTION, turn_id, self._tenant_id, owner["request_json"]["principal"]["principal_id"],
         )
@@ -419,17 +419,17 @@ class _OrdinarySessionHistory:
     ) -> tuple[dict[str, JsonValue], ...]:
         """Read only successful JSON values for the host's selected tools."""
         if not tool_names:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         policy = self._require_tool_return_policy(principal)
         resource = await self._authorize_exact_turn(session_id, turn_id, principal, local_workspace=False)
         granted = await policy.session_tool_return_names(principal, session_id, resource)
         if not tool_names <= granted:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         row = await self._store.get_history_turn(
             SessionTurnKey(session_id, turn_id), lineage=(), include_authority=True,
         )
         if row is None or row["owner_principal_id"] != resource.owner_principal_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if row["state"] != "succeeded":
             return ()
         return _project_tool_returns(row["messages"], tool_names, tool_call_ids)
@@ -440,7 +440,7 @@ class _OrdinarySessionHistory:
     ) -> Page[SessionTurnTraceItem]:
         await self._authorize_exact_turn(session_id, turn_id, principal, local_workspace=local_workspace)
         if source is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         limit = validate_page_limit(limit)
         digest = canonical_sha256({
             "session": session_id, "turn": turn_id, "principal": principal_identity_payload(principal),
@@ -457,17 +457,17 @@ class _OrdinarySessionHistory:
                 if timestamp.tzinfo is None or type(head) is not int or type(sequence) is not int or not 0 < sequence <= head:
                     raise ValueError("invalid trace cursor")
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.CURSOR_INVALID) from error
         head, events = await source.list_turn_trace_events(
             turn_id=turn_id, high_water=head, after_timestamp=timestamp, after_sequence=sequence, limit=limit + 1,
         )
         items = []
         for ordinal, event in events[:limit]:
             if event.agent_run_id != turn_id or event.agent_conversation_id != session_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             payload = _trace_payload(event, agent_run_seq=1, depth=0)
             if payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             items.append(SessionTurnTraceItem(turn_id, ordinal, payload))
         next_cursor = None
         if len(events) > limit:
@@ -485,7 +485,7 @@ class _OrdinarySessionHistory:
     ) -> Page[dict[str, JsonValue]]:
         await self._authorize_exact_turn(session_id, turn_id, principal, local_workspace=local_workspace)
         if include_content and not local_workspace:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         limit = validate_page_limit(limit)
         kind = "SESSION_TURN_MODELS"
         digest = None
@@ -498,7 +498,7 @@ class _OrdinarySessionHistory:
             read_limit = limit + 1
         else:
             if type(model_request_seq) is not int or not 0 < model_request_seq <= (1 << 63) - 1 or cursor is not None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             after = model_request_seq - 1
             read_limit = 1
         if not isinstance(source, ModelInteractionStateStepArchive):
@@ -509,16 +509,16 @@ class _OrdinarySessionHistory:
         )
         if run is None:
             if rows:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return Page((), None)
         if run.agent_run_id != turn_id or run.agent_conversation_id != session_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         previous = after
         for value in rows:
             if (not isinstance(value, ModelInteractionRecord) or value.agent_run_id != turn_id
                     or value.model_request_seq <= previous
                     or model_request_seq is not None and value.model_request_seq != model_request_seq):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             previous = value.model_request_seq
         selected = rows[:limit]
         resolved = (await source.resolve_model_interactions(selected) if include_content else [None] * len(selected))
@@ -540,7 +540,7 @@ class _OrdinarySessionHistory:
         result = await self._read_turn_result(session_id, turn_id, principal=principal, local_workspace=local_workspace)
         if (producer_stopped_generation is not None and result.generation == producer_stopped_generation
                 and result.status in (ExecutionStatus.PENDING_START, ExecutionStatus.CANCELLING)):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return result.view
 
     async def _read_turn_result(
@@ -554,14 +554,14 @@ class _OrdinarySessionHistory:
             SessionTurnKey(session_id, turn_id), lineage=lineage, include_authority=for_execution,
         )
         if row is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         # A fork may read an ancestor's committed turn. Keep its actual owner ID.
         key = SessionTurnKey(row["session_key"].decode("utf-8"), row["turn_id"].decode("utf-8"))
         usage = None
         if for_execution:
             owner = row["owner_principal_id"]
             if not isinstance(owner, str) or not owner:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await self._authorization.authorize(
                 principal, AuthorizationAction.EXECUTION_READ,
                 ResourceRef(ResourceKind.EXECUTION, key.turn_id, self._tenant_id, owner),

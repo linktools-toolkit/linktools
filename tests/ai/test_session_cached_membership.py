@@ -38,7 +38,7 @@ async def test_native_display_rechecks_policy_before_loading_transcript(tmp_path
             await authorize(actor, action, resource)
             requests.append((action, resource.id))
             if action is AuthorizationAction.SESSION_READ:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
         async def no_bodies(*args, **kwargs):
             pytest.fail("revoked membership cannot reach transcript reads")

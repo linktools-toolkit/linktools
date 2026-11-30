@@ -216,9 +216,9 @@ class AgentRunCapture(AbstractCapability[None]):
         interrupted = isinstance(result.output, DeferredToolRequests)
         if interrupted:
             if self._last_observed_step_index is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if self.deferred_pause_sink is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             pending_ids = {call.tool_call_id for call in (*result.output.approvals, *result.output.calls)}
             for call_id in tuple(self.deferred_capability_refs):
                 if call_id not in pending_ids:

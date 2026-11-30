@@ -55,7 +55,7 @@ def test_lazy_model_failure_can_be_retried_and_async_result_is_rejected() -> Non
     def load():
         attempts.append(1)
         if len(attempts) == 1:
-            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "fixture configuration missing", safe_details={})
+            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "fixture configuration missing")
         return create_model_binding(api="openai", model="fixture")
     binding = _ModelResolver({"model": load}).resolve("model")
     with pytest.raises(AIError):

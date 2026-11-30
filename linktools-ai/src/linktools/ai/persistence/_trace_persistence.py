@@ -251,7 +251,7 @@ class TracePersistence:
         buffer = self._buffers.setdefault(agent_run_id, _ObservationBuffer(backend, key))
         async with buffer.lock:
             if buffer.paused and not closing or buffer.key != key:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if buffer.error is not None:
                 raise buffer.error
             if buffer.admitted_revision == self._revisions.get(agent_run_id, 0):
@@ -286,7 +286,7 @@ class TracePersistence:
                     raise
             if not accepted:
                 buffer.uncertain = None
-                buffer.error = AIError(ErrorCode.STORAGE_UNAVAILABLE, "Trace payload buffer rejected admission", safe_details={})
+                buffer.error = AIError(ErrorCode.STORAGE_UNAVAILABLE, "Trace payload buffer rejected admission")
                 buffer.admission_failed = True
                 buffer.admission_rejected = True
                 raise buffer.error
@@ -363,14 +363,14 @@ class TracePersistence:
         async with asyncio.timeout(_BUFFER_TIMEOUT_SECONDS):
             queued = await buffer.backend.read_batch(buffer.id, limit=len(expected))
         if not self._validate_read(buffer, expected, queued):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace payload prefix is missing or changed", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace payload prefix is missing or changed")
         pending_ids = tuple(entry.id for entry in expected if not entry.confirmed)
         selected = {id: content for id, _, content in queued}
         captures = tuple(decode_projection_payload(selected[id]) for id in pending_ids)
         for capture in captures:
             if (capture.run.agent_run_id != buffer.key[0]
                     or capture.producer_generation != buffer.key[2]):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if self._resolve_run is not None:
             captures = tuple(replace(capture, run=self._resolve_run(capture.run)) for capture in captures)
         for previous, current in zip(captures, captures[1:]):
@@ -418,12 +418,12 @@ class TracePersistence:
              current.local_messages, 0, len(current.local_messages)),
         )
         if previous.run != current.run:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace run changed after buffer admission", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace run changed after buffer admission")
         for old, old_base, old_end, new, new_base, new_end in ranges:
             start, end = max(old_base, new_base), min(old_end, new_end)
             if (new_base < old_base or new_base > old_end or new_end < old_end
                     or tuple(old[start - old_base:end - old_base]) != tuple(new[start - new_base:end - new_base])):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace admitted prefix changed", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Trace admitted prefix changed")
 
     def _schedule_ack(self, buffer: _ObservationBuffer) -> None:
         if buffer.ack_task is not None:
@@ -481,7 +481,7 @@ class TracePersistence:
                 buffer = _ObservationBuffer(backend, (agent_run_id, execution_id, producer_generation))
                 self._buffers[agent_run_id] = buffer
             if buffer.key != (agent_run_id, execution_id, producer_generation):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             async with buffer.lock:
                 buffer.paused = True
             self._schedule_changed()
@@ -502,7 +502,7 @@ class TracePersistence:
                 selected = await self._read_pending_locked(buffer)
                 ids = () if selected is None else selected[1]
                 if buffer.terminal_ids is not None and buffer.terminal_ids != ids:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 buffer.terminal_ids = ids
                 return None if selected is None else selected[0]
 
@@ -512,7 +512,7 @@ class TracePersistence:
         if buffer is None:
             return
         if buffer.key[1] != execution_id or buffer.terminal_ids is None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         for entry in buffer.entries:
             if entry.id in buffer.terminal_ids:
                 entry.confirmed = True
@@ -530,7 +530,7 @@ class TracePersistence:
     def _require_failed_control_settled(self, failed: _FailedAdmission) -> None:
         if not failed.terminal_confirmed:
             if failed.terminal and self._has_flight(failed.key[0]):
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "Rejected Trace prefix is awaiting canonical confirmation", safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "Rejected Trace prefix is awaiting canonical confirmation")
             raise failed.error
 
     def _require_failed_controls_settled(self) -> None:
@@ -541,7 +541,7 @@ class TracePersistence:
         failed = self._failed_runs.get(agent_run_id)
         if failed is not None:
             if failed.key[1] != execution_id:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             failed.terminal_confirmed = True
 
     async def settle_failed_admission(
@@ -566,7 +566,7 @@ class TracePersistence:
             if self._has_flight(agent_run_id):
                 if buffer.source_error is not None:
                     raise buffer.source_error
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "trace_finalize_failed_admission"})
             if agent_run_id in self._terminal_runs:
                 async with buffer.lock:
                     selected = await self._read_pending_locked(buffer)
@@ -608,7 +608,7 @@ class TracePersistence:
         failed = self._failed_runs.get(agent_run_id)
         if failed is not None:
             if execution_id is not None and failed.key[1:] != (execution_id, producer_generation):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if publish:
                 self._require_failed_control_settled(failed)
             return
@@ -628,7 +628,7 @@ class TracePersistence:
             raise buffer.source_error
         if buffer.terminal_ids is not None and (publish or self._has_flight(agent_run_id)):
             code = ErrorCode.STORAGE_COMMIT_UNKNOWN if self._has_flight(agent_run_id) else ErrorCode.STORAGE_CONFLICT
-            raise AIError(code, "Trace terminal prefix is awaiting canonical confirmation", safe_details={})
+            raise AIError(code, "Trace terminal prefix is awaiting canonical confirmation")
         if not publish:
             return
         if buffer.error is not None and (buffer.admission_failed or self._has_flight(agent_run_id)
@@ -654,7 +654,7 @@ class TracePersistence:
 
     def _retire(self, agent_run_id: str, buffer: _ObservationBuffer) -> None:
         if self._buffers.get(agent_run_id) is not buffer:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         del self._buffers[agent_run_id]
         if buffer.entries:
             self._cleanup[buffer.id] = buffer
@@ -667,7 +667,7 @@ class TracePersistence:
         if buffer is None:
             return
         if not buffer.paused or buffer.task is not None or self._has_flight(agent_run_id):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         async with buffer.lock:
             if buffer.uncertain is not None:
                 id, _, content = buffer.uncertain

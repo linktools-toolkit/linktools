@@ -223,7 +223,7 @@ class _SingleWriter:
         if self.failure == "first":
             self.entered.set()
             await self.release.wait()
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         result = await self.source.put(key, value, expected_revision=expected_revision, metadata=metadata)
         self.entered.set()
         await self.release.wait()
@@ -236,7 +236,7 @@ class _SingleWriter:
     ) -> StorageDeleteResult[AssetKey]:
         assert not self.closed
         if self.failure == "later":
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         return await self.source.delete(key, expected_revision=expected_revision, metadata=metadata)
 
     async def reset(

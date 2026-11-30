@@ -90,7 +90,7 @@ class _NativeAuthorization(_Authorization):
         assert action is AuthorizationAction.SESSION_READ and resource.id == "session"
         self.markers.append(("auth", principal.principal_id))
         if principal.principal_id != "owner":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await super().authorize(principal, action, resource)
 
 

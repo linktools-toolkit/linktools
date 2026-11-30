@@ -401,7 +401,7 @@ async def test_unknown_commit_then_prune_requires_original_identity_retry() -> N
             if self.unknown:
                 self.unknown = False
                 await self.prune_observations(namespace, before=_BEFORE)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     metrics = Metrics.from_store(UnknownCommitStore(), namespace="retention")
     with pytest.raises(AIError) as caught:
@@ -425,7 +425,7 @@ async def test_unconfirmed_rollback_does_not_expose_pruned_proof(
     async def rollback_unknown(self: AsyncSessionTransaction, *args: object) -> None:
         await original(self, *args)
         if args[0] is not None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     try:
         await provision_metrics_database(engine)

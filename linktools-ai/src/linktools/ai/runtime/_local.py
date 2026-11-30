@@ -514,11 +514,11 @@ class LocalExecutionBackend:
                 else await self._restore_binding(execution.binding)
             )
         if binding.binding_digest != execution.binding_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if execution.native_step_source is not None:
             source = (None if self._native_step_source is None else await self._native_step_source(binding))
             if source != execution.native_step_source:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         return binding
 
     async def validate_binding(self, execution: ExecutionRecord, *, binding: AgentBinding | None = None) -> AgentBinding:
@@ -547,7 +547,7 @@ class LocalExecutionBackend:
     def _legacy_sessions(self) -> SessionRepository:
         sessions = self._conversation.sessions
         if sessions is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return sessions
 
     async def _load_session(self, session_id: str, *, tenant_id: str) -> SessionRecord | None:
@@ -630,7 +630,7 @@ class LocalExecutionBackend:
         recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionRecord:
         if execution.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         source_agent_run_id = execution.recovery.source_agent_run_id
         completed_tool_call_ids = frozenset()
         if execution.recovery.agent_run_id is not None:
@@ -644,7 +644,7 @@ class LocalExecutionBackend:
                     unresolved: set[str] = set()
                     context = snapshot.context_messages
                     if context is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     for message in context:
                         for part in message.parts:
                             if isinstance(part, ToolCallPart):
@@ -671,9 +671,9 @@ class LocalExecutionBackend:
                 recovery_operation.operation_id, tenant_id=self._tenant_id,
             )
             if receipt is None or not operation_identity_matches(receipt, recovery_operation):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if receipt.result_ref != recovery_operation.result_ref:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         owner = self._turn_owners.get(execution.execution_id)
         if owner is not None:
             owner.observed = result
@@ -691,7 +691,7 @@ class LocalExecutionBackend:
             admitted.execution_id, tenant_id=self._tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (
             current.status is not ExecutionStatus.STARTED
             or current.producer_generation != producer_generation
@@ -718,7 +718,7 @@ class LocalExecutionBackend:
             execution, replace(operation, result_ref=None),
         )
         if receipt.result_ref is not None and receipt.result_ref != operation.result_ref:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     def _reset_local_producer(self, execution_id: str) -> None:
         self._live_broker.reset_completed_local_producer(execution_id)
@@ -745,7 +745,7 @@ class LocalExecutionBackend:
         self, request: ExecutionRequest, execution: ExecutionRecord
     ) -> None:
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if request.principal.tenant_id != self._tenant_id:
             _logger.warning(
                 "local execution tenant rejected: expected=%s request=%s execution=%s",
@@ -753,7 +753,7 @@ class LocalExecutionBackend:
                 request.principal.tenant_id,
                 self._tenant_id,
             )
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         _require_atomic_execution_trace(execution.durable_trace, self._execution_trace_atomic)
         await self._execution_binding(execution, request.resolved_binding)
         if (
@@ -763,7 +763,7 @@ class LocalExecutionBackend:
             or request.tool_response_ref != execution.tool_response_ref
             or request.tool_effects != execution.tool_effects
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     def _execution_task_map(
         self,
@@ -969,14 +969,14 @@ class LocalExecutionBackend:
                 tenant_id=self._tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             pending = await self._source_audit_prefix(commit.execution_id)
             link = await self._graph_cancel_link(current)
             if link is not None:
                 turns, key, generation = link
                 if current.status is ExecutionStatus.WAITING_DEFERRED:
                     if pending:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     row = await turns.get_turn(key)
                     checkpoint = await self._execution.executions.get_recovery(
                         commit.execution_id, tenant_id=self._tenant_id,
@@ -987,7 +987,7 @@ class LocalExecutionBackend:
                             or not isinstance(checkpoint_id, str) or not checkpoint_id
                             or checkpoint is None or checkpoint.recovery_state is not ExecutionRecoveryState.WAITING
                             or checkpoint.recovery.pending_tools is None):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     committed = await self._runtime_commands.commit_deferred_cancel_checkpoint(
                         replace(commit, expected_revision=current.revision, expected_event_seq=current.event_seq),
                         expected_pending_tools=checkpoint.recovery.pending_tools,
@@ -1014,14 +1014,14 @@ class LocalExecutionBackend:
             ) if current.agent_run_seq > 0 else None
             if producer_generation is None:
                 if pending:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 self._live_broker.handoff(current.execution_id)
             else:
                 control = await self._execution.executions.get(
                     current.execution_id, tenant_id=self._tenant_id,
                 )
                 if control is None or control.producer_generation < producer_generation:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if control.producer_generation > producer_generation:
                     pending = ()
                     producer_generation = None
@@ -1046,7 +1046,7 @@ class LocalExecutionBackend:
                     or checkpoint.recovery_state is not ExecutionRecoveryState.WAITING
                     or checkpoint.recovery.pending_tools is None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if (
                     current.revision != commit.expected_revision
                     or current.event_seq != commit.expected_event_seq
@@ -1083,7 +1083,7 @@ class LocalExecutionBackend:
                     background_tasks=self._execution_task_set(commit.execution_id),
                 )
             else:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             self._confirm_source_audits(commit.execution_id, len(pending))
             cancel_sequence = (
                 effective_commit.expected_event_seq + len(pending) + 1
@@ -1128,9 +1128,9 @@ class LocalExecutionBackend:
         execution: ExecutionRecord,
     ) -> CanonicalUserInput:
         if self._input_materializer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if execution.stored_user_input is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self._input_materializer.restore(execution.stored_user_input)
 
     async def _can_prepare_initial_attempt(self, execution: ExecutionRecord, binding: AgentBinding | None = None) -> bool:
@@ -1175,10 +1175,10 @@ class LocalExecutionBackend:
         turn.require_active(generation, allow_cancelling=allow_cancelling)
         owner = self._turn_owners.get(execution_id)
         if owner is None or owner.scope is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         owner.scope.require_active()
         if owner.cancel_requested and not allow_cancelling:
-            raise AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_CANCELLED)
         return True
 
     async def start_pending(
@@ -1211,13 +1211,13 @@ class LocalExecutionBackend:
             return None
         owner = self._turn_owners.get(execution.execution_id)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self._require_turn_dispatch(owner)
         await self._validate_start(request, execution)
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if coordination.lease is None or coordination.execution_id != execution.execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         coordinator = self._pending_turns.coordination
         identity = reservation.idempotency
         turn = None
@@ -1233,7 +1233,7 @@ class LocalExecutionBackend:
             )
             if existing is not None:
                 if existing.request_digest != identity.request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                 if existing.status is IdempotencyStatus.START_UNKNOWN:
                     raise AIError(
                         ErrorCode.EXECUTION_START_UNKNOWN,
@@ -1243,18 +1243,18 @@ class LocalExecutionBackend:
                 return None
             if session is not None:
                 if current_session is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
                 if current_session.owner_principal_id != session.owner_principal_id:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 if current_session.agent_id != session.agent_id:
-                    raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
                 if current_session.cwd != session.cwd:
-                    raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.SESSION_CONFLICT)
                 if current_session.status is not SessionStatus.OPEN:
-                    raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.SESSION_CONFLICT)
                 if (current_session.active_execution_id is not None
                         or current_session.continuation != session.continuation):
-                    raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                    raise AIError(ErrorCode.SESSION_BUSY)
                 session = current_session
             turn, created = self._pending_turns.admit(
                 self._tenant_id, reservation, session, now=datetime.now(timezone.utc),
@@ -1268,7 +1268,7 @@ class LocalExecutionBackend:
                 await self._execution_buffer.append(_ExecutionPayloadCapture(turn.execution, turn.reservation))
             await coordinator.publish(turn.execution, coordination)
             if not self._accepting:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             self._live_broker.prepare_local_producer(execution.execution_id)
             self._live_broker.register_local_producer(execution.execution_id, 0)
             self._live_broker.publish_event(
@@ -1313,7 +1313,7 @@ class LocalExecutionBackend:
     async def _check_pending_lease(self, turn: _PendingExecutionTurn, *, allow_cancelled: bool) -> None:
         owner = self._turn_owners.get(turn.execution.execution_id)
         if owner is None or owner.scope is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         owner.scope.require_active()
         if not allow_cancelled and (owner.cancel_requested
                                     or turn.execution.status is ExecutionStatus.CANCELLING):
@@ -1338,9 +1338,9 @@ class LocalExecutionBackend:
         """Stop durable children before abandoning their local owners on explicit cancellation."""
         identity = key.turn_id
         if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if identity in self._native_parents or identity in self._turn_owners:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         parent = _OwnedNativeParent(key, generation, principal, stop_children)
         self._native_parents[identity] = parent
         waiting_for_stop = False
@@ -1494,7 +1494,7 @@ class LocalExecutionBackend:
             await owner.closed.wait()
         execution = await self.load_execution(execution_id, tenant_id=self._tenant_id)
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         parent_generation = None
         if execution.parent_execution_id is not None:
             parent = self._turn_owners.get(execution.parent_execution_id)
@@ -1511,14 +1511,14 @@ class LocalExecutionBackend:
         # Validate the caller's exact parent before touching any child owner.
         parent = self._parent_execution_turn(execution, parent_generation)
         if parent is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         entered = asyncio.get_running_loop().create_future()
         parent.admissions.add(entered)
         try:
             current = await self.load_execution(execution.execution_id, tenant_id=self._tenant_id)
             self._require_turn_dispatch(parent)
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if current.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED,
                                   ExecutionStatus.CANCELLED, ExecutionStatus.CANCELLING,
                                   ExecutionStatus.FINALIZING}:
@@ -1536,7 +1536,7 @@ class LocalExecutionBackend:
                 latest = await self.load_execution(current.execution_id, tenant_id=self._tenant_id)
                 self._require_turn_dispatch(parent)
                 if latest is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if latest.status is ExecutionStatus.WAITING_DEFERRED:
                     await self._reconcile_deferred_owned(latest.execution_id, tenant_id=self._tenant_id)
                 elif latest.status in {ExecutionStatus.STARTED, ExecutionStatus.RECOVERY_REQUIRED}:
@@ -1577,7 +1577,7 @@ class LocalExecutionBackend:
                     admission.set_result(result)
                 return
             if coordinator is not None and coordination is None:
-                raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                raise AIError(ErrorCode.SESSION_BUSY)
             if parent is not None:
                 self._require_turn_dispatch(parent)
             if coordination is not None and coordination.lease is None:
@@ -1588,7 +1588,7 @@ class LocalExecutionBackend:
             if scope is not None:
                 scope.require_active()
             if execution.execution_id in self._turn_owners or execution.execution_id in self._native_parents:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             owner = _OwnedExecutionTurn(reservation, coordination, principal, scope=scope,
                                         lifetime=asyncio.current_task(), admission=admission, native_parent=native_parent)
             if graph_claim is not None:
@@ -1755,7 +1755,7 @@ class LocalExecutionBackend:
                     if worker is not None:
                         self._request_worker_cancel(execution_id, worker)
                 if self._pending_cancel is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 cancellation = asyncio.create_task(self._cancel_admitted_turn(owner))
                 # Cancellation waits for the worker; it is not one of the
                 # worker's durability tasks. Runtime shutdown still joins it.
@@ -1850,7 +1850,7 @@ class LocalExecutionBackend:
             if self._execution_buffer is not None:
                 captured, _ids = await self._execution_buffer.read(execution_id)
                 if captured.reservation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 reservation = captured.reservation
                 context = captured.execution.input_context
             reservation = replace(reservation, execution=await _materialize_execution_payloads(
@@ -1864,11 +1864,11 @@ class LocalExecutionBackend:
                 context = prepared.reference
                 context_write = (prepared.archive, prepared.records)
             if turn.coordination is None or turn.coordination.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             claim = turn.promotion_claim_id or turn.coordination.owner_id
             if (claim != turn.coordination.owner_id
                     or (turn.execution.agent_run_seq > 0 and turn.execution.producer_claim_id != claim)):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             turn.promotion_claim_id = claim
             tool_operations = tuple(turn.tool_operations.values())
             confirmed: ExecutionRecord | None = None
@@ -1944,7 +1944,7 @@ class LocalExecutionBackend:
     ) -> None:
         """Transfer late outcomes only after the original admission is confirmed."""
         if len(submitted) != len(turn.tool_operations):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for original in submitted:
             current = turn.tool_operations.get(original.tool_operation_id)
             if current == original:
@@ -1952,7 +1952,7 @@ class LocalExecutionBackend:
             if (current is None or original.owner is None
                     or current.fence != original.fence
                     or current.owner != (None if current.status is ToolOperationStatus.PENDING else original.owner)):
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
             if current.status in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}:
                 await self._runtime_commands.commit_tool_terminal(
                     current.tool_operation_id, tenant_id=self._tenant_id,
@@ -1967,13 +1967,13 @@ class LocalExecutionBackend:
                 )
             elif current.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 if self._tool_operations is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 await self._tool_operations.mark_effect_unknown(
                     current.tool_operation_id, tenant_id=self._tenant_id,
                     owner=original.owner, fence=original.fence, error_code=current.error_code,
                 )
             else:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
 
     async def _promote_remote_pending(self, execution_id: str) -> None:
         coordinator = self._pending_turns.coordination
@@ -1985,7 +1985,7 @@ class LocalExecutionBackend:
         if owner_id is None:
             if await self.load_execution(execution_id, tenant_id=self._tenant_id) is not None:
                 return
-            raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_NOT_READY)
         pause = 0.05
         deadline_ns = monotonic_ns() + 30_000_000_000
         while True:
@@ -2000,7 +2000,7 @@ class LocalExecutionBackend:
             ):
                 if await self.load_execution(execution_id, tenant_id=self._tenant_id) is not None:
                     return
-                raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_NOT_READY)
             await asyncio.sleep(pause)
             pause = min(1.0, pause * 2)
 
@@ -2081,15 +2081,15 @@ class LocalExecutionBackend:
         if (proof.original is None or execution.status is not ExecutionStatus.PENDING_START
                 or execution.session_id is not None or execution.stored_user_input is None
                 or execution.requires_task_invocation_capture):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
         async def start() -> None:
             owner = self._turn_owners.get(execution.execution_id)
             if owner is None or owner.native_parent is not proof:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             identity = owner.reservation.idempotency
             if identity.scope != "execution.subagent" or identity.status is not IdempotencyStatus.RESERVED:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             request = ExecutionRequest(
                 user_prompt=await self.restore_user_input(execution), principal=proof.principal,
                 idempotency_key=identity.idempotency_key, memory_scope=execution.memory_scope,
@@ -2112,7 +2112,7 @@ class LocalExecutionBackend:
     ) -> ExecutionRecord:
         await self._validate_start(request, execution)
         if execution.status is not ExecutionStatus.PENDING_START:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self._execution_binding(execution, request.resolved_binding)
         claim = ExecutionStartClaim(
             execution.execution_id, execution.revision, execution.event_seq,
@@ -2143,7 +2143,7 @@ class LocalExecutionBackend:
         if execution.session_id is None:
             return
         if execution.parent_execution_id is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         expected = await self._expected_session_cursor(execution)
         released_stale_owner = False
         for _ in range(2):
@@ -2152,7 +2152,7 @@ class LocalExecutionBackend:
                 tenant_id=self._tenant_id,
             )
             if session is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             owner_id = session.active_execution_id
             if owner_id == execution.execution_id:
                 if (
@@ -2164,7 +2164,7 @@ class LocalExecutionBackend:
                     }
                     or session.continuation != expected
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return
             if owner_id is not None:
                 owner = await self.load_execution(
@@ -2172,23 +2172,23 @@ class LocalExecutionBackend:
                     tenant_id=self._tenant_id,
                 )
                 if owner is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if (
                     owner.execution_id != owner_id
                     or owner.session_id != execution.session_id
                     or owner.parent_execution_id is not None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if owner.status not in {
                     ExecutionStatus.SUCCEEDED,
                     ExecutionStatus.FAILED,
                     ExecutionStatus.CANCELLED,
                 }:
                     if session.status is not SessionStatus.OPEN:
-                        raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
-                    raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                        raise AIError(ErrorCode.SESSION_CONFLICT)
+                    raise AIError(ErrorCode.SESSION_BUSY)
                 if released_stale_owner:
-                    raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                    raise AIError(ErrorCode.SESSION_BUSY)
                 await self._legacy_sessions().release_execution(
                     execution.session_id,
                     tenant_id=self._tenant_id,
@@ -2204,7 +2204,7 @@ class LocalExecutionBackend:
                 released_stale_owner = True
                 continue
             if session.continuation != expected:
-                raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                raise AIError(ErrorCode.SESSION_BUSY)
             await self._legacy_sessions().admit_execution(
                 execution.session_id,
                 tenant_id=self._tenant_id,
@@ -2217,7 +2217,7 @@ class LocalExecutionBackend:
                 execution.execution_id,
             )
             return
-        raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+        raise AIError(ErrorCode.SESSION_BUSY)
 
     async def _hydrate_attached_graph_recovery(
         self, execution: ExecutionRecord, key: "SessionTurnKey", generation: int, *,
@@ -2232,7 +2232,7 @@ class LocalExecutionBackend:
                 or not execution.requires_task_invocation_capture or (not ready and execution.producer_generation != 0)
                 or principal.tenant_id != self._tenant_id
                 or (principal.principal_id, principal.kind) != (execution.principal_id, execution.principal_kind)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         await authorization.authorize(principal, AuthorizationAction.EXECUTION_RECOVER,
             ResourceRef(ResourceKind.EXECUTION, key.turn_id, self._tenant_id, execution.principal_id))
         await authorization.authorize(principal, AuthorizationAction.SESSION_READ,
@@ -2259,7 +2259,7 @@ class LocalExecutionBackend:
                 }
                 or not isinstance(execution.binding, AgentBindingContract)
                 or row["binding_json"] != execution.binding.to_payload()):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _require_atomic_execution_trace(execution.durable_trace, self._execution_trace_atomic)
         cwd = request["cwd"]
         if cwd is not None:
@@ -2273,7 +2273,7 @@ class LocalExecutionBackend:
             try:
                 self._workspace.validate_path(cwd)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         frozen_instructions = request["repository_instructions"]
         instructions = None if frozen_instructions is None else RepositoryInstructions.from_payload(frozen_instructions)
         # This read resolves the admitted immutable native prompt, not the
@@ -2281,20 +2281,20 @@ class LocalExecutionBackend:
         projection = await turns.get_history_turn(key, lineage=())
         if (projection is None or projection["graph_execution"] != key.turn_id
                 or projection["generation"] != generation):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         prompt = projection["prompt"]
         stored_input = projection["stored_input"]
         stored = runner._stored_input({"input": stored_input}) if stored_input is not None else None
         if stored is not None and stored != execution.stored_user_input:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         restored = await runner._restore_prompt(prompt, stored)
         if stored is None and prompt != await self.restore_user_input(execution):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         context_from, through = row["context_from"], row["context_through"]
         session_context = request.get("session_context", "all")
         if (session_context != execution.session_context or through != row["turn_no"] - 1
                 or through != session["last_turn_no"]):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         # Recreate the accepted byte budget; durable native reference framing is
         # not a second logical request body and was not charged at admission.
         accepted_request = {name: value for name, value in request.items() if name not in {"input", "graph_execution"}}
@@ -2303,7 +2303,7 @@ class LocalExecutionBackend:
             accepted_request["input"] = stored_input
         terminal_bytes = _TURN_BYTES - len(canonical_json_bytes({**accepted_request, "binding": row["binding_json"]}))
         if terminal_bytes < _TERMINAL_RESERVE:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
         history = await runner._read_admitted_history(
             key, context_from=context_from, context_through=through, lineage=lineage,
             session_context=execution.session_context, prompt=prompt, stored=stored,
@@ -2340,15 +2340,15 @@ class LocalExecutionBackend:
                 or self._execution_buffer is not None
                 or execution.status is not ExecutionStatus.STARTED
                 or execution.recovery_state is not ExecutionRecoveryState.ADMITTED):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if not self._accepting or self.worker_installed(execution.execution_id):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         turn = await self._hydrate_attached_graph_recovery(
             execution, key, generation, runner=runner, principal=principal, authorization=authorization,
         )
         identity = await self._recovery_idempotency(execution)
         if identity.status is not IdempotencyStatus.STARTED or execution.mode is None or execution.planning is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         binding = await self._execution_binding(execution)
         step_store = (self._require_attached_graph_step_launch(execution, runner, binding)
                       if execution.restart_checkpoints else None)
@@ -2385,9 +2385,9 @@ class LocalExecutionBackend:
                 or execution.status is not ExecutionStatus.WAITING_DEFERRED
                 or execution.recovery_state is not ExecutionRecoveryState.WAITING
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if not self._accepting or self.worker_installed(execution.execution_id):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         self._require_attached_graph_step_source(execution, graph.turns)
         turn = await self._hydrate_attached_graph_recovery(
             execution, graph.key, graph.generation, runner=runner, principal=principal,
@@ -2417,23 +2417,23 @@ class LocalExecutionBackend:
 
         hydrate = await state.storage_group.read_many((state,), capture)
         if hydrate is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         snapshot = NativeCheckpoint.decode(await hydrate())
         if not isinstance(snapshot, NativeCheckpoint) or snapshot.state != "interrupted":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         history = tuple(native_checkpoint_messages(snapshot.messages, restore=True))
         if source is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         digest, size = MessageArchive().snapshot(history).encoded_digest()
         if (source[1:] != (digest, size) or source[0].count != len(history)
                 or history[:len(turn.history)] != turn.history
                 or not graph.step_store.can_reuse_message_root(source[0], raw_digest=digest, raw_size=size)):
             # The original checkpoint is the only authority for the earlier
             # attempt. Do not copy or synthesize a new Trace prefix.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         identity = await self._recovery_idempotency(execution)
         if identity.status is not IdempotencyStatus.STARTED or execution.mode is None or execution.planning is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         binding = await self.validate_recovery_inputs(execution)
         request = ExecutionRequest(
             turn.model_prompt or turn.prompt, principal, identity.idempotency_key, execution.memory_scope, execution.mode,
@@ -2451,7 +2451,7 @@ class LocalExecutionBackend:
         )
         observed = await self._execution.executions.get_observed(execution.execution_id, tenant_id=self._tenant_id)
         if observed is None or observed.value != resumed:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         resume = _DeferredResume(
             resumed, history, resolved, resumed.producer_generation, binding,
             snapshot.output_retries_used,
@@ -2466,7 +2466,7 @@ class LocalExecutionBackend:
         binding = turns._transcript_write_binding
         if (not isinstance(self._run_store, RuntimeAgentRunStore) or binding is None
                 or execution.durable_trace and not self._run_store._shares_graph_step_projection()):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         store, _, transcript_source = binding
         native = self._run_store.step_store
         state = self._execution.executions.state_store
@@ -2475,7 +2475,7 @@ class LocalExecutionBackend:
                 or transcript_source.storage_context.engine is not native.storage_context.engine
                 or transcript_source.store_key != native.store_key
                 or store.storage_group is not state.storage_group):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         return native
 
@@ -2485,14 +2485,14 @@ class LocalExecutionBackend:
         native = self._require_attached_graph_step_source(execution, runner._store)
         if (self._queue_deferred_graph is None
                 or execution.durable_trace and not runner._observes_turn_trace(binding)):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
         if any(leaf.commit.mode == "terminal" or leaf.commit.buffer is not None or leaf.record_http_bodies
                for feature in policy.capabilities for leaf in runtime_feature_leaves(feature)
                if isinstance(leaf, TraceCapability)):
             # Native Step and Trace must publish through the shared synchronous
             # boundary, not an independently sealed buffer.
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         return native
 
     async def _start_attached_graph(
@@ -2508,7 +2508,7 @@ class LocalExecutionBackend:
         if (request.files
                 or not (execution.durable_trace or execution.restart_checkpoints)
                 or self._execution_buffer is not None):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         binding = await self._execution_binding(execution, request.resolved_binding)
         if execution.restart_checkpoints:
             self._require_attached_graph_step_launch(execution, runner, binding)
@@ -2516,11 +2516,11 @@ class LocalExecutionBackend:
         await self._validate_start(request, execution)
         lease = task_invocation.task_lease
         if lease is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         identity = reservation.idempotency
         if dependency_hold_id is not None:
             if not dependency_hold_id.strip():
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             reservation = replace(reservation, execution=replace(
                 execution, dependency_hold_ids=(dependency_hold_id,),
             ))
@@ -2532,14 +2532,14 @@ class LocalExecutionBackend:
             task_admission=task_admission, task_invocation=task_invocation, binding=binding,
         )
         if receipt.idempotency.request_digest != identity.request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if not receipt.created:
             if (receipt.execution.status is ExecutionStatus.PENDING_START
                     or receipt.execution.status is ExecutionStatus.STARTED
                     and receipt.execution.producer_generation == 0):
                 # No confirmed producer: replay is only observation, not permission
                 # to install a new worker or advance the Graph turn generation.
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             if dependency_hold_id is not None and dependency_hold_id not in receipt.execution.dependency_hold_ids:
                 await self._execution.executions.acquire_dependency_hold(
                     receipt.execution.execution_id, tenant_id=self._tenant_id, hold_id=dependency_hold_id,
@@ -2563,7 +2563,7 @@ class LocalExecutionBackend:
         lease = task_invocation.task_lease
         if (lease is None or started.status is not ExecutionStatus.STARTED
                 or started.producer_generation != 0 or identity.status is not IdempotencyStatus.STARTED):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         graph_launch = (turns, turn.key, turn.generation, task_repository, lease)
         # The Task runner otherwise records this only after start returns, when
         # the provider can already be running. A failed capture must not dispatch.
@@ -2586,7 +2586,7 @@ class LocalExecutionBackend:
             )
             if state is not None and state[1] in {"cancelling", "cancelled", "succeeded", "failed"}:
                 return ExecutionHandle(state[0].execution_id, task_invocation_captured=True)
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
         handle = await self._launch_attached_graph(
             request, identity, claimed, turn, turns, principal=request.principal,
             terminal_notice=runner._terminal, producer_stopped=runner._producer_stopped,
@@ -2614,9 +2614,9 @@ class LocalExecutionBackend:
                 or self._execution_buffer is not None
                 or request.principal != principal or principal.tenant_id != self._tenant_id
                 or (principal.principal_id, principal.kind) != (execution.principal_id, execution.principal_kind)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         binding = await self._execution_binding(execution, request.resolved_binding)
         request = replace(request, user_prompt=turn.model_prompt or turn.prompt, files=(), resolved_binding=binding)
         await self._validate_start(request, execution)
@@ -2680,7 +2680,7 @@ class LocalExecutionBackend:
     ) -> None:
         owner = self._turn_owners.get(execution.execution_id)
         if owner is None and self._pending_turns.coordination is not None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if owner is not None:
             self._require_turn_dispatch(owner)
         if recovery_operation is not None and not self._accepting:
@@ -2697,10 +2697,10 @@ class LocalExecutionBackend:
         current = (captured.execution if captured is not None else
             await self.load_execution(execution.execution_id, tenant_id=self._tenant_id))
         if current is None or current.recovery is None or current.recovery_state is ExecutionRecoveryState.COMPLETED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         checkpoint = current
         if execution.stored_user_input is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         request = replace(
             request,
             user_prompt=await self.restore_user_input(execution),
@@ -2717,7 +2717,7 @@ class LocalExecutionBackend:
             or current.tool_response_ref != execution.tool_response_ref
             or current.tool_effects != execution.tool_effects
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -2730,23 +2730,23 @@ class LocalExecutionBackend:
                     safe_details={"phase": "recovery_launch_rejected"})
             return
         if current.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         session = None
         if current.session_id is not None:
             session = (captured.session if captured is not None else
                 await self._load_session(current.session_id, tenant_id=self._tenant_id))
             if session is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if session.status is SessionStatus.CLOSED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if session.status not in {
                 SessionStatus.OPEN,
                 SessionStatus.CLOSING,
                 SessionStatus.CLEANUP_REQUIRED,
             }:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if session.active_execution_id != current.execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         existing = self._tasks.get(execution.execution_id)
         if existing is not None:
             if not existing.done():
@@ -2823,12 +2823,12 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.status not in {
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         } or current.started_at is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.recovery is not None and current.recovery.terminal_handoff is not None:
             if current.recovery.handoff_phase is RecoveryHandoffPhase.COMPLETED:
                 return
@@ -3005,7 +3005,7 @@ class LocalExecutionBackend:
 
     def worker_failure(self, execution_id: str, *, tenant_id: str) -> AIError | None:
         if tenant_id != self._tenant_id:
-            return AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            return AIError(ErrorCode.AUTHORIZATION_DENIED)
         failure = self._worker_failures.get(execution_id)
         if failure is None:
             return None
@@ -3051,7 +3051,7 @@ class LocalExecutionBackend:
 
     async def wait_terminal(self, execution_id: str, *, tenant_id: str) -> None:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if not self.worker_installed(execution_id):
             return
         event = self._terminal_events.setdefault(execution_id, asyncio.Event())
@@ -3070,7 +3070,7 @@ class LocalExecutionBackend:
         if resolve is None:
             owner = self._turn_owners.get(execution.execution_id)
             if owner is not None and owner.graph_turn is not None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             return None
         actor = _execution_cancel_actor.get()
         principal = (actor[1] if actor is not None and actor[0] == execution.execution_id
@@ -3150,7 +3150,7 @@ class LocalExecutionBackend:
                 execution.root_execution_id, tenant_id=self._tenant_id,
             )
             if root is None or root.root_execution_id != root.execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             # Delegated calls inherit their root's task ownership, not the
             # child's optional invocation-capture marker.
             revoke = root.binding_kind == "agent" and not root.requires_task_invocation_capture
@@ -3211,7 +3211,7 @@ class LocalExecutionBackend:
             proof = native.child_approvals.get(execution_id)
             pending = None if execution.recovery is None else execution.recovery.pending_tools
             if proof is None or pending is None or not pending.approvals or pending.calls:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             def parent_stopped() -> bool:
                 return native.stopping or self._native_parents.get(native.key.turn_id) is not native
 
@@ -3296,7 +3296,7 @@ class LocalExecutionBackend:
             for call in (*pending.approvals, *pending.calls):
                 if call.operation_id is None or (call.tool_call_id in result
                         and result[call.tool_call_id] != call.operation_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 result[call.tool_call_id] = call.operation_id
         return result
 
@@ -3314,21 +3314,21 @@ class LocalExecutionBackend:
             arguments = normalize_json_value(call.args_as_dict())
             raw_metadata = normalize_json_value(metadata)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={}) from error
+            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT) from error
         if not isinstance(arguments, Mapping) or not isinstance(raw_metadata, Mapping):
-            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
         arguments = dict(arguments)
         metadata_value = raw_metadata.get("linktools")
         if metadata_value is not None:
             if not isinstance(metadata_value, Mapping):
-                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
             if (
                 metadata_value.get("kind") != "workspace_approval"
                 or not isinstance(metadata_value.get("version"), int)
                 or isinstance(metadata_value.get("version"), bool)
                 or metadata_value.get("version") != 1
             ):
-                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
             canonical_args = metadata_value.get("canonical_args")
             arguments_digest = metadata_value.get("arguments_digest")
             if (
@@ -3336,7 +3336,7 @@ class LocalExecutionBackend:
                 or not isinstance(arguments_digest, str)
                 or canonical_sha256(canonical_args) != arguments_digest
             ):
-                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
             arguments = dict(canonical_args)
             raw_metadata = {
                 key: value
@@ -3371,10 +3371,10 @@ class LocalExecutionBackend:
         graph_wait = None
         if owner is not None and owner.graph_turn is not None:
             if owner.graph_turns is None or owner.graph_wait_owner is None or owner.graph_interrupted_step is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             native, run_id, conversation_id, checkpoint_id = owner.graph_interrupted_step
             if continuation.source_agent_run_id != run_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             task_repository, task_lease = owner.graph_wait_owner
             graph_wait = GraphDeferredWait(
                 owner.graph_turns, owner.graph_turn.key, owner.graph_turn.generation, native,
@@ -3394,7 +3394,7 @@ class LocalExecutionBackend:
             if self._execution_buffer is not None:
                 captured, payload_ids = await self._execution_buffer.source_prefix(execution.execution_id)
                 if captured is not None and captured.terminal is not None:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
             pending_audit = await self._source_audit_prefix(execution.execution_id)
             committed = (
                 await self._runtime_commands.commit_deferred_checkpoint(
@@ -3421,7 +3421,7 @@ class LocalExecutionBackend:
             self._confirm_source_audits(execution.execution_id, len(pending_audit))
             if self._execution_buffer is not None:
                 if producer_generation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 self._execution_buffer.retire(execution.execution_id, producer_generation)
         if pending_audit:
             self._live_broker.confirm_events(
@@ -3492,7 +3492,7 @@ class LocalExecutionBackend:
                 **({"include_transcript": False} if execution.restart_checkpoints else {}),
             )
         if checkpoint is None or checkpoint.state != "interrupted":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return checkpoint
 
     async def claim_deferred_resume(
@@ -3501,7 +3501,7 @@ class LocalExecutionBackend:
         *, recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionRecord:
         if execution.recovery is None or execution.recovery.pending_tools is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         owner = self._turn_owners.get(execution.execution_id)
         native = None if owner is None else owner.native_parent
         if native is not None:
@@ -3523,9 +3523,9 @@ class LocalExecutionBackend:
         if recovery_operation is not None:
             receipt = await self._recovery_receipt(recovery_operation)
             if receipt is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if receipt.result_ref != recovery_operation.result_ref:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         return resumed
 
     async def read_deferred_payload(self, payload: StoredPayload) -> JsonValue:
@@ -3539,19 +3539,19 @@ class LocalExecutionBackend:
                 if payload.encoding == "base64":
                     value = json.loads(value)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         else:
             if payload.ref is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             raw = await read_runtime_object(self._checkpoint_objects, payload.ref)
             try:
                 value = json.loads(raw.decode("utf-8"))
             except (UnicodeError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         try:
             return normalize_json_value(value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     def bind_recovery_relaunch_guard(
         self, guard: Callable[[ExecutionRecord], Awaitable[bool]],
@@ -3642,7 +3642,7 @@ class LocalExecutionBackend:
                     tenant_id=self._tenant_id,
                 )
                 if checkpoint is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if checkpoint.recovery_state is ExecutionRecoveryState.COMPLETED:
                     return
                 if not self._accepting:
@@ -3657,7 +3657,7 @@ class LocalExecutionBackend:
                         tenant_id=self._tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                     if (
                         current.status
                         not in {
@@ -3694,7 +3694,7 @@ class LocalExecutionBackend:
         if execution.session_id is None:
             return True
         if execution.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         async def finish(
             status: ExecutionStatus, error_code: str,
@@ -3714,17 +3714,17 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if session is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if execution.status is ExecutionStatus.FINALIZING:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if session.status is SessionStatus.CLOSED:
             if execution.status is not ExecutionStatus.PENDING_START:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await finish(ExecutionStatus.FAILED, ErrorCode.SESSION_CONFLICT.value)
             return False
         if session.status in {SessionStatus.CLOSING, SessionStatus.CLEANUP_REQUIRED}:
             if execution.status is ExecutionStatus.FINALIZING:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if execution.status is ExecutionStatus.PENDING_START:
                 if session.active_execution_id == execution.execution_id:
                     await finish(ExecutionStatus.CANCELLED, ErrorCode.EXECUTION_CANCELLED.value)
@@ -3736,7 +3736,7 @@ class LocalExecutionBackend:
                         execution.recovery_state is not ExecutionRecoveryState.WAITING
                         or execution.recovery.pending_tools is None
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     operation_id = canonical_sha256(
                         {
                             "type": "linktools.ai.session-close-recovery-cancel",
@@ -3757,24 +3757,24 @@ class LocalExecutionBackend:
                         expected_status=ExecutionStatus.WAITING_DEFERRED,
                     )
                     if committed.status is not ExecutionStatus.CANCELLING:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if (committed.recovery is None
                             or committed.recovery_state is not ExecutionRecoveryState.ACTIVE
                             or committed.recovery.pending_tools is not None):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     execution = committed
                 elif execution.status is ExecutionStatus.CANCELLING:
                     if execution.recovery.pending_tools is not None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 elif (
                     execution.status is ExecutionStatus.STARTED
                     and execution.recovery_state is ExecutionRecoveryState.ACTIVE
                     and execution.recovery.pending_tools is not None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await finish(ExecutionStatus.CANCELLED, ErrorCode.EXECUTION_CANCELLED.value)
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return False
         if execution.status is ExecutionStatus.PENDING_START:
             if session.status is SessionStatus.OPEN:
@@ -3812,7 +3812,7 @@ class LocalExecutionBackend:
         source = outcome.object_source_domain
         reference = output.ref
         if source is None or reference is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         store = (
             self._checkpoint_objects
             if source is PersistenceDomain.CHECKPOINT
@@ -3826,19 +3826,19 @@ class LocalExecutionBackend:
         _require_atomic_execution_trace(checkpoint.durable_trace, self._execution_trace_atomic)
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         outcome = handoff.outcome
         if outcome.terminal_status in {
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         } and (handoff.conversation is not None or outcome.output is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         execution = await self.load_execution(
             checkpoint.execution_id,
             tenant_id=self._tenant_id,
         )
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if handoff.source_agent_run_id is not None:
             self._run_store.bind_execution_persistence(
                 handoff.source_agent_run_id, conversation=execution.conversation,
@@ -3854,7 +3854,7 @@ class LocalExecutionBackend:
             }
             and execution.status is not outcome.terminal_status
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.COMPLETED:
             await self._validate_committed_handoff(checkpoint)
             if execution.session_id is not None and execution.conversation:
@@ -3866,9 +3866,9 @@ class LocalExecutionBackend:
         if checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.PREPARED:
             if outcome.terminal_status is ExecutionStatus.SUCCEEDED:
                 if execution.conversation and execution.session_id is not None and handoff.conversation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if handoff.source_agent_run_id is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if execution.durable_trace and execution.status is not ExecutionStatus.SUCCEEDED:
                     await self._agent_run_lifecycle.materialize_from_recovery(
                         target=PersistenceDomain.TRACE,
@@ -3889,9 +3889,9 @@ class LocalExecutionBackend:
                         agent_run_checkpoint is None
                         or agent_run_checkpoint.state != "complete"
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if outcome.output is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await self._validate_handoff_output(outcome)
                 if execution.status is ExecutionStatus.CANCELLING:
                     checkpoint = await self._rewrite_prepared_success_handoff(
@@ -3919,9 +3919,9 @@ class LocalExecutionBackend:
                     ExecutionStatus.SUCCEEDED,
                 }
                 if execution.status not in allowed_statuses:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             elif outcome.output is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             try:
                 await self._resolve_handoff_conversation(checkpoint, handoff)
             except AIError as error:
@@ -3978,7 +3978,7 @@ class LocalExecutionBackend:
                 checkpoint.execution_id,
             )
             return execution
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def _recovery_idempotency(
         self,
@@ -3990,13 +3990,13 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if len(records) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         identity = records[0]
         if (
             identity.resource_kind is not ResourceKind.EXECUTION
             or identity.resource_id != execution.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return identity
 
     async def _ensure_recovery_idempotency(
@@ -4023,7 +4023,7 @@ class LocalExecutionBackend:
             identity.resource_kind is not ResourceKind.EXECUTION
             or identity.resource_id != execution.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if identity.status is expected_status:
             return identity
         if (
@@ -4041,7 +4041,7 @@ class LocalExecutionBackend:
                     updated_at=execution.updated_at,
                 ),
             )
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def _resolve_handoff_conversation(
         self, checkpoint: ExecutionRecord, handoff: RecoveryTerminalHandoff
@@ -4069,7 +4069,7 @@ class LocalExecutionBackend:
         )
         if session is None:
             if self._conversation_durable:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             _logger.info(
                 "recovery conversation resolve skipped: session lost execution=%s",
                 checkpoint.execution_id,
@@ -4078,17 +4078,17 @@ class LocalExecutionBackend:
         conversation_archive = self._run_stores[PersistenceDomain.CONVERSATION]
         if conversation_archive is not self._run_store:
             if handoff.source_agent_run_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             # PREPARED already references the published Conversation projection,
             # including any compaction summary. Native CP owns a different context.
             target_checkpoint = await conversation_archive.latest_checkpoint(
                 agent_run_id=handoff.source_agent_run_id,
             )
             if target_checkpoint is None or target_checkpoint.state != "complete":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         history_id = session.history_id or intent.next_cursor.history_id
         if history_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         end_message_index = await self._run_store.conversation_persistence.conversation_message_count(
             history_id=history_id,
             agent_run_id=intent.next_cursor.agent_run_id,
@@ -4104,9 +4104,9 @@ class LocalExecutionBackend:
         else:
             start_message_index = intent.expected_cursor.message_count
             if start_message_index is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if end_message_index <= start_message_index:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         async def commit_conversation(transaction) -> None:
             current = await self._legacy_sessions().get_in_transaction(
@@ -4117,12 +4117,12 @@ class LocalExecutionBackend:
             if current.continuation == effective_next_cursor:
                 return
             if current.status is SessionStatus.CLOSED:
-                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SESSION_CONFLICT)
             if (
                 current.active_execution_id != checkpoint.execution_id
                 or current.continuation != intent.expected_cursor
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await self._legacy_sessions().advance_continuation_in_transaction(
                 transaction,
                 intent.session_id,
@@ -4157,11 +4157,11 @@ class LocalExecutionBackend:
 
     async def _complete_handoff(self, checkpoint: ExecutionRecord) -> ExecutionRecord:
         if checkpoint.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.COMPLETED:
             return checkpoint
         if checkpoint.recovery.handoff_phase is not RecoveryHandoffPhase.PREPARED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         completed = replace(
             checkpoint,
             recovery=replace(checkpoint.recovery, handoff_phase=RecoveryHandoffPhase.COMPLETED, pending_tools=None),
@@ -4210,7 +4210,7 @@ class LocalExecutionBackend:
                 ExecutionStatus.CANCELLED,
             }:
                 return execution
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         finalizing = replace(
             execution,
             status=ExecutionStatus.FINALIZING,
@@ -4237,7 +4237,7 @@ class LocalExecutionBackend:
                 tenant_id=self._tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if current.status in {
                 ExecutionStatus.FINALIZING,
                 ExecutionStatus.CANCELLING,
@@ -4268,12 +4268,12 @@ class LocalExecutionBackend:
                 ExecutionStatus.CANCELLED,
             }
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (
             target_status is not ExecutionStatus.FAILED
             and error_diagnostics is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         outcome = handoff.outcome
         terminal_payload = _terminal_error_payload(
             error_code,
@@ -4317,9 +4317,9 @@ class LocalExecutionBackend:
                 tenant_id=self._tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if current.recovery.handoff_phase is not RecoveryHandoffPhase.PREPARED:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return current
         _logger.warning(
             "recovery success handoff rewritten: execution=%s status=%s",
@@ -4336,26 +4336,26 @@ class LocalExecutionBackend:
     ) -> ExecutionRecord:
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         outcome = handoff.outcome
         current = await self.load_execution(
             checkpoint.execution_id,
             tenant_id=self._tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         }:
             if current.status is not outcome.terminal_status:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return await finish(current)
         execution_ref = None
         if outcome.terminal_status is ExecutionStatus.SUCCEEDED:
             if outcome.output is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             execution_ref = outcome.output
             if (
                 outcome.output.kind == "object"
@@ -4363,7 +4363,7 @@ class LocalExecutionBackend:
             ):
                 reference = outcome.output.ref
                 if reference is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 payload = await read_runtime_object(self._checkpoint_objects, reference)
                 execution_ref = StoredPayload.object(
                     await put_runtime_object(
@@ -4378,14 +4378,14 @@ class LocalExecutionBackend:
                 current.session_id is not None
                 and current.status is not ExecutionStatus.FINALIZING
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif current.status not in {
             ExecutionStatus.PENDING_START,
             ExecutionStatus.STARTED,
             ExecutionStatus.FINALIZING,
             ExecutionStatus.CANCELLING,
         }:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         expected_idempotency_status = (
             IdempotencyStatus.RESERVED
             if current.status is ExecutionStatus.PENDING_START
@@ -4425,7 +4425,7 @@ class LocalExecutionBackend:
             if history_id is None and retained_session is not None:
                 history_id = retained_session.history_id
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             end = await self._run_store.conversation_persistence.conversation_message_count(
                 history_id=history_id, agent_run_id=intent.next_cursor.agent_run_id,
                 tenant_id=self._tenant_id,
@@ -4433,7 +4433,7 @@ class LocalExecutionBackend:
             expected_continuation = replace(intent.next_cursor, history_id=history_id, message_count=end)
             if (start is None or end <= start or retained_session is None
                     or retained_session.continuation != expected_continuation):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             conversation_message_range = (start, end)
         handoff_started = False
 
@@ -4494,7 +4494,7 @@ class LocalExecutionBackend:
     ) -> None:
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         execution = await self.load_execution(
             checkpoint.execution_id,
             tenant_id=self._tenant_id,
@@ -4507,35 +4507,35 @@ class LocalExecutionBackend:
             != dict(handoff.outcome.safe_error_details)
             or execution.error_diagnostics != handoff.outcome.error_diagnostics
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         repository = self._execution.executions
         result = await repository.state_store.read(
             lambda _transaction: repository.get_result(checkpoint.execution_id, tenant_id=self._tenant_id)
         )
         if result is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (
             result.stop_reason is not handoff.outcome.stop_reason
             or result.usage != handoff.outcome.usage
             or result.created_at != handoff.outcome.result_created_at
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if handoff.outcome.terminal_status is ExecutionStatus.SUCCEEDED:
             if (
                 result.output is None
                 or handoff.outcome.output is None
                 or result.output.digest != handoff.outcome.output.digest
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif result.output is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         records = await self._execution.idempotency.list_by_resource(
             ResourceKind.EXECUTION,
             checkpoint.execution_id,
             tenant_id=self._tenant_id,
         )
         if len(records) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         expected_status = (
             IdempotencyStatus.COMPLETED
             if handoff.outcome.terminal_status is ExecutionStatus.SUCCEEDED
@@ -4547,7 +4547,7 @@ class LocalExecutionBackend:
             records[0].status is not expected_status
             or records[0].error_code != handoff.outcome.error_code
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     def preflight_handoff(self) -> None:
         if any(owner.admitting or any(not task.done() for task in owner.admissions)
@@ -4787,7 +4787,7 @@ class LocalExecutionBackend:
                 return
             coordinator = self._pending_turns.coordination
             if coordinator is None or turn.coordination is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             if await coordinator.read_owner(execution_id, tenant_id=self._tenant_id) is not None:
                 raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
                               safe_details={"phase": "pending_cleanup_owner"})
@@ -4899,13 +4899,13 @@ class LocalExecutionBackend:
         tenant_id: str,
     ) -> None:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         task = self._tasks.get(execution_id)
         if task is not None and not task.done():
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         recovery_task = self._recovery_reconcile_tasks.get(execution_id)
         if recovery_task is not None and not recovery_task.done():
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         execution_tasks = self._execution_task_map().get(execution_id)
         pending_execution_tasks = tuple(
             task
@@ -4918,7 +4918,7 @@ class LocalExecutionBackend:
                 execution_id,
                 len(pending_execution_tasks),
             )
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if execution_id in self._worker_failures and (
             self._execution_buffer is not None and self._execution_buffer.has_scope(execution_id)
             or isinstance(self._run_store, RuntimeAgentRunStore)
@@ -4926,7 +4926,7 @@ class LocalExecutionBackend:
         ):
             await self._release_revoked_failed_producers((execution_id,))
             if execution_id in self._worker_failures:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         if self._execution_buffer is not None:
             self._execution_buffer.release_owner(execution_id)
         if task is not None:
@@ -4953,7 +4953,7 @@ class LocalExecutionBackend:
     ) -> None:
         if (execution.producer_generation != producer_generation
                 or execution.producer_claim_id is None):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         for operation in operations:
             current = await self._runtime_commands.reconcile_tool_turn_takeover(
                 operation.tool_operation_id, execution_id=execution.execution_id,
@@ -4961,9 +4961,9 @@ class LocalExecutionBackend:
                 producer_claim_id=execution.producer_claim_id,
             )
             if current.status in {ToolOperationStatus.EFFECT_UNKNOWN, ToolOperationStatus.CANCELLED}:
-                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
             if current.status is ToolOperationStatus.CLAIMED:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
 
     async def validate_preload_skill_inputs(
         self, binding: AgentBinding, inputs: tuple[Mapping[str, JsonValue], ...],
@@ -4983,7 +4983,7 @@ class LocalExecutionBackend:
         self, reference: RuntimePayloadRef,
     ) -> RepositoryInstructions | None:
         if reference.source_domain is not PersistenceDomain.EXECUTION:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         payload = reference.payload
         value = payload.decode() if payload.kind == "inline" else json.loads(await read_runtime_object(self._execution_objects, payload.ref))
         if isinstance(value, Mapping) and value.get("kind") == "execution-context":
@@ -5030,10 +5030,10 @@ class LocalExecutionBackend:
                     raise
                 current = await self.load_execution(current.execution_id, tenant_id=self._tenant_id)
                 if current is None or current.status is not ExecutionStatus.STARTED:
-                    raise AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={}) from error
+                    raise AIError(ErrorCode.EXECUTION_CANCELLED) from error
         accepted = await self.load_input_context(current.input_context)
         if accepted is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return current, accepted
 
     async def _read_stopped_admission(self, execution_id: str) -> ExecutionRecord | None:
@@ -5087,7 +5087,7 @@ class LocalExecutionBackend:
                     execution_id, tenant_id=self._tenant_id
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
                 checkpoint = current
             else:
                 # Preparation has no producer authority. The attempt CAS checks
@@ -5095,7 +5095,7 @@ class LocalExecutionBackend:
                 current = initial_attempt.execution
                 checkpoint = initial_attempt.execution
             if checkpoint is None or checkpoint.recovery is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if checkpoint.recovery_state is ExecutionRecoveryState.ADMITTED:
                 admission_claim = AgentAttemptClaim(
                     execution_id=execution_id,
@@ -5134,7 +5134,7 @@ class LocalExecutionBackend:
                     )
             elif checkpoint.recovery_state is ExecutionRecoveryState.WAITING:
                 if current.status is not ExecutionStatus.WAITING_DEFERRED:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 resume = await self._recovery_coordinator.reconcile_waiting_deferred(
                     current,
                     binding=request.resolved_binding,
@@ -5145,12 +5145,12 @@ class LocalExecutionBackend:
                 checkpoint = resume.execution
                 producer_generation = resume.producer_generation
             elif checkpoint.recovery_state is not ExecutionRecoveryState.ACTIVE:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if (
                 current.status is not ExecutionStatus.STARTED
                 or (checkpoint.recovery.agent_run_id is None and prepared_admission is None)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             binding = await self._execution_binding(current, request.resolved_binding)
             compiled_agent = binding.compiled_agent
             accepted_context = await self.load_input_context(current.input_context)
@@ -5173,7 +5173,7 @@ class LocalExecutionBackend:
             if producer_generation is None and resume is not None:
                 producer_generation = resume.producer_generation
             if producer_generation is None and prepared_admission is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             agent_conversation_id = make_agent_conversation_id(
                 namespace=self._namespace,
                 tenant_id=self._tenant_id,
@@ -5184,7 +5184,7 @@ class LocalExecutionBackend:
                 None if current.session_id is None else
                 await self._load_session(current.session_id, tenant_id=self._tenant_id))
             if current.session_id is not None and session is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             session_metadata: Mapping[str, JsonValue] = (
                 graph_turn.session_metadata if graph_turn is not None else {} if session is None else session.metadata
             )
@@ -5237,7 +5237,7 @@ class LocalExecutionBackend:
                 )
                 if recovery_history_checkpoint is None:
                     if recovery_run is not None:
-                        raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
+                        raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
                     if (
                         self._tool_operations is not None
                         and await self._tool_operations.list_by_agent_run(
@@ -5245,7 +5245,7 @@ class LocalExecutionBackend:
                             tenant_id=self._tenant_id, execution_id=execution_id,
                         )
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     # Attempt admission can commit before the first model checkpoint.
                     recovery_history_agent_run_id = None
                     exact_recovery_context = False
@@ -5262,19 +5262,19 @@ class LocalExecutionBackend:
                                 or operation.agent_run_id != recovery_history_agent_run_id
                                 or operation.tool_call_id in recovery_operation_ids
                                 and recovery_operation_ids[operation.tool_call_id] != operation.tool_operation_id):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         recovery_operation_ids[operation.tool_call_id] = operation.tool_operation_id
                     missing = tuple(identity for identity in recovery_operation_ids.values() if identity not in operations)
                     if missing:
                         for operation in await self._tool_operations.get_operations(missing, tenant_id=self._tenant_id):
                             if (operation.execution_id != execution_id
                                     or recovery_operation_ids.get(operation.tool_call_id) != operation.tool_operation_id):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             operations[operation.tool_operation_id] = operation
                     if graph_turn is not None and resume is not None:
                         pending = checkpoint.recovery.pending_tools
                         if pending is None or pending.source_agent_run_id != recovery_history_agent_run_id:
-                            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                         approved = tuple(item for item in pending.approvals
                                          if isinstance(resume.results.approvals.get(item.tool_call_id), ToolApproved))
                         for item in approved:
@@ -5284,7 +5284,7 @@ class LocalExecutionBackend:
                                     or operation.status not in {ToolOperationStatus.PENDING,
                                                                 ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
                                     or operation.status is ToolOperationStatus.PENDING and operation.owner is not None):
-                                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+                                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
                         graph_pending_approvals = frozenset(item.operation_id for item in approved
                             if operations[item.operation_id].status is ToolOperationStatus.PENDING)
                         settled = {item.operation_id for item in pending.approvals if item not in approved}
@@ -5293,7 +5293,7 @@ class LocalExecutionBackend:
                                     and not (operation.status is ToolOperationStatus.CANCELLED
                                              and operation.tool_operation_id in settled))
                                for operation in operations.values()):
-                            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+                            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
                         unresolved = ()
                     else:
                         unresolved = tuple(operation for operation in operations.values()
@@ -5314,7 +5314,7 @@ class LocalExecutionBackend:
                                 tenant_id=self._tenant_id,
                             )
                             if persisted is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             recovered = await self._check_reconcile_tool_effects(
                                 persisted, producer_generation=producer_generation,
                             )
@@ -5338,10 +5338,10 @@ class LocalExecutionBackend:
                 elif recovery_history_agent_run_id is not None:
                     output_retries_used = recovery_history_checkpoint.output_retries_used
                     if output_retries_used is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     context_messages = recovery_history_checkpoint.context_messages
                     if context_messages is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in context_messages))
                     history = list(loaded_context.model_messages())
                 elif accepted_context is not None:
@@ -5425,7 +5425,7 @@ class LocalExecutionBackend:
             )
             if current.memory_scope is not None and selected_memory:
                 if self._memory_store_factory is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 memory = self._memory_store_factory(
                     self._tenant_id,
                     current.execution_id,
@@ -5471,7 +5471,7 @@ class LocalExecutionBackend:
                         session_history_start = accepted_context.replace_history_system_prompt
             if prepared_admission is not None:
                 if prepared_context is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 try:
                     pending = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
                     if pending is None:
@@ -5624,7 +5624,7 @@ class LocalExecutionBackend:
                 repository_overlay,
             )
             if current.producer_generation != producer_generation or current.producer_claim_id is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             tool_repository = self._tool_operations
             pending_tools = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
             tool_operations = (
@@ -5669,7 +5669,7 @@ class LocalExecutionBackend:
             if original_input.codec == "text" and original_input.payload.kind == "object":
                 prompt = await self.restore_user_input(current)
                 if not isinstance(prompt, str):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 original_input = replace(original_input, payload=StoredPayload.inline_text(prompt))
             public_context = AgentContext(
                 app=self._app,
@@ -5783,7 +5783,7 @@ class LocalExecutionBackend:
                     tenant_id=self._tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 terminal = current.status in {
                     ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
                 }
@@ -5890,7 +5890,7 @@ class LocalExecutionBackend:
             if graph_turn is not None and not isinstance(result, DeferredToolRequests):
                 assert graph_turns is not None
                 if agent_run_id is None or producer_generation is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                 try:
                     committed = await self._commit_attached_graph_success(
                         current, binding, result.output, result.usage, agent_run_id,
@@ -5909,7 +5909,7 @@ class LocalExecutionBackend:
                 if owner is not None:
                     owner.attempt = None
                 if checkpoint is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await self.promote_pending_execution(execution_id)
                 try:
                     deferred = await self._recovery_coordinator.commit_deferred_pause(
@@ -5971,7 +5971,7 @@ class LocalExecutionBackend:
                     tenant_id=self._tenant_id,
                 )
                 if persisted is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from terminal_error
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from terminal_error
                 publish_readback = False
                 if persisted.status in {
                     ExecutionStatus.SUCCEEDED,
@@ -6020,7 +6020,7 @@ class LocalExecutionBackend:
                             execution_id, tenant_id=self._tenant_id,
                         )
                         if retained_result is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from terminal_error
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from terminal_error
                         try:
                             await self._runtime_commands.verify_conversation_turn(committed, retained_result)
                         except AIError as publication_error:
@@ -6067,13 +6067,13 @@ class LocalExecutionBackend:
                 if observed is not None and observed.status is ExecutionStatus.CANCELLING:
                     assert graph_turns is not None
                     if producer_generation is None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     await self._reconcile_cancelled_tool_claims(observed)
                     effects, active_claims = await self._reconcile_tool_effects(
                         execution_id, tenant_id=self._tenant_id,
                     )
                     if effects or active_claims:
-                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN if effects else ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN if effects else ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     settled = await self._commit_attached_graph_error(
                         observed, ExecutionStatus.CANCELLED, self._captured_usage.get(execution_id, UsageMetrics()),
                         turn=graph_turn, turns=graph_turns, producer_generation=producer_generation,
@@ -6130,7 +6130,7 @@ class LocalExecutionBackend:
                         safe_details={"phase": "runtime_handoff", "active_tool_claims": active_claims})
                 if effects:
                     current = await self._commit_recovery_required(
-                        current, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={}), effects,
+                        current, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN), effects,
                         producer_generation=producer_generation,
                     )
                 elif not current.restart_checkpoints:
@@ -6322,10 +6322,10 @@ class LocalExecutionBackend:
         start = self._execution_buffer.audit_position(execution_id)
         if captured is None:
             if start:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return ()
         if start > len(captured.audit_events):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return captured.audit_events[start:]
 
     def _confirm_source_audits(self, execution_id: str, count: int) -> None:
@@ -6352,7 +6352,7 @@ class LocalExecutionBackend:
             previous, ids = await buffer.source_prefix(current.execution_id)
         if buffer.rejection_settled(current.execution_id):
             if commit.execution.status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return commit, None if previous is None else previous.checkpoint_payload, ids
         logical_execution = commit.execution
         if previous is not None:
@@ -6383,7 +6383,7 @@ class LocalExecutionBackend:
             return await self._prepare_source_terminal_payload(current, commit)
         selected, ids = await buffer.read(current.execution_id)
         if selected.terminal is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         # Source-owned admission fields may already be materialized (promotion).
         # Newly produced result bytes always come from the selected buffer entry.
         selected_commit = replace(selected.terminal, execution=replace(
@@ -6433,7 +6433,7 @@ class LocalExecutionBackend:
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         } or execution.event_seq < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         page = await self._execution.events.list(
             execution.execution_id,
             tenant_id=self._tenant_id,
@@ -6441,7 +6441,7 @@ class LocalExecutionBackend:
             limit=1,
         )
         if len(page.items) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         event = page.items[0]
         expected_type = (
             ExecutionEventType.EXECUTION_SUCCEEDED
@@ -6454,7 +6454,7 @@ class LocalExecutionBackend:
             event.event_seq != execution.event_seq
             or event.event_type != expected_type
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         self._publish_terminal_event(
             execution.execution_id,
             event_type=expected_type,
@@ -6491,7 +6491,7 @@ class LocalExecutionBackend:
         )
         current = None if observed is None else observed.value
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if producer_generation is None:
             if admission is None or admission.agent_run_seq != 0:
                 return None
@@ -6553,7 +6553,7 @@ class LocalExecutionBackend:
         else:
             current = await self.load_execution(execution.execution_id, tenant_id=self._tenant_id)
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -6595,7 +6595,7 @@ class LocalExecutionBackend:
         if current.restart_checkpoints:
             self._require_attached_graph_step_source(current, turns)
             if current.agent_run_seq < 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             step = (
                 self._run_store.step_store,
                 make_agent_run_id(namespace=self._namespace, tenant_id=self._tenant_id,
@@ -6654,7 +6654,7 @@ class LocalExecutionBackend:
             encoded_body += len(canonical_json_bytes({"output_ref": list(output_ref)}))
         encoded_refs = len(canonical_json_bytes([list(item) for item in binding_refs])) if binding_refs else 0
         if encoded_body + encoded_refs > turn.terminal_bytes:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
 
         now = datetime.now(timezone.utc)
         commit = ExecutionTerminalCommit(
@@ -6692,12 +6692,12 @@ class LocalExecutionBackend:
         if status is ExecutionStatus.CANCELLED:
             if (current.status is not ExecutionStatus.CANCELLING
                     or error_code != ErrorCode.EXECUTION_CANCELLED.value or error_diagnostics is not None):
-                raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
             event_type, stop_reason = ExecutionEventType.EXECUTION_CANCELLED, StopReason.CANCELLED
         elif status is ExecutionStatus.FAILED and current.status is ExecutionStatus.STARTED and error_code:
             event_type, stop_reason = ExecutionEventType.EXECUTION_FAILED, StopReason.ERROR
         else:
-            raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
         now = datetime.now(timezone.utc)
         commit = ExecutionTerminalCommit(
             current.revision,
@@ -6733,7 +6733,7 @@ class LocalExecutionBackend:
             not isinstance(self._agent_run_lifecycle, RuntimeAgentRunStore)
             or self._execution_buffer is not None
         ):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         plan: ExecutionTerminalSealPlan | None = None
         trace_root = None
         raw_suffix = None
@@ -6743,7 +6743,7 @@ class LocalExecutionBackend:
         step_alias = None if owner is None else owner.graph_step_alias
         status = commit.execution.status
         if current.restart_checkpoints and status is ExecutionStatus.SUCCEEDED and step_alias is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         try:
             if current.durable_trace:
                 trace = self._agent_run_lifecycle
@@ -6755,7 +6755,7 @@ class LocalExecutionBackend:
                 )
                 if commit.execution.status is ExecutionStatus.SUCCEEDED:
                     if trace_run_id is None or trace_messages is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     trace_root = await trace.capture_attached_trace_suffix(
                         plan, execution_id=current.execution_id, agent_run_id=trace_run_id,
                         producer_generation=producer_generation, approved_prefix=turn.history,
@@ -6773,7 +6773,7 @@ class LocalExecutionBackend:
                 )
                 if (trace_run_id != step_run or trace_messages is None or root.count != len(recorded)
                         or root.count <= prefix or (not media and tuple(trace_messages) != tuple(recorded))):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 # The complete Step owns the context projection; its consumed
                 # attachments need not match the live provider representation.
                 # Grouped settlement verifies the exact root and terminal output.
@@ -6786,20 +6786,20 @@ class LocalExecutionBackend:
             async with self._audit_lock(current.execution_id):
                 owner = self._turn_owners.get(current.execution_id)
                 if owner is None or owner.producer_generation != producer_generation:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 if commit.execution.status is not ExecutionStatus.CANCELLED:
                     self._require_turn_dispatch(owner)
                 checkpoint: tuple[SqlStepStore, str, str, str | None, int] | None = owner.graph_step_checkpoint
                 if current.restart_checkpoints and status is not ExecutionStatus.SUCCEEDED:
                     if (current.recovery is None or current.recovery.pending_tools is not None
                             or current.recovery_state is not ExecutionRecoveryState.ACTIVE):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     marker = owner.graph_step_terminal_marker
                     if marker is None or marker[1].outcome != status.value.lower():
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     native, event = marker
                     if trace_run_id != event.run_id or event.conversation_id is None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     if checkpoint is None:
                         # Failed/cancelled native runs can supply a committed
                         # lifecycle marker with no COMPLETE transcript snapshot.
@@ -6807,7 +6807,7 @@ class LocalExecutionBackend:
                             native, event.run_id, event.conversation_id, None, len(turn.history),
                         )
                 if current.restart_checkpoints != (checkpoint is not None):
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
                 pending = await self._source_audit_prefix(current.execution_id)
                 committed = await self._runtime_commands._commit_canonical_graph_terminal(
                     commit, expected_execution=current, turns=turns, key=turn.key,
@@ -6888,7 +6888,7 @@ class LocalExecutionBackend:
                 if owner.observed is None:
                     owner.observed = await repository.get_observed(turn.key.turn_id, tenant_id=self._tenant_id)
                 if owner.observed is None:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 receipt = await self._runtime_commands.commit_tool_admission_boundary(
                     request, execution=owner.observed, observed=observed, known_new=known_new,
                     stores=(store,), write=require_graph,
@@ -6927,7 +6927,7 @@ class LocalExecutionBackend:
         graph_guard = graph_cancel_guard = None
         if owner.graph_turn is not None:
             if owner.graph_turns is None or turn_fence is not None:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             self._require_attached_graph_step_source(execution, owner.graph_turns)
             graph_store, graph_guard = self._runtime_commands._canonical_graph_producer_boundary(
                 turns=owner.graph_turns, key=owner.graph_turn.key, generation=owner.graph_turn.generation,
@@ -6940,11 +6940,11 @@ class LocalExecutionBackend:
         if owner.observed is None or owner.observed.value != execution:
             owner.observed = await repository.get_observed(execution.execution_id, tenant_id=self._tenant_id)
         if owner.observed is None or owner.observed.value != execution:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         captured_session = None if owner.attempt is None else owner.attempt.session
         generation, claim_id = execution.producer_generation, execution.producer_claim_id
         if generation is None or claim_id is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         async def verify_native(*, run, events, snapshot, receipt: StepWriteReceipt) -> bool:
             if run is not None:
@@ -6999,7 +6999,7 @@ class LocalExecutionBackend:
                 observed = await repository.get_observed(execution.execution_id, tenant_id=self._tenant_id)
                 if (observed is None or observed.value.producer_generation != generation
                         or observed.value.producer_claim_id != claim_id):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 owner.observed = observed
             observed = owner.observed
             next_record = observed.value
@@ -7009,14 +7009,14 @@ class LocalExecutionBackend:
                 nonlocal observed, next_record, written
                 transaction = group.transaction(state)
                 if not isinstance(transaction, SqlStateTransaction):
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 if joint:
                     current = await repository.get_observed_in_transaction(
                         transaction, execution.execution_id, tenant_id=self._tenant_id,
                     )
                     if (current is None or current.value.producer_generation != generation
                             or current.value.producer_claim_id != claim_id):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     observed = current
                     next_record = current.value
                     owner.observed = current
@@ -7080,7 +7080,7 @@ class LocalExecutionBackend:
                                 write=write, readback_write=readback_write, stores=participants,
                             )
                             if committed is None:
-                                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_projection_commit"})
                             return committed
                         if joint:
                             async with self._run_store.native_event_publication(agent_run_id):
@@ -7112,7 +7112,7 @@ class LocalExecutionBackend:
                             continue
                         owner.observed = None
                         if actual is not None and actual.value.status is ExecutionStatus.CANCELLING:
-                            raise AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={}) from error
+                            raise AIError(ErrorCode.EXECUTION_CANCELLED) from error
                         raise
 
             task = asyncio.create_task(persist(), name=f"ai-step-boundary-{execution.execution_id}")
@@ -7123,7 +7123,7 @@ class LocalExecutionBackend:
             session = captured_session if owner.attempt is None else owner.attempt.session
             owner.attempt = _InitialAttemptCapture(confirmed.value, session)
             if written is None:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_boundary_publish"})
             native.confirm_prepared_step(written)
             if owner.graph_turn is not None and terminal:
                 for event in native.events_from_receipt(written):
@@ -7171,7 +7171,7 @@ class LocalExecutionBackend:
                 if owner.observed is None or owner.attempt is None:
                     owner.observed = await repository.get_observed(execution.execution_id, tenant_id=self._tenant_id)
                 if owner.observed is None:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 receipt = await self._runtime_commands.commit_tool_admission_boundary(
                     request, execution=owner.observed, observed=observed,
                     write=write, readback_write=readback, known_new=known_new, turn_fence=turn_fence,
@@ -7213,7 +7213,7 @@ class LocalExecutionBackend:
                 error_code=error_code, write=write,
             )
             if written is None:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_outcome_publish"})
             native.confirm_prepared_step(written)
             return result
 
@@ -7281,9 +7281,9 @@ class LocalExecutionBackend:
                     execution.session_id, tenant_id=self._tenant_id,
                 )
             if session is not None and session.session_id != execution.session_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if session is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             history_id = session.history_id or (
                 None
                 if session.continuation is None
@@ -7308,7 +7308,7 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if base is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if base.agent_run_seq == 0:
             return None
         base_agent_run_id = make_agent_run_id(
@@ -7325,7 +7325,7 @@ class LocalExecutionBackend:
 
     def _recovery_commands_for(self, execution_id: str) -> RuntimeRecoveryCommands:
         if self._tool_operations is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return RuntimeRecoveryCommands(
             self._execution.executions,
             self._execution.events,
@@ -7349,16 +7349,16 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if expected_revision is not None and current.revision != expected_revision:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if current.status is ExecutionStatus.RECOVERY_REQUIRED:
             return current
         if current.status not in {
             ExecutionStatus.STARTED,
             ExecutionStatus.CANCELLING,
         }:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         details: dict[str, JsonValue] = {
             "execution_id": current.execution_id,
             "phase": "tool_effect",
@@ -7375,7 +7375,7 @@ class LocalExecutionBackend:
                 None,
             )
             if selected is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif len(effects) == 1:
             selected = effects[0]
         if selected is not None:
@@ -7409,7 +7409,7 @@ class LocalExecutionBackend:
                 if captured is not None and (captured.terminal is not None or captured.checkpoint_payload is not None):
                     # This control boundary only covers admission and audits,
                     # not an uncommitted terminal/checkpoint candidate.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             pending = await self._source_audit_prefix(current.execution_id)
             committed = await self._recovery_commands_for(
                 current.execution_id
@@ -7482,7 +7482,7 @@ class LocalExecutionBackend:
         tenant_id: str,
     ) -> tuple[ExecutionRecoveryEffect, ...]:
         if self._tool_operations is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         records = await self._tool_operations.list_by_execution(
             execution_id,
             tenant_id=tenant_id,
@@ -7512,7 +7512,7 @@ class LocalExecutionBackend:
             if record.status is ToolOperationStatus.CLAIMED:
                 if (execution.status is not ExecutionStatus.CANCELLING
                         or execution.producer_generation < 1 or execution.producer_claim_id is None):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 await self._runtime_commands.reconcile_tool_turn_cancellation(
                     record.tool_operation_id, execution_id=execution.execution_id,
                     producer_generation=execution.producer_generation,
@@ -7627,10 +7627,10 @@ class LocalExecutionBackend:
         recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if self._has_graph_execution_link is not None and await self._has_graph_execution_link(execution_id):
             # This entry has no Task lease or graph-recovery receipt.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if recovery_operation is not None:
             task = asyncio.create_task(self._recover_keyed_execution(
                 execution_id, expected_revision, recovery_operation,
@@ -7643,7 +7643,7 @@ class LocalExecutionBackend:
             return result
         task = self._tasks.get(execution_id)
         if task is not None and not task.done():
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         execution, _ = await self._recovery_coordinator.recover_execution(
             execution_id, tenant_id=tenant_id, expected_revision=expected_revision,
         )
@@ -7656,7 +7656,7 @@ class LocalExecutionBackend:
             operation.operation_id, tenant_id=self._tenant_id,
         )
         if receipt is not None and not operation_identity_matches(receipt, operation):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         return receipt
 
     async def _replay_recovery(
@@ -7665,10 +7665,13 @@ class LocalExecutionBackend:
         if receipt.status in {OperationStatus.SUCCEEDED, OperationStatus.CANCELLED}:
             execution = await self.load_execution(receipt.resource_id, tenant_id=self._tenant_id)
             if execution is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             return execution
         if receipt.status is OperationStatus.FAILED:
-            raise AIError(ErrorCode(receipt.error_code or ErrorCode.STORAGE_INTEGRITY_ERROR), safe_details={})
+            raise AIError.from_durable(
+                ErrorCode(receipt.error_code or ErrorCode.STORAGE_INTEGRITY_ERROR),
+                phase="execution_recovery_replay",
+            )
         raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
             operation_id=receipt.operation_id,
             safe_details={"phase": "execution_recover_in_progress"})
@@ -7707,7 +7710,9 @@ class LocalExecutionBackend:
         if current.status is ExecutionStatus.FAILED:
             code = current.error_code or ErrorCode.INTERNAL_ERROR.value
             await self._settle_recovery(receipt, OperationStatus.FAILED, error_code=code)
-            raise AIError(ErrorCode(code), safe_details={})
+            raise AIError.from_durable(
+                ErrorCode(code), phase="execution_recovery_finalize", safe_details=current.safe_error_details,
+            )
         await self._settle_recovery(receipt,
             OperationStatus.CANCELLED if current.status is ExecutionStatus.CANCELLED
             else OperationStatus.SUCCEEDED)
@@ -7730,10 +7735,10 @@ class LocalExecutionBackend:
             else:
                 return await self._replay_recovery(receipt)
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         worker = self._tasks.get(execution_id)
         if worker is not None and not worker.done():
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         try:
             result, launched = await self._recovery_coordinator.recover_execution(
                 execution_id, tenant_id=self._tenant_id, expected_revision=expected_revision,
@@ -7761,17 +7766,19 @@ class LocalExecutionBackend:
         if receipt is None:
             if not launched and result.status is ExecutionStatus.WAITING_DEFERRED:
                 return result
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if launched or result.status is ExecutionStatus.SUCCEEDED:
             status = OperationStatus.SUCCEEDED
         elif result.status is ExecutionStatus.FAILED:
             code = result.error_code or ErrorCode.INTERNAL_ERROR.value
             await self._settle_recovery(receipt, OperationStatus.FAILED, error_code=code)
-            raise AIError(ErrorCode(code), safe_details={})
+            raise AIError.from_durable(
+                ErrorCode(code), phase="execution_recovery_result", safe_details=result.safe_error_details,
+            )
         elif result.status is ExecutionStatus.CANCELLED:
             status = OperationStatus.CANCELLED
         else:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         await self._settle_recovery(receipt, status)
         return result
 
@@ -7782,7 +7789,7 @@ class LocalExecutionBackend:
         tenant_id: str,
     ) -> ToolOperationRecord | None:
         if self._tool_operations is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._tool_operations.get_operation(
             operation_id,
             tenant_id=tenant_id,
@@ -7857,7 +7864,7 @@ class LocalExecutionBackend:
             cancel.extend(value for value in values
                 if value.operation_kind is OperationKind.EXECUTION_CANCEL)
             if len(cancel) > 256:
-                raise AIError(ErrorCode.TOO_MANY_PENDING_OPERATIONS, safe_details={})
+                raise AIError(ErrorCode.TOO_MANY_PENDING_OPERATIONS)
             if len(values) < 257:
                 return tuple(cancel)
             after_sequence = values[-1].sequence
@@ -7873,7 +7880,7 @@ class LocalExecutionBackend:
         cancelling = execution
         if cancelling.status is ExecutionStatus.STARTED:
             if not operations:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             operation = operations[0]
             cancelling = await self.commit_cancel_checkpoint(
                 ExecutionCancelRequestCommit(
@@ -7890,9 +7897,9 @@ class LocalExecutionBackend:
                 cancelling.execution_id
             ).commit_cancel_claim(cancelling)
         elif cancelling.status is not ExecutionStatus.CANCELLING:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if cancelling.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         terminal = await self._commit_terminal(
             cancelling,
             ExecutionStatus.CANCELLED,
@@ -7918,7 +7925,7 @@ class LocalExecutionBackend:
             tenant_id=self._tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if current.status in {
             OperationStatus.SUCCEEDED,
             OperationStatus.CANCELLED,
@@ -7929,7 +7936,7 @@ class LocalExecutionBackend:
             OperationStatus.RUNNING,
             OperationStatus.EFFECT_UNKNOWN,
         }:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         updated = OperationLedgerRecord(
             current.operation_id,
             self._tenant_id,
@@ -7982,12 +7989,12 @@ class LocalExecutionBackend:
         references = await self._tool_operation_references(execution, source_agent_run_id)
         operation_id = references.get(tool_call_id)
         if operation_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         operation = await self._tool_operations.get_operation(operation_id, tenant_id=self._tenant_id)
         if operation is None:
             return
         if operation.execution_id != execution.execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         payload = StoredPayload.inline_bytes(canonical_json_bytes({
             "version": 1, "kind": "tool_call_failed",
             "message": decision.decision_message or "The tool call was denied.",
@@ -8005,13 +8012,13 @@ class LocalExecutionBackend:
         references = await self._tool_operation_references(execution, source_agent_run_id)
         operation_id = references.get(tool_call_id)
         if operation_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         operation = await self._tool_operations.get_operation(operation_id, tenant_id=self._tenant_id)
         if operation is None:
             return
         if supplied.resolution_kind == "succeeded":
             if supplied.supplied_at is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             encoded = encode_model_messages((ModelRequest(parts=[ToolReturnPart(
                 "runtime", result, tool_call_id=operation.tool_operation_id,
                 timestamp=supplied.supplied_at,
@@ -8022,7 +8029,7 @@ class LocalExecutionBackend:
             )
         else:
             if not isinstance(result, str) or supplied.resolution_kind not in {"retry", "failed"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             retry = supplied.resolution_kind == "retry"
             payload = StoredPayload.inline_bytes(canonical_json_bytes({
                 "version": 1, "kind": "tool_call_rejected" if retry else "tool_call_failed",
@@ -8101,7 +8108,7 @@ class LocalExecutionBackend:
         producer_generation: int | None = None,
     ) -> ExecutionRecord:
         if execution.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         owner = self._turn_owners.get(execution.execution_id)
         if owner is not None:
             owner.attempt = None
@@ -8160,13 +8167,13 @@ class LocalExecutionBackend:
                     execution.execution_id, tenant_id=self._tenant_id,
                 )
                 if control is not None and control.producer_generation > producer_generation:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_CONFLICT) from error
             current = await self._execution.executions.get_recovery(
                 execution.execution_id,
                 tenant_id=self._tenant_id,
             )
             if current is None or current.recovery is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
             if (current.recovery_state is not ExecutionRecoveryState.ACTIVE
                     or current.recovery.agent_run_id != execution.recovery.agent_run_id):
                 raise
@@ -8232,9 +8239,9 @@ class LocalExecutionBackend:
                 tenant_id=self._tenant_id,
             )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if expected_revision is not None and current.revision != expected_revision:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if current.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -8247,7 +8254,7 @@ class LocalExecutionBackend:
         if owner is not None and owner.graph_turn is not None:
             if (owner.graph_turns is None or producer_generation is None or output is not None
                     or status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} or not error_code):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             if current.status is ExecutionStatus.CANCELLING:
                 status, error_code, error_diagnostics = ExecutionStatus.CANCELLED, ErrorCode.EXECUTION_CANCELLED.value, None
             return await self._commit_attached_graph_error(
@@ -8261,7 +8268,7 @@ class LocalExecutionBackend:
             current, status=status, agent_run_id=agent_run_id,
         ):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH,
-                          "An admitted source-owned turn cannot switch to split terminal publication", safe_details={})
+                          "An admitted source-owned turn cannot switch to split terminal publication")
         pending = self._pending_turns.get(current.execution_id, tenant_id=self._tenant_id)
         if pending is not None:
             await self._pending_turns.settle(pending)
@@ -8285,7 +8292,7 @@ class LocalExecutionBackend:
                     )
             current = await self.load_execution(current.execution_id, tenant_id=self._tenant_id)
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         recovered = await self._check_reconcile_tool_effects(
             current, producer_generation=producer_generation,
             tool_operations=tool_operations,
@@ -8299,20 +8306,20 @@ class LocalExecutionBackend:
             stop_reason = StopReason.CANCELLED
             error_diagnostics = None
         if status is not ExecutionStatus.FAILED and error_diagnostics is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         now = datetime.now(timezone.utc)
         captured_usage = usage or self._captured_usage.get(
             execution.execution_id, UsageMetrics()
         )
         if status is ExecutionStatus.SUCCEEDED:
             if binding is None or output is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif output is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if recovery_checkpoint is None:
             recovery_checkpoint = current if current.recovery is not None else None
             if recovery_checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if (
                 recovery_checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.NONE
                 and self._same_terminal_storage_group(
@@ -8357,7 +8364,7 @@ class LocalExecutionBackend:
                     )
             if recovery_checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.NONE:
                 if status is ExecutionStatus.SUCCEEDED and agent_run_id is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 captured_checkpoint = None
                 if self._execution_buffer is not None:
                     checkpoint_payload = None
@@ -8389,7 +8396,7 @@ class LocalExecutionBackend:
                     output = selected.result.output
                     if selected_checkpoint is not None:
                         if agent_run_id is None or producer_generation is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         captured_checkpoint = await self._agent_run_lifecycle.decode_agent_run_checkpoint_payload(
                             selected_checkpoint, agent_run_id=agent_run_id, producer_generation=producer_generation,
                         )
@@ -8431,7 +8438,7 @@ class LocalExecutionBackend:
                     else:
                         reference = output.ref
                         if reference is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         content = await read_runtime_object(
                             self._execution_objects, reference
                         )
@@ -8457,13 +8464,13 @@ class LocalExecutionBackend:
                         tenant_id=self._tenant_id,
                     )
                     if session is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     history_id = session.history_id or (
                         None if session.continuation is None else session.continuation.history_id
                     )
                     archive = self._get_run_store(PersistenceDomain.CONVERSATION)
                     if history_id is None or not isinstance(archive, StateStepArchive):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     message_count = await archive.committed_session_message_count(
                         history_id, agent_run_id=agent_run_id, tenant_id=self._tenant_id,
                     )
@@ -8536,7 +8543,7 @@ class LocalExecutionBackend:
                         tenant_id=self._tenant_id,
                     )
                     if recovery_checkpoint is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 _logger.info(
                     "recovery handoff prepared: execution=%s agent_run=%s",
                     current.execution_id,
@@ -8617,27 +8624,27 @@ class LocalExecutionBackend:
     ) -> ExecutionRecord:
         turn = self._pending_turns.get(current.execution_id, tenant_id=self._tenant_id)
         if turn is None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         successful = status is ExecutionStatus.SUCCEEDED
         tool_operations = tuple(turn.tool_operations.values())
         run = checkpoint = None
         checkpoint_payload = None
         if successful:
             if output is None or agent_run_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             checkpoint = await self._run_store.conversation_checkpoint(agent_run_id=agent_run_id)
             if self._execution_buffer is None:
                 run = await self._run_store.get_agent_run(agent_run_id=agent_run_id)
                 if run is None or checkpoint is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             else:
                 if producer_generation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 checkpoint_payload = await self._agent_run_lifecycle.capture_agent_run_checkpoint_payload(
                     agent_run_id, execution_id=current.execution_id, producer_generation=producer_generation,
                 )
         elif output is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         history_id = None if turn.session is None else turn.session.history_id or (
             None if turn.session.continuation is None else turn.session.continuation.history_id
         )
@@ -8669,21 +8676,21 @@ class LocalExecutionBackend:
                 ))
                 captured, payload_ids = await self._execution_buffer.read(current.execution_id)
                 if captured.terminal is None or captured.reservation is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 commit, reservation, pending_audit = captured.terminal, captured.reservation, captured.audit_events
                 if successful:
                     if captured.checkpoint_payload is None or agent_run_id is None or producer_generation is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     run, captured_checkpoint = await self._agent_run_lifecycle.decode_agent_run_checkpoint_payload(
                         captured.checkpoint_payload, agent_run_id=agent_run_id, producer_generation=producer_generation,
                     )
                     checkpoint = (None if captured_checkpoint is None else replace(captured_checkpoint,
                         context_messages=None if checkpoint is None else checkpoint.context_messages))
                     if checkpoint is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         context = await self.load_input_context(commit.execution.input_context)
         if context is None and successful:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         terminal = await _materialize_execution_payloads(
             commit.execution, input_materializer=self._input_materializer,
             tenant_id=self._tenant_id,
@@ -8740,7 +8747,7 @@ class LocalExecutionBackend:
                 turn.committing = False
                 turn.uncertain = False
                 turn.reconcile = None
-                failure = AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                failure = AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                 self._pending_turns.fail(turn, failure)
                 if not self.worker_installed(current.execution_id):
                     self._record_worker_failure(current.execution_id, failure)
@@ -8790,7 +8797,7 @@ class LocalExecutionBackend:
             )
             if committed is None:
                 # Absence does not prove rollback of the original unknown attempt.
-                raise turn.failure or AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise turn.failure or AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "turn_publication_readback"})
             if (committed.execution.execution_id == current.execution_id
                     and producer_generation is not None and plan is None):
                 await self._discard_terminal_producer_tail(
@@ -8915,9 +8922,9 @@ class LocalExecutionBackend:
         now = datetime.now(timezone.utc)
         if status is ExecutionStatus.SUCCEEDED:
             if binding is None or output is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif output is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         terminal = _terminal_record(
             current,
             status,
@@ -8965,7 +8972,7 @@ class LocalExecutionBackend:
             )
             expected_cursor = (await self._expected_session_cursor(current) if current.session_id is not None else None)
             if conversation_agent_run is None or conversation_checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         async def publish_terminal(committed: ExecutionTerminalCommitResult) -> None:
             self._publish_terminal_event(
                 current.execution_id,
@@ -9079,7 +9086,7 @@ class LocalExecutionBackend:
                     if self._execution_buffer is not None:
                         if selected_checkpoint is not None:
                             if agent_run_id is None or commit.producer_generation is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             selected_run, selected_record = await self._agent_run_lifecycle.decode_agent_run_checkpoint_payload(
                                 selected_checkpoint, agent_run_id=agent_run_id,
                                 producer_generation=commit.producer_generation,
@@ -9115,13 +9122,13 @@ class LocalExecutionBackend:
                             # local settlement may fail. Observe source first.
                             canonical = await self.load_execution(current.execution_id, tenant_id=self._tenant_id)
                             if canonical is None:
-                                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from source_error
+                                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_terminal_readback"}) from source_error
                             if canonical.status in {
                                     ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
                                 if canonical.status is commit.execution.status and canonical.result == commit.result:
                                     # Reuse full canonical/audit readback below;
                                     # never reopen a possibly committed batch.
-                                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from source_error
+                                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_terminal_readback"}) from source_error
                                 self._execution_buffer.reject_source(current.execution_id, payload_ids)
                                 self._execution_buffer.discard(current.execution_id)
                             else:
@@ -9195,13 +9202,12 @@ class LocalExecutionBackend:
                             ):
                                 raise AIError(
                                     ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={},
                                 ) from error
                             if not current.durable_trace:
                                 if (observed.history_seal_digest is not None
                                         or commit.producer_generation is not None
                                         and observed.producer_generation != commit.producer_generation):
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                             try:
                                 await self._runtime_commands.verify_conversation_turn(observed, commit.result)
                             except AIError as publication_error:
@@ -9210,7 +9216,7 @@ class LocalExecutionBackend:
                                 expected_events = (*selected_audit, ExecutionEventAppend(
                                     commit.terminal_event_type, commit.terminal_event_payload))
                                 if observed.event_seq != current.event_seq + len(expected_events):
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                                 offset = current.event_seq
                                 remaining = expected_events
                                 while remaining:
@@ -9219,12 +9225,12 @@ class LocalExecutionBackend:
                                         after_event_seq=offset, limit=min(len(remaining), 100),
                                     )
                                     if not page.items or len(page.items) > len(remaining):
-                                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                                     for actual, expected in zip(page.items, remaining, strict=False):
                                         offset += 1
                                         if (actual.event_seq != offset or actual.event_type != expected.event_type
                                                 or actual.payload != expected.payload):
-                                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                                     remaining = remaining[len(page.items):]
                             committed = ExecutionTerminalCommitResult(
                                 observed,
@@ -9296,7 +9302,7 @@ class LocalExecutionBackend:
             if isinstance(execution_archive, StateStepArchive):
                 head = await execution_archive.execution_history_head(agent_run_id)
                 if head != (0, 0, 0, "empty"):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return tuple(existing)
 
     async def _commit_execution_terminal_checkpoint_locked_body(
@@ -9329,7 +9335,7 @@ class LocalExecutionBackend:
                 session = (capture.session if capture is not None else
                     await self._load_session(current.session_id, tenant_id=self._tenant_id))
                 if session is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 history_id = session.history_id or (
                     None
                     if session.continuation is None
@@ -9401,7 +9407,7 @@ def _terminal_record(
     error_diagnostics: ErrorDiagnostics | None = None,
 ) -> ExecutionRecord:
     if status is not ExecutionStatus.FAILED and error_diagnostics is not None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return replace(
         record,
         status=status,

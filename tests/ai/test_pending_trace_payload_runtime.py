@@ -89,7 +89,7 @@ async def test_pending_execution_and_trace_payloads_share_the_terminal_source_bo
                     nonlocal prohibit_buffer_read
                     await original_commit(*args, **kwargs)
                     prohibit_buffer_read = True
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
                 async def forbidden_read(*args, **kwargs):
                     assert not prohibit_buffer_read, "source readback must use its original sealed batch"

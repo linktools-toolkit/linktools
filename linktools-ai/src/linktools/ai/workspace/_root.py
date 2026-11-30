@@ -285,7 +285,7 @@ def load_config(path: Path) -> "dict[str, JsonValue]":
             raise TypeError("workspace config root must be a mapping")
         return value
     except (_yaml.YAMLError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.WORKSPACE_CONFIG_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.WORKSPACE_CONFIG_INVALID) from error
 
 
 def _select_policy(policy: "WorkspacePolicy | None") -> WorkspacePolicy:

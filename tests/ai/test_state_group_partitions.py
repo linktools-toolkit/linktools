@@ -48,7 +48,7 @@ async def _partition_contract(owner: StateStore) -> None:
 
     async def abort(transaction: StateGroupTransaction) -> None:
         await write(transaction)
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     with pytest.raises(AIError) as failure:
         await group.mutate((owner, first, second), abort)
@@ -110,7 +110,7 @@ async def test_state_group_partition_unknown_write_preserves_source_truth(
             if context is group.context:
                 if committed:
                     await original(context, callback, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return await original(context, callback, **kwargs)
 
         with monkeypatch.context() as patch:

@@ -342,7 +342,7 @@ async def test_pending_turn_failure_after_staged_writes_rolls_back_every_domain(
             async def fail(transaction):
                 await callback(transaction)
                 failures.append(True)
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return await original(self, stores, fail)
 
         with monkeypatch.context() as patch:
@@ -368,7 +368,7 @@ async def test_pending_turn_lost_ack_needs_committed_readback_before_success(
             result = await mutate(self, stores, callback)
             if self is group and not committed:
                 committed.append(True)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def unavailable_read(self, stores, callback):
@@ -463,14 +463,14 @@ async def test_native_sql_terminal_keeps_occupancy_and_body_in_one_commit(tmp_pa
         async def injected(self, stores, callback):
             async def rollback_after_real_writes(transaction):
                 assert await callback(transaction)
-                raise AIError(fault, safe_details={})
+                raise AIError(fault)
 
             if self is not group:
                 return await original(self, stores, callback)
             if not committed:
                 return await original(self, stores, rollback_after_real_writes)
             assert await original(self, stores, callback)
-            raise AIError(fault, safe_details={})
+            raise AIError(fault)
 
         async def finish():
             return await turns.finish(key, generation=1, turn_no=1, state="succeeded", transcript=_TRANSCRIPT)

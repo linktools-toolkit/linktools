@@ -84,17 +84,17 @@ class AgentExecutionPort(Generic[AppT]):
             )
         if self.resolve_current is None:
             if self.compiled is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return self._compiler.bind(self.compiled)
         agent_id = self.agent_id if self.compiled is None else self.compiled.spec.id
         if agent_id is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self.resolve_current(agent_id, self.derivations, None)
 
     def validate_persistence(self, persistence: Persistence) -> None:
         """Require this producer's exact persistence owner before checking the producer is open."""
         if self.persistence is not persistence:
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
         self._operations.ensure_open()
 
     async def record_invocation(self, execution_id: str, invocation: TaskNodeInvocation) -> None:
@@ -105,13 +105,13 @@ class AgentExecutionPort(Generic[AppT]):
     async def canonicalize_files(self, files: Sequence[str]) -> tuple[str, ...]:
         self._operations.ensure_open()
         if self._captures is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._captures.canonicalize_files(files)
 
     async def materialize_input(self, prompt: CanonicalUserInput, files: Sequence[str] = ()) -> CanonicalUserInput:
         self._operations.ensure_open()
         if self._captures is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._captures.materialize_input(prompt, files)
 
     async def resolve_contract(self, contract: AgentBindingContract) -> AgentBindingContract:
@@ -172,7 +172,7 @@ class AgentExecutionPort(Generic[AppT]):
             or recovery_operation.execution_id != execution.execution_id
             or recovery_operation.resource_id != execution.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self._service.runtime_backend().recover_execution(
             execution.execution_id, tenant_id=recovery_operation.tenant_id,
             expected_revision=execution.revision, recovery_operation=recovery_operation,
@@ -225,7 +225,7 @@ class AgentExecutionPort(Generic[AppT]):
     def _history_reader(self) -> ExecutionHistoryService:
         history = self._operations.history
         if history is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
         return history
 
     async def capture_model_interaction_cutoffs(
@@ -262,13 +262,13 @@ class AgentExecutionPort(Generic[AppT]):
         if not captured and self.resolve_current is not None:
             agent_id = self.agent_id if self.compiled is None else self.compiled.spec.id
             if agent_id is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             binding = await self.resolve_current(agent_id, self.derivations, output)
         else:
             compiled_agent = self.compiled
             if not captured:
                 if compiled_agent is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 binding = self._compiler.bind(compiled_agent, output=output)
             else:
                 binding = (
@@ -350,7 +350,7 @@ class AgentExecutionPort(Generic[AppT]):
             session_context=session_context,
         )
         if session_id is not None and (not isinstance(session_id, str) or not session_id.strip()):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if session_id is None:
             handle = await self._service.start(
                 binding.binding_digest,
@@ -379,7 +379,6 @@ class AgentExecutionPort(Generic[AppT]):
                 if self._sessions is None:
                     raise AIError(
                         ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Use the native session API on this host",
-                        safe_details={},
                     )
                 resume_request = ResumeSessionRequest(
                     principal=resolved_principal,
@@ -434,7 +433,7 @@ def _memory_scope(compiled_agent: CompiledAgent) -> str | None:
         if isinstance(capability, MemoryCapability)
     ]
     if len(scopes) > 1:
-        raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_CONFLICT)
     return scopes[0] if scopes else None
 
 
@@ -444,7 +443,7 @@ def resolve_execution_policy(
 ) -> tuple[ExecutionMode, bool, ThinkingValue]:
     resolved_mode = normalize_execution_mode(mode)
     if planning is not None and not isinstance(planning, bool):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     resolved_planning = default_planning if planning is None else planning
     return (resolved_mode, resolved_mode == "plan" or resolved_planning,
             default_thinking if thinking is None else normalize_thinking(thinking))

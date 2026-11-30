@@ -267,12 +267,12 @@ async def test_prepare_start_persists_exact_binding_and_execution_policy(
     ("error", "expected"),
     (
         (ValueError("business"), False),
-        (AIError(ErrorCode.OUTPUT_VALIDATION_FAILED, safe_details={}), False),
-        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}), True),
-        (AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={}), True),
-        (AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={}), True),
-        (AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={}), True),
-        (AIError(ErrorCode.SERVICE_NOT_READY, safe_details={}), True),
+        (AIError(ErrorCode.OUTPUT_VALIDATION_FAILED), False),
+        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), True),
+        (AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE), True),
+        (AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE), True),
+        (AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY), True),
+        (AIError(ErrorCode.SERVICE_NOT_READY), True),
     ),
 )
 def test_local_infrastructure_failure_classification(
@@ -390,7 +390,7 @@ class _FailingToolOperations:
         tenant_id: str,
     ) -> tuple[object, ...]:
         del execution_id, tenant_id
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
 
 def _tool_operation(
@@ -798,7 +798,7 @@ async def test_completion_cleanup_waits_for_control_and_preserves_new_worker(new
 
     async def control() -> None:
         await release.wait()
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     backend._worker_completed = worker_completed
     control_task = asyncio.create_task(control())
@@ -845,7 +845,7 @@ async def test_cancel_terminal_does_not_rebuild_without_known_cancel_transition(
     current = replace(_record(), recovery=ExecutionRecoveryDetail(agent_run_id="agent-run"))
     backend._execution.executions.record = current
     failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN if boundary == "unknown"
-                      else ErrorCode.EXECUTION_RESULT_CONFLICT, safe_details={})
+                      else ErrorCode.EXECUTION_RESULT_CONFLICT)
     dispatched: list[ExecutionRecord] = []
 
     async def no_effects(*args: object, **kwargs: object) -> None:

@@ -33,7 +33,7 @@ class NativeBackupProjections:
                 raise ValueError("native backup scope differs from its Trace partition")
             SqlStepStore.validate_backup(backup)
         except (TypeError, ValueError, KeyError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         self._runs = {row["run_id"]: row for row in backup.runs}
         self._events = {(row["run_id"], row["idempotency_key"]): row for row in backup.events
                         if decode_native_replay_key(row["idempotency_key"]) is not None}
@@ -65,7 +65,7 @@ class NativeBackupProjections:
                 raise ValueError("portable native projection differs from its owner")
             return physical
         except (TypeError, ValueError, KeyError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def validate_native_backup_projection(

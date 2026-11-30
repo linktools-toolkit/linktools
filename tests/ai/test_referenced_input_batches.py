@@ -45,7 +45,7 @@ async def test_batch_authorizes_once_per_read_preserves_duplicates_and_rechecks_
         assert context is consumer
         reads.append(contents)
         if not admitted:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return [ReferencedInputResult(content, _BODY if content.ref == requested[0].ref else b"second")
                 for content in contents]
 
@@ -121,7 +121,7 @@ async def test_batch_download_owner_cleans_up_before_return_or_failure(tmp_path,
         try:
             path.write_bytes(_BODY)
             if failure == "failure":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if failure == "cancel":
                 raise asyncio.CancelledError
             return [ReferencedInputResult(contents[0], path.read_bytes())]
@@ -259,7 +259,7 @@ async def test_claimed_producer_does_not_grant_cross_execution_access() -> None:
     async def batch(context, contents):
         consumers.append(context.execution_id)
         if any(value.origin.execution_id != context.execution_id for value in contents):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return [ReferencedInputResult(value, _BODY) for value in contents]
 
     model = SummaryProviderModel(FunctionModel(lambda *_: pytest.fail("No provider dispatch")),

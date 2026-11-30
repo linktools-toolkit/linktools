@@ -146,9 +146,9 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             return
         session = (await self._current_policy()).session
         if not session.enabled:
-            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled", safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled")
         if session.checkpoints:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Session checkpoints require native SQL sessions", safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Session checkpoints require native SQL sessions")
 
     async def _authorize_resume_execution(self, session_id: str, principal: Principal) -> None:
         # The built-in execution owner authorizes the actual new or replayed
@@ -174,13 +174,13 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             record = await self.read_authorized(
                 session_id, principal, AuthorizationAction.SESSION_READ, read_session=read_session)
             if record.status is not SessionStatus.OPEN:
-                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SESSION_CONFLICT)
 
             async def resume(agent_id: str, binding_digest: str, identity: str,
                              request: ResumeSessionRequest, **kwargs) -> ExecutionHandle:
                 binding = kwargs["resolved_binding"]
                 if not _runtime_feature_policy(binding.compiled_agent.runtime_contributions).session.enabled:
-                    raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled", safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled")
                 return await self._resume_record(
                     record, agent_id, binding_digest, identity, request, execution=adapter, **kwargs)
 
@@ -221,9 +221,9 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             # read authorization; a create conflict is not an ownership proof.
             record = await self.read_authorized(session_id, principal, AuthorizationAction.SESSION_READ)
         if record.status is not SessionStatus.OPEN:
-            raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SESSION_CONFLICT)
         if record.agent_id != agent_id:
-            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
         return record
 
     async def lookup_admission(
@@ -329,9 +329,9 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
 
     def observe_turns(self, on_notice: Callable[[SessionTurnNotice], None]) -> Callable[[], None]:
         if self._watches_closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self._observe_turns is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         remove = self._observe_turns(on_notice)
 
         def unsubscribe() -> None:
@@ -343,18 +343,18 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
 
     def invalidate(self, session_id: str) -> None:
         if self._watches_closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         repository = self._runtime_conversation.sessions
         if type(repository) is not SessionRepositoryImpl:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         repository.notify_session_change(session_id, tenant_id=repository.tenant_id)
 
     def observe_changes(self, session_id: str, on_invalidate: Callable[[], None]) -> Callable[[], None]:
         if self._watches_closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         repository = self._runtime_conversation.sessions
         if type(repository) is not SessionRepositoryImpl:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
 
         def notify() -> None:
             if unsubscribe in self._change_subscriptions:
@@ -379,13 +379,13 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
         repository = self._runtime_conversation.sessions
         if (type(repository) is not SessionRepositoryImpl
                 or type(self._runtime_executions) is not ExecutionRepositoryImpl):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         if principal.tenant_id != repository.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if self._watches_closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if active_state_scope() is not None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         channel = self._watches.setdefault(session_id, _SessionWatch())
         queue: asyncio.Queue = asyncio.Queue(maxsize=1)
         channel.subscribers.add(queue)
@@ -426,7 +426,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                     record = await self._read_session_record(session_id,
                         tenant_id=self._runtime_conversation.sessions.tenant_id)
                     if record is None:
-                        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                     active = record.active_execution_id
                     if active is not None:
                         executions = self._runtime_executions
@@ -441,7 +441,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                         if pending is not None:
                             if (pending.session_id != session_id or pending.parent_execution_id is not None
                                     or active is not None and active != pending.execution_id):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             active = pending.execution_id
                     if channel.changed.is_set():
                         continue
@@ -468,7 +468,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             unsubscribe()
         tasks = []
         for channel in self._watches.values():
-            self._publish_watch(channel, AIError(ErrorCode.STORAGE_CLOSED, safe_details={}))
+            self._publish_watch(channel, AIError(ErrorCode.STORAGE_CLOSED))
             if channel.task is not None:
                 channel.task.cancel()
                 tasks.append(channel.task)
@@ -492,13 +492,13 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
             or not math.isfinite(timeout_seconds) or timeout_seconds < 0
         )):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if (observation_timeout_seconds is not None and (
             isinstance(observation_timeout_seconds, bool)
             or not isinstance(observation_timeout_seconds, (int, float))
             or not math.isfinite(observation_timeout_seconds) or observation_timeout_seconds < 0
         )):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         sessions, executions = self._runtime_conversation.sessions, self._runtime_executions
         observe = self._observe_local_session
         if (type(sessions) is not SessionRepositoryImpl
@@ -506,7 +506,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
                           safe_details={"reason": "session_inactivity_not_supported"})
         if principal.tenant_id != sessions.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if active_state_scope() is not None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
                           safe_details={"reason": "session_wait_inside_state_transaction"})
@@ -515,10 +515,10 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             async def read(transaction):
                 stored = await transaction.get_record(sessions.session_record_key(session_id))
                 if stored is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 record = await sessions.get_in_transaction(transaction, session_id, tenant_id=principal.tenant_id)
                 if record.session_id != session_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return record, stored.storage_revision
             return await sessions.state_store.read(read)
 
@@ -526,10 +526,10 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             async def read(transaction):
                 stored = await transaction.get_record(executions.execution_record_key(execution_id))
                 if stored is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 record = await executions.get_in_transaction(transaction, execution_id, tenant_id=principal.tenant_id)
                 if record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return record, stored.storage_revision
             return await executions.state_store.read(read)
 
@@ -539,7 +539,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             await self._runtime_authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
             local, epoch = observe(session_id, tenant_id=principal.tenant_id)
             if local is not None and (local.session_id != session_id or local.parent_execution_id is not None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             execution, execution_revision = (
                 (None, None) if first.active_execution_id is None
                 else await read_execution(first.active_execution_id)
@@ -557,7 +557,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                 if (second.owner_principal_id, second.history_id, second.created_at) != (
                     first.owner_principal_id, first.history_id, first.created_at,
                 ):
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 stable = session_revision == confirmed_revision
                 if stable and execution is not None:
                     confirmed, revision = await read_execution(execution.execution_id)
@@ -674,7 +674,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
     ) -> Page[SessionTurn]:
         async with self.consume_session(session_id, principal.tenant_id):
             if self._transcript_store is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return await project_session_timeline(
                 self._runtime_conversation,
                 self._runtime_executions,
@@ -719,7 +719,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                 session_id, tenant_id=principal.tenant_id,
             )
             if header is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await self._runtime_authorization.authorize(
                 principal, AuthorizationAction.SESSION_READ, header,
             )
@@ -770,7 +770,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                 active = state.pending_execution.execution_id
             session = replace(session, active_execution_id=active)
             if self._transcript_store is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             with runtime_object_source_reads():
                 timeline = await project_captured_session_timeline(
                     state, self._transcript_store, self._runtime_cursor_signer,
@@ -793,7 +793,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                 session_id, principal, AuthorizationAction.SESSION_READ
             )
             if record.history_quality == "unavailable":
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if self._transcript_store is None or record.continuation is None:
                 return ()
             return await self._transcript_store.load_conversation_model_context(
@@ -837,7 +837,7 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             # while control/admission reads stay authoritative.
             current = await self._runtime_conversation.sessions.get(record.session_id, tenant_id=principal.tenant_id)
             if current is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             view = await self.project_view(current, principal, authorized_header=header)
             if (current.status is SessionStatus.OPEN and current.active_execution_id is None
                     and pending.created_at >= current.created_at

@@ -50,7 +50,7 @@ class Policy:
     async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
         self.calls.append((action, resource))
         if self.reject(action, resource):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self.default.authorize(principal, action, resource)
 
 

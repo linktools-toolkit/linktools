@@ -255,7 +255,7 @@ async def test_source_terminal_confirmation_and_remote_cancel_preserve_buffer_tr
                 await release.wait()
                 value = await command(*args, **kwargs)
                 if interference == "source_unknown":
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return value
 
             monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", source)
@@ -629,7 +629,7 @@ async def test_zero_prefix_source_failure_retains_control_until_same_execution_c
             command = backend._runtime_commands.commit_terminal_checkpoint
 
             async def unavailable(*args, **kwargs):
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
             monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", unavailable)
             execution = await runtime.agents.get().start("question", idempotency_key="request")
@@ -644,7 +644,7 @@ async def test_zero_prefix_source_failure_retains_control_until_same_execution_c
             run_id = agent_run_id(namespace=runtime.namespace, tenant_id=runtime.tenant_id,
                 execution_id=execution.execution_id, agent_run_seq=current.agent_run_seq)
             generation = runtime._run_store.execution_producer_generation(run_id, execution_id=execution.execution_id)
-            confirmed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
+            confirmed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
                 agent_run_id=run_id, producer_generation=generation)
             assert confirmed.status is ExecutionStatus.FAILED
             assert confirmed.execution_id == execution.execution_id

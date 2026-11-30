@@ -19,7 +19,7 @@ from ..core import (
     normalize_json_value,
     normalize_correlation,
 )
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, normalize_safe_error_details
 from ._capture import TaskInvocationInputRef
 from ._graph import TaskNodeResultRef, TaskResultRef, normalize_retry_delay_seconds, normalize_timeout_seconds
 
@@ -197,8 +197,7 @@ class TaskEffectResolution:
                 raise ValueError("a failed effect requires an error code")
         elif self.error_code is not None or self.safe_details:
             raise ValueError("only a failed effect can carry error details")
-        details = AIError(self.error_code or ErrorCode.TASK_NODE_FAILED,
-                          safe_details=self.safe_details).safe_details
+        details = normalize_safe_error_details(self.safe_details)
         if len(canonical_json_bytes(details)) > 8192:
             raise ValueError("task effect error details exceed 8192 bytes")
         object.__setattr__(self, "safe_details", ImmutableJsonMapping(details))
@@ -275,7 +274,7 @@ class TaskNodeContext(Generic[AppT]):
             raise KeyError(name)
         state = self.dependency_states.get(name)
         if state is not None and state.status is not TaskStatus.SUCCEEDED:
-            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
         try:
             dependency = self.dependencies[name]
         except KeyError as error:
@@ -283,7 +282,7 @@ class TaskNodeContext(Generic[AppT]):
         value = await self._dependency_reader(dependency)
         normalized = normalize_json_value(value)
         if canonical_sha256(normalized) != dependency.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return normalized
 
 

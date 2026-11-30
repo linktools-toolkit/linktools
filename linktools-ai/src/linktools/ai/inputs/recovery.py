@@ -33,7 +33,7 @@ class TaskRecoveryGuard:
         ancestors: set[str] = set()
         while True:
             if execution.execution_id in ancestors:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             ancestors.add(execution.execution_id)
             if execution.requires_task_invocation_capture and not await self._allow_task(execution):
                 return False
@@ -44,7 +44,7 @@ class TaskRecoveryGuard:
             )
             if (parent is None or parent.execution_id != execution.parent_execution_id
                     or parent.root_execution_id != execution.root_execution_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             execution = parent
 
     async def _allow_task(self, execution: "ExecutionRecord") -> bool:
@@ -62,14 +62,14 @@ class TaskRecoveryGuard:
         admission = await self._persistence.task.admissions.get(graph_id, tenant_id=tenant_id)
         state = await self._persistence.task.tasks.graph_state(graph_id, tenant_id=tenant_id)
         if admission is None or state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         node = next((item for item in state.nodes if item.node_id == captured_node.node_id), None)
         binding = next((item for item in state.node_states if item.node_id == captured_node.node_id), None)
         if (node != captured_node or binding is None or binding.execution_id != execution.execution_id
                 or admission.principal.tenant_id != tenant_id
                 or admission.principal.principal_id != execution.principal_id
                 or admission.principal.kind != execution.principal_kind):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if state.status in _TERMINAL or binding.status in _TERMINAL:
             return False
         if await self._has_cancel_intent(graph_id, execution.execution_id):

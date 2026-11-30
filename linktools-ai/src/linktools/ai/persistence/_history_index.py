@@ -41,15 +41,15 @@ async def resolve_history_range_lazy(
     if local_message_count < 0 or inherited_message_count < 0:
         raise ValueError("history counts cannot be negative")
     if range_start < 0 or range_end < range_start:
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
     total = inherited_message_count + local_message_count
     if range_end > total:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if range_end == range_start:
         return ()
     root_values = tuple(roots)
     if sum(node.tree_message_count for node in root_values) != inherited_message_count:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     resolved: list[ResolvedSegment] = []
     inherited_start = range_start
     inherited_end = min(range_end, inherited_message_count)

@@ -39,14 +39,14 @@ class NativeSubagentAdmission:
                 != (self.key.turn_id, self.key.turn_id, self.invocation_id)
                 or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
                 or self.principal != principal or self.generation != generation):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
     async def reserve(
         self, repository: ExecutionRepositoryImpl, reservation: ExecutionStartReservation,
         *, authority: ExecutionAuthority | None,
     ) -> ExecutionStartReservationResult:
         if self.original is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         self.require_child(reservation.execution, self.principal, reservation.parent_producer_generation)
         return await repository.reserve_native_subagent(
             reservation, turns=self.turns, key=self.key, tools=self.tools, operation_id=self.decision.operation_id,
@@ -69,14 +69,14 @@ class NativeSubagentAdmission:
 
     def require_deferred_child(self, child: ExecutionRecord) -> None:
         if child.lineage_kind is not ExecutionLineageKind.SUBAGENT or child.session_id is not None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self.require_child(child, self.principal, self.generation)
 
     async def guard_deferred_resume(
         self, child_store: StateStore, write: Callable[[StateTransaction], Awaitable[ExecutionRecord]],
     ) -> ExecutionRecord:
         if self.original is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return await self.turns.with_claimed_subagent_parent(
             self.key, generation=self.generation, tools=self.tools, operation_id=self.decision.operation_id,
             owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id,

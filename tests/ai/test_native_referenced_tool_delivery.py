@@ -188,7 +188,7 @@ async def test_native_reference_failure_never_dispatches_or_changes_history(fail
         if failure == "cancelled":
             raise asyncio.CancelledError
         if failure == "denied":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return b"different"
 
     async def respond(messages, info):

@@ -86,7 +86,7 @@ def tool_metadata(
         metadata[TOOL_CLASS_METADATA_KEY] = tool_class
     if path_fields is not None:
         if isinstance(path_fields, (str, bytes, bytearray)):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         metadata[TOOL_PATH_FIELDS_METADATA_KEY] = list(path_fields)
     if compaction_keep_result is not None:
         metadata[TOOL_COMPACTION_KEEP_RESULT_METADATA_KEY] = (
@@ -107,48 +107,48 @@ def validate_tool_metadata(
     """Validate LinkTools Tool metadata without coercing any value."""
     if metadata is None:
         if require_effect_policy or require_tool_class:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         return
     if not isinstance(metadata, Mapping):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     effect_policy = metadata.get(TOOL_EFFECT_POLICY_METADATA_KEY)
     if effect_policy is not None or TOOL_EFFECT_POLICY_METADATA_KEY in metadata:
         if not isinstance(effect_policy, str) or not is_tool_effect_policy(effect_policy):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     elif require_effect_policy:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     for key in (
         TOOL_PLAN_SAFE_METADATA_KEY,
         TOOL_COMPACTION_KEEP_RESULT_METADATA_KEY,
     ):
         if key in metadata and type(metadata[key]) is not bool:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     tool_class = metadata.get(TOOL_CLASS_METADATA_KEY)
     if tool_class is not None or TOOL_CLASS_METADATA_KEY in metadata:
         if not isinstance(tool_class, str) or not is_tool_class(tool_class):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     elif require_tool_class:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     path_fields = metadata.get(TOOL_PATH_FIELDS_METADATA_KEY)
     if path_fields is not None or TOOL_PATH_FIELDS_METADATA_KEY in metadata:
         if not isinstance(path_fields, (list, tuple)):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if any(
             not isinstance(field, str) or not field
             for field in path_fields
         ):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if len(path_fields) != len(set(path_fields)):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     context_dedupe = metadata.get(TOOL_CONTEXT_DEDUPE_METADATA_KEY)
     if context_dedupe is not None or TOOL_CONTEXT_DEDUPE_METADATA_KEY in metadata:
         if not isinstance(context_dedupe, str) or context_dedupe not in _TOOL_CONTEXT_DEDUPE:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
 
 def tool_effect_policy_from_metadata(

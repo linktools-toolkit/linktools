@@ -208,7 +208,7 @@ _NativeSubagentLeaf = Callable[[SubagentCapability], _ClaimedLeaf]
 
 
 async def _require_claimed_subagent(*_args, **_kwargs):
-    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,15 +274,15 @@ class _AgentRunScope:
 
     def __post_init__(self) -> None:
         if self.mode not in {"run", "plan"} or not isinstance(self.planning, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if self.mode == "plan" and not self.planning:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if not isinstance(self.subagent_available, bool) or not isinstance(
             self.replace_history_system_prompt, bool
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if self.event_sink is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
 
 class AgentExecutor:
@@ -334,9 +334,9 @@ class AgentExecutor:
             try:
                 captured = SkillDefinition(SkillSpec(skill_id, data.decode("utf-8"), revision=item.skill.revision), item.source)
             except UnicodeDecodeError as error:
-                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN, safe_details={}) from error
+                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN) from error
             if captured.model_content != definition.model_content:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             inputs.append(item.to_payload())
         return tuple(inputs)
 
@@ -369,7 +369,7 @@ class AgentExecutor:
             try:
                 definition = SkillDefinition(SkillSpec(item.skill.id, data.decode("utf-8"), revision=item.skill.revision), item.source)
             except UnicodeDecodeError as error:
-                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN, safe_details={}) from error
+                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN) from error
             definitions.append(definition)
         return tuple(definitions)
 
@@ -392,7 +392,7 @@ class AgentExecutor:
                 if declared_fixture is None:
                     declared_fixture = self._tool_responses
                 if declared_fixture is None:
-                    raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
                 fixture = await _load_tool_response_fixture(declared_fixture, reference)
                 fixture.validate_servers(
                     binding.compiled_agent.mcp_servers,
@@ -410,7 +410,6 @@ class AgentExecutor:
             raise AIError(
                 ErrorCode.BINDING_CONFLICT,
                 "a tool response fixture cannot replace an admitted live execution",
-                safe_details={},
             )
         return None
 
@@ -421,7 +420,7 @@ class AgentExecutor:
         compiled = binding.compiled_agent
         policy = _runtime_feature_policy(compiled.runtime_contributions)
         if policy.memory_scope is not None and (not canonical_step or self._canonical_memory_store is None):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Canonical memory requires a coowned Step store", safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Canonical memory requires a coowned Step store")
         unsupported = [name for name, selected in (
             ("agent_capabilities", any(
                 not canonical_step or split_step
@@ -498,15 +497,15 @@ class AgentExecutor:
     ) -> AgentExecutionOutcome:
         """Run a plain turn with no durable recorder or execution handoff."""
         if context.session_id is None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "A regenerable turn requires a session", safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "A regenerable turn requires a session")
         if streamed_output_bytes < 1:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "No output capacity remains for this turn", safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "No output capacity remains for this turn")
         if (canonical_step is None) != (tool_operations is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if settled_native_subagents and (
             native_subagent_leaf is not None or generation < 2 or continuation is None or deferred_tool_results is None
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self.require_regenerable(
             binding, canonical_step=canonical_step is not None,
             split_step=split_step, native_subagents=(
@@ -515,7 +514,7 @@ class AgentExecutor:
             ),
         )
         if planning and plan_store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         from ._lossy_session_trace import BoundedTraceStaging
 
         staging = StagingAgentRunStore() if capture_trace is None else BoundedTraceStaging()
@@ -530,7 +529,7 @@ class AgentExecutor:
                 context.execution_id, conversation=False, restart_checkpoints=True, durable_trace=False,
             )
         if continuation is not None and canonical_step is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         model_history = history if continuation is None else list(continuation)
         memory_store = None
         memory_names = MemoryCapability.select_tools(tuple(
@@ -540,7 +539,7 @@ class AgentExecutor:
         memory_scope = _runtime_feature_policy(binding.compiled_agent.runtime_contributions).memory_scope
         if memory_scope is not None and memory_names:
             if self._canonical_memory_store is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
             context = replace(context, memory_scope=memory_scope)
         await store.initialize()
@@ -569,7 +568,7 @@ class AgentExecutor:
                 native_subagent_leaf=native_subagent_leaf,
             ))
             if isinstance(outcome, DeferredToolRequests) and canonical_step is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "A regenerable turn cannot defer tool calls", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "A regenerable turn cannot defer tool calls")
             return outcome
         finally:
             try:
@@ -804,7 +803,7 @@ class AgentExecutor:
                     self._asset_sources,
                 )
             if factory is None and selected:
-                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
             if (
                 factory is None
                 or (
@@ -829,7 +828,7 @@ class AgentExecutor:
             await open_workspace()
             assert session is not None
             if any(resource_id is not None for resource_id in resource_keys.values()) and not isinstance(session, SupportsResources):
-                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
             resource_paths = {
                 skill_id: None
                 if resource_id is None
@@ -876,7 +875,7 @@ class AgentExecutor:
         binding = scope.binding
         compiled_agent = binding.compiled_agent
         if await scope.run_store.get_agent_run(agent_run_id=scope.agent_run_id) is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         validate_model_inputs(compiled_agent.model, scope.user_prompt)
         validate_model_inputs(compiled_agent.model, scope.history)
         callbacks = RunCallbacks()
@@ -886,7 +885,7 @@ class AgentExecutor:
             loaders = [leaf for leaf in runtime_feature_leaves(candidate.value)
                        if isinstance(leaf, ReferencedInputsCapability)]
             if len(loaders) > 1:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         def prepare_candidate(candidate: ModelBinding) -> Model:
             if isinstance(candidate, FallbackBinding):
                 return candidate.materialize(prepare=prepare_candidate)
@@ -914,7 +913,7 @@ class AgentExecutor:
                     def record_deferred_step(step_index: int) -> None:
                         nonlocal deferred_step_index
                         if deferred_step_index is not None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         deferred_step_index = step_index
 
                     interaction_high_water = await scope.run_store.model_interaction_count(
@@ -1023,7 +1022,7 @@ class AgentExecutor:
                         output = final_result.output
                         if isinstance(output, DeferredToolRequests):
                             if deferred_step_index is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             _validate_deferred_requests(output)
                             return output
                         run = await scope.run_store.get_agent_run(agent_run_id=scope.agent_run_id)
@@ -1062,21 +1061,20 @@ class AgentExecutor:
                             or unresolved
                             or run.agent_conversation_id != scope.agent_conversation_id
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         if binding.output_binding.mode == "text":
                             if not isinstance(output, AssistantTextOutput):
-                                raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED, safe_details={})
+                                raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)
                             output_payload: object = output.model_dump(mode="json")
                         elif isinstance(output, Mapping):
                             output_payload = dict(output)
                         else:
-                            raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED, safe_details={})
+                            raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)
                         try:
                             payload = normalize_json_value(output_payload)
                         except (TypeError, ValueError) as error:
                             raise AIError(
-                                ErrorCode.OUTPUT_VALIDATION_FAILED, retryable=False,
-                                safe_details={},
+                                ErrorCode.OUTPUT_VALIDATION_FAILED, retryable=False
                             ) from error
                         binding.output_binding.validate_payload(payload)
                         usage = _usage_metrics(run_usage)
@@ -1111,16 +1109,16 @@ class AgentExecutor:
 async def _close_workspace_backend(session: WorkspaceBackend) -> None:
     try:
         if not isinstance(session, SupportsClose):
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
         await session.close()
     except asyncio.CancelledError:
         raise
     except AIError as error:
         if error.code is ErrorCode.SANDBOX_CLEANUP_FAILED:
             raise
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={}) from error
+        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
     except BaseException as error:
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={}) from error
+        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
 
 
 async def _skill_sandbox_resources(
@@ -1159,7 +1157,7 @@ async def _skill_sandbox_resources(
             continue
         existing = resources.get(skill.id)
         if existing is not None and existing != resource:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         resources[skill.id] = resource
         resource_keys[skill.id] = skill.id
     ordered = tuple(resources[key] for key in sorted(resources))
@@ -1216,17 +1214,17 @@ def _validate_deferred_requests(requests: DeferredToolRequests) -> None:
     calls = (*requests.approvals, *requests.calls)
     ids = tuple(call.tool_call_id for call in calls)
     if not calls or len(ids) != len(set(ids)) or any(not value for value in ids):
-        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
     if set(requests.metadata) - set(ids):
-        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
     try:
         for call in calls:
             if not call.tool_name or not isinstance(call.args_as_dict(), dict):
-                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
             normalize_json_value(call.args_as_dict())
         normalize_json_value(requests.metadata)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={}) from error
+        raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT) from error
 
 
 class _RunCapabilities(StepBoundaryCapabilities[AgentContext[object]]):
@@ -1276,7 +1274,7 @@ async def _materialize_agent(
 ]:
     compiled_agent = scope.binding.compiled_agent
     if scope.output_retries_used > compiled_agent.spec.output_retries:
-        raise AIError(ErrorCode.MODEL_RESPONSE_INVALID, retryable=False, safe_details={})
+        raise AIError(ErrorCode.MODEL_RESPONSE_INVALID, retryable=False)
     repository_boundary = scope.repository_instruction_boundary
     workspace_names: list[str] = []
     workspace_descriptors: dict[str, ManagedToolDescriptor] = {}
@@ -1285,7 +1283,7 @@ async def _materialize_agent(
         metadata = _bound_tool_metadata(candidate)
         tool_class = tool_class_from_metadata(metadata)
         if tool_class is None:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if tool_class in {"business", "memory"}:
             continue
         elif tool_class in {
@@ -1299,7 +1297,7 @@ async def _materialize_agent(
                 capability_ref=CapabilityRef("tool", candidate.id, candidate.revision),
             )
         else:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     def observe_tool_validation(call: ToolCallPart, tool_def: ToolDefinition) -> None:
         # Native validation wrappers can skip their inner validation lifecycle.
@@ -1338,7 +1336,7 @@ async def _materialize_agent(
     owned_tools: set[str] = set()
     for candidate in compiled_agent.selected_capabilities:
         if not isinstance(candidate.value, AbstractCapability):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if candidate.tool_members is None:
             capabilities.append(bind_run_callbacks(
                 candidate.value, CapabilityRef("capability", candidate.id, candidate.revision), callbacks,
@@ -1383,7 +1381,7 @@ async def _materialize_agent(
 
     if any(tool_class_from_metadata(_bound_tool_metadata(candidate)) != "shell"
            for candidate in compiled_agent.selected_tools if candidate.id in workspace_names) and scope.workspace is None:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     if repository_boundary is not None or scope.repository_instructions is not None:
         capabilities.append(
             _RepositoryInstructionCapability(
@@ -1462,7 +1460,7 @@ async def _materialize_agent(
                 )
 
         if delegate is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         capabilities.append(SubagentCapability(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
         ))
@@ -1605,7 +1603,7 @@ async def _materialize_agent(
     def register_capability_id(capability: AbstractCapability[object]) -> None:
         if capability.id is not None:
             if capability.id in existing_ids:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             existing_ids.add(capability.id)
 
     for capability in (*capabilities, *platform):
@@ -1658,7 +1656,7 @@ def _bound_tool_metadata(
     contract = candidate.contract
     metadata = contract.get("metadata")
     if not isinstance(metadata, Mapping):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     validate_tool_metadata(
         metadata,
         require_effect_policy=True,
@@ -1737,7 +1735,7 @@ def _event_stream_capability(
             if remaining is not None and isinstance(emission, LiveDelta):
                 content = emission.content
                 if len(content) > remaining or (remaining := remaining - len(content.encode("utf-8"))) < 0:
-                    raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "Generated content exceeds the turn output budget", safe_details={})
+                    raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "Generated content exceeds the turn output budget")
             if isinstance(event, (PartStartEvent, PartDeltaEvent, PartEndEvent)):
                 position["part_index"] = event.index
             if isinstance(event, (PartStartEvent, PartEndEvent)) and isinstance(event.part, ThinkingPart):
@@ -2006,35 +2004,30 @@ def _execution_error(
             ErrorCode.EXECUTION_CANCELLED,
             retryable=False,
             diagnostics=diagnostics,
-            safe_details={},
         )
     if isinstance(error, ConcurrencyLimitExceeded):
         return AIError(
             ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED,
             retryable=True,
             diagnostics=diagnostics,
-            safe_details={},
         )
     if isinstance(error, ContentFilterError):
         return AIError(
             ErrorCode.MODEL_CONTENT_FILTERED,
             retryable=False,
             diagnostics=diagnostics,
-            safe_details={},
         )
     if isinstance(error, UnexpectedModelBehavior):
         return AIError(
             ErrorCode.MODEL_RESPONSE_INVALID,
             retryable=False,
             diagnostics=diagnostics,
-            safe_details={},
         )
     if isinstance(error, ValidationError):
         return AIError(
             ErrorCode.OUTPUT_VALIDATION_FAILED,
             retryable=False,
             diagnostics=diagnostics,
-            safe_details={},
         )
     if isinstance(error, UserError):
         return AIError(

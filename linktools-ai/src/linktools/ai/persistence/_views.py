@@ -97,7 +97,7 @@ def _projected_parts(
     serialized = _serialized_parts(message)
     raw_parts = tuple(message.parts)
     if len(serialized) != len(raw_parts):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     values: list[tuple[str, JsonValue, str | None, str | None]] = []
     if isinstance(message, ModelRequest) and message.instructions is not None:
         values.append(("instructions", message.instructions, None, None))
@@ -150,16 +150,16 @@ def _serialized_parts(message: ModelMessage) -> tuple[dict[str, JsonValue], ...]
         value = ModelMessagesTypeAdapter.dump_python([message], mode="json")
         normalized = normalize_json_value(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if (
         not isinstance(normalized, list)
         or len(normalized) != 1
         or not isinstance(normalized[0], Mapping)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     parts = normalized[0].get("parts")
     if not isinstance(parts, list) or any(not isinstance(part, Mapping) for part in parts):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return tuple(cast(dict[str, JsonValue], dict(part)) for part in parts)
 
 

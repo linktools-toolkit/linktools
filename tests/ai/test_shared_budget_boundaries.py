@@ -435,7 +435,7 @@ async def test_failed_budget_preparation_does_not_leak_scope_into_unbudgeted_gra
         capture = store.capture
 
         async def fail_capture(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         monkeypatch.setattr(store, "capture", fail_capture)
         with pytest.raises(AIError):

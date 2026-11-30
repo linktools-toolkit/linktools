@@ -21,7 +21,7 @@ class _RaceSessionService:
         del principal, action, read_session
         self.get_calls += 1
         if self.get_calls == 1 or not self._authorize_after_conflict:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return SessionView(
             session_id,
             "agent",
@@ -31,7 +31,7 @@ class _RaceSessionService:
     async def create(self, agent_id: str, request: object) -> SessionView:
         del agent_id, request
         self.create_calls += 1
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
 
 @pytest.mark.asyncio

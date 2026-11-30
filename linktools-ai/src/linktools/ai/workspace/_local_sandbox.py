@@ -151,7 +151,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             if self._initialized:
                 return
             if self._state != "NEW":
-                raise AIError(_session_state_error(self._state), safe_details={})
+                raise AIError(_session_state_error(self._state))
             self._ref_id = uuid.uuid4().hex
             try:
                 self._root = _normalize_root(self._root)
@@ -193,7 +193,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 try:
                     selected_path = (self._root / path).resolve(strict=False).as_posix()
                 except (OSError, RuntimeError) as error:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
             mutation = operation in {"write", "mkdir", "remove"}
             if mutation:
                 self._reject_read_only()
@@ -283,14 +283,14 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 if operation in {"write", "mkdir", "remove"} and not effect_possible else AIError
             )
             if isinstance(error, FileNotFoundError):
-                raise error_type(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+                raise error_type(ErrorCode.STORAGE_NOT_FOUND) from error
             if isinstance(error, IsADirectoryError):
                 raise error_type(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "is_directory"}) from error
             if isinstance(error, NotADirectoryError):
                 raise error_type(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "not_directory"}) from error
             if isinstance(error, FileExistsError):
                 raise error_type(ErrorCode.STORAGE_CONFLICT, safe_details={"reason": "file_exists"}) from error
-            raise error_type(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+            raise error_type(ErrorCode.AUTHORIZATION_DENIED) from error
 
     def _raw_entry(self, path: Path) -> dict[str, JsonValue]:
         info = path.stat()
@@ -336,9 +336,9 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
     def resource_path(self, resource_id: str) -> "str | None":
         self._ensure_open_sync()
         if not isinstance(resource_id, str):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if resource_id not in self._resources:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         source, _resource = self._resources[resource_id]
         if source is None:
             return None
@@ -391,7 +391,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             or isinstance(args, (str, bytes, bytearray))
             or isinstance(resources, (str, bytes, bytearray))
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
         if os.name != "posix":
             raise WorkspaceOperationRejected(ErrorCode.SANDBOX_UNAVAILABLE,
@@ -410,7 +410,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         started = asyncio.get_running_loop().create_future()
         async with self._process_lock:
             if self._state != "OPEN":
-                raise AIError(_session_state_error(self._state), safe_details={})
+                raise AIError(_session_state_error(self._state))
             self._starting_operations.add(started)
 
         job: _WindowsJob | None = None
@@ -461,7 +461,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             except (OSError, ValueError) as error:
                 if job is not None:
                     job.close()
-                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
 
             process_key = id(process)
             self._pending_processes[process_key] = (process, job, None)
@@ -476,7 +476,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     self._pending_processes.pop(process_key, None)
                     if isinstance(error, AIError):
                         raise
-                    raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+                    raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
 
             stdio_process = _LocalStdioProcess(
                 process,
@@ -488,7 +488,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             try:
                 async with self._process_lock:
                     if self._state != "OPEN":
-                        raise AIError(_session_state_error(self._state), safe_details={})
+                        raise AIError(_session_state_error(self._state))
                 return stdio_process
             except BaseException as error:
                 try:
@@ -519,9 +519,9 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             or isinstance(max_bytes, bool)
             or max_bytes < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if expected_state is not None and not isinstance(expected_state, str):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         def operation() -> bytes:
             target, display, _resource_key = self._read_target(path)
             try:
@@ -552,15 +552,15 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             except AIError:
                 raise
             except FileNotFoundError as error:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
             except IsADirectoryError as error:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "is_directory"}) from error
             except NotADirectoryError as error:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "not_directory"}) from error
             except PermissionError as error:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
 
         return await self._run_sync(operation)
 
@@ -577,9 +577,9 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     validator=self._read_validator(display, _resource_key),
                 )
             except FileNotFoundError as error:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
         return await self._run_sync(operation)
 
     async def read_text(
@@ -602,9 +602,9 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     validator=self._read_validator(display, _resource_key),
                 )
             except FileNotFoundError as error:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
         return await self._run_sync(operation)
 
 
@@ -657,7 +657,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         try:
             normalized = _normalize_path(path)
             if not isinstance(old_text, str) or not old_text:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             expected = _validate_expected_hash(expected_hash)
             validate_request_values(path=path, old_text=old_text, content=new_text, expected_hash=expected_hash)
             _validate_text(old_text)
@@ -718,7 +718,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         def operation() -> str:
             target, display, resource_key = self._read_target(path, directory=True)
             if not target.is_dir():
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             walk_state = _WalkState()
             deadline = time.monotonic() + _MAX_FILE_SECONDS
             depth = None if "**" in include_glob.split("/") else len(include_glob.split("/"))
@@ -762,7 +762,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             elif target.is_dir():
                 candidates = self._enumerate_files(target, display, resource_key, max_depth=None, state=walk_state, deadline=deadline)
             else:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             rows: list[str] = []
             remaining_scan = 8 * 1024 * 1024
             for candidate, logical, info in candidates:
@@ -876,7 +876,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         validate_request_values(command_id=command_id)
         process = await self._get_process(command_id)
         if process is None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if process.wait_task.done():
             process.wait_task.result()
             status = "exited"
@@ -889,7 +889,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         try:
             validate_request_values(command_id=command_id)
             if not command_id:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         except AIError as error:
             raise WorkspaceOperationRejected.from_error(error) from error
         process = await self._get_process(command_id)
@@ -978,7 +978,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             _logger.exception("local sandbox session cleanup failed")
             if isinstance(error, AIError):
                 raise
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
 
     async def _wait_operations(self) -> None:
         operations = (*self._operations, *self._starting_operations)
@@ -996,7 +996,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     if self._state == "LOST"
                     else ErrorCode.SANDBOX_SESSION_CLOSED
                 )
-                raise AIError(code, safe_details={})
+                raise AIError(code)
 
     def _reject_read_only(self) -> None:
         if self._read_policy is not None:
@@ -1028,7 +1028,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 directory=directory,
             )
         if not allowed:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     def _visible_read_path(
         self,
@@ -1059,7 +1059,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 else self._read_policy.allows(path, resource_key=resource_key)
             )
         except ValueError as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
     def _read_validator(
         self, logical: str, resource_key: str | None,
@@ -1096,11 +1096,11 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             elif _inside_or_equal(self._root, candidate):
                 base = self._root
             else:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             try:
                 relative = candidate.relative_to(base).as_posix()
             except ValueError as error:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
             normalized = _normalize_path(relative)
         else:
             normalized = _normalize_path(path)
@@ -1120,7 +1120,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             and base == self._root
             and (base / normalized).is_symlink()
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return target, normalized, resource_key
 
     def _ensure_open_sync(self) -> None:
@@ -1130,7 +1130,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 if self._state == "LOST"
                 else ErrorCode.SANDBOX_SESSION_CLOSED
             )
-            raise AIError(code, safe_details={})
+            raise AIError(code)
 
     async def _run_sync(self, operation: Callable[[], _SyncResult]) -> _SyncResult:
         await self._ensure_open()
@@ -1141,7 +1141,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     if self._state == "LOST"
                     else ErrorCode.SANDBOX_SESSION_CLOSED
                 )
-                raise AIError(code, safe_details={})
+                raise AIError(code)
             task = asyncio.create_task(asyncio.to_thread(operation))
             self._operations.add(task)
         try:
@@ -1171,45 +1171,45 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         if candidate != trusted_root:
             _check_parent_chain(trusted_root, candidate.parent)
         if self._read_policy is not None and candidate.is_symlink():
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         try:
             if candidate.is_symlink():
                 link = os.readlink(candidate)
                 if _is_absolute_link(link):
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             resolved = candidate.resolve(strict=False)
         except AIError:
             raise
         except RuntimeError as error:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
         if not _inside(trusted_root, resolved):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if not allow_missing and not resolved.exists():
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         return resolved if candidate.is_symlink() else candidate
 
     def _file_path(self, path: str, *, write: bool, allow_missing_parent: bool = False) -> Path:
         if write and _is_protected(self._workspace, path):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         candidate = self._resolve_path(path, allow_missing=write)
         resolved = candidate.resolve(strict=False)
         if write and _is_protected(self._workspace, _relative(self._root, resolved)):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if write:
             parent = candidate.parent
             if allow_missing_parent:
                 while parent != self._root and not parent.exists():
                     parent = parent.parent
             if not parent.is_dir():
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         if candidate.exists():
             info = candidate.lstat()
             if not stat.S_ISREG(info.st_mode):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         elif not write:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         return candidate
 
 
@@ -1228,7 +1228,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         started = asyncio.get_running_loop().create_future()
         async with self._process_lock:
             if self._state != "OPEN":
-                raise AIError(_session_state_error(self._state), safe_details={})
+                raise AIError(_session_state_error(self._state))
             self._starting_operations.add(started)
         try:
             return await self._spawn_process(command, environment=environment, output_prefix=output_prefix)
@@ -1295,7 +1295,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         except (OSError, ValueError) as error:
             if job is not None:
                 job.close()
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
         process_key = id(process)
         self._pending_processes[process_key] = (process, job, None)
         if job is not None:
@@ -1313,7 +1313,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                     raise error
                 if isinstance(error, AIError):
                     raise error
-                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
         command_id = uuid.uuid4().hex
         state = _ProcessState(command_id, command, process, job=job, output_prefix=output_prefix)
         registered = False
@@ -1339,7 +1339,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
                 )
             else:
                 self._processes.pop(command_id, None)
-            raise AIError(_session_state_error(self._state), safe_details={})
+            raise AIError(_session_state_error(self._state))
         except BaseException:
             if not registered and not cleanup_attempted:
                 self._processes[command_id] = state
@@ -1359,7 +1359,7 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
 
     async def _get_process(self, command_id: str) -> "_ProcessState | None":
         if not isinstance(command_id, str) or not command_id:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         await self._ensure_open()
         async with self._process_lock:
             return self._processes.get(command_id)
@@ -1377,7 +1377,7 @@ class _LocalStdioProcess:
         on_close: Callable[["_LocalStdioProcess"], None],
     ) -> None:
         if process.stdin is None or process.stdout is None or process.stderr is None:
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
         self._process = process
         self._job = job
         self._cleanup_state: _ProcessState | None = None
@@ -1393,17 +1393,17 @@ class _LocalStdioProcess:
 
     async def write_stdin(self, data: bytes) -> None:
         if not isinstance(data, bytes):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if self._state != "OPEN" or self._stdin_closed:
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
         stdin = self._process.stdin
         if stdin is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_LOST, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_LOST)
         try:
             stdin.write(data)
             await stdin.drain()
         except (BrokenPipeError, ConnectionError, OSError) as error:
-            raise AIError(ErrorCode.SANDBOX_SESSION_LOST, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_SESSION_LOST) from error
 
     async def read_stdout(self, max_bytes: int = 65536) -> bytes:
         if (
@@ -1411,16 +1411,16 @@ class _LocalStdioProcess:
             or isinstance(max_bytes, bool)
             or max_bytes < 1
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if self._state != "OPEN":
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
         stdout = self._process.stdout
         if stdout is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_LOST, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_LOST)
         try:
             return await stdout.read(max_bytes)
         except OSError as error:
-            raise AIError(ErrorCode.SANDBOX_SESSION_LOST, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_SESSION_LOST) from error
 
     async def close_stdin(self) -> None:
         async with self._lock:
@@ -1482,7 +1482,7 @@ class _LocalStdioProcess:
         except BaseException as error:
             if isinstance(error, AIError):
                 raise
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
         self._job = None
         self._state = "CLOSED"
         self._on_close(self)
@@ -1519,14 +1519,14 @@ def _local_stdio_command_args(
     for argument in args:
         if isinstance(argument, str):
             if "\x00" in argument:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             result.append(argument)
             continue
         if not isinstance(argument, WorkspaceResourcePath):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         resource = by_id.get(argument.resource_id)
         if resource is None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         source: Path | None = None
         if resource.files is not None:
             source = resource.files.get(argument.path)
@@ -1536,11 +1536,11 @@ def _local_stdio_command_args(
                 resolved = candidate.resolve(strict=True)
                 resolved.relative_to(resource.source.resolve())
             except (OSError, RuntimeError, ValueError) as error:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
             if resolved.is_file():
                 source = resolved
         if source is None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         result.append(str(source))
     return tuple(result)
 
@@ -1549,13 +1549,13 @@ def _normalize_root(root: Path) -> Path:
     if not isinstance(root, Path):
         raise TypeError("sandbox root must be a Path")
     if not root.is_absolute():
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
     try:
         value = root.resolve(strict=True)
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
     if not value.is_dir():
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
     return value
 
 
@@ -1572,14 +1572,14 @@ def _validate_resources(
     resources: tuple[WorkspaceResource, ...],
 ) -> tuple[WorkspaceResource, ...]:
     if not isinstance(resources, tuple):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     seen: set[str] = set()
     values: list[WorkspaceResource] = []
     root = workspace.root
     storage_root = workspace.storage_root
     for resource in resources:
         if not isinstance(resource, WorkspaceResource) or resource.id in seen:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         source = resource.source
         if source is None:
             seen.add(resource.id)
@@ -1588,7 +1588,7 @@ def _validate_resources(
         try:
             resolved = source.resolve(strict=True)
         except (OSError, RuntimeError) as error:
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
         if (
             not resolved.is_dir()
             or source.is_symlink()
@@ -1597,7 +1597,7 @@ def _validate_resources(
             or resolved == storage_root
             or _inside(resolved, storage_root)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         seen.add(resource.id)
         values.append(resource)
     return tuple(values)
@@ -1646,12 +1646,12 @@ def _check_parent_chain(root: Path, parent: Path) -> None:
     try:
         relative = parent.relative_to(root)
     except ValueError as error:
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
     current = root
     for part in relative.parts:
         current = current / part
         if current.is_symlink():
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 def _is_protected(workspace: Workspace, path: str) -> bool:
@@ -1748,7 +1748,7 @@ def _stream_edit(
             with path.open("rb") as source:
                 info = os.fstat(source.fileno())
                 if not stat.S_ISREG(info.st_mode):
-                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
                 if info.st_size > _MAX_EDIT_BYTES:
                     raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "edit_scan_byte_limit"})
                 source_state = _state(logical, info)
@@ -1826,12 +1826,12 @@ def _read_optional_hash(path: Path, logical: str) -> str | None:
             while chunk := stream.read(64 * 1024):
                 digest.update(chunk)
             if _file_identity(stream.fileno()) != identity or _path_identity(path) != identity:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         return digest.hexdigest()
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
 
 
 def _file_identity(fd: int) -> tuple[int, int, int, int]:
@@ -1856,11 +1856,11 @@ def _path_identity(path: Path) -> tuple[int, int, int, int]:
 
 def _validate_text(value: str) -> None:
     if not isinstance(value, str) or len(value) > _MAX_WRITE_CHARS or "\x00" in value:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     try:
         value.encode("utf-8", errors="strict")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 def _validate_windows_path(path: str) -> None:
@@ -1873,10 +1873,10 @@ def _validate_windows_path(path: str) -> None:
             or ":" in part
             or any(character in '<>"|?*' for character in part)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         stem = part.split(".", 1)[0].upper()
         if stem in _WINDOWS_RESERVED_NAMES:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 def _validate_expected_hash(value: str | None) -> str | None:
@@ -1888,7 +1888,7 @@ def _validate_expected_hash(value: str | None) -> str | None:
         or value != value.lower()
         or any(character not in "0123456789abcdef" for character in value)
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return value
 
 
@@ -1903,12 +1903,12 @@ def _validate_glob(value: str) -> None:
         or re.match(r"^[A-Za-z]:", value)
         or any(part == ".." for part in value.split("/"))
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 def _check_expected_digest(actual: str | None, expected: str) -> None:
     if actual is None or actual != expected:
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
 
 def _create_temp_file(parent: Path) -> tuple[int, Path]:
@@ -1920,8 +1920,8 @@ def _create_temp_file(parent: Path) -> tuple[int, Path]:
         except FileExistsError:
             continue
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
-    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
 
 def _copy_windows_security(source: Path, target: Path) -> None:
@@ -1949,7 +1949,7 @@ def _copy_windows_security(source: Path, target: Path) -> None:
         ctypes.byref(required),
     )
     if not required.value:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
     descriptor = ctypes.create_string_buffer(required.value)
     if not get_file_security(
         str(source),
@@ -1958,7 +1958,7 @@ def _copy_windows_security(source: Path, target: Path) -> None:
         required,
         ctypes.byref(required),
     ):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
     set_file_security = advapi32.SetFileSecurityW
     set_file_security.argtypes = [
         wintypes.LPCWSTR,
@@ -1967,7 +1967,7 @@ def _copy_windows_security(source: Path, target: Path) -> None:
     ]
     set_file_security.restype = wintypes.BOOL
     if not set_file_security(str(target), security_info, descriptor):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
 
 def _atomic_write(root: Path, path: Path, content: str) -> None:
@@ -1983,7 +1983,7 @@ def _atomic_write(root: Path, path: Path, content: str) -> None:
                 current.mkdir()
             except FileExistsError:
                 if current.is_symlink() or not current.is_dir():
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             else:
                 info = current.lstat()
                 created.append((current, info.st_dev, info.st_ino))
@@ -1998,7 +1998,7 @@ def _atomic_write(root: Path, path: Path, content: str) -> None:
             except (OSError, AIError):
                 pass
         if isinstance(error, OSError):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
         raise
 
 
@@ -2009,16 +2009,16 @@ def _atomic_stream_write(
     _check_parent_chain(root, path.parent)
     parent = path.parent
     if not parent.is_dir():
-        raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+        raise AIError(ErrorCode.STORAGE_NOT_FOUND)
     mode = None
     owner: tuple[int, int] | None = None
     attributes: dict[str, bytes] = {}
     if path.exists():
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if info.st_nlink > 1:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         mode = stat.S_IMODE(info.st_mode)
         owner = (info.st_uid, info.st_gid)
         if hasattr(os, "listxattr"):
@@ -2028,7 +2028,7 @@ def _atomic_stream_write(
                     for name in os.listxattr(path)
                 }
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
     fd, temporary_path = _create_temp_file(parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -2042,7 +2042,7 @@ def _atomic_stream_write(
                     try:
                         os.fchown(stream.fileno(), *owner)
                     except (AttributeError, OSError) as error:
-                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
             if mode is not None and os.name != "nt":
                 os.fchmod(stream.fileno(), mode)
         if attributes and hasattr(os, "setxattr"):
@@ -2050,7 +2050,7 @@ def _atomic_stream_write(
                 for name, value in attributes.items():
                     os.setxattr(temporary_path, name, value)
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
         if before_publish is not None:
             before_publish()
         os.replace(temporary_path, path)
@@ -2065,21 +2065,21 @@ def _atomic_stream_write(
             temporary_path.unlink(missing_ok=True)
         except OSError:
             pass
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
 
 
 def _prepare_lock_root(lock_dir: Path) -> None:
     current = lock_dir
     while True:
         if current.is_symlink() or (current.exists() and not current.is_dir()):
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
         if current.exists() or current.parent == current:
             break
         current = current.parent
     try:
         lock_dir.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
 
 
 def _file_lock(lock_dir: Path, logical: str) -> FileLock:
@@ -2113,11 +2113,11 @@ def _compile_pattern(pattern: str) -> re.Pattern[str]:
         or len(pattern) > _MAX_SEARCH_PATTERN_CHARS
         or "\x00" in pattern
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     try:
         return re.compile(pattern)
     except re.error as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 def _validate_command(command: str) -> None:
@@ -2128,22 +2128,22 @@ def _validate_command(command: str) -> None:
         or _SUDO_COMMAND.match(stripped)
         or _REMOTE_COMMANDS.match(stripped)
     ):
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
     try:
         tokens = shlex.split(command, posix=True)
     except ValueError:
         tokens = []
     if tokens and tokens[0] in _DANGEROUS_COMMANDS:
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 def _validate_command_input(command: str) -> None:
     if not isinstance(command, str) or "\x00" in command:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     try:
         command.encode(sys.getfilesystemencoding(), errors="strict")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 def _command_timeout(value: float | None) -> float:
@@ -2155,7 +2155,7 @@ def _command_timeout(value: float | None) -> float:
         or timeout != timeout
         or timeout in {float("inf"), float("-inf")}
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return float(timeout)
 
 

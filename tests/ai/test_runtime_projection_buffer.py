@@ -159,7 +159,7 @@ async def test_write_only_cache_batches_trace_without_hot_content_operations(
     store.trace_persistence.configure("run", buffer=cache, batch_size=2, flush_interval=60.0)
     archive = store.read_store(PersistenceDomain.TRACE)
     original = archive.sync_prepared_projection
-    source_error = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    source_error = AIError(ErrorCode.STORAGE_UNAVAILABLE)
     attempted = asyncio.Event()
 
     async def fail_source(*args, **kwargs):

@@ -106,7 +106,7 @@ async def test_argument_owner_and_step_publication_rollback_together(
                 if wire is not None and native_tool_arguments_reference(wire) is not None:
                     assert replaced
                     failures += 1
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return replaced
 
         with monkeypatch.context() as patch:

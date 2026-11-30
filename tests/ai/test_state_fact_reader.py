@@ -64,7 +64,7 @@ async def test_fact_reads_preserve_exact_scope_and_transaction_view(tmp_path: Pa
             assert await transaction.guard_record(owner.key, expected_storage_revision=0)
             await transaction.insert_fact(facts[1])
             assert await transaction.get_facts(stream, (0, 2, 5)) == (facts[1],)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError, match="STORAGE_CONFLICT"):
             await store.mutate(abort)

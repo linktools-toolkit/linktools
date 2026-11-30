@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Literal, Protocol, TypeVar, runtime_checkable
 
 from ..core import CorrelationData, ExecutionStatus, JsonValue, OperationLedgerRecord, Principal
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, durable_error_details
 from ._capture import TaskInvocationInputRef
 from ._graph import TaskDependencyResult, TaskLease, TaskNode
 from ._handler import TaskDependencyState, TaskEffectResolution
@@ -63,7 +63,11 @@ class TaskNodeRunError(AIError):
             or terminal_status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
         ):
             raise ValueError("task node failure terminal status is invalid")
-        super().__init__(code, safe_details={} if safe_details is None else safe_details)
+        if terminal_status is not None:
+            safe_details = durable_error_details(
+                code, phase="graph_execution_result", safe_details=safe_details,
+            )
+        super().__init__(code, safe_details=safe_details)
         self.execution_id = execution_id
         self.error_origin = error_origin
         # Evidence from a confirmed execution result, never inferred from its error code.

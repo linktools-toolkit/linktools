@@ -15,18 +15,18 @@ def model_interaction_update_ranges(
     for cutoff in after_cutoffs:
         validate_model_metadata_range(cutoff.agent_run_seq, 0, cutoff.model_request_seq, limit)
         if cutoff.execution_id != execution_id or cutoff.agent_run_seq in afters:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         afters[cutoff.agent_run_seq] = cutoff.model_request_seq
     if (allow_unavailable and not boundary.cutoffs and not boundary.local_staging_available
             and not boundary.durable_history_available):
         return ()
     current = {value.agent_run_seq: value.model_request_seq for value in boundary.cutoffs}
     if any(run not in current or after > current[run] for run, after in afters.items()):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     ranges = []
     for cutoff in boundary.cutoffs:
         if cutoff.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         after = afters.get(cutoff.agent_run_seq, 0)
         count = min(remaining, cutoff.model_request_seq - after)
         if count > 0:
@@ -44,7 +44,7 @@ def validate_model_metadata_range(
             or any(isinstance(value, bool) or not isinstance(value, int) or value < 0
                    for value in (after_model_request_seq, through_model_request_seq))
             or after_model_request_seq > through_model_request_seq):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return limit
 
 

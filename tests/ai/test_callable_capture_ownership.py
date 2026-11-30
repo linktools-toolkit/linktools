@@ -51,7 +51,7 @@ async def test_invocation_capture_interruption_retains_terminal_execution(
                 entered.set()
                 if cancel_write:
                     await asyncio.Event().wait()
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             return await original_publish(store, key=key, **kwargs)
 
         monkeypatch.setattr(capture_module, "publish_capture_record", interrupted_publish)
@@ -114,12 +114,12 @@ async def test_invocation_capture_failed_cleanup_retains_recoverable_execution(
 
         async def failed_publish(store: StateStore, *, key: str, **kwargs: object) -> StoredRecord:
             if store is capture_state and key.startswith("v1/input-capture/invocation/"):
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             return await original_publish(store, key=key, **kwargs)
 
         async def failed_cancel(*args, **kwargs):
             cleanup_failed.set()
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         monkeypatch.setattr(capture_module, "publish_capture_record", failed_publish)
         monkeypatch.setattr(runtime_engine._execution_service, "cancel_task", failed_cancel)

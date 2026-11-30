@@ -105,7 +105,7 @@ async def test_snapshot_preserves_every_durable_domain_and_closes_restore_scope(
 @pytest.mark.parametrize("operation", ("export", "cleanup"))
 async def test_snapshot_maintenance_rejects_closed_resources(operation: str) -> None:
     def closed() -> None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
     maintenance = RuntimeSnapshotOperations(resources(), require_ready=closed)
     with pytest.raises(AIError) as raised:

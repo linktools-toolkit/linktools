@@ -81,7 +81,7 @@ async def test_admission_readback_requires_own_receipt(
                     await repository.acquire_dependency_hold(
                         execution.execution_id, tenant_id="tenant", hold_id="dependent",
                     )
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_acknowledgement)
         if outcome == "rival":

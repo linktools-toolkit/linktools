@@ -55,7 +55,7 @@ class ToolResultsCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT
             for capability in capabilities:
                 result = await capability.process_tool_result(context, tool, frozen_arguments, result)
         except Exception as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
         return result
 
 

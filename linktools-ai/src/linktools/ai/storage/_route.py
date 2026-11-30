@@ -152,7 +152,7 @@ class StorageRoute:
         from sqlalchemy.ext.asyncio import AsyncEngine
 
         if not isinstance(engine, AsyncEngine):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "SQL route requires an AsyncEngine", safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "SQL route requires an AsyncEngine")
         if engine.dialect.name == "sqlite" and engine.url.database in {None, "", ":memory:"}:
             raise ValueError("external SQL route requires durable SQLite or external SQL")
         return cls._create(kind=_StorageBackendKind.SQL, retention=StorageRetentionMode.DURABLE, engine=engine, cache=cache)

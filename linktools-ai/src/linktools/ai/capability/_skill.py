@@ -71,14 +71,14 @@ class SkillDefinition:
         except AIError as error:
             if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
                 raise
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         source_ref: SkillSourceRef | None
         if source is None:
             source_ref = None
         elif isinstance(source, Mapping):
             source_ref = SkillSourceRef.from_payload(source)
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return cls(specification, source_ref)
 
 
@@ -101,10 +101,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             raise TypeError("skills must contain SkillDefinition values")
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         preload = tuple(preload_skills)
         if any(not isinstance(item, SkillDefinition) for item in preload) or len({item.id for item in preload}) != len(preload):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         self._preload_skills = {item.id: item for item in preload}
         self._skills = ordered
         self._sources = sources
@@ -220,7 +220,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if isinstance(current, ModelResponse) and current.state == "suspended":
             current = messages[-2] if len(messages) > 1 else None
         if not isinstance(current, ModelRequest):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         parts = parameters.instruction_parts
         # Native continuation can restore a joined, unnamed prefix. Unset
         # parts use the request's rendering; an empty list removes it.
@@ -236,7 +236,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         metadata = dict(current.metadata or {})
         previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
         if previous is not None and previous != receipts:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         metadata[PRELOAD_SKILL_READS_METADATA_KEY] = receipts
         current.metadata = metadata
 
@@ -257,7 +257,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             return self._skills
         values = tuple(sorted(await self._discover(), key=lambda item: item.id))
         if len({item.id for item in values}) != len(values):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         return values
 
     async def list_skills(self) -> "list[dict[str, str]]":
@@ -290,10 +290,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             return result, self._root_receipt(definition)
         relative = require_skill_resource_path(path)
         if relative in SKILL_DECLARATION_FILES:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         source_ref = definition.source_ref
         if source_ref is None:
-            raise AIError(ErrorCode.ASSET_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.ASSET_NOT_FOUND)
         source = self._sources.resolve(source_ref.source_id)
         data = await source.read(source_ref, relative)
         resource = next((item for item in source_ref.resources if item.path == relative), None)
@@ -332,9 +332,9 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             try:
                 actual = SkillSpecCodec().model_content(SkillSpec(definition.id, data.decode("utf-8")))
             except UnicodeDecodeError as error:
-                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN, safe_details={}) from error
+                raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN) from error
             if actual != definition.model_content:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if definition.id in self._preload_skills:
             current = next((item for item in await self._current_skills() if item.id == definition.id), None)
             if current is None or current.source_ref is None:
@@ -377,7 +377,7 @@ def _skill_description(specification: SkillSpec) -> str:
 
 def _validate_view(view: SkillSourceView) -> None:
     if not isinstance(view, SkillSourceView):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _usage_hint(view: SkillSourceView) -> str:

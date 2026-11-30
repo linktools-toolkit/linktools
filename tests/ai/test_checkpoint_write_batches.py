@@ -374,7 +374,7 @@ async def test_new_checkpoint_fact_batch_rolls_back_or_retries_without_sequence_
                 error.sqlite_errorcode = 5
                 error.sqlite_errorname = "SQLITE_BUSY"
                 raise OperationalError("checkpoint batch", {}, error)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return result
 
     try:

@@ -66,7 +66,7 @@ class AgentCompiler:
         repository_instructions: RepositoryInstructions | None = None,
     ) -> None:
         if models is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         settings = ImmutableJsonMapping({} if defaults is None else defaults)
         agent_settings = settings.get("agent", {})
         if not isinstance(agent_settings, dict):
@@ -90,11 +90,11 @@ class AgentCompiler:
         )
         ordered = (*declarations, *generic)
         if len({(item.kind, item.id) for item in ordered}) != len(ordered):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         current_agents = dict(agents)
         for agent_id, specification in current_agents.items():
             if not isinstance(agent_id, str) or not isinstance(specification, AgentSpec) or specification.id != agent_id:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if capability_filter is not None and not callable(capability_filter):
             raise TypeError("capability_filter must be callable or None")
         self._capability_filter = capability_filter
@@ -105,13 +105,13 @@ class AgentCompiler:
         server_tokens: dict[str, str] = {}
         for candidate in ordered:
             if candidate.kind == "tool" and candidate.id.startswith("mcp__"):
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             if candidate.kind != "mcp":
                 continue
             token = mcp_server_name_token(candidate.id)
             previous = server_tokens.get(token)
             if previous is not None and previous != candidate.id:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             server_tokens[token] = candidate.id
 
     @property
@@ -145,17 +145,17 @@ class AgentCompiler:
         if not set(changes).issubset({
             "model", "system_prompt", "instructions", "allow_tools", "allow_skills",
         }):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         try:
             derived = replace(spec, **changes)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         for allowed, requested in (
             (spec.allow_tools, derived.allow_tools),
             (spec.allow_skills, derived.allow_skills),
         ):
             if not all(_selector_is_contained(selector, allowed) for selector in requested):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         return derived
 
     def compile(self, spec: AgentSpec) -> CompiledAgent:
@@ -226,7 +226,7 @@ class AgentCompiler:
                 raise TypeError("contributions must contain CapabilityContribution values")
             identity = (item.kind, item.id)
             if identity in identities:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             identities.add(identity)
             if item.scope == "runtime" or (item.kind == "agent" and item.id == spec.id):
                 continue
@@ -360,7 +360,7 @@ class AgentCompiler:
                 ErrorCode.AGENT_BINDING_UNAVAILABLE,
             }:
                 raise
-            raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={}) from error
+            raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE) from error
         return AgentBinding(
             compiled_agent,
             output_binding,
@@ -375,7 +375,7 @@ class AgentCompiler:
         for ref in refs:
             current = self._by_identity.get((ref.kind, ref.id))
             if ref.kind != "capability" or current is None or current.revision != ref.revision:
-                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
             selected.append(current)
         return tuple(selected)
 
@@ -474,7 +474,7 @@ class AgentCompiler:
         select_all = "*" in spec.allow_subagents
         selected = set(spec.allow_subagents).difference({"*"})
         if spec.id in selected:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         return tuple(
             sorted(
                 available.difference({spec.id})

@@ -170,12 +170,12 @@ class InMemoryStateStorageGroup:
         if active_state_scope() is not None:
             raise StateTransactionNestingError("open_partition must run outside a state callback")
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if create and self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         async with self._lock:
             if self._closing:
-                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CLOSED)
             store = self._partitions.get(key)
             if store is None and create:
                 store = InMemoryStateStore(self, store_key=key)
@@ -191,11 +191,11 @@ class InMemoryStateStorageGroup:
         self, *, create: bool = False,
     ) -> tuple[str, "InMemoryStateStore"] | None:
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if active_state_scope() is not None:
             raise StateTransactionNestingError("open_archive must run outside a state callback")
         if create and self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         if self._archive is None and create:
             store = InMemoryStateStore(self, archive=True, cache=self._archive_cache, store_key=STATE_GROUP_ARCHIVE_KEY)
             await store.initialize()
@@ -204,7 +204,7 @@ class InMemoryStateStorageGroup:
 
     async def scan_stores(self) -> tuple["InMemoryStateStore", ...]:
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         return tuple(self._members)
 
     async def close(self) -> None:
@@ -227,7 +227,7 @@ class InMemoryStateStorageGroup:
 
     def add_member(self, store: "InMemoryStateStore") -> None:
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if store not in self._members:
             self._members.append(store)
 
@@ -271,7 +271,7 @@ class InMemoryStateStorageGroup:
         fn: StateGroupCallback[ValueT],
     ) -> ValueT:
         if self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         members = state_content_members((*stores, *((self._archive[1],) if self._archive else ())))
         if not stores:
             raise ValueError("StateStorageGroup mutation requires a store")
@@ -336,7 +336,7 @@ class InMemoryStateStorageGroup:
 
     def _ensure_member(self, store: "InMemoryStateStore") -> None:
         if self._closed or (self._closing and active_state_transaction(store) is None):
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if store.storage_group is not self:
             raise RuntimeError("store does not belong to this StateStorageGroup")
         store._ensure_ready()
@@ -387,7 +387,7 @@ class InMemoryStateStore:
 
     async def initialize(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         self._initialized = True
         _logger.debug("memory StateStore initialized")
 
@@ -439,9 +439,9 @@ class InMemoryStateStore:
 
     def _ensure_ready(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
     def _apply_transaction(self, transaction: _MemoryTransaction) -> None:
         transaction.records.apply_to(self._record_owners)

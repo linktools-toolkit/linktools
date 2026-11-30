@@ -31,7 +31,7 @@ def payload_store_parts(value: bytes) -> tuple[str, str]:
             raise ValueError("noncanonical payload partition")
         return parts[1], parts[2]
     except (TypeError, ValueError, UnicodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def payload_store_locator(value: bytes) -> str:
@@ -55,7 +55,7 @@ def payload_address(key: bytes) -> tuple[bytes, str] | None:
             raise ValueError("invalid payload digest")
         return payload_store_key(parts[1], parts[2]), digest
     except (TypeError, ValueError, UnicodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def payload_record_values(record: StoredRecord) -> dict[str, object]:
@@ -67,7 +67,7 @@ def payload_record_values(record: StoredRecord) -> dict[str, object]:
             or record.state is not None or record.lease_owner is not None
             or record.lease_fence != 0 or record.lease_expires_at is not None
             or record.data != content.to_json()):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     store = payload_store_key(namespace, tenant_id)
     return {"store_key": store, "store_locator": payload_store_locator(store),
             "sha256": content.raw_digest, "message": content.body,
@@ -79,7 +79,7 @@ def payload_record_from_row(row: Mapping[str, object]) -> StoredRecord:
     """Recover a logical archive record from its actual physical content facts."""
     namespace, tenant_id = payload_store_parts(row["store_key"])
     if row["payload_json"] is not None or row["store_locator"] != payload_store_locator(row["store_key"]):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     content = ContentRecord(PAYLOAD_CODEC, row["sha256"], row["raw_size"], row["compression"], body=row["message"])
     return StoredRecord(
         key=record_key(namespace, tenant_id, "archive", "archive_content", (content.identity,)),

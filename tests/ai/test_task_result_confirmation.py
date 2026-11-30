@@ -71,7 +71,7 @@ class _CompletingRunner:
         if self.claim == "started":
             return TaskNodeRunResult(canonical_sha256(OUTPUT), handle.execution_id)
         if self.claim == "failed":
-            await self.service.fail_task(handle.execution_id, principal=invocation.principal, error=AIError(ErrorCode.TASK_NODE_FAILED, safe_details={}))
+            await self.service.fail_task(handle.execution_id, principal=invocation.principal, error=AIError(ErrorCode.TASK_NODE_FAILED))
         else:
             self.body_calls += 1
             output = await self.body()
@@ -84,10 +84,10 @@ class _CompletingRunner:
         return TaskNodeRunResult(canonical_sha256(OUTPUT), execution_id)
 
     async def supply_input(self, invocation: "TaskNodeInvocation", execution_id: str, value: "JsonValue") -> TaskNodeRunResult:
-        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.TASK_NOT_READY)
 
     async def resolve_effect(self, invocation: "TaskNodeInvocation", execution_id: str, resolution: "TaskEffectResolution") -> "TaskNodeRunResult | None":
-        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.TASK_NOT_READY)
 
     async def cancel(self, invocation: "TaskNodeInvocation") -> None:
         if invocation.execution_id is not None:

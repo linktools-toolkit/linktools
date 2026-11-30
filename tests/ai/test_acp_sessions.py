@@ -382,7 +382,7 @@ async def test_acp_native_host_listing_requires_scope_and_preserves_acl_and_curs
             if principal == actor and action is AuthorizationAction.SESSION_READ:
                 checked.append(resource.id)
                 if resource.id == denied:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     calls = []
     current_scope = scoped.copy()

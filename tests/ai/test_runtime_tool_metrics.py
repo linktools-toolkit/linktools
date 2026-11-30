@@ -283,7 +283,7 @@ async def test_tool_metric_preserves_ai_error_and_defaults_other_errors() -> Non
     from linktools.ai.runtime._tool_metrics import _tool_error_code
 
     assert (
-        _tool_error_code(AIError(ErrorCode.SANDBOX_BUSY, safe_details={}))
+        _tool_error_code(AIError(ErrorCode.SANDBOX_BUSY))
         == ErrorCode.SANDBOX_BUSY.value
     )
     assert (

@@ -260,7 +260,7 @@ async def test_confirmed_local_durable_event_reader_keeps_source_authorization(t
                 async def authorize(self, principal, action, resource):
                     actions.append(action)
                     if principal.principal_id == "other":
-                        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                     await authorization.authorize(principal, action, resource)
 
             monkeypatch.setattr(runtime.events, "_authorization", EventPolicy())

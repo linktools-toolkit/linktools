@@ -70,7 +70,7 @@ class EvaluationRetention:
         if now.tzinfo is None:
             raise ValueError("retention time must be timezone-aware")
         if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(principal, AuthorizationAction.EVALUATION_PURGE,
             ResourceRef(ResourceKind.EVALUATION, "retention", principal.tenant_id, principal.principal_id))
         repository = self._repository

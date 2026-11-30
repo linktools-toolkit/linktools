@@ -168,7 +168,7 @@ async def test_task_admission_does_not_bypass_agent_execution_authorization() ->
             self.actions.append(action)
             await TenantAuthorizationPolicy().authorize(principal, action, resource)
             if action is self.denied:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     calls = []
 

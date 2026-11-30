@@ -705,7 +705,7 @@ async def test_sqlite_public_runtime_task_failure_blocks_dependency(
         dependency_results = invocation.dependency_results
         del self, principal, correlation, dependency_results, control
         if node.node_id == "fail":
-            raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_NODE_FAILED)
         payload = StoredPayload.inline_json(
             {"graph_id": graph_id, "node_id": node.node_id}
         )
@@ -1134,7 +1134,7 @@ async def test_task_claim_conflict_reloads_and_reclassifies_owner(
         del operation
         nonlocal attempts
         attempts += 1
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     async def node(graph_id: str, node_id: str, tenant_id: str):
         del graph_id, node_id, tenant_id
@@ -1203,7 +1203,7 @@ async def test_task_complete_conflict_reads_back_without_retry(
             tenant_id=tenant_id,
             lease_seconds=60,
         )
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     monkeypatch.setattr(TaskRepositoryImpl, "complete", complete)
     try:
@@ -1250,7 +1250,7 @@ async def test_task_complete_readback_rejects_same_digest_different_execution(
 
     async def conflict(operation):
         del operation
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     monkeypatch.setattr(repository, "_mutate_with_event_retry", conflict)
     try:
@@ -1303,7 +1303,7 @@ async def test_task_fail_conflict_reads_back_without_retry(
             tenant_id=tenant_id,
             lease_seconds=60,
         )
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     monkeypatch.setattr(TaskRepositoryImpl, "fail", fail)
     try:
@@ -1357,7 +1357,7 @@ async def test_task_terminal_conflict_preserves_cancelled_state(
         attempts += 1
         if attempts != 1:
             raise AssertionError("durable complete must not retry internally")
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     async def node(graph_id: str, node_id: str, tenant_id: str):
         del graph_id, node_id, tenant_id
@@ -1414,7 +1414,7 @@ async def test_task_reconcile_conflict_uses_readback_without_retry(
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return await original(operation)  # type: ignore[arg-type]
 
     monkeypatch.setattr(
@@ -1473,7 +1473,7 @@ async def test_task_cancel_conflict_requires_explicit_retry(
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return await original(operation)  # type: ignore[arg-type]
 
     monkeypatch.setattr(

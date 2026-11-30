@@ -123,7 +123,7 @@ async def test_batch_delete_rolls_back_owners_and_facts(
             await transaction.delete_records(tuple(record.key for record in records))
             assert await transaction.scan_records() == ()
             assert await transaction.scan_facts() == ()
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError) as raised:
             await store.mutate(abort)

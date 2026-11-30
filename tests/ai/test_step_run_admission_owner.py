@@ -70,7 +70,7 @@ async def test_failed_local_admission_transaction_never_publishes_run(tmp_path: 
 
         async def abort(transaction: StateTransaction) -> None:
             await transaction.insert_record(record)
-            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={"phase": "fault_injection"})
 
         with pytest.raises(AIError) as caught:
             await archive.state_store.mutate(abort)

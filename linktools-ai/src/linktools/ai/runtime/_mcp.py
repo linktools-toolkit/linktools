@@ -130,13 +130,13 @@ class _MCPModelToolset(WrapperToolset[object]):
         tools = await self.wrapped.get_tools(ctx)
         upstream_names = tuple(tool.tool_def.name for tool in tools.values())
         if len(upstream_names) != len(set(upstream_names)):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         available = frozenset(upstream_names)
         if (
             self._allowed_tools is not None
             and not self._allowed_tools.issubset(available)
         ) or not self._required_tools.issubset(available):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         result: dict[str, ToolsetTool[object]] = {}
         for tool in tools.values():
             upstream_name = tool.tool_def.name
@@ -147,7 +147,7 @@ class _MCPModelToolset(WrapperToolset[object]):
                 continue
             model_name = _model_tool_name(self._server_id, upstream_name)
             if model_name in result:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
             identity = json.dumps(
                 {"server_id": self._server_id, "tool_name": upstream_name},
                 ensure_ascii=False,
@@ -178,7 +178,7 @@ class _MCPModelToolset(WrapperToolset[object]):
         """Stage explicit admitted inputs without changing durable tool arguments."""
         if (not isinstance(tool, _MCPModelTool) or tool.projection is not self
                 or name != tool.tool_def.name):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         sources = {} if self._input_callbacks is None else self._input_callbacks.referenced_inputs()
         selector = mcp_tool_selector(self._server_id, tool.upstream_name)
         selected = [(source, reader) for source, reader in sources.items() if reader.has_mcp_inputs(selector)]
@@ -204,7 +204,7 @@ class _MCPModelToolset(WrapperToolset[object]):
         contents = tuple(fields.values())
         if (len(contents) > self._input_limits.max_binary_input_parts
                 or sum(content.ref.size for content in contents) > self._input_limits.max_binary_input_bytes):
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False)
         values = await ReferencedInputsCapability.load_selected(context, contents, sources)
         paths = tuple(f"input-{index}" for index in range(len(contents)))
         projection = await self._materializer.materialize_bytes({
@@ -227,7 +227,7 @@ class _MCPModelToolset(WrapperToolset[object]):
                 or name != tool.tool_def.name
                 or name != _model_tool_name(self._server_id, tool.upstream_name)
                 or (self._allowed_tools is not None and tool.upstream_name not in self._allowed_tools)):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         upstream_name = tool.upstream_name
         upstream_tool = tool.source_tool
         upstream_context = replace(ctx, tool_name=upstream_name)
@@ -300,13 +300,13 @@ async def close_mcp_resources(
         _raise_cleanup_failure(failure)
 
 
-def _raise_cleanup_failure(
-    error: BaseException,
-    details: Mapping[str, JsonValue] | None = None,
-) -> NoReturn:
+def _raise_cleanup_failure(error: BaseException) -> NoReturn:
     if isinstance(error, (AIError, asyncio.CancelledError)):
         raise error
-    raise AIError(ErrorCode.MCP_CLEANUP_FAILED, safe_details=details) from None
+    raise AIError(
+        ErrorCode.MCP_CLEANUP_FAILED,
+        safe_details={"phase": "mcp_cleanup", "exception_type": type(error).__name__},
+    ) from None
 
 
 def _raise_primary_after_cleanup(
@@ -336,10 +336,10 @@ async def prepare_mcp_projections(
             continue
         binding = bindings.get(server.id)
         if binding is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if server.resource is None:
             if binding.versions is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             projections[server.id] = _MCPProjection(
                 server.id,
                 tuple(server.args),
@@ -347,7 +347,7 @@ async def prepare_mcp_projections(
             )
             continue
         if binding.asset_source_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         reader = asset_readers.get(binding.asset_source_id)
         if reader is None:
             raise AIError(
@@ -419,18 +419,18 @@ async def materialize_mcp_capabilities(
     try:
         for server in servers:
             if server.id not in policy:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
             binding = bindings.get(server.id)
             projection = projections.get(server.id)
             if binding is None or (
                 response_fixture is None and server.transport == "stdio" and projection is None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if response_fixture is None:
                 current_policy = _mcp_execution_policy(server, workspace_backend)
                 if {key: value for key, value in binding.execution_policy.items()
                     if key != "tool_effect_policy"} != dict(current_policy):
-                    raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
             allowed = policy[server.id]
             retained_policy = binding.execution_policy.get("tool_effect_policy", "non_replay_safe")
             fixed_policy = "non_replay_safe" if retained_policy == "non_replay_safe" else None
@@ -441,7 +441,7 @@ async def materialize_mcp_capabilities(
                 recorded = response_fixture.server(server.id)
                 for tool in recorded.tools:
                     if tool.tool_definition().name != _model_tool_name(server.id, tool.name):
-                        raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.CAPABILITY_CONFLICT)
                 mapped = _FixtureToolset(recorded, allowed)
             else:
                 transport = _create_mcp_transport(
@@ -528,7 +528,7 @@ def _bound_resource_versions(
             safe_details={"kind": "mcp_resource", "server_id": server.id},
         )
     if server.resource is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     prefix = f"{server.resource.id}/"
     values: dict[str, AssetVersionRef] = {}
     for version in binding.versions:
@@ -536,18 +536,18 @@ def _bound_resource_versions(
             version.key.kind != server.resource.kind
             or not version.key.id.startswith(prefix)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         relative = version.key.id[len(prefix) :]
         validate_resource_path(relative)
         if relative in values:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         values[relative] = version
     validate_resource_tree(values)
     for argument in server.args:
         if argument.startswith("resource:"):
             relative = argument[len("resource:") :]
             if relative not in values:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     return {relative: values[relative] for relative in sorted(values)}
 
 
@@ -605,7 +605,7 @@ def _mcp_execution_policy(
     if server.transport != "stdio":
         return {"version": 1, "boundary": "host-network"}
     if not isinstance(workspace_backend, SupportsStdio):
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
     policy = dict(workspace_backend.stdio_execution_policy())
     if server.resource is not None:
         policy["cwd"] = "resource"

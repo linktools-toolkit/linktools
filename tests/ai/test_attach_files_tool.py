@@ -49,7 +49,7 @@ class _AttachmentSession(FileToolsStub):
         try:
             value = self.values[path]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
         return {"bytes_read": 0, "is_text": False, "mime_type": mimetypes.guess_type(path)[0],
                 "size": len(value), "state": "stable", "type_source": "extension"}
 
@@ -59,9 +59,9 @@ class _AttachmentSession(FileToolsStub):
         try:
             value = self.values[path]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
         if max_bytes is not None and len(value) > max_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return value
 
     async def close(self) -> None:

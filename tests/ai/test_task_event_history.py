@@ -294,11 +294,11 @@ async def test_expansion_commit_unknown_preserves_atomic_readback_and_replay(
             nonlocal injected
             if not injected and commit_unknown_at == "before":
                 injected = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             result = await original_mutate(operation)
             if not injected and commit_unknown_at == "after":
                 injected = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         monkeypatch.setattr(store, "mutate", inject_commit_unknown)

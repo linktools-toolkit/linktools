@@ -79,7 +79,7 @@ class _CanonicalSplitStep:
         self._context = step_store.storage_context
         group = source_store.storage_group
         if source_store.context.engine is not self._context.engine:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self._source = SqlSplitStepSource(
             group.metadata.tables["ai_step_runs"], group.metadata.tables["ai_step_snapshots"],
             store_key=step_store.store_key,
@@ -88,7 +88,7 @@ class _CanonicalSplitStep:
     async def _write(self, callback):
         async def mutate(transaction):
             if not isinstance(transaction, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             return await transaction.run_sql(self._context, callback)
 
         return await self._store.mutate(mutate)
@@ -104,7 +104,7 @@ class _CanonicalSplitStep:
         run, events, snapshot = prepared.run, prepared.events, prepared.snapshot
         records = (*events, *((snapshot,) if snapshot is not None else ()))
         if any(record.run_id != key.turn_id for record in records):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if run is not None and (
             generation != 1 or (run.run_id, run.conversation_id) != (key.turn_id, key.session_id)
             or not events or events[0].kind != "run_started"
@@ -114,24 +114,24 @@ class _CanonicalSplitStep:
                 snapshot.conversation_id != key.session_id or snapshot.state != "complete"
             ))
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         identity = self._identity(key, generation)
 
         async def mutate(transaction):
             if not isinstance(transaction, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             if run is None:
                 await self.guard(transaction, key, generation=generation)
             try:
                 receipt = await self._step_store.write_prepared_step(transaction, prepared)
             except StepRunAlreadyRegistered as error:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
             if run is not None and not await transaction.run_sql(
                 self._context, lambda db: self._source.adopt(db, **identity),
             ):
                 # Roll back the registration if the exact source cannot be adopted.
                 # A retry after an unknown commit is not a fresh admission.
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return receipt
 
         receipt = await self._store.mutate(mutate)
@@ -159,12 +159,12 @@ class _CanonicalSplitStep:
 
         async def mutate(transaction):
             if not isinstance(transaction, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             await self.guard(transaction, key, generation=generation)
             if not await transaction.run_sql(
                 self._context, lambda db: self._source.seal(db, **identity, pin=pin),
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             await finish_source(transaction)
 
         try:
@@ -189,27 +189,27 @@ class _CanonicalSplitStep:
 
         waiting = pin.waiting
         if waiting is None or waiting.original_generation != generation:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         approvals = waiting.kind == "approval"
         receipts = checkpoint.approvals if approvals else checkpoint.external_calls
         tools = checkpoint.tools
         group = self._store.storage_group
         members = tuple(dict.fromkeys((self._store, tools.state_store, receipts.state_store)))
         if any(member.storage_group is not group for member in members):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         identity = self._identity(key, generation)
 
         async def mutate(transaction):
             source = transaction.transaction(self._store)
             if not isinstance(source, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             if not await source.run_sql(
                 self._context, lambda db: self._source.seal_waiting(db, **identity, pin=pin),
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if staged_operation is not None:
                 if not approvals or staged_operation.tool_operation_id != waiting.operation_id:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 (operation,) = await tools.reserve_many_in_transaction(
                     transaction.transaction(tools.state_store), (staged_operation,),
                 )
@@ -220,20 +220,20 @@ class _CanonicalSplitStep:
                 or operation.producer_generation != generation or operation.status is not ToolOperationStatus.PENDING
                 or operation.owner is not None or operation.arguments_payload is None
             ):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             receipt_id = deferred_resource_id(
                 "approval-v1" if approvals else "external-call-v1",
                 tenant_id, key.turn_id, key.turn_id, operation.tool_call_id,
             )
             if receipt_id != waiting.receipt_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             await publish_receipts()
             receipt = await receipts.get_in_transaction(
                 transaction.transaction(receipts.state_store), receipt_id, tenant_id=tenant_id,
             )
             pending = ApprovalStatus.PENDING if approvals else ExternalCallStatus.PENDING
             if receipt is None or receipt.execution_id != key.turn_id or receipt.status is not pending:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
         try:
             await group.mutate(members, mutate)
@@ -255,9 +255,9 @@ class _CanonicalSplitStep:
         """Publish a live wait only after the exact source commits."""
         if (frontier.approval_operation_ids != ((waiting.operation_id,) if waiting.kind == "approval" else ())
                 or frontier.external_operation_ids != ((waiting.operation_id,) if waiting.kind == "external" else ())):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if len(canonical_json_bytes(frontier.to_json())) > max_bytes:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
         pin = SplitStepPin(frontier.split_receipt_id, checkpoint_id=frontier.checkpoint_id, waiting=waiting)
         source = await self.publish_waiting_source(
             frontier.key, generation=frontier.generation, pin=pin, checkpoint=checkpoint, tenant_id=tenant_id,
@@ -320,22 +320,22 @@ class _CanonicalSplitStep:
                     key.turn_id, key.session_id, frontier.generation,
                 )
                 or source.pin.receipt_id != frontier.split_receipt_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         group = self._store.storage_group
         members = tuple(dict.fromkeys((self._store, receipt_store, tool_store)))
         if any(store.storage_group is not group for store in members):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         ready = replace(source, phase="ready")
 
         async def mutate(transaction):
             store = transaction.transaction(self._store)
             if not isinstance(store, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             if not await store.run_sql(self._context, lambda db: self._source.mark_waiting_ready(db, source)):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             result = await settle()
             if not await is_ready():
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             return result
 
         try:
@@ -360,13 +360,13 @@ class _CanonicalSplitStep:
         source = await self._read_pin(self._identity(frontier.key, frontier.generation))
         if (source is None or source.pin.waiting is None or source.phase not in ("waiting", "ready")
                 or source.pin.receipt_id != frontier.split_receipt_id):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if source.phase == "ready":
             # A previous attempt can have committed at the source but not the
             # target. Only its exact authorized command can finish the handoff.
             result = await read_exact()
             if result is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             ready = source
         else:
             ready, result = await self.settle_waiting_source(
@@ -374,7 +374,7 @@ class _CanonicalSplitStep:
                 settle=settle, is_ready=is_ready, read_exact=read_exact,
             )
         if not await self._turns.publish_split_ready(frontier, source=ready):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return result
 
     async def regrant_waiting(
@@ -387,7 +387,7 @@ class _CanonicalSplitStep:
         if (source is None or source.phase != "ready" or source.pin.waiting is None
                 or source.pin.receipt_id != frontier.split_receipt_id
                 or not await verify_resolved()):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
         async def confirm():
             return await self._turns.confirmed_split_regrant(
@@ -431,19 +431,19 @@ class _CanonicalSplitStep:
                 or (request.tool_operation_id, request.execution_id, request.agent_run_id,
                     request.producer_generation) != (waiting.operation_id, source.turn_id, source.turn_id, source.generation)
                 or request.recovery_agent_run_id is not None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         identity = deferred_resource_id(
             "approval-v1", tenant_id, source.turn_id, source.turn_id, pending.tool_call_id,
         )
         if identity != waiting.receipt_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         approvals, tools = checkpoint.approvals, checkpoint.tools
         if (approvals.state_store.storage_group is not self._store.storage_group
                 or tools.state_store.storage_group is not self._store.storage_group):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         source_transaction = transaction.transaction(self._store)
         if not isinstance(source_transaction, SqlStateTransaction):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         await source_transaction.run_sql(
             self._context, lambda db: self._source.guard_resuming_approval(db, source),
         )
@@ -453,7 +453,7 @@ class _CanonicalSplitStep:
         if (saved is None or saved != approval or saved.execution_id != source.turn_id
                 or saved.status is not ApprovalStatus.APPROVED or saved.decision is not ApprovalDecision.APPROVE
                 or saved.decided_at is None or saved.idempotency_key is None):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return await tools.admit_in_transaction(
             transaction.transaction(tools.state_store), request, expected_pending=pending,
         )
@@ -469,15 +469,15 @@ class _CanonicalSplitStep:
                 or snapshot.idempotency_key is None or snapshot.idempotency_key == source.pin.checkpoint_id
                 or any(event.run_id != source.turn_id or event.conversation_id != source.session_id
                        for event in prepared.events)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         async def mutate(transaction):
             if not isinstance(transaction, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             if not await transaction.run_sql(
                 self._context, lambda db: self._source.consume_resumed_checkpoint(db, source),
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return await self._step_store.write_prepared_step(transaction, prepared)
 
         receipt = await self._store.mutate(mutate)
@@ -529,7 +529,7 @@ class _CanonicalSplitStep:
         group = self._store.storage_group
         members = tuple(dict.fromkeys((tools.state_store, receipts.state_store)))
         if any(member.storage_group is not group for member in members):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
 
         async def read(transaction):
             operation = await tools.get_operation(waiting.operation_id, tenant_id=tenant_id)
@@ -547,7 +547,7 @@ class _CanonicalSplitStep:
                 tenant_id, key.turn_id, key.turn_id, operation.tool_call_id,
             )
             if expected != waiting.receipt_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             resolution = await receipts.get_in_transaction(
                 transaction.transaction(receipts.state_store), expected, tenant_id=tenant_id,
             )
@@ -845,7 +845,7 @@ class _CanonicalSplitStep:
     ) -> bool:
         """Publish no more than one immutable source receipt into its target turn."""
         if (source.turn_id, source.session_id, source.pin.terminal_state) != (key.turn_id, key.session_id, state):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         receipt = source.pin.receipt_id
         scope = {"generation": source.generation, "state": state, "receipt_id": receipt}
         if source.phase != "sealed":
@@ -895,7 +895,7 @@ class _CanonicalSplitStep:
         """Reconcile Stop against the same sealed terminal identity, never its body."""
         if ((source.turn_id, source.session_id) != (key.turn_id, key.session_id)
                 or source.pin.terminal_state not in ("succeeded", "failed")):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         receipt = source.pin.receipt_id
         proof = {"generation": source.generation, "state": "cancelled", "receipt_id": receipt}
 
@@ -956,7 +956,7 @@ class _CanonicalSplitStep:
     ) -> SplitStepSourceObservation:
         waiting = source.pin.waiting
         if waiting is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         unacknowledged = (
             target.receipt_id is None and source.phase == "waiting"
             and waiting.original_generation == source.generation == target.generation
@@ -970,11 +970,11 @@ class _CanonicalSplitStep:
         tools, tenant_id = self._stop_effects
         group = self._store.storage_group
         if tools.state_store.storage_group is not group:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         async def write(transaction):
             source_tx = transaction.transaction(self._store)
             if not isinstance(source_tx, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
 
             async def lock(db):
                 return await self._source._move_waiting_pin(
@@ -982,11 +982,11 @@ class _CanonicalSplitStep:
                 )
 
             if not await source_tx.run_sql(self._context, lock):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if await source_tx.run_sql(
                 self._context, lambda db: self._source.observe_pin(db, **self._identity(key, source.generation)),
             ) != source:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             from ..core import ToolOperationStatus
 
             operation = await tools.get_operation_in_transaction(
@@ -1072,7 +1072,7 @@ class _CanonicalSplitStep:
                     result=cancel_result if cancelling else None,
                 )
                 if not await self._source.seal(session, **identity, pin=pin):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return SplitStepSourceObservation(key.turn_id, key.session_id, generation, "sealed", pin)
 
             if source is None:
@@ -1142,7 +1142,7 @@ class _CanonicalSplitStep:
             )
         snapshot = await checkpoint()
         if snapshot.state != "complete" or snapshot.idempotency_key != source.pin.checkpoint_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         validated = await self._validate_resume(key, snapshot)
         granted, instructions = await self._regrant(key, source=source, lease_seconds=lease_seconds)
         return ("resumed", validated, instructions) if granted else ("not_acquired", None, None)
@@ -1155,7 +1155,7 @@ class _CanonicalSplitStep:
 
         checkpoint = NativeCheckpoint.decode(snapshot)
         if checkpoint.run_id != key.turn_id or checkpoint.conversation_id != key.session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         messages = tuple(native_checkpoint_messages(checkpoint.messages, restore=True))
         last = messages[-1] if messages else None
         if (not isinstance(last, ModelResponse) or last.text is None

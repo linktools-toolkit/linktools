@@ -32,7 +32,7 @@ def restore_native_tool_arguments_payload(reference: NativeToolArgumentsReferenc
         payload = StoredPayload.inline_bytes(canonical_json_bytes(arguments))
         return payload
     except (TypeError, ValueError, IndexError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def prepare_native_tool_arguments(

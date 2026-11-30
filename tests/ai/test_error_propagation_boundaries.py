@@ -245,7 +245,7 @@ async def test_recovery_reconcile_defers_unavailable_definition_per_execution() 
             execution_id = checkpoint.execution_id  # type: ignore[attr-defined]
             self.seen.append(execution_id)
             if execution_id == "unavailable":
-                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
 
     coordinator = Coordinator()
     await coordinator.reconcile()

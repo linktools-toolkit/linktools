@@ -107,7 +107,7 @@ async def test_sqlite_runtime_recovery_preserves_execution_principal_after_expir
             if principal == actor:
                 if action in {AuthorizationAction.TASK_READ, AuthorizationAction.TASK_RUN} and resource.id == graph.graph_id:
                     return
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await self.default.authorize(principal, action, resource)
 
     authorization = RecoveryAuthorization()
@@ -185,7 +185,7 @@ async def test_runtime_batch_recovery_keeps_run_only_actor_at_safe_service_bound
             self.calls.append((principal, action))
             if principal == actor and action is AuthorizationAction.TASK_RUN:
                 return
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     authorization = RecoveryAuthorization()
     async with Persistence.open('recovery-actor', storage=PersistenceStorage.from_root(storage_root, exclusive_writer=True)) as persistence_245, TaskEngine.open(handler, persistence=persistence_245, authorization=authorization) as engine:

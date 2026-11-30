@@ -511,7 +511,7 @@ async def test_request_lookup_backend_failure_propagates(monkeypatch) -> None:
     helper = _helper(cache)
 
     async def unavailable(scope, request_key):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     monkeypatch.setattr(cache, "read_turn_by_request", unavailable)
     with pytest.raises(AIError) as unavailable_error:

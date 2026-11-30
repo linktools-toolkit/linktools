@@ -126,7 +126,7 @@ class SqlStorageContext:
     async def initialize(self, *, metadata: "MetaData | None" = None) -> None:
         async with self._initialize_lock:
             if self._closed:
-                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CLOSED)
             if not self._engine_configured:
                 if self.owns_engine:
                     attach_sql_observation(self.engine)
@@ -173,7 +173,7 @@ class SqlStorageContext:
         """Hold the native writer lock before provisioning or opening a local source."""
         async with self._initialize_lock:
             if self._closed:
-                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CLOSED)
             if not self.owns_engine or self.engine.dialect.name != "sqlite":
                 raise AIError(
                     ErrorCode.STORAGE_CAPABILITY_MISSING,
@@ -191,7 +191,7 @@ class SqlStorageContext:
     async def is_local_sqlite_source(self, path: str | Path) -> bool:
         """Inspect an existing fixed profile without granting writer permission."""
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self.engine.dialect.name != "sqlite":
             raise AIError(
                 ErrorCode.STORAGE_CAPABILITY_MISSING,
@@ -213,7 +213,7 @@ class SqlStorageContext:
     async def require_write_access(self) -> None:
         """Check a writer on its actual connection, not its engine URL."""
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self._sqlite_owner is not None:
             self._sqlite_owner.require_open()
         if self.engine.dialect.name == "sqlite" or self._sqlite_owner is not None:
@@ -311,7 +311,7 @@ class SqlStorageContext:
                 busy_error = None
                 retry_delay = min(retry_delay * 2, 0.05)
             if self._closed:
-                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CLOSED)
             if self._sqlite_owner is not None:
                 self._sqlite_owner.require_open()
             async with AsyncExitStack() as resources:
@@ -468,7 +468,7 @@ def create_sql_storage_context(engine: "AsyncEngine", *, owns_engine: bool = Fal
     from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
     if not isinstance(engine, AsyncEngine):
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
     return SqlStorageContext(
         engine=engine,
         sessions=async_sessionmaker(engine, expire_on_commit=False),

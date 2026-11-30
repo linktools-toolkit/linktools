@@ -116,7 +116,7 @@ _ARCHIVE_SCOPE_RECORD_KEY = record_key("", "", "archive", "archive_scope", ("arc
 def _archive_scope_id(record: StoredRecord | None) -> str:
     scope = None if record is None else record.data.get("archive_scope_id")
     if not isinstance(scope, str) or len(scope) != 32 or any(c not in "0123456789abcdef" for c in scope):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return scope
 
 
@@ -380,7 +380,7 @@ class _SqlGroupTransaction:
             for row in captured_rows:
                 if row["source_kind"] == 0:
                     if row["store_key"] != owner._store_key or owner_query is None and row["key"] not in batch:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     record = _record_from_row(row)
                     owner._record_cache[record.key] = record
                     found[owner_store][record.key] = record
@@ -393,13 +393,13 @@ class _SqlGroupTransaction:
                     from ..steps import native_store_key
 
                     if row["store_key"] != owner._store_key or owner_query is None and row["key"] not in batch:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     slot = row["native_slot"]
                     if type(slot) is not int or not 0 <= slot < len(native_paths):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     record = found[owner_store].get(row["key"])
                     if record is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     value = record.data
                     for part in native_paths[slot]:
                         value = value.get(part) if isinstance(value, Mapping) else None
@@ -411,14 +411,14 @@ class _SqlGroupTransaction:
                     opened = self._group.opened_archive
                     if (opened is None or root.group_id != opened[0]
                             or root.store_key != native_store_key(namespace, tenant)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if len(root.slices) != 1:
                         continue
                     item = root.slices[0]
                     if item.start != item.count - 1 or item.end != item.count:
                         continue
                     if row["native_sha256"] is not None and row["native_sha256"] != item.first:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     self._native_message_rows[root] = (() if row["native_sha256"] is None else ({
                         name.removeprefix("native_"): value for name, value in row.items()
                         if name.startswith("native_") and name != "native_slot"},))
@@ -426,7 +426,7 @@ class _SqlGroupTransaction:
                 if kind == 3:
                     target_store = extra_stores.get(row["store_key"])
                     if target_store is None or row["key"] not in extras[target_store]:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     transaction = self.transaction(target_store)
                     record = _record_from_row(row)
                     if terminal_write_sources:
@@ -439,10 +439,10 @@ class _SqlGroupTransaction:
                 else:
                     target_store, transaction = (owner_store, owner) if kind == 0 else (content_store, content)
                     if kind not in {0, 1} or row["store_key"] != transaction._store_key:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     record = _record_from_row(row)
                     if kind == 0 and owner_query is None and record.key not in batch:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 transaction._record_cache[record.key] = record
                 found[target_store][record.key] = record
             for key in batch:
@@ -595,7 +595,7 @@ class SqlStateStorageGroup:
             raise StateTransactionNestingError("open_partition must run outside a state callback")
         await self.initialize()
         if create and self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         existing = self._members.get(key)
         if existing is not None:
             return existing
@@ -627,7 +627,7 @@ class SqlStateStorageGroup:
         if active_state_scope() is not None:
             raise StateTransactionNestingError("archive identity lookup must run outside a state callback")
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
             return None
         if self._opened_archive is not None:
@@ -644,7 +644,7 @@ class SqlStateStorageGroup:
             raise StateTransactionNestingError("open_archive must run outside a state callback")
         await self.initialize()
         if create and self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         metadata_key = STATE_GROUP_METADATA_KEY
         metadata_store = await self._open_partition(metadata_key)
         if create and self._archive_on_mutation and not self._archive_scope_initialized:
@@ -657,7 +657,7 @@ class SqlStateStorageGroup:
             else:
                 await self.mutate((metadata_store,), prepare)
             if self._opened_archive is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return self._opened_archive
         key = _ARCHIVE_SCOPE_RECORD_KEY
         record = await metadata_store.read(lambda tx: tx.get_record(key))
@@ -667,7 +667,7 @@ class SqlStateStorageGroup:
             if await archive.read(lambda tx: tx.scan_records_page(after=None, limit=1)):
                 record = await metadata_store.read(lambda tx: tx.get_record(key))
                 if record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if record is None and create:
             async def initialize_scope(tx: StateTransaction) -> StoredRecord:
                 existing = await tx.get_record(key)
@@ -798,7 +798,7 @@ class SqlStateStorageGroup:
 
     async def initialize(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self._initialized:
             return
         await self._context.initialize()
@@ -893,7 +893,7 @@ class SqlStateStorageGroup:
         sqlite_nowait: bool = False,
     ) -> ValueT:
         if self._read_only:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_READ_ONLY)
         if not stores:
             raise ValueError("StateStorageGroup mutation requires a store")
         for store in stores:
@@ -1068,13 +1068,13 @@ class SqlStateStorageGroup:
         if store.storage_group is not self:
             raise RuntimeError("store does not belong to this StateStorageGroup")
         if store._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not store._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
 class SqlStateStore:
@@ -1158,7 +1158,7 @@ class SqlStateStore:
 
     async def initialize(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         await self._storage_group.initialize()
         self._initialized = True
 
@@ -1216,12 +1216,12 @@ class SqlStateStore:
             return
         if (self._turn_scope is not None or scope.scope != RUNTIME_TURN_SCOPE
                 or self._store_key != state_store_key(scope.namespace, scope.tenant_id, "execution")):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self._turn_scope = scope
 
     def _require_runtime_turn_scope(self, scope: "TurnScopeIdentity") -> None:
         if self._turn_scope is None or scope != self._turn_scope:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
     def _turn_transaction(self) -> "_SqlTransaction":
         active = active_state_scope()
@@ -1299,7 +1299,7 @@ class SqlStateStore:
             missing_owners = await transaction.get_records(tuple(possible_orphan_keys))
             orphan_fact = next((key for key in possible_orphan_keys if key not in missing_owners), None)
             if orphan_fact is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         fact_cursor: FactScanCursor | None = None
         previous_stream: bytes | None = None
@@ -1316,11 +1316,11 @@ class SqlStateStore:
             for value in values:
                 if value.stream_key != previous_stream:
                     if value.sequence != 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 elif (
                     previous_sequence is None or value.sequence != previous_sequence + 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 previous_stream = value.stream_key
                 previous_sequence = value.sequence
             last = values[-1]
@@ -1343,9 +1343,9 @@ class SqlStateStore:
 
     def _ensure_ready(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
 class _SqlTransactionClock:
@@ -1453,14 +1453,14 @@ class _SqlTransaction:
         try:
             if row["key"] is not None:
                 if row["turn_slot_kind"] != STANDALONE:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                 previous, current = source.parse_standalone_control_receipt(row, decode_time=dialect.decode_database_time)
                 if previous.request_digest != request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                 if current is not None and not current.expired:
                     return previous.coordination(scope)
                 if previous.owner_id == owner_id:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 prior_revision = row["turn_revision"]
                 if current is not None:
                     old_token = row["turn_token"].decode("ascii")
@@ -1489,7 +1489,7 @@ class _SqlTransaction:
                     same_retained_execution = True
                     revision = prior_revision
             if not 1 <= fence <= 2**63 - 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             proof = SqlTurnProof(execution_id, session_key, request_key, request_digest, owner_id,
                                  fence, False, token, "claim", True)
             # This expiry is provisional until the exact unique write returns.
@@ -1504,7 +1504,7 @@ class _SqlTransaction:
                     })
                     control_id = await publish(insertion)
                     if type(control_id) is not int or insertion.control_id != control_id:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     return proof.coordination(scope, token=token)
                 values = authority.shell_values(store_key=self._store_key, expiry=expires_at)
                 values.update(source.standalone_control_claim_values(proof, expiry=expires_at))
@@ -1513,9 +1513,9 @@ class _SqlTransaction:
             else:
                 if publish is not None:
                     if not same_retained_execution:
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     if row["candidate_kind"] != EXECUTION_SHELL_KIND:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     authority = ExecutionAuthority(scope, execution_id, session_key, token, fence)
                     values = source.standalone_control_claim_values(proof, expiry=expires_at)
                     insertion = InitialExecutionAuthority(authority, timedelta(seconds=duration), receipt_values={
@@ -1524,7 +1524,7 @@ class _SqlTransaction:
                     }, shell_revision=(row["candidate_id"], revision))
                     control_id = await publish(insertion)
                     if type(control_id) is not int or control_id != row["candidate_id"] or insertion.control_id != control_id:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     return proof.coordination(scope, token=token)
                 reserved = await self._execute(source.claim_standalone_control(
                     proof, expiry=expires_at, previous_revision=revision,
@@ -1557,25 +1557,25 @@ class _SqlTransaction:
             raise StateTransactionNestingError("native recovery requires its source write boundary")
         result = await self._read_native_execution_receipt(scope, route="execution", identity=execution_id, split=split)
         if result is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         row, proof, observed = result
         if (proof.session_key, proof.request_key, proof.request_digest) != (session_key, request_key, request_digest):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if row["kind"] != "execution":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if observed is not None and not observed.expired:
             return proof.coordination(scope)
         if proof.owner_id == owner_id:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         kind, slot = turn_session_address(session_key)
         route = turn_hex(request_key, TURN_REQUEST_MAX_BYTES)
         turn_hex(owner_id, 32)
         next_token = turn_hex(token, 32)
         if kind != STANDALONE:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if row["turn_request_route"] != route:
             # An archived standalone receipt no longer owns the request highwater.
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         source = SqlTurnRows(self._metadata, self._store_key, scope, coowned=True)
         table = self._table("ai_execution_records")
@@ -1596,7 +1596,7 @@ class _SqlTransaction:
                 raise SqlTurnNotOwned()
             fence = proof.fence + 1
             if fence > 2**63 - 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             receipt = {
                 "owner_id": owner_id, "request_digest": request_digest,
                 "receipt_id": token, "receipt_kind": "claim", "cancel_requested": proof.cancel_requested,
@@ -1734,7 +1734,7 @@ class _SqlTransaction:
         if expected_claim is not None and (
             proof.session_key, proof.request_key, proof.request_digest, proof.owner_id
         ) != expected_claim:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if kind in ("release", "expire"):
             return True if not proof.active else None
         if observed is None or observed.expired:
@@ -1773,7 +1773,7 @@ class _SqlTransaction:
             if row is None:
                 raise SourceTurnRevoked()
             if row.turn_expiry is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if dialect.decode_database_time(row.turn_expiry) <= dialect.decode_database_time(row.now):
                 raise SourceTurnRevoked()
             if audit:
@@ -1801,13 +1801,13 @@ class _SqlTransaction:
             values["turn_expiry"] = expiry
         if receipt_values is not None:
             if receipt_values.keys() != {"turn_request_route", "turn_receipt"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             values.update(receipt_values)
         result = await self._execute(insert(table).values(values))
         self._record_cache[authority.key] = None
         (control_id,) = result.inserted_primary_key
         if type(control_id) is not int:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return control_id
 
     async def insert_execution_with_authority(
@@ -1820,7 +1820,7 @@ class _SqlTransaction:
         if not is_active_state_transaction(self):
             raise StateTransactionNestingError("execution source publication requires its SQL mutation")
         if record.key != authority.key or record.kind != "execution":
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         validate_record_identity(record)
         table = self._table("ai_execution_records")
         values, = _record_insert_rows(table.name, (record,), self._store_key)
@@ -1829,7 +1829,7 @@ class _SqlTransaction:
         try:
             if receipt_values is not None:
                 if receipt_values.keys() != {"turn_request_route", "turn_receipt"}:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 values.update(receipt_values)
             write = {**values, **authority.authority_values(), "turn_expiry": deadline}
             if shell_revision is None:
@@ -1838,7 +1838,7 @@ class _SqlTransaction:
             else:
                 kind, route = turn_session_address(authority.slot)
                 if kind != STANDALONE or receipt_values is None or receipt_values["turn_request_route"] != route:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 control_id, revision = shell_revision
                 c = table.c
                 exact = (
@@ -1858,7 +1858,7 @@ class _SqlTransaction:
                 if promoted.rowcount != 1:
                     raise SqlTurnNotOwned()
             if type(control_id) is not int:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             self._stage_native_record_owner(record, inserting=True)
         except BaseException as error:
             self._abort_mutation(error)
@@ -1875,14 +1875,14 @@ class _SqlTransaction:
         if active is None or not active.writable or not is_active_state_transaction(self):
             raise StateTransactionNestingError("execution shell publication requires its active SQL mutation")
         if record.key != authority.key or record.kind != "execution":
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         validate_record_identity(record)
         table = self._table("ai_execution_records")
         exact_shell = authority.owner_matches(table, self._store_key) & (table.c.kind == EXECUTION_SHELL_KIND)
         try:
             guarded = await self._execute(update(table).where(exact_shell).values(turn_revision=table.c.turn_revision + 1))
             if guarded.rowcount != 1:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             # This typed fresh-time check runs after the authority row UPDATE,
             # including when that UPDATE waited on an unchanged source row.
             clock = self._context.dialect.read_snapshot_time_expression()
@@ -1895,7 +1895,7 @@ class _SqlTransaction:
             # Physical and logical addresses are unchanged, including the SQL id.
             promoted = await self._execute(update(table).where(exact_shell, live).values(**values))
             if promoted.rowcount != 1:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             self._stage_native_record_owner(record, inserting=True)
         except BaseException as error:
             self._abort_mutation(error)
@@ -1927,17 +1927,17 @@ class _SqlTransaction:
             if "key" not in row and {"store_key", "sha256", "message", "compression", "raw_size", "gc_revision"}.issubset(row):
                 from ._step_payload_owner import payload_record_from_row
                 if self._store_key != STATE_GROUP_ARCHIVE_KEY:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 record = payload_record_from_row(row)
             else:
                 if row["store_key"] != self._store_key:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 record = _record_from_row(row)
             if missing_sequences:
                 for key, column in zip(run_counter_streams(record.key, store_key=self._store_key), RUN_COUNTER_COLUMNS):
                     if key in missing_sequences:
                         if column not in row:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         value = row[column]
                         sequences[key] = 0 if value is None else _row_nonnegative_int(value)
             self._record_cache[record.key] = record
@@ -1968,7 +1968,7 @@ class _SqlTransaction:
         result: list[tuple[StoredFact, Mapping[str, "SqlValue"]]] = []
         for row in rows:
             if row["store_key"] != self._store_key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             result.append((_fact_from_row(row), row))
         return tuple(result)
 
@@ -2009,7 +2009,6 @@ class _SqlTransaction:
                 error = AIError(
                     ErrorCode.STORAGE_CAPABILITY_MISSING,
                     "Native content owners require an explicitly provisioned native content tables",
-                    safe_details={},
                 )
                 self._abort_mutation(error)
                 raise error
@@ -2112,7 +2111,7 @@ class _SqlTransaction:
             self._sequence_cache.update({stream: 0 for stream in run_counter_streams(key, store_key=self._store_key)})
             return None
         if row is not None and row["key"] != key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         value = _record_from_row(row)
         self._record_cache[key] = value
         return value
@@ -2132,7 +2131,7 @@ class _SqlTransaction:
         if row is None:
             return None
         if row["key"] != key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         value = _record_from_row(row)
         self._record_cache[key] = value
         return value, dialect.decode_database_time(row["observed_at"])
@@ -2170,7 +2169,7 @@ class _SqlTransaction:
                 .all()
             )
         if any(row["key"] not in missing for row in rows):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         values = tuple(_record_from_row(row) for row in rows)
         self._record_cache.update({value.key: value for value in values})
         for key in missing:
@@ -2213,12 +2212,12 @@ class _SqlTransaction:
             if row["typed_payload"]:
                 record = payload_record_from_row({name: row["typed_" + name] for name in payload_names})
                 if record.key not in payload_keys:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 found[record.key] = record
         for row in rows:
             if not row["typed_payload"]:
                 if row["key"] not in record_keys:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 record = _record_from_row(row)
                 found[record.key] = record
         self._record_cache.update((key, found.get(key)) for key in (*payload_keys, *record_keys))
@@ -2625,10 +2624,10 @@ class _SqlTransaction:
                 for replacement in values:
                     current = await self.get_record(replacement.record.key)
                     if current is None or replacement.record.storage_revision != replacement.expected_storage_revision + 1:
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     validate_record_replacement(current, replacement.record)
                     if not await self._payload_owner().replace(replacement.record, replacement.expected_storage_revision):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     self._record_cache[replacement.record.key] = replacement.record
                     self._guarded_record_revisions[replacement.record.key] = replacement.record.storage_revision
             except BaseException as error:
@@ -2713,7 +2712,7 @@ class _SqlTransaction:
                 raise
             statement_count += len(batch) if executemany else 1
             if result.rowcount != len(batch):
-                error = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                error = AIError(ErrorCode.STORAGE_CONFLICT)
                 # A single failed CAS has not changed any record and can be retried.
                 if len(ordered) > 1 or result.rowcount != 0:
                     self._abort_mutation(error)
@@ -2774,7 +2773,7 @@ class _SqlTransaction:
                 )
             candidate = transition.apply(guarded, now)
             if candidate is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if transition.operation in ("guard", "guard_available"):
                 return guarded
             if not await self.update_record_lease(
@@ -2782,7 +2781,7 @@ class _SqlTransaction:
                 lease_owner=candidate.lease_owner, lease_fence=candidate.lease_fence,
                 lease_expires_at=candidate.lease_expires_at,
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         except BaseException as error:
             self._abort_mutation(error)
             raise
@@ -2892,7 +2891,7 @@ class _SqlTransaction:
                     tuple_(table.c.key, table.c.storage_revision).in_(cas_conditions),
                 ).values(storage_revision=table.c.storage_revision + 1, updated_at=sql_audit_now()))
                 if guarded.rowcount != len(current):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 cas_conditions = tuple((key, revision + 1) for key, revision in cas_conditions)
                 # Deleting the CAS-matched owners fences concurrent fact writers.
                 result = await self._execute(
@@ -2903,7 +2902,7 @@ class _SqlTransaction:
                     )
                 )
                 if result.rowcount != len(current):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 await self._execute(
                     delete(facts).where(
                         facts.c.store_key == self._store_key,
@@ -2943,7 +2942,7 @@ class _SqlTransaction:
                     *(and_(condition, table.c.gc_revision == revision) for condition, revision in conditions)
                 )).values(gc_revision=table.c.gc_revision + 1, updated_at=sql_audit_now()))
                 if guarded.rowcount != len(current):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 await self._execute(delete(facts).where(
                     facts.c.store_key == self._store_key,
                     _keys_match(facts.c.owner_key, tuple(current)),
@@ -2952,7 +2951,7 @@ class _SqlTransaction:
                     *(and_(condition, table.c.gc_revision == revision + 1) for condition, revision in conditions)
                 )))
                 if deleted.rowcount != len(current):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 self._deleted_records = True
                 for key in current:
                     self._guarded_record_revisions.pop(key, None)
@@ -2992,7 +2991,7 @@ class _SqlTransaction:
                 await self._execute(delete(facts).where(facts.c.store_key == self._store_key,
                                                        _key_matches(facts.c.owner_key, key)))
                 if not await self._payload_owner().delete(key, guarded.storage_revision):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
             except BaseException as error:
                 self._abort_mutation(error)
                 raise
@@ -3022,7 +3021,7 @@ class _SqlTransaction:
                 self._abort_mutation(error)
             raise
         if result.rowcount != 1:
-            self._abort_mutation(AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}))
+            self._abort_mutation(AIError(ErrorCode.STORAGE_CONFLICT))
         if result.rowcount == 1:
             self._stage_native_owner(record_owner_edge(key), (validate_record_key(key),), None)
             self._deleted_records = True
@@ -3117,7 +3116,7 @@ class _SqlTransaction:
                 .all()
             )
             if any(row["stream_key"] not in missing for row in rows):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             for row in rows:
                 _validate_locators(row, "stream_key")
             self._sequence_cache.update(
@@ -3145,7 +3144,7 @@ class _SqlTransaction:
         by_key = {}
         for row in rows:
             if row["key"] not in owner_keys:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             _validate_locators(row, "key")
             by_key[row["key"]] = row
         result = {}
@@ -3168,7 +3167,7 @@ class _SqlTransaction:
             _validate_locators(row, "key")
             streams = run_counter_streams(row["key"], store_key=self._store_key)
             if not streams:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             for key, column in zip(streams, RUN_COUNTER_COLUMNS, strict=True):
                 if row[column] is not None:
                     result[key] = _row_nonnegative_int(row[column])
@@ -3184,7 +3183,7 @@ class _SqlTransaction:
             _validate_locators(row, "stream_key")
             key = _row_stream_key(row["stream_key"])
             if run_counter_address(key, store_key=self._store_key) is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             values[key] = _row_nonnegative_int(row["value"])
         values.update(await self._scan_run_sequences())
         return dict(sorted(values.items()))
@@ -3205,7 +3204,7 @@ class _SqlTransaction:
             _validate_locators(row, "stream_key")
             key = _row_stream_key(row["stream_key"])
             if run_counter_address(key, store_key=self._store_key) is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             values[key] = _row_nonnegative_int(row["value"])
         table = self._table("ai_step_run_admissions")
         for index, column in enumerate(RUN_COUNTER_COLUMNS):
@@ -3221,7 +3220,7 @@ class _SqlTransaction:
                 _validate_locators(row, "key")
                 streams = run_counter_streams(row["key"], store_key=self._store_key)
                 if not streams or (after is not None and streams[index] <= after):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 values[streams[index]] = _row_nonnegative_int(row[column])
         return dict(sorted(values.items())[:limit])
 
@@ -3271,12 +3270,12 @@ class _SqlTransaction:
                     if row is not None:
                         _validate_locators(row, "key")
                         if row["key"] != owner:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         returned[owner] = row
                 else:
                     matched = (await self._execute(statement)).rowcount == 1
                 if not matched:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
             if returning:
                 result = {}
                 for key in run_requests:
@@ -3346,7 +3345,7 @@ class _SqlTransaction:
                 table.c[column] == expected,
             ).values({column: expected + 1, "updated_at": sql_audit_now()}))
             if result.rowcount != 1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             self._sequence_cache[key] = expected + 1
             return expected + 1
         table = self._table("ai_state_counters")
@@ -3360,7 +3359,7 @@ class _SqlTransaction:
             .values(value=expected + 1, updated_at=sql_audit_now())
         )
         if result.rowcount != 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         self._sequence_cache[key] = expected + 1
         return expected + 1
 
@@ -3545,7 +3544,7 @@ class _SqlTransaction:
             if current is not None and await self.guard_record_revision(
                 owner_key, expected_storage_revision=current.storage_revision,
             ) is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         await self._execute(
             delete(self._table("ai_state_facts")).where(
@@ -3581,7 +3580,7 @@ class _SqlTransaction:
             .one_or_none()
         )
         if row is not None and row["operation_key"] != key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return None if row is None else _operation_from_row(row)
 
     async def get_operations(self, keys: Sequence[bytes]) -> Mapping[bytes, StoredOperation]:
@@ -3598,7 +3597,7 @@ class _SqlTransaction:
                 _locator_column(table.c.operation_key).in_(tuple(_key_locator(key) for key in batch)),
             ))).mappings().all()
             if any(row["operation_key"] not in batch for row in rows):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             values.update((row["operation_key"], _operation_from_row(row)) for row in rows)
         return values
 
@@ -3696,7 +3695,7 @@ class _SqlTransaction:
                     table.c.state == value.state,
                 ).values(state=value.state))
                 if guarded.rowcount != 1:
-                    error = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    error = AIError(ErrorCode.STORAGE_CONFLICT)
                     self._abort_mutation(error)
                     raise error
             for offset in range(0, len(values), _RAW_KEY_BATCH_SIZE):
@@ -3738,7 +3737,7 @@ class _SqlTransaction:
         try:
             return self._metadata.tables[name]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     def _log_batch(self, operation: str, batch_size: int, statement_count: int) -> None:
         _logger.debug(
@@ -3815,7 +3814,7 @@ def _initial_turn_deadline(dialect: SQLiteDialect, duration: timedelta) -> "Colu
         milliseconds = duration // timedelta(milliseconds=1)
         seconds, fraction = divmod(milliseconds, 1000)
         return func.strftime("%Y-%m-%d %H:%M:%f", "now", f"+{seconds}.{fraction:03d} seconds").concat("000")
-    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
 
 
 def _record_from_row(row: Mapping[str, object]) -> StoredRecord:
@@ -3823,7 +3822,7 @@ def _record_from_row(row: Mapping[str, object]) -> StoredRecord:
         _row_store_key(row["store_key"])
         _validate_locators(row, "key", "scope_key", "parent_key")
         if row["sort_prefix"] != row["sort_key"][:128]:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         key = _row_record_key(row["key"])
         kind = _row_string(row["kind"])
         data = _row_mapping(row["payload_json"])
@@ -3847,7 +3846,7 @@ def _record_from_row(row: Mapping[str, object]) -> StoredRecord:
     except AIError:
         raise
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     return record
 
 
@@ -3883,7 +3882,7 @@ def _fact_from_row(row: Mapping[str, object]) -> StoredFact:
     except AIError:
         raise
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _operation_values(value: StoredOperation) -> dict[str, object]:
@@ -3915,7 +3914,7 @@ def _operation_from_row(row: Mapping[str, object]) -> StoredOperation:
     except AIError:
         raise
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _key_locator(value: bytes | None) -> str | None:
@@ -3945,9 +3944,9 @@ def _validate_locators(row: Mapping[str, object], *names: str) -> None:
         locator = "key_locator" if name == "key" else name.removesuffix("_key") + "_locator"
         raw = row[name]
         if raw is not None and type(raw) is not bytes:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if row[locator] != _key_locator(raw):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _sort_key_prefix_upper_bound(prefix: bytes) -> bytes | None:
@@ -3962,40 +3961,40 @@ def _row_stream_key(value: object) -> bytes:
     try:
         return validate_stream_key(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _row_record_key(value: object) -> bytes:
     try:
         return validate_record_key(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _row_store_key(value: object) -> bytes:
     try:
         return validate_store_key(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _row_subject_id(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, bytes):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value.decode("utf-8")
 
 
 def _row_nonnegative_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
 def _row_string(value: object) -> str:
     if not isinstance(value, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
@@ -4005,13 +4004,13 @@ def _row_optional_string(value: object) -> str | None:
 
 def _row_bool(value: object) -> bool:
     if not isinstance(value, bool):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
 def _row_mapping(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
@@ -4022,9 +4021,9 @@ def _datetime_or_none(value: object) -> datetime | None:
         try:
             value = datetime.fromisoformat(value)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if not isinstance(value, datetime):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return (value.astimezone(timezone.utc) if value.tzinfo is not None
             else value.replace(tzinfo=timezone.utc))
 

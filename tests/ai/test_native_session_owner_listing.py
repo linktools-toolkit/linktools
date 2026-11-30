@@ -24,7 +24,7 @@ async def test_native_session_list_uses_verified_prefix_before_reading_sqlite(tm
             await super().authorize(principal, action, resource)
             if (action is AuthorizationAction.SESSION_READ and resource.kind is ResourceKind.SESSION
                     and not resource.id.startswith(prefixes.get(principal.principal_id, "\x00"))):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     class ExplicitOnly(TenantAuthorizationPolicy):
         pass

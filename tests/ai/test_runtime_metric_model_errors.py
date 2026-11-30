@@ -118,7 +118,7 @@ async def test_provider_transport_failures_keep_execution_and_observation_codes(
 
 def test_model_metric_preserves_runtime_ai_error_code() -> None:
     assert (
-        _model_error_code(AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}))
+        _model_error_code(AIError(ErrorCode.STORAGE_UNAVAILABLE))
         == ErrorCode.STORAGE_UNAVAILABLE.value
     )
 
@@ -128,7 +128,7 @@ def test_model_metric_unknown_error_matches_runtime_internal_error() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", (RunCancelled("cancelled by application"), AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={})))
+@pytest.mark.parametrize("error", (RunCancelled("cancelled by application"), AIError(ErrorCode.EXECUTION_CANCELLED)))
 @pytest.mark.parametrize("phase", ("handler", "record", "publish"))
 async def test_model_cancellation_records_cancelled_observation(error: Exception, phase: str) -> None:
     observation = await _observe_failure(error, phase=phase)

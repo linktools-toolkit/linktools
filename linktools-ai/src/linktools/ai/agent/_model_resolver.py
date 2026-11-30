@@ -51,11 +51,11 @@ class _ModelResolver:
                 lambda: self._load(route_id, source)
             )
         except KeyError as error:
-            raise AIError(ErrorCode.MODEL_CONNECTION_NOT_FOUND, safe_details={}) from error
+            raise AIError(ErrorCode.MODEL_CONNECTION_NOT_FOUND) from error
 
     def _load(self, route: str, source: Callable[[], ModelBinding]) -> ModelBinding:
         if route in self._loading.routes:
-            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "Recursive model loader", safe_details={})
+            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "Recursive model loader")
         self._loading.routes.add(route)
         try:
             return source()
@@ -79,7 +79,7 @@ class _LazyModelBinding:
         with self._lock:
             if self._binding is None:
                 if self._loading:
-                    raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "Recursive model loader", safe_details={})
+                    raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "Recursive model loader")
                 self._loading = True
                 try:
                     binding = self._load()

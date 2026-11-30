@@ -279,7 +279,7 @@ async def test_sql_group_clock_is_database_sourced_and_transaction_scoped(
         async def finish(scope: StateGroupTransaction) -> None:
             await inspect(scope)
             if outcome == "rollback":
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if outcome == "cancel":
                 raise asyncio.CancelledError
             if outcome == "retry" and len(samples) == 1:

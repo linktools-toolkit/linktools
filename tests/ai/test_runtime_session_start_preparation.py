@@ -324,7 +324,7 @@ async def test_execution_authorization_failure_is_not_session_creation_retry(mon
         async def authorize(self, principal, action, resource):
             await super().authorize(principal, action, resource)
             if action is AuthorizationAction.EXECUTION_RUN:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     async with Persistence.open("session-start-preparation", storage=PersistenceStorage.in_memory()) as state:
         async with Runtime.open(persistence=state, features=_features(_answer), metrics=None, authorization=Policy()) as runtime:
@@ -468,7 +468,7 @@ async def test_native_session_reauthorizes_host_owner_after_remote_update(tmp_pa
                 owner = current["metadata"]["owner"]
                 decisions.append(owner)
                 if principal.principal_id != owner:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     namespace = "session-start-source-owner"
     path = tmp_path / "state.db"

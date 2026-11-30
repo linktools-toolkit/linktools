@@ -29,13 +29,13 @@ class ConversationPersistence:
     async def read_conversation_payload(self, payload: StoredPayload) -> bytes:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         return await archive.transcript_repository.read_payload(payload)
 
     async def read_execution_payload(self, payload: StoredPayload) -> bytes:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         return await archive.transcript_repository.read_payload(
             payload, source_domain=PersistenceDomain.EXECUTION,
         )
@@ -48,7 +48,7 @@ class ConversationPersistence:
     ) -> AsyncIterator[object]:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         async for message in archive.transcript_repository.iter_session_messages(
             history_id,
             tenant_id=tenant_id,
@@ -80,7 +80,7 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             async for message in archive.iter_session_messages(
                 history_id,
                 tenant_id=tenant_id,
@@ -91,7 +91,7 @@ class ConversationPersistence:
             async for message in archive.iter_messages(agent_run_id=agent_run_id):
                 yield message
             return
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
     async def committed_conversation_message_count(
@@ -100,12 +100,12 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return await archive.committed_session_message_count(history_id,
                 agent_run_id=agent_run_id, tenant_id=tenant_id)
         if isinstance(archive, InMemoryStepArchive):
             return await archive.transcript_message_count(agent_run_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
     async def conversation_message_count(
         self,
@@ -117,14 +117,14 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return await archive.session_message_count(
                 history_id,
                 tenant_id=tenant_id,
             )
         if isinstance(archive, InMemoryStepArchive):
             return await archive.transcript_message_count(agent_run_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
     def iter_conversation_message_range(
@@ -160,7 +160,7 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             source = (
                 archive.iter_session_message_range(
                     history_id, tenant_id=tenant_id, start=start, end=end,
@@ -181,7 +181,7 @@ class ConversationPersistence:
             ):
                 yield message
             return
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
     async def load_committed_conversation_context(
@@ -196,7 +196,7 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if checkpoint_sequence is None or projection_digest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return await archive.load_committed_session_model_context(
                 agent_run_id=agent_run_id,
                 checkpoint_sequence=checkpoint_sequence,
@@ -215,7 +215,7 @@ class ConversationPersistence:
                     if isinstance(value, (ModelRequest, ModelResponse))
                 )
             )
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
 
     async def load_conversation_model_context(

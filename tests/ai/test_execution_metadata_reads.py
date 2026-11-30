@@ -71,7 +71,7 @@ async def test_task_inspection_preserves_admitted_principal_authorization(tmp_pa
         class OwnerPolicy:
             async def authorize(self, principal, action, resource):
                 if resource.owner_principal_id != principal.principal_id:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
         service = TaskExecutionService(state.execution, OwnerPolicy(), port=StoredExecutionManagementAdapter(
             state.execution, state.object_store(PersistenceDomain.EXECUTION),
@@ -99,7 +99,7 @@ async def test_metadata_authorization_rechecks_changed_owner_or_disappearance(ch
     class Policy:
         async def authorize(self, principal, action, resource):
             if resource.owner_principal_id == "other":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             port.value = (replacement, view) if change == "owner" else None
 
     with pytest.raises(AIError) as caught:

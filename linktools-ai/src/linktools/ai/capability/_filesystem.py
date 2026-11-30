@@ -340,7 +340,7 @@ class _FileSystemToolSurface:
                               safe_details={"reason": "media_type_unknown"})
             size = fact["size"]
             if not isinstance(size, int):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             remaining = self._limits.max_binary_input_bytes - total_bytes
             if size > remaining or size > source_budget - source_bytes:
                 raise AIError(ErrorCode.TOOL_ARGUMENTS_TOO_LARGE,
@@ -539,7 +539,7 @@ class FileSystemCapability(AbstractCapability[AgentContext[object]]):
         if unknown:
             raise ValueError(f"unknown workspace tools: {tuple(sorted(unknown))}")
         if selected and backend is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
         bound = copy(self)
         bound._bound = True
         bound._toolset = None
@@ -561,7 +561,7 @@ class FileSystemCapability(AbstractCapability[AgentContext[object]]):
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
         if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._toolset
 
 
@@ -589,7 +589,7 @@ def _declaration_for(name: str) -> FileSystemToolDeclaration:
     try:
         return _FILESYSTEM_TOOL_DECLARATIONS_BY_NAME[name]
     except KeyError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
 
 
 def filesystem_capabilities(

@@ -219,7 +219,7 @@ async def test_trace_buffer_overlap_keeps_durable_outcome_ownership(
         await store.publish_buffered_execution_projection(first, execution_id="execution")
         original = await archive.list_model_interactions(agent_run_id="run")
         commit, head = archive.sync_prepared_projection, archive.execution_history_head_record
-        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "transaction rolled back", safe_details={})
+        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "transaction rolled back")
         submitted = False
 
         async def interrupted(*args, **kwargs):
@@ -234,7 +234,7 @@ async def test_trace_buffer_overlap_keeps_durable_outcome_ownership(
 
         async def readback(*args, **kwargs):
             if submitted and outcome == "unknown":
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             return await head(*args, **kwargs)
 
         with monkeypatch.context() as patch:

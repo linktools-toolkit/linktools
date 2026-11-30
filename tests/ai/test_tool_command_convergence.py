@@ -86,7 +86,7 @@ class _AdmissionGroup:
         del stores
         self.attempts += 1
         if self.attempts == 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return await callback(_AdmissionTransaction())
 
 
@@ -160,7 +160,7 @@ class _CancellationGroup:
         if self.attempts == 1:
             self.started.set()
             await self.release.wait()
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return await callback(_GroupTransaction())
 
 

@@ -29,7 +29,7 @@ from .state import RecordQuery, StateStore, StoredRecord, active_state_scope
 
 class ToolContentReadRequired(AIError):
     def __init__(self) -> None:
-        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _map_record(record: StoredRecord, mapper: Callable[[Mapping], JsonValue]) -> StoredRecord:
@@ -45,7 +45,7 @@ def _decode(raw: bytes) -> Mapping:
             raise ValueError("invalid archived tool payload")
         return _encode_persisted_domain(decode_domain(value, StoredPayload))
     except (UnicodeError, ValueError, TypeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def tool_content_size(record: StoredRecord, contents: Mapping[tuple[str, str, str], ContentRecord]) -> int:
@@ -58,7 +58,7 @@ def tool_content_size(record: StoredRecord, contents: Mapping[tuple[str, str, st
             content = contents.get(reference)
             if (content is None or content.identity != reference[2]
                     or content.codec != TOOL_PAYLOAD_CODEC or content.payload is not None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             total += content.raw_size
     return total
 
@@ -74,7 +74,7 @@ def expand_tool_content(record: StoredRecord, contents: Mapping[tuple[str, str, 
         content = contents.get(reference)
         if (content is None or content.identity != reference[2] or content.codec != TOOL_PAYLOAD_CODEC
                 or content.payload is not None or content_scope is not None and reference[1] != content_scope):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if reserve is not None:
             reserve(content.raw_size)
         raw = decode_payload_bytes(content.body, codec=content.compression,
@@ -102,10 +102,10 @@ def expand_native_tool_content(
                 and value.size != reference.size
                 or isinstance(reference, NativeToolArgumentsReference)
                 and value.digest != decode_envelope(record.data).value["payload"]["fields"].get("arguments_digest")):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if attached and (value.value["format"] != reference.attachment_format
                          or canonical_json_bytes(value.value["attachments"]) != canonical_json_bytes(reference.attachment_entries())):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return _encode_persisted_domain(value)
     return _map_record(record, expand)
 
@@ -128,7 +128,7 @@ class ToolOperationContent:
         if active is not None and not active.writable and active.group is group and (opened is None or opened[1] not in active.transactions):
             raise ToolContentReadRequired()
         if opened is None or active is not None and (active.group is not group or opened[1] not in active.transactions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return ContentArchive(opened[1], opened[0], namespace=self.namespace, tenant_id=self.tenant_id, object_store=None,
                               object_reader=self._archive_object_reader)
 
@@ -210,7 +210,7 @@ class ToolOperationContent:
                 for _, payload in tool_payload_slots(decode_envelope(previous.data).value["payload"])}
             if any(reference is not None and reference[:2] != (archive.scope_id, archive.content_scope)
                    for reference in retained):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             prepared = PreparedArchive()
             missing = []
             for name, raw in selected.items():
@@ -238,12 +238,12 @@ class ToolOperationContent:
         roots = tuple(dict.fromkeys(roots))
         if any(root.group_id != archive.scope_id or root.store_key != native_store_key(self.namespace, self.tenant_id)
                for root in roots):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         native = SqlStepStore.for_state_store(self.store, namespace=self.namespace, tenant_id=self.tenant_id)
         active = active_state_scope()
         transaction = None if active is None or not active.writable else active.transactions.get(self.store)
         if native is None or transaction is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         native.bind_message_archive(archive)
         values = await (await native.capture_message_roots(roots, transaction=transaction))()
         return dict(zip(roots, values, strict=True))
@@ -256,12 +256,12 @@ class ToolOperationContent:
         if any(reference.group_id != archive.scope_id
                or reference.store_key != native_store_key(self.namespace, self.tenant_id)
                for reference in references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         native = SqlStepStore.for_state_store(self.store, namespace=self.namespace, tenant_id=self.tenant_id)
         active = active_state_scope()
         transaction = None if active is None else active.transactions.get(self.store)
         if native is None or transaction is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         events = await native.read_fixed_events(tuple((ref.run_id, ref.replay_key) for ref in references),
                                               transaction=transaction)
         return {ref: events[(ref.run_id, ref.replay_key)] for ref in references}
@@ -291,12 +291,12 @@ class ToolOperationContent:
         if any(reference.root.group_id != archive.scope_id
                or reference.root.store_key != native_store_key(self.namespace, self.tenant_id)
                for reference in references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         native = SqlStepStore.for_state_store(self.store, namespace=self.namespace, tenant_id=self.tenant_id)
         active = active_state_scope()
         transaction = None if active is None else active.transactions.get(self.store)
         if native is None or transaction is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         native.bind_message_archive(archive)
         roots = tuple(dict.fromkeys(reference.root for reference in references))
         captured = await native.capture_message_roots(roots, transaction=transaction, reserve=reserve)
@@ -304,7 +304,7 @@ class ToolOperationContent:
         for reference in references:
             raw = messages[reference.root]
             if len(raw) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             values[reference] = (restore_native_tool_arguments_payload(reference, raw[0])
                                  if isinstance(reference, NativeToolArgumentsReference)
                                  else restore_native_tool_result_payload(reference, raw[0]))
@@ -324,7 +324,7 @@ class ToolOperationContent:
             return tuple(records)
         archive = await self._archive()
         if any(reference[:2] != (archive.scope_id, archive.content_scope) for reference in references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         raw = await archive.read_contents(tuple(reference[2] for reference in references), codec=TOOL_PAYLOAD_CODEC)
         values = {reference: _decode(body) for reference, body in zip(references, raw, strict=True)}
         return tuple(_map_record(record, lambda payload: values.get(tool_payload_reference(payload), payload)) for record in records)

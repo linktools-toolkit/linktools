@@ -150,8 +150,8 @@ async def test_argument_validator_signal_reaches_model(
 @pytest.mark.parametrize(
     "error",
     (
-        AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
-        AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}),
+        AIError(ErrorCode.STORAGE_UNAVAILABLE),
+        AIError(ErrorCode.AUTHORIZATION_DENIED),
         ValueError("backend invariant failed"),
     ),
 )

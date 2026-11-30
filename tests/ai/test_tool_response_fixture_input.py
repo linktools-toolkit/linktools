@@ -274,11 +274,11 @@ async def test_fixture_asset_preflight_is_authorized_and_precedes_admission(auth
     class Authorization:
         async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
             if action is AuthorizationAction.EXECUTION_RUN and not authorized:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     async def missing_version(refs: Sequence[AssetVersionRef]) -> tuple[bytes, ...]:
         reads.extend(refs)
-        raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+        raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
 
     async def unexpected_reservation(value: ExecutionStartReservation, **kwargs) -> None:
         raise AssertionError("fixture preflight must precede execution admission")
@@ -367,7 +367,7 @@ async def test_recovery_reads_fixture_only_before_actual_resume_and_preserves_or
 
         async def validate_recovery_inputs(self, value: ExecutionRecord, *, binding: object = None) -> None:
             checked.append(value.tool_response_ref)
-            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
 
         async def _reconcile_cancelled_tool_claims(self, execution: ExecutionRecord) -> None:
             return None
@@ -456,7 +456,7 @@ async def test_fixture_disappearing_after_admission_preserves_execution_for_repa
 
     async def read_fixture(refs: Sequence[AssetVersionRef]) -> tuple[bytes, ...]:
         if unavailable:
-            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
         return await read_versions(refs)
 
     monkeypatch.setattr(assets, "read_versions", read_fixture)

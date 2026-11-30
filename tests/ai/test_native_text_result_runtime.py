@@ -131,7 +131,7 @@ async def test_native_message_and_result_owner_rollback_together(tmp_path: Path,
                     {"store": native_store_key("native-result", "tenant")})).scalar_one()
             assert await transaction.run_sql(repository.state_store.storage_group.context, count_messages) == 1
             failed += 1
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         monkeypatch.setattr(repository, "commit_terminal_in_transaction", abort)
         with pytest.raises(AIError):
@@ -178,7 +178,7 @@ async def test_native_slice_budget_checks_selected_bodies_before_decompression(t
 
         def reject(size: int) -> None:
             assert size == len(values[0])
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
 
         monkeypatch.setattr(_step_message_content, "decode_payload_bytes", no_decode)
         with pytest.raises(AIError) as over_budget:

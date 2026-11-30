@@ -249,7 +249,7 @@ async def test_remote_authorization_cannot_bypass_canonical_source_policy(method
             nonlocal seeded
             await policy.authorize(principal, action, resource)
             if resource.owner_principal_id is None and principal.principal_id != record.principal_id:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if not seeded:
                 seeded = True
                 await state.execution.executions.create_execution(_terminal(record))

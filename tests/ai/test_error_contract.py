@@ -294,7 +294,7 @@ async def test_tool_error_codec_rejects_non_signal_failure() -> None:
     bridge = _tool_bridge()
     with pytest.raises(TypeError):
         await bridge._error_payload(  # type: ignore[arg-type]
-            AIError(ErrorCode.MODEL_RATE_LIMITED, safe_details={})
+            AIError(ErrorCode.MODEL_RATE_LIMITED)
         )
 
 
@@ -383,10 +383,29 @@ async def test_tool_failure_requires_inline_byte_payload(payload: StoredPayload)
     assert captured.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
-def test_ai_error_requires_explicit_safe_details() -> None:
-    with pytest.raises(TypeError, match="safe_details"):
-        AIError(ErrorCode.INTERNAL_ERROR)  # type: ignore[call-arg]
-    with pytest.raises(TypeError, match="safe error details must be a mapping"):
-        AIError(ErrorCode.INTERNAL_ERROR, safe_details=None)  # type: ignore[arg-type]
-    error = AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
-    assert error.to_safe_error(operation_id="operation").safe_details == {}
+@pytest.mark.parametrize("code", [ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN])
+def test_fallback_codes_require_message_or_safe_details(code: ErrorCode) -> None:
+    for message, details in (("", None), ("  ", {})):
+        with pytest.raises(ValueError, match="requires a nonempty message or safe_details"):
+            AIError(code, message, safe_details=details)
+    assert str(AIError(code, "Failed to read back the terminal receipt")) == "Failed to read back the terminal receipt"
+    assert AIError(code, safe_details={"phase": "terminal_receipt_readback"}).safe_details == {
+        "phase": "terminal_receipt_readback",
+    }
+
+
+def test_non_fallback_codes_allow_omitting_safe_details() -> None:
+    for error in (AIError(ErrorCode.AUTHORIZATION_DENIED), AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details=None)):
+        assert error.safe_details == {}
+        assert error.to_safe_error(operation_id="operation").safe_details == {}
+
+
+@pytest.mark.parametrize("code", [ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN])
+def test_durable_errors_without_original_details_keep_their_code(code: ErrorCode) -> None:
+    legacy = AIError.from_durable(code, phase="execution_error_readback")
+    assert legacy.code is code
+    assert legacy.safe_details == {"phase": "execution_error_readback"}
+    populated = AIError.from_durable(
+        code, phase="execution_error_readback", safe_details={"reason": "expected_receipt_missing"},
+    )
+    assert populated.safe_details == {"reason": "expected_receipt_missing"}

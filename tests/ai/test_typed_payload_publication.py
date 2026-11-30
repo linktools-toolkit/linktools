@@ -227,7 +227,7 @@ async def test_mixed_codecs_outer_rollback_can_retry(tmp_path: Path, backend: st
 
         async def abort(transaction):
             await archive.ensure_content(values)
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         with pytest.raises(AIError):
             await store.mutate(abort)

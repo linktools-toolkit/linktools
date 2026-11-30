@@ -57,7 +57,7 @@ async def test_group_archive_isolated_identity_and_atomic_publication(backend: s
 
         async def abort(tx: StateGroupTransaction) -> None:
             await publish(tx)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError) as error:
             await group.mutate((store,), abort)
@@ -323,7 +323,7 @@ async def test_sql_first_owner_write_establishes_scope_in_the_same_commit(tmp_pa
 
     async def abort(tx):
         await tx.insert_record(value)
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     try:
         assert await group.open_archive() is None
@@ -467,7 +467,7 @@ async def test_sql_first_archive_owner_unknown_commit_keeps_scope_with_owner_tru
         if context is group.context:
             if committed:
                 await original(context, callback, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return await original(context, callback, **kwargs)
 
     try:

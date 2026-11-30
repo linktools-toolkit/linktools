@@ -56,7 +56,7 @@ async def test_clean_unstarted_graph_preserves_captured_input_semantics(
 
     async def gate(context: TaskNodeContext) -> str:
         if not ready:
-            raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_NODE_FAILED)
         return "ready"
 
     # Keep one durable sentinel; projection variants exercise the same live owner.

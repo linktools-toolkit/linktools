@@ -127,7 +127,7 @@ checks a request and claims its session, so two distinct requests cannot both
 own the same live session. A duplicate request returns the original execution
 and owner, regardless of the proposed new execution and owner IDs. Reusing a
 live request key with a different digest or session raises
-an `AIError` with code `IDEMPOTENCY_CONFLICT`. A busy session returns `None`.
+`AIError(ErrorCode.IDEMPOTENCY_CONFLICT)`. A busy session returns `None`.
 Reassigning a live execution ID to another request raises `STORAGE_CONFLICT`.
 
 An execution ID identifies one logical turn. Recovery retains that execution ID

@@ -710,7 +710,7 @@ def test_compaction_preparation_failures_preserve_admitted_outcome_without_input
         if failure_kind == "preparation":
             failure: BaseException = ValueError("request preparation failed")
         elif failure_kind == "storage":
-            failure = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            failure = AIError(ErrorCode.STORAGE_CONFLICT)
         elif failure_kind == "async_cancel":
             failure = asyncio.CancelledError()
         else:

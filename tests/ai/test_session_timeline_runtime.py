@@ -113,7 +113,7 @@ class _TimelinePolicy(TenantAuthorizationPolicy):
     async def authorize(self, principal, action, resource):
         await super().authorize(principal, action, resource)
         if principal.principal_id == "restricted" and action is AuthorizationAction.SESSION_READ and resource.id == "parent":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 def _native_timeline_features():

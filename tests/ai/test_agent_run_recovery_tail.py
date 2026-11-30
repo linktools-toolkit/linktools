@@ -429,7 +429,7 @@ async def test_native_snapshot_survives_cancelled_or_failed_trace_drain(
                 intercepted = True
                 entered.set()
                 if interrupt == "failed_observation":
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
                 await release.wait()
             return await original(*args, **kwargs)
 
@@ -493,7 +493,7 @@ async def test_terminal_producer_discard_preserves_unresolved_durability_flight(
     captured = await store.capture_execution_projection("run")
     assert captured is not None
     _, flight = captured
-    unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+    unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
     await store._fence_durability_flight(flight, unknown)
     with pytest.raises(AIError) as caught:
         await store.discard_revoked_producer_staging(

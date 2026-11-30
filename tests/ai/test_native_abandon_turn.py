@@ -42,7 +42,7 @@ async def test_expired_ordinary_turn_can_be_released_without_replay(tmp_path, mo
     async def crash_before_dispatch(self, turn, **kwargs):
         if turn.prompt == "discard this prompt":
             stopped.set()
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         return await original(self, turn, **kwargs)
 
     async def model(messages, info):

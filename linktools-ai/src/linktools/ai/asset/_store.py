@@ -136,7 +136,7 @@ class _AssetValueValidator:
 
     def validate_value(self, key: AssetKey, value: bytes, info: AssetInfo) -> None:
         if len(value) != info.size or hashlib.sha256(value).hexdigest() != info.digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if self._validator is not None:
             self._validator.validate_value(key, value, info)
 
@@ -186,7 +186,7 @@ class AssetStore:
     async def initialize(self) -> None:
         """Initialize configured storage backends before serving requests."""
         if self._closed or self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self._ready:
             return
         try:
@@ -331,7 +331,7 @@ class AssetStore:
         """Apply one atomic Asset batch, optionally with durable idempotency."""
         self._ensure_ready()
         if not self.atomic_batch:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         request_digest = None
         if idempotency_key is not None:
             validate_idempotency_key(idempotency_key)
@@ -346,7 +346,7 @@ class AssetStore:
             result.idempotency_key != idempotency_key
             or result.request_digest != request_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return result
 
     async def batch_result(
@@ -421,7 +421,7 @@ class AssetStore:
         result: list[AssetVersionRef] = []
         for key, location in zip(requested, locations, strict=True):
             if location is None or location.info.status is not StorageEntryStatus.NORMAL:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             info = location.info
             result.append(
                 AssetVersionRef(
@@ -456,7 +456,7 @@ class AssetStore:
                         if layer.id == ref.layer_id
                     )
                     if len(matches) != 1:
-                        raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN, safe_details={})
+                        raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN)
                     backend = matches[0]
                 values.append(await self._read_version(backend, ref))
             return tuple(values)
@@ -484,7 +484,7 @@ class AssetStore:
             else:
                 layers = tuple(layer.backend for layer in self._storage.layers if layer.id == ref.layer_id)
                 if len(layers) != 1:
-                    raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN)
                 backend = layers[0]
             if not isinstance(backend, _RetainedAssetBackend) or not backend.retains_versions:
                 raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING,
@@ -539,7 +539,7 @@ class AssetStore:
         # Historical existence cannot be checked without reading the version.
         value = await backend.get_at_revision(ref.key, ref.revision)
         if value is None:
-            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
         data = bytes(value)
         ref.verify_content(data)
         return data
@@ -586,34 +586,34 @@ class AssetStore:
         self._ensure_ready()
         captured_revision = await self.current_revision()
         if expected_revision is not None and captured_revision != expected_revision:
-            raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         selected = tuple(keys)
         if len(set(selected)) != len(selected):
             raise ValueError("asset snapshot keys must be unique")
         infos = {info.key: info for info in await self.capture_metadata()}
         ordered = tuple(sorted(selected, key=lambda item: (item.kind, item.id)))
         if any(key not in infos for key in ordered):
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         refs = await self.resolve_versions(ordered)
         if len(refs) != len(ordered):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if any(
             not ref.matches_info(infos[key])
             for key, ref in zip(ordered, refs, strict=True)
         ):
-            raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         entries: list[dict[str, JsonValue]] = []
         for key, ref in zip(ordered, refs, strict=True):
             values = await self.read_versions((ref,))
             if len(values) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             value = values[0]
             info = infos[key]
             content_key = f"v{_SNAPSHOT_VERSION}/asset-content/{info.digest}"
             await _put_snapshot_object(object_store, content_key, value)
             entries.append(_snapshot_entry(info, content_key))
         if await self.current_revision() != captured_revision:
-            raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         manifest: dict[str, JsonValue] = {
             "kind": "asset-snapshot",
             "format_version": _SNAPSHOT_VERSION,
@@ -643,7 +643,7 @@ class AssetStore:
         if not isinstance(ref, ObjectRef):
             raise TypeError("asset snapshot reference is invalid")
         if ref.store_id != object_store.store_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         return _SnapshotAssetStore(ref, object_store)
 
     def _ensure_ready(self) -> None:
@@ -651,7 +651,6 @@ class AssetStore:
             raise AIError(
                 ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                 "asset store is not initialized",
-                safe_details={},
             )
 
 
@@ -685,7 +684,7 @@ async def _put_snapshot_object(
     current = await object_store.stat(key)
     if current is not None:
         if current.digest != digest or current.size != len(value):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         await read_object(
             object_store,
             key,
@@ -737,7 +736,7 @@ class _SnapshotAssetStore(AssetStore):
 
     async def initialize(self) -> None:
         if self._closed or self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if self._ready:
             return
         payload = await read_object(
@@ -749,28 +748,28 @@ class _SnapshotAssetStore(AssetStore):
         try:
             manifest = json.loads(payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if not isinstance(manifest, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if manifest.get("kind") != "asset-snapshot":
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         format_version = manifest.get("format_version")
         if (
             isinstance(format_version, bool)
             or not isinstance(format_version, int)
             or format_version < 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if format_version != _SNAPSHOT_VERSION:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         if not isinstance(manifest.get("entries"), list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         entries: dict[AssetKey, AssetInfo] = {}
         values: dict[AssetKey, str] = {}
         for raw in manifest["entries"]:
             info, content_key = _decode_snapshot_entry(raw)
             if info.key in entries:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await read_object(
                 self._object_store,
                 content_key,
@@ -784,7 +783,7 @@ class _SnapshotAssetStore(AssetStore):
         try:
             self._revision = StorageRevision(manifest.get("captured_revision")).value
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         self._ready = True
 
     async def close(self) -> None:
@@ -795,7 +794,7 @@ class _SnapshotAssetStore(AssetStore):
     async def current_revision(self) -> StorageRevision:
         self._ensure_ready()
         if self._revision is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return StorageRevision(self._revision)
 
     async def stat(self, key: AssetKey) -> AssetInfo | None:
@@ -881,7 +880,7 @@ class _SnapshotAssetStore(AssetStore):
         for key in keys:
             info = self._entries.get(key)
             if info is None or info.status is not StorageEntryStatus.NORMAL:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             result.append(
                 AssetVersionRef(
                     key,
@@ -903,13 +902,13 @@ class _SnapshotAssetStore(AssetStore):
             if not isinstance(ref, AssetVersionRef):
                 raise TypeError("refs must contain AssetVersionRef values")
             if ref.layer_id != "snapshot":
-                raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.ASSET_VERSION_LAYER_UNKNOWN)
             info = self._entries.get(ref.key)
             if info is None or not ref.matches_info(info):
-                raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
             value = await self.get(ref.key)
             if value is None:
-                raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.ASSET_VERSION_NOT_FOUND)
             values.append(value)
         return tuple(values)
 
@@ -959,23 +958,23 @@ class _SnapshotAssetStore(AssetStore):
     ) -> "StorageBatchResult[AssetInfo, AssetKey] | None":
         del idempotency_key
         self._ensure_ready()
-        raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_READ_ONLY)
 
     async def apply_batch(self, *args: object, **kwargs: object) -> object:
-        raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_READ_ONLY)
 
     async def put(self, *args: object, **kwargs: object) -> object:
-        raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_READ_ONLY)
 
     async def delete(self, *args: object, **kwargs: object) -> object:
-        raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_READ_ONLY)
 
     async def reset(self, *args: object, **kwargs: object) -> object:
-        raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+        raise AIError(ErrorCode.STORAGE_READ_ONLY)
 
     def _ensure_ready(self) -> None:
         if not self._ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
 
 def _snapshot_cursor(
@@ -1025,9 +1024,9 @@ def _snapshot_cursor_start(
         json.JSONDecodeError,
         binascii.Error,
     ):
-        raise AIError(ErrorCode.ASSET_CURSOR_INVALID, safe_details={}) from None
+        raise AIError(ErrorCode.ASSET_CURSOR_INVALID) from None
     if start < 0 or start > size:
-        raise AIError(ErrorCode.ASSET_CURSOR_INVALID, safe_details={})
+        raise AIError(ErrorCode.ASSET_CURSOR_INVALID)
     return start
 
 
@@ -1041,7 +1040,7 @@ async def _snapshot_values(
 
 def _decode_snapshot_entry(raw: object) -> tuple[AssetInfo, str]:
     if not isinstance(raw, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     key_payload = raw.get("key")
     content = raw.get("content")
     try:
@@ -1082,7 +1081,7 @@ def _decode_snapshot_entry(raw: object) -> tuple[AssetInfo, str]:
             raise ValueError
         return info, content["key"]
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _batch_request_digest(
@@ -1151,7 +1150,7 @@ def _cursor_start(
         json.JSONDecodeError,
         binascii.Error,
     ):
-        raise AIError(ErrorCode.ASSET_CURSOR_INVALID, safe_details={}) from None
+        raise AIError(ErrorCode.ASSET_CURSOR_INVALID) from None
     return next(
         (
             index

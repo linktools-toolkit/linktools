@@ -410,7 +410,7 @@ class SqlStepStore:
             from sqlalchemy.exc import NoResultFound
             raise NoResultFound()
         if _RUN_ADAPTER.validate_python(self._record_data(row)) != record:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return _RunFields.from_row(row, engine=self._context.engine)
 
     async def import_run(self, record: RunRecord) -> None:
@@ -621,7 +621,7 @@ class SqlStepStore:
         async def append(session: "AsyncSession") -> None:
             row = (await session.execute(statement)).mappings().one_or_none()
             if row is None:
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             try:
                 started = self.decode_started_source(
                     {name: row["source_" + name] for name in _EVENT_SOURCE_COLUMNS}, run=row,
@@ -1222,7 +1222,7 @@ class SqlStepStore:
             existing = existing_runs.get(row["run_id"])
             if existing is not None:
                 if any(existing[name] is not None for name in SPLIT_SOURCE_COLUMNS):
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Native restore cannot replace a split Step handoff", safe_details={})
+                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Native restore cannot replace a split Step handoff")
                 if _RUN_ADAPTER.validate_python(self._record_data(existing)) != _RUN_ADAPTER.validate_python(
                     self._record_data(row)
                 ):
@@ -1540,7 +1540,7 @@ class SqlStepStore:
             active = active_state_transaction(self._message_archive.store)
             if active is not None:
                 if not isinstance(active, SqlStateRowReader):
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
                 transaction = active
         rows = None
         if transaction is not None:
@@ -1895,7 +1895,7 @@ class SqlStepStore:
         self._message_content.validate_root(left)
         self._message_content.validate_root(right)
         if left.count != right.count or (left.group_id, left.store_key) != (right.group_id, right.store_key):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if left == right:
             return
         roots = (left, right)
@@ -1911,7 +1911,7 @@ class SqlStepStore:
                 safe_details={"phase": "step_recovery", "reason": "snapshot_message_range_invalid"},
             ) from error
         if expected != actual:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
     async def _capture_complete_turn_checkpoint_root(
         self, session: "AsyncSession", *, run_id: str, conversation_id: str, replay_key: str,
@@ -1921,7 +1921,7 @@ class SqlStepStore:
             session, run_id=run_id, conversation_id=conversation_id, replay_key=replay_key,
         )
         if selected is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         row, sequence = selected
         if row["state"] != "complete" or not sequence.count:
             raise AIError(

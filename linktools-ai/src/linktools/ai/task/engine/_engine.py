@@ -95,7 +95,7 @@ class TaskEngine(Generic[AppT]):
         model_refresh_interval_seconds: float = 1.0,
     ) -> None:
         if not isinstance(persistence, Persistence) or not persistence.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if context is not None and not isinstance(context, ExecutionContext):
             raise TypeError("context must be ExecutionContext")
         if metrics is not None and not isinstance(metrics, MetricRecorderProvider):
@@ -281,12 +281,12 @@ class TaskEngine(Generic[AppT]):
             if isinstance(definition, Task):
                 identity = definition.ref.id, definition.ref.revision
                 if identity in tasks:
-                    raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.BINDING_CONFLICT)
                 tasks[identity] = definition
             elif isinstance(definition, TaskExpander):
                 identity = definition.id, definition.revision
                 if identity in expanders:
-                    raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.BINDING_CONFLICT)
                 expanders[identity] = definition
             else:
                 raise TypeError("definitions must be Task or TaskExpander")
@@ -326,12 +326,12 @@ class TaskEngine(Generic[AppT]):
 
     def _ensure_open(self) -> None:
         if self._closed or self._owner._closed or self._owner._closing or not self._persistence.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False)
 
     def _resolve_principal(self, principal: Principal | None) -> Principal:
         selected = self._default_principal if principal is None else principal
         if selected.tenant_id != self.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return selected
 
     def _require_task_node_runtime(self) -> TaskNodeExecutor[AppT]:
@@ -419,7 +419,7 @@ class TaskEngine(Generic[AppT]):
     async def close(self) -> None:
         borrowers = self._owner._evaluation_borrowers
         if borrowers and (self._owner is self or any(view is self for view in borrowers.values())):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "TaskEngine is borrowed by Evaluation", safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "TaskEngine is borrowed by Evaluation")
         if self._owner is not self:
             self._closed = True
             return
@@ -467,13 +467,13 @@ class TaskEngine(Generic[AppT]):
         try:
             return self._tasks[(ref.id, ref.revision)]
         except KeyError as error:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={}) from error
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED) from error
 
     def expander_definition(self, ref: TaskExpanderRef) -> TaskExpander:
         try:
             return self._expanders[(ref.id, ref.revision)]
         except KeyError as error:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={}) from error
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED) from error
 
     def with_definitions(self, *definitions: Task[AppT, object]) -> "TaskEngine[AppT]":
         self._ensure_open()
@@ -682,7 +682,7 @@ class TaskEngine(Generic[AppT]):
             or cursor is not None
             and (not isinstance(cursor, str) or not cursor)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return await self._recover_pending_tasks(
             self,
             cursor=cursor,
@@ -702,7 +702,7 @@ class TaskEngine(Generic[AppT]):
         runtime._ensure_open()
         admissions = runtime._task_admissions
         if admissions is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         authorization_principal = (
             principal if recovery_principal is None else recovery_principal
         )
@@ -721,7 +721,7 @@ class TaskEngine(Generic[AppT]):
             or admission.graph_id != graph_id
             or admission.principal.tenant_id != principal.tenant_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         task_runtime = runtime._require_task_node_runtime()
         graph = TaskGraph(
             graph_id,
@@ -792,7 +792,7 @@ class TaskEngine(Generic[AppT]):
             return None
         definition = self._declarations.get((node.task.id, node.task.revision))
         if definition is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
         return definition.agent_execution
 
     async def _cancel_task_execution(
@@ -828,7 +828,7 @@ class TaskEngine(Generic[AppT]):
             else:
                 port = await self._agent_port_for_node(graph_id, node_id, principal)
                 if port is None:
-                    raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+                    raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
                 cancelled = await port.cancel(
                     execution_id,
                     CancelExecutionRequest(
@@ -915,10 +915,10 @@ class TaskEngine(Generic[AppT]):
         self._ensure_open()
         admissions = self._task_admissions
         if admissions is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         resolved_principal = self._resolve_principal(principal)
         if resolved_principal.tenant_id != self.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         page = await admissions.list_recoverable_page(
             cursor=cursor,
             limit=limit,
@@ -926,7 +926,7 @@ class TaskEngine(Generic[AppT]):
         launches = tuple(page.items)
         for launch in launches:
             if launch.principal.tenant_id != resolved_principal.tenant_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             recovery_nodes = await self._graph_service.recovery_nodes(
                 launch.graph_id,
                 principal=resolved_principal,
@@ -963,18 +963,18 @@ class TaskEngine(Generic[AppT]):
         await self._graph_service.inspect(graph_id, principal=resolved)
         admissions = self._task_admissions
         if admissions is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         admission = await admissions.get(graph_id, tenant_id=resolved.tenant_id)
         if admission is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if admission.budget_scope_id is None:
             return None
         budgets = self._budgets
         if budgets is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         usage = await budgets.read(admission.budget_scope_id)
         if usage.limits != admission.budget:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return usage
 
 

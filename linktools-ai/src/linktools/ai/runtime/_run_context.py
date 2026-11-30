@@ -137,7 +137,6 @@ class RunContextProjection:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     "initial model context does not match initial messages",
-                    safe_details={},
                 )
             baseline_refs = tuple(
                 value.source.message_index
@@ -203,7 +202,6 @@ class RunContextProjection:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     "captured context projection exceeds live history",
-                    safe_details={},
                 )
             current = (*projected, *current[source_count:])
         pending_index = None

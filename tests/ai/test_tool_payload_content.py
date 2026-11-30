@@ -72,7 +72,7 @@ async def test_tool_payload_publication_rolls_back_with_owner(tmp_path: Path, mo
                 assert len(contents) == 1 and contents[0].payload_bytes is not None
                 assert len(tuple(iter_archive_content_refs(record.data))) == 1
                 failed_writes += 1
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return replaced
         with monkeypatch.context() as patch:
             patch.setattr(transaction, "replace_record", fail_owner)

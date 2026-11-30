@@ -117,7 +117,7 @@ async def test_update_read_does_not_disclose_metadata_without_current_authority(
             async def authorize(self, principal, action, resource):
                 nonlocal authorized
                 if failure == "policy" or principal.principal_id != _PRINCIPAL.principal_id:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 authorized = True
                 if failure == "missing":
                     await state.execution.executions.state_store.mutate(lambda tx: tx.delete_record(
@@ -342,7 +342,7 @@ async def test_update_source_hints_never_replace_post_authorization_owners(
             async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
                 assert active_state_scope() is None
                 if change == "denied":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 if change == "binding":
                     binding = replace(original.binding, agent_spec=replace(
                         original.binding.agent_spec, id="replacement-agent", revision=2,

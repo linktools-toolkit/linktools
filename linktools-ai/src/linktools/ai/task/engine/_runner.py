@@ -124,7 +124,7 @@ class _TaskCallableAdapter:
     async def run(self, context: TaskNodeContext[AppT]) -> JsonValue:
         function = self._task.function
         if function is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await function(context)
 
     async def cancel(self, context: TaskNodeContext[AppT]) -> None:
@@ -171,7 +171,7 @@ class _DeferredInputHandler:
 
     async def run(self, context: TaskNodeContext[AppT]) -> JsonValue:
         del context
-        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.TASK_NOT_READY)
 
     async def cancel(self, context: TaskNodeContext[AppT]) -> None:
         del context
@@ -216,7 +216,7 @@ class _TaskArtifactPublisher:
             or expected_size < 0
             or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         artifact_id = deterministic_id(
             "task-artifact",
             self._execution_id,
@@ -233,7 +233,7 @@ class _TaskArtifactPublisher:
                 or existing.object_ref.size != expected_size
                 or existing.mime_type != mime_type
             ):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             return existing
         object_key = self._object_key_factory.key(
             PersistenceDomain.ARTIFACT,
@@ -288,7 +288,7 @@ class _TaskArtifactPublisher:
                 or existing.object_ref.size != expected_size
                 or existing.mime_type != mime_type
             ):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={}) from error
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT) from error
             return existing
 
 
@@ -440,18 +440,18 @@ class TaskNodeExecutor(Generic[AppT]):
         task_map: dict[tuple[str, int], Task[AppT]] = {}
         for task in tasks:
             if not isinstance(task, Task):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             identity = (task.ref.id, task.ref.revision)
             if identity in task_map:
-                raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.BINDING_CONFLICT)
             task_map[identity] = task
         expander_map: dict[tuple[str, int], TaskExpander] = {}
         for expander in expanders:
             if not isinstance(expander, TaskExpander):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             identity = (expander.id, expander.revision)
             if identity in expander_map:
-                raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.BINDING_CONFLICT)
             expander_map[identity] = expander
         return (
             MappingProxyType(dict(sorted(task_map.items()))),
@@ -607,7 +607,7 @@ class TaskNodeExecutor(Generic[AppT]):
             async with self._definition_lock:
                 pending = self._pending_definition_activations.get(graph_id)
                 if pending is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if pending == 1:
                     del self._pending_definition_activations[graph_id]
                 else:
@@ -685,11 +685,11 @@ class TaskNodeExecutor(Generic[AppT]):
                 if node.input_capture is not None:
                     contract = await self._input_captures.read_task(node.input_capture, principal=admission.principal)
                     if {item.name for item in contract.dependencies}.intersection((*node.dependencies, *node.input_refs)):
-                        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             await self._input_captures.record_graph(resolved, admission)
         if admission.budget_scope_id is not None:
             if self._budgets is None or admission.budget is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             existing = await self._task_admissions.get(
                 admission.graph_id, tenant_id=admission.principal.tenant_id,
             )
@@ -698,7 +698,7 @@ class TaskNodeExecutor(Generic[AppT]):
             else:
                 usage = await self._budgets.read(admission.budget_scope_id)
                 if usage.limits != admission.budget:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return resolved
 
     async def _materialize_node_input(
@@ -715,7 +715,7 @@ class TaskNodeExecutor(Generic[AppT]):
             return node
         runner = task.runner
         if not isinstance(runner, AgentTaskRunner):
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
         return await runner.materialize_admission_input(
             node,
             tenant_id=tenant_id,
@@ -729,7 +729,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> CanonicalUserInput:
         materializer = self._input_materializer
         if materializer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await materializer.restore(value)
 
     async def store_prepared_agent_prompt(
@@ -741,7 +741,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> StoredUserInput:
         materializer = self._input_materializer
         if materializer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         canonical = await materializer.canonicalize_input(value)
         materialized = await materializer.materialize(canonical, files)
         return await materializer.store(materialized, tenant_id=tenant_id)
@@ -754,7 +754,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> TaskPreparedInputRecord | None:
         task_ref = invocation.node.task
         if task_ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         record = await self._task_state.get_prepared_input(
             invocation.graph_id,
             invocation.node.node_id,
@@ -767,10 +767,10 @@ class TaskNodeExecutor(Generic[AppT]):
             or record.task_ref != task_ref
             or record.tenant_id != invocation.principal.tenant_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for name, reference in record.source_refs:
             if await self.read_input_result_ref(invocation, name) != reference:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return record
 
     async def publish_prepared_agent_input(
@@ -787,7 +787,7 @@ class TaskNodeExecutor(Generic[AppT]):
         lease = invocation.task_lease
         task_ref = invocation.node.task
         if lease is None or task_ref is None:
-            raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
+            raise AIError(ErrorCode.TASK_FENCE_STALE)
         candidate = TaskPreparedInputRecord(
             invocation.graph_id,
             invocation.node.node_id,
@@ -813,10 +813,10 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> None:
         if admission.budget_scope_id is not None:
             if self._budgets is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             usage = await self._budgets.read(admission.budget_scope_id)
             if usage.limits != admission.budget:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         binding_capture = await self._binding_capture_store.load(admission)
         self._admitted_binding_captures[admission.graph_id] = binding_capture
         if admission.budget_scope_id is None:
@@ -828,7 +828,7 @@ class TaskNodeExecutor(Generic[AppT]):
         scope = self._budget_scopes.get(graph_id)
         if scope is not None:
             if self._budgets is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             await self._budgets.check(scope[0])
 
     def _require_binding_capture(
@@ -1011,7 +1011,7 @@ class TaskNodeExecutor(Generic[AppT]):
         principal: Principal,
     ) -> None:
         if graph_state.graph_id == "":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         prepared: list[TaskNode] = []
         try:
             for node, node_state in zip(
@@ -1020,7 +1020,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 strict=True,
             ):
                 if node_state.node_id != node.node_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await self.prepare_node(
                     node,
                     graph_id=graph_state.graph_id,
@@ -1115,7 +1115,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 reference.namespace != self._namespace
                 or reference.tenant_id != resolved_tenant
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             grouped.setdefault(reference.graph_id, []).append(reference)
 
         execution_ids: set[str] = set()
@@ -1128,13 +1128,13 @@ class TaskNodeExecutor(Generic[AppT]):
                     tenant_id=resolved_tenant,
                 )
                 if header is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 if (
                     header.kind is not ResourceKind.TASK_GRAPH
                     or header.id != source_graph_id
                     or header.tenant_id != resolved_tenant
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 await self._authorization.authorize(
                     principal,
                     AuthorizationAction.TASK_READ,
@@ -1156,7 +1156,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 tenant_id=resolved_tenant,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.TASK_NOT_READY)
             states = {
                 node_state.node_id: node_state
                 for node_state in graph_state.node_states
@@ -1175,7 +1175,7 @@ class TaskNodeExecutor(Generic[AppT]):
                         and record.execution_id != node_state.execution_id
                     )
                 ):
-                    raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.TASK_NOT_READY)
                 execution_id = node_state.execution_id
                 if authorize:
                     assert principal is not None
@@ -1184,7 +1184,7 @@ class TaskNodeExecutor(Generic[AppT]):
                         principal=principal,
                     )
                     if execution.status is not ExecutionStatus.SUCCEEDED:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 execution_ids.add(execution_id)
         return tuple(sorted(execution_ids))
 
@@ -1216,7 +1216,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 and AgentTaskInput.from_mapping(canonical_body).stored_prompt
                 is not None
             ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         except (AIError, TypeError, ValueError) as error:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
@@ -1233,12 +1233,12 @@ class TaskNodeExecutor(Generic[AppT]):
                 and _output_contract(handler, None)
                 != _output_contract(None, node.output_type)
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             output_contract = _output_contract(handler, node.output_type)
             if node.output_contract is not None:
                 _restore_output_contract(node.output_contract)
                 if output_contract is not None and node.output_contract != output_contract:
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                 output_contract = dict(node.output_contract)
         except AIError as error:
             if error.code is not ErrorCode.OUTPUT_CONTRACT_INVALID:
@@ -1294,7 +1294,7 @@ class TaskNodeExecutor(Generic[AppT]):
             task_id != self._deferred_input.id
             or task_revision != self._deferred_input.revision
         ):
-            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.TASK_NOT_READY)
 
     def validate_effect_resolution(
         self,
@@ -1303,7 +1303,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> None:
         del resolution
         if node.effect_policy != "non_replay_safe":
-            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.TASK_NOT_READY)
 
     async def recover_bound_executions(
         self,
@@ -1313,7 +1313,7 @@ class TaskNodeExecutor(Generic[AppT]):
         tenant_id = request.principal.tenant_id
         header = await self._task_state.get_header(graph_id, tenant_id=tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(
             request.principal, AuthorizationAction.TASK_RUN, header,
         )
@@ -1329,7 +1329,7 @@ class TaskNodeExecutor(Generic[AppT]):
             or state is None
             or state.graph_id != graph_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self.load_admission(admission)
         self.validate_recovery(state)
         # Hold validated contracts locally across IO; terminal cleanup retires graph caches.
@@ -1345,7 +1345,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 or node_state.node_id != node.node_id
                 or node_state.fence < 1
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             task_id, task_revision, _body = _parse_node(node, request=False)
             handler = self._handler(
                 task_id, task_revision, graph_id=graph_id,
@@ -1356,7 +1356,7 @@ class TaskNodeExecutor(Generic[AppT]):
             ):
                 continue
             if self._execution_state is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             declaration = self._validate_task_declaration(
                 task_id, task_revision, graph_id=graph_id, node_id=node.node_id,
             )
@@ -1387,7 +1387,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 or execution.binding.binding_digest != expected_binding.binding_digest
                 or not execution.binding.matches_declaration(expected_binding)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if execution.status not in {
                 ExecutionStatus.RECOVERY_REQUIRED, ExecutionStatus.PENDING_START,
                 ExecutionStatus.STARTED, ExecutionStatus.CANCELLING,
@@ -1427,7 +1427,7 @@ class TaskNodeExecutor(Generic[AppT]):
             assert self._execution_state is not None
             latest = await self._execution_state.get(execution.execution_id, tenant_id=tenant_id)
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if latest.status is ExecutionStatus.RECOVERY_REQUIRED:
                 raise AIError(
                     ErrorCode.STORAGE_RECOVERY_REQUIRED,
@@ -1446,7 +1446,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> TaskNodeView:
         state = await self._task_state.graph_state(graph_id, tenant_id=tenant_id)
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         current_node = next((item for item in state.nodes if item.node_id == node.node_id), None)
         current = next((item for item in state.node_states if item.node_id == node.node_id), None)
         if (
@@ -1457,7 +1457,7 @@ class TaskNodeExecutor(Generic[AppT]):
             or current.execution_id != node_state.execution_id
             or current.fence != node_state.fence
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return current
 
     def validate_recovery(self, graph_state: TaskGraphState) -> None:
@@ -1614,15 +1614,15 @@ class TaskNodeExecutor(Generic[AppT]):
         contract = None
         if invocation.node.input_capture is not None:
             if self._input_captures is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             contract = await self._input_captures.read_task(invocation.node.input_capture, principal=invocation.principal)
             if invocation.node.task == contract.task_ref and contract.binding.get("type") is not None:
                 task = self._definitions_for(invocation.graph_id)[0].get((contract.task_ref.id, contract.task_ref.revision))
                 if task is None or task_declaration_semantics(contract.binding) != task_declaration_semantics({"id": task.id, "revision": task.revision, **dict(task.contract)}):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             names = {item.name for item in contract.dependencies}
             if names.intersection((*invocation.node.dependencies, *invocation.node.input_refs)):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             node = invocation.node
             body = contract.input
             handler = self._handler(node.task.id, node.task.revision, graph_id=invocation.graph_id, node_id=node.node_id, request=False)
@@ -1687,7 +1687,7 @@ class TaskNodeExecutor(Generic[AppT]):
         )
         if captured_input is None and invocation.input_capture is not None:
             if self._input_captures is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             captured_input = await self._input_captures.read_task(invocation.input_capture, principal=principal)
         if isinstance(handler, _TaskRunnerAdapter):
             if captured_input is not None:
@@ -1741,7 +1741,7 @@ class TaskNodeExecutor(Generic[AppT]):
         if control.execution_id is None:
             await control.bind_execution(execution_id)
         elif control.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self._capture_invocation(execution_id, original_invocation)
 
         if handler is self._deferred_input:
@@ -1767,7 +1767,7 @@ class TaskNodeExecutor(Generic[AppT]):
                     wait_id=execution_id,
                 )
             elif view.status is not ExecutionStatus.WAITING_DEFERRED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await control.handoff_execution(
                 execution_id,
                 occupies_concurrency=False,
@@ -1874,7 +1874,7 @@ class TaskNodeExecutor(Generic[AppT]):
             )
             if claimed.status is ExecutionStatus.WAITING_RETRY:
                 if claimed.task_next_attempt_at is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return TaskNodeRunResult(
                     canonical_sha256(
                         {
@@ -1917,10 +1917,10 @@ class TaskNodeExecutor(Generic[AppT]):
                 claimed.status is not ExecutionStatus.STARTED
                 or claimed.task_attempt <= view.task_attempt
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         else:
             if view.status is not ExecutionStatus.STARTED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if view.task_attempt > 0 and node.effect_policy == "non_replay_safe":
                 await self._execution.require_task_recovery(
                     execution_id,
@@ -1966,9 +1966,9 @@ class TaskNodeExecutor(Generic[AppT]):
                     graph_id=graph_id,
                 )
             if claimed.status is not ExecutionStatus.STARTED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if claimed.task_attempt <= view.task_attempt:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
         context = TaskNodeContext(
@@ -2026,7 +2026,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 node,
                 execution_id,
                 principal,
-                AIError(ErrorCode.EXECUTION_WAIT_TIMEOUT, safe_details={}),
+                AIError(ErrorCode.EXECUTION_WAIT_TIMEOUT),
                 unknown_effect=node.effect_policy == "non_replay_safe",
                 cause=error,
                 attempt=claimed,
@@ -2045,7 +2045,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 node,
                 execution_id,
                 principal,
-                AIError(ErrorCode.TASK_NODE_FAILED, safe_details={}),
+                AIError(ErrorCode.TASK_NODE_FAILED),
                 unknown_effect=node.effect_policy == "non_replay_safe",
                 cause=error,
                 attempt=claimed,
@@ -2058,7 +2058,7 @@ class TaskNodeExecutor(Generic[AppT]):
             failure = (
                 error
                 if isinstance(error, AIError)
-                else AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                else AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             )
             if node.effect_policy == "non_replay_safe":
                 await self._execution.require_task_recovery(
@@ -2091,7 +2091,7 @@ class TaskNodeExecutor(Generic[AppT]):
             attempt=claimed,
         )
         if result.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self._complete_output(
             node,
             result.output,
@@ -2152,7 +2152,7 @@ class TaskNodeExecutor(Generic[AppT]):
                     terminal_status=result.status,
                 ) from cause or error
             if retry.task_next_attempt_at is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return TaskNodeRunResult(
                 canonical_sha256(
                     {
@@ -2283,7 +2283,7 @@ class TaskNodeExecutor(Generic[AppT]):
         if reconciled is not None:
             if reconciled.status is ExecutionStatus.WAITING_RETRY:
                 if reconciled.task_next_attempt_at is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return TaskNodeRunResult(
                     canonical_sha256(
                         {
@@ -2315,7 +2315,7 @@ class TaskNodeExecutor(Generic[AppT]):
                     execution_id,
                 )
             if reconciled.status is not ExecutionStatus.SUCCEEDED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             with self.confirm_execution_result(execution_id):
                 result = await self._execution_reads.result(
                     execution_id,
@@ -2336,7 +2336,7 @@ class TaskNodeExecutor(Generic[AppT]):
             failure = (
                 error
                 if isinstance(error, AIError)
-                else AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                else AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             )
             await self._execution.fail_task(
                 execution_id,
@@ -2392,7 +2392,7 @@ class TaskNodeExecutor(Generic[AppT]):
             value=value,
         )
         if view.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         with self.confirm_execution_result(execution_id):
             result = await self._execution_reads.result(
                 execution_id,
@@ -2441,7 +2441,7 @@ class TaskNodeExecutor(Generic[AppT]):
             return None
         if view.status is ExecutionStatus.WAITING_RETRY:
             if view.task_next_attempt_at is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return TaskNodeRunResult(
                 canonical_sha256(
                     {
@@ -2477,7 +2477,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 safe_details=result.safe_error_details,
                 terminal_status=result.status,
             )
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def wait_bound(
         self,
@@ -2510,7 +2510,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 principal=invocation.principal,
             )
         if view.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         with self.confirm_execution_result(execution_id):
             result = await self._execution_reads.wait(
                 execution_id,
@@ -2537,7 +2537,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 principal=invocation.principal,
             )
         if view.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if view.status is ExecutionStatus.RECOVERY_REQUIRED:
             raise TaskNodeRunError(
                 ErrorCode.TASK_EFFECT_UNKNOWN,
@@ -2588,7 +2588,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 safe_details=result.safe_error_details,
                 terminal_status=result.status,
             )
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
     async def settle_linked_graph_cancel(self, invocation: TaskNodeInvocation) -> None:
@@ -2622,7 +2622,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 tenant_id=principal.tenant_id,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             node_state = next(
                 (
                     value
@@ -2632,7 +2632,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 None,
             )
             if node_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             execution_id = node_state.execution_id
         if execution_id is None:
             return
@@ -2692,7 +2692,7 @@ class TaskNodeExecutor(Generic[AppT]):
         }}
         if captured_input is None and invocation.input_capture is not None:
             if self._input_captures is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             captured_input = await self._input_captures.read_task(invocation.input_capture, principal=principal)
         if captured_input is not None:
             dependency_states = {**dependency_states, **{item.name: item.state for item in captured_input.dependencies}}
@@ -2769,7 +2769,7 @@ class TaskNodeExecutor(Generic[AppT]):
         principal: Principal,
     ) -> int:
         if record.execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self._execution_reads.result_payload_size(
             record.execution_id,
             principal=principal,
@@ -2802,7 +2802,7 @@ class TaskNodeExecutor(Generic[AppT]):
         reference, record = await self._input_result_source(invocation, name)
         del reference
         if record.execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self.read_result_record(record, principal=invocation.principal)
 
     async def read_input_result_ref(
@@ -2815,7 +2815,7 @@ class TaskNodeExecutor(Generic[AppT]):
             item = next((item for item in contract.dependencies if item.name == name), None)
             if item is not None:
                 if item.state.status is not TaskStatus.SUCCEEDED:
-                    raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
+                    raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
                 return item.source_ref
         reference, _record = await self._input_result_source(invocation, name)
         return reference
@@ -2832,24 +2832,24 @@ class TaskNodeExecutor(Generic[AppT]):
         if name in node.dependencies:
             state = invocation.dependency_states.get(name)
             if state is not None and state.status is not TaskStatus.SUCCEEDED:
-                raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
+                raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
             dependency = invocation.dependency_results.get(name)
             if dependency is None:
                 if state is None or state.status is TaskStatus.SUCCEEDED:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
-                raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
             source_graph_id = invocation.graph_id
             source_node_id = name
             expected_digest = dependency.result_digest
         else:
             source = node.input_refs.get(name)
             if source is None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             if (
                 source.namespace != self._namespace
                 or source.tenant_id != invocation.principal.tenant_id
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             source_graph_id = source.graph_id
             source_node_id = source.node_id
             expected_digest = source.result_digest
@@ -2858,13 +2858,13 @@ class TaskNodeExecutor(Generic[AppT]):
                 tenant_id=invocation.principal.tenant_id,
             )
             if header is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if (
                 header.kind is not ResourceKind.TASK_GRAPH
                 or header.id != source_graph_id
                 or header.tenant_id != invocation.principal.tenant_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             await self._authorization.authorize(
                 invocation.principal,
                 AuthorizationAction.TASK_READ,
@@ -2881,7 +2881,7 @@ class TaskNodeExecutor(Generic[AppT]):
             tenant_id=invocation.principal.tenant_id,
         )
         if graph_state is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         node_state = next(
             (
                 state
@@ -2896,7 +2896,7 @@ class TaskNodeExecutor(Generic[AppT]):
             TaskStatus.BLOCKED,
             TaskStatus.CANCELLED,
         }:
-            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
         if (
             node_state is None
             or node_state.status is not TaskStatus.SUCCEEDED
@@ -2906,7 +2906,7 @@ class TaskNodeExecutor(Generic[AppT]):
             or record.result_digest != expected_digest
             or record.execution_id != node_state.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         reference = TaskResultRef(
             self._namespace,
             invocation.principal.tenant_id,
@@ -2923,16 +2923,16 @@ class TaskNodeExecutor(Generic[AppT]):
         principal: "Principal | None" = None,
     ) -> JsonValue:
         if principal is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         result = await self._execution_reads.result(
             record.execution_id,
             principal=principal,
         )
         if result.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         output = result.output
         if canonical_sha256(output) != record.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return output
 
     async def _complete_runner_result(
@@ -2941,12 +2941,12 @@ class TaskNodeExecutor(Generic[AppT]):
         result: TaskNodeRunResult,
     ) -> TaskNodeRunResult:
         if not isinstance(result, TaskNodeRunResult) or result.expanded_nodes:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if result.deferred or result.retry_at is not None:
             return result
         execution_id = result.execution_id
         if execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             with self.confirm_execution_result(execution_id):
                 execution_result = await self._execution_reads.result(
@@ -2959,13 +2959,13 @@ class TaskNodeExecutor(Generic[AppT]):
                 ErrorCode.EXECUTION_NOT_READY,
                 ErrorCode.STORAGE_NOT_FOUND,
             }:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
             raise
         if (
             execution_result.status is not ExecutionStatus.SUCCEEDED
             or canonical_sha256(execution_result.output) != result.result_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await self._complete_output(
             invocation.node,
             execution_result.output,
@@ -2984,7 +2984,7 @@ class TaskNodeExecutor(Generic[AppT]):
         graph_id: str,
     ) -> TaskNodeRunResult:
         if execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         normalized = normalize_json_value(output)
         _validate_task_output(node, normalized)
         digest = canonical_sha256(normalized)
@@ -3203,7 +3203,7 @@ class TaskNodeExecutor(Generic[AppT]):
         graph_id: str,
     ) -> dict[str, TaskDependency]:
         if set(dependency_states) != set(node.dependencies):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         dependency_status = node.dependency_status(
             {
                 dependency_id: state.status
@@ -3211,14 +3211,14 @@ class TaskNodeExecutor(Generic[AppT]):
             }
         )
         if dependency_status is not TaskStatus.READY:
-            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.TASK_NOT_READY)
         required = {
             dependency_id
             for dependency_id, state in dependency_states.items()
             if state.status is TaskStatus.SUCCEEDED
         }
         if set(dependency_results) != required:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         values: dict[str, TaskDependency] = {}
         for dependency_id in sorted(required):
             dependency = dependency_results[dependency_id]
@@ -3240,7 +3240,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 reference.namespace != self._namespace
                 or reference.tenant_id != principal.tenant_id
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             grouped.setdefault(reference.graph_id, []).append((name, reference))
 
         for source_graph_id, entries in sorted(grouped.items()):
@@ -3281,14 +3281,14 @@ class TaskNodeExecutor(Generic[AppT]):
                         and record.execution_id != node_state.execution_id
                     )
                 ):
-                    raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.TASK_NOT_READY)
                 execution_id = node_state.execution_id
                 execution = await self._execution_reads.inspect(
                     execution_id,
                     principal=principal,
                 )
                 if execution.status is not ExecutionStatus.SUCCEEDED:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 values[name] = TaskDependency(
                     reference.node_id,
                     reference.result_digest,
@@ -3304,7 +3304,7 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> JsonValue:
         if dependency.input_capture is not None:
             if self._input_captures is None or dependency.capture_name is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return await self._input_captures.read_dependency(dependency.input_capture, dependency.capture_name, principal=principal)
         result = await self._execution_reads.result(
             dependency.execution_id,
@@ -3314,7 +3314,7 @@ class TaskNodeExecutor(Generic[AppT]):
             result.status is not ExecutionStatus.SUCCEEDED
             or canonical_sha256(result.output) != dependency.result_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return result.output
 
     def _handler(
@@ -3362,7 +3362,6 @@ def _parse_node(
             ErrorCode.REQUEST_FIELD_INVALID
             if request
             else ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={},
         )
     return reference.id, reference.revision, dict(node.input)
 
@@ -3404,13 +3403,13 @@ def _copy_json_mappings(value: object) -> object:
 
 def _execution_failure(result: ExecutionResult) -> TaskNodeRunError:
     if result.status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if result.error_code is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         code = ErrorCode(result.error_code)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     return TaskNodeRunError(
         code,
         result.execution_id,
@@ -3433,9 +3432,9 @@ def _dependency_identity_payload(
             for dependency_id in sorted(dependencies)
         ]
     if node.dependency_policy not in {"all_succeeded", "all_terminal", "any_succeeded"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if not set(node.dependencies).issubset(dependency_states):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     node_dependencies = set(dependency_states)
     result: list[dict[str, JsonValue]] = []
@@ -3455,9 +3454,9 @@ def _dependency_identity_payload(
                 dependency is None
                 or dependency.result_digest != state.result_digest
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif dependency_id in dependencies:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         result.append(
             {
                 "node_id": dependency_id,
@@ -3538,7 +3537,6 @@ def _handler_effect_policy(handler: object, *, request: bool) -> str:
             ErrorCode.REQUEST_FIELD_INVALID
             if request
             else ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={},
         )
     return value
 
@@ -3552,7 +3550,7 @@ def _output_contract(
         if isinstance(declared, Mapping) and declared.get("kind") == "schema":
             schema = declared.get("schema")
             if not isinstance(schema, Mapping):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             contract: dict[str, JsonValue] = {
                 "mode": "structured",
                 "schema": dict(schema),
@@ -3562,7 +3560,7 @@ def _output_contract(
                 output_type is not None
                 and _output_contract(None, output_type) != contract
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             return contract
     handler_output_type = getattr(handler, "output_type", None)
     output = output_type if handler_output_type is None else handler_output_type
@@ -3587,7 +3585,7 @@ def _restore_output_contract(
     try:
         return restore_output(contract["mode"], contract["schema"])
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
 
 
 __all__ = ["TaskNodeExecutor"]

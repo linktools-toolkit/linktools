@@ -70,7 +70,7 @@ def canonicalize_pydantic_model_schema(
 ) -> "dict[str, JsonValue]":
     """Canonicalize a Pydantic model schema without generated model titles."""
     if not isinstance(model, type) or not issubclass(model, BaseModel):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     try:
         generated = cast(
             "dict[str, object]",
@@ -87,7 +87,7 @@ def canonicalize_pydantic_model_schema(
     except AIError:
         raise
     except Exception as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
 
 
 def canonicalize_json_schema(
@@ -102,7 +102,7 @@ def canonicalize_json_schema(
     schema data and are preserved.
     """
     if not isinstance(schema, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     try:
         copied = cast(
             "dict[str, JsonValue]",
@@ -120,7 +120,7 @@ def canonicalize_json_schema(
     except AIError:
         raise
     except (TypeError, ValueError, SchemaError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
 
 
 def _check_schema(schema: Mapping[str, JsonValue]) -> None:
@@ -196,7 +196,7 @@ def _canonicalize_schema_resource(
         return result
     definitions = schema.get("$defs")
     if not isinstance(definitions, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     result["$defs"] = {
         f"d{index}": cast(
             JsonValue,
@@ -227,7 +227,7 @@ def _relative_title_paths(
 def _reachable_definitions(schema: Mapping[str, JsonValue]) -> tuple[str, ...]:
     definitions = schema.get("$defs")
     if definitions is not None and not isinstance(definitions, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     refs: dict[str, list[str]] = {"": []}
 
     def collect(node: object, owner: str, path: tuple[str | int, ...]) -> None:
@@ -238,7 +238,7 @@ def _reachable_definitions(schema: Mapping[str, JsonValue]) -> tuple[str, ...]:
                 child = node[key]
                 if key == "$defs":
                     if owner:
-                        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                     continue
                 if key in _LITERAL_JSON_KEYWORDS or key == "dependentRequired":
                     continue
@@ -258,10 +258,10 @@ def _reachable_definitions(schema: Mapping[str, JsonValue]) -> tuple[str, ...]:
                     collect(child, owner, (*path, key))
                     continue
                 if key in {"$dynamicRef", "$recursiveRef", "$recursiveAnchor"}:
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                 if key == "$ref":
                     if not isinstance(child, str) or not child.startswith("#/$defs/"):
-                        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                     refs.setdefault(owner, []).append(_decode_definition_pointer(child))
                     continue
         elif isinstance(node, list):
@@ -271,7 +271,7 @@ def _reachable_definitions(schema: Mapping[str, JsonValue]) -> tuple[str, ...]:
     collect(schema, "", ())
     if isinstance(definitions, Mapping):
         if any(not isinstance(name, str) for name in definitions):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         for name in sorted(definitions):
             refs.setdefault(name, [])
             collect(definitions[name], name, ("$defs", name))
@@ -283,10 +283,10 @@ def _reachable_definitions(schema: Mapping[str, JsonValue]) -> tuple[str, ...]:
     def visit(name: str) -> None:
         if name in visiting or name in visited:
             if name in visiting:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             return
         if not isinstance(definitions, Mapping) or name not in definitions:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         visiting.add(name)
         reachable.append(name)
         for child in refs.get(name, ()):
@@ -325,10 +325,10 @@ def _rewrite_schema(
                 continue
             if key == "$ref":
                 if not isinstance(child, str):
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                 target = _decode_definition_pointer(child)
                 if target not in reachable:
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                 child = f"#/$defs/d{reachable.index(target)}"
                 result[str(key)] = child
                 continue
@@ -393,7 +393,7 @@ def _rewrite_schema(
 def _decode_definition_pointer(value: str) -> str:
     key = value.removeprefix("#/$defs/")
     if not key:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     result: list[str] = []
     index = 0
     while index < len(key):
@@ -403,7 +403,7 @@ def _decode_definition_pointer(value: str) -> str:
             index += 1
             continue
         if index + 1 >= len(key) or key[index + 1] not in "01":
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         result.append("/" if key[index + 1] == "1" else "~")
         index += 2
     return "".join(result)

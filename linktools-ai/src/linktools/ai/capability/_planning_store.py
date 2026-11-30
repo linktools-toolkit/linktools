@@ -89,7 +89,7 @@ class PlanningStore:
             None,
         )
         if selected is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if active_form is not None:
             selected.active_form = active_form
         if depends_on is not None:

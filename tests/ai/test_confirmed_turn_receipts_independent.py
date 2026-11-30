@@ -147,7 +147,7 @@ async def test_public_wait_receipt_preserves_authorization_and_worker_failure(tm
             receipt_reads = []
             authorizations = []
             original_receipt = service._retained_publication
-            failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
             async def wait_terminal(*args, **kwargs):
                 waiting.set()
@@ -162,7 +162,7 @@ async def test_public_wait_receipt_preserves_authorization_and_worker_failure(tm
             async def authorize(value, *args, **kwargs):
                 authorizations.append(value)
                 if blocker == "authorization":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 await original_authorize(value, *args, **kwargs)
 
             def worker_failure(execution_id, *, tenant_id):
@@ -234,17 +234,17 @@ async def test_wait_started_after_publication_preserves_read_guards(
             async def authorize(value, *args, **kwargs):
                 authorizations.append(value)
                 if blocker == "authorization":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 await original_authorize(value, *args, **kwargs)
 
             monkeypatch.setattr(service.manager, "authorize_loaded_execution", authorize)
             if blocker == "worker_failure":
-                failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 monkeypatch.setattr(backend, "worker_failure", lambda *args, **kwargs: failure)
 
             if blocker == "source_unavailable":
                 async def unavailable(*args, **kwargs):
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
                 monkeypatch.setattr(state.execution.executions, "get_result_record", unavailable)
 
             async def wait_result():

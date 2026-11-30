@@ -90,14 +90,14 @@ class ExecutionManager:
     def require_driver(self) -> ExecutionDriver:
         driver = self._port.driver
         if driver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return driver
 
     async def authorize_execution(self, execution_id: str, principal: Principal,
                                   action: AuthorizationAction) -> ResourceRef:
         header = await self._port.read_header(execution_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(principal, action, header)
         return header
 
@@ -110,19 +110,19 @@ class ExecutionManager:
         if identity is None:
             return None
         if identity.request_digest != request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if (identity.scope != scope or identity.idempotency_key != idempotency_key
                 or identity.resource_kind is not ResourceKind.EXECUTION):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if identity.status is IdempotencyStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
         execution = await self._port.read_source_execution(identity.resource_id, tenant_id=principal.tenant_id)
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self.authorize_loaded_execution(execution, principal, AuthorizationAction.EXECUTION_RUN,
                                              owner_principal_id=None)
         if execution.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
         identity = await self.refresh_terminal_identity(identity, execution, tenant_id=principal.tenant_id)
         return identity, execution
 
@@ -147,7 +147,7 @@ class ExecutionManager:
             or refreshed.resource_id != identity.resource_id
             or not terminal_idempotency_matches(refreshed, execution)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return refreshed
 
     async def _load_cancel_execution(
@@ -200,7 +200,7 @@ class ExecutionManager:
                 source = await source_execution()
                 if source is not None:
                     return source
-                raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_NOT_READY)
             # The owner promotes and applies the ordinary cancellation protocol.
             # A shared cancellation request is never a terminal source receipt.
             await asyncio.sleep(poll_backoff)
@@ -231,14 +231,14 @@ class ExecutionManager:
         )
         if operation is not None:
             if operation.request_digest != operation_digest:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if operation.status in {
                 OperationStatus.SUCCEEDED,
                 OperationStatus.CANCELLED,
             }:
                 settled = await self._port.read_execution(execution_id, tenant_id=request.principal.tenant_id)
                 if settled is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return CancelExecutionResult(
                     execution_id, settled.status is ExecutionStatus.CANCELLED
                 )
@@ -274,7 +274,7 @@ class ExecutionManager:
             tenant_id=request.principal.tenant_id,
         )
         if latest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self.authorize_loaded_execution(
             latest, request.principal, AuthorizationAction.EXECUTION_CANCEL,
             owner_principal_id=execution.principal_id,
@@ -300,7 +300,7 @@ class ExecutionManager:
             if resolved is not None:
                 return resolved
         if self._port.driver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         metric_delivery: _TerminalMetricDelivery | None = None
 
         def capture_terminal_metric(delivery: _TerminalMetricDelivery) -> None:
@@ -345,7 +345,7 @@ class ExecutionManager:
                 )
                 if resolved is not None:
                     return resolved
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             # Source cancellation is authoritative; wake the exact logical
             # turn only after its intent is committed or observed.
             await self._port.signal_remote_cancel(execution_id, tenant_id=request.principal.tenant_id)
@@ -360,7 +360,7 @@ class ExecutionManager:
                     tenant_id=request.principal.tenant_id,
                 )
                 if recovery_current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if recovery_current.status is ExecutionStatus.RECOVERY_REQUIRED:
                     return await self._cancel_recovery_required(
                         recovery_current,
@@ -376,7 +376,7 @@ class ExecutionManager:
                     operation.operation_id, tenant_id=request.principal.tenant_id
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if current.status is OperationStatus.PENDING:
                     try:
                         current = await self._port.compare_and_swap_operation(
@@ -400,7 +400,7 @@ class ExecutionManager:
                             tenant_id=request.principal.tenant_id,
                         )
                         if current is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if current.status is OperationStatus.EFFECT_UNKNOWN:
                     _logger.warning(
                         "execution cancellation effect unknown: execution=%s",
@@ -419,25 +419,25 @@ class ExecutionManager:
                         ExecutionStatus.FAILED,
                         ExecutionStatus.CANCELLED,
                     }:
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
                     return CancelExecutionResult(
                         execution_id, latest.status is ExecutionStatus.CANCELLED
                     )
                 if current.status is OperationStatus.FAILED:
                     raise stable_operation_error(current.error_code)
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             cancelling_current = await self._port.read_execution(
                 execution_id, tenant_id=request.principal.tenant_id
             )
             if cancelling_current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             resolved = await self._resolve_cancel_race(
                 execution_id, request.principal.tenant_id, operation
             )
             if resolved is not None:
                 return resolved
             if cancelling_current.status is not ExecutionStatus.CANCELLING:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             now = datetime.now(timezone.utc)
             terminal = next_execution(
                 cancelling_current,
@@ -459,7 +459,7 @@ class ExecutionManager:
                 tenant_id=request.principal.tenant_id,
             )
             if len(idempotency_records) > 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             identity = idempotency_records[0] if idempotency_records else None
             idempotency = (
                 None
@@ -478,7 +478,7 @@ class ExecutionManager:
                 operation.operation_id, tenant_id=request.principal.tenant_id
             )
             if current_operation is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if current_operation.status in {
                 OperationStatus.SUCCEEDED,
                 OperationStatus.CANCELLED,
@@ -491,7 +491,7 @@ class ExecutionManager:
                     ExecutionStatus.FAILED,
                     ExecutionStatus.CANCELLED,
                 }:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return CancelExecutionResult(
                     execution_id, latest.status is ExecutionStatus.CANCELLED
                 )
@@ -501,7 +501,7 @@ class ExecutionManager:
                 OperationStatus.PENDING,
                 OperationStatus.EFFECT_UNKNOWN,
             }:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             operation_update = OperationTerminalUpdate(
                 operation.operation_id,
                 current_operation.status,
@@ -527,7 +527,7 @@ class ExecutionManager:
                 operation=operation_update,
             )
             if self._port.driver is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             try:
                 await self._port.driver.commit_terminal_checkpoint(
                     terminal_commit,
@@ -691,13 +691,13 @@ class ExecutionManager:
             or current.execution_id != execution.execution_id
             or current.operation_kind is not OperationKind.EXECUTION_CANCEL
         ):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if current.status is OperationStatus.FAILED:
             try:
                 code = ErrorCode(current.error_code or "")
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
-            raise AIError(code, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError.from_durable(code, phase="execution_cancel_replay")
         await self._port.signal_remote_cancel(execution.execution_id, tenant_id=request.principal.tenant_id)
         if request.force:
             outcome = await self.require_driver().cancel(execution, force=True)
@@ -724,7 +724,7 @@ class ExecutionManager:
             operation.operation_id, tenant_id=tenant_id
         )
         if current_operation is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for attempt in range(2):
             if current_operation.status in {
                 OperationStatus.SUCCEEDED,
@@ -737,7 +737,7 @@ class ExecutionManager:
                 OperationStatus.PENDING,
                 OperationStatus.EFFECT_UNKNOWN,
             }:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if current.status is ExecutionStatus.FINALIZING:
                 result_ref = current.execution_id
                 result_digest = None
@@ -768,13 +768,13 @@ class ExecutionManager:
                     operation.operation_id, tenant_id=tenant_id
                 )
                 if reloaded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 current_operation = reloaded
                 if attempt == 1 and current_operation.status in {
                     OperationStatus.PENDING,
                     OperationStatus.EFFECT_UNKNOWN,
                 }:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
         _logger.debug(
             "execution cancellation race resolved: execution=%s status=%s",
             execution_id,
@@ -795,14 +795,14 @@ class ExecutionManager:
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         }:
-            raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_NOT_READY)
         result = await self._port.result_record(execution, tenant_id=tenant_id)
         if result is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         error_code, safe_details = terminal_error(execution)
         if execution.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
             if result.output is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             try:
                 return ExecutionResult(
                     execution.execution_id,
@@ -814,21 +814,21 @@ class ExecutionManager:
                     execution.error_diagnostics,
                 )
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if result.output is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             if result.output.kind == "inline":
                 decoded = result.output.decode()
                 if not isinstance(
                     decoded, (str, dict, list, int, float, bool, type(None))
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 output = decoded
             else:
                 reference = result.output.ref
                 if reference is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 payload = await self._port.read_output(reference)
                 if result.output.encoding == "utf-8":
                     output = payload.decode("utf-8")
@@ -850,7 +850,7 @@ class ExecutionManager:
             TypeError,
             ValueError,
         ) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
     async def load_view_authorized(
@@ -859,7 +859,7 @@ class ExecutionManager:
     ) -> ExecutionView:
         loaded = await self._port.read_view(execution_id, tenant_id=principal.tenant_id, observed=observed)
         if loaded is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         owner, view = loaded
         if (authorized_header is None or authorized_header.owner_principal_id is None
                 or authorized_header.owner_principal_id != owner.owner_principal_id):
@@ -868,13 +868,13 @@ class ExecutionManager:
             return view
         current = await self._port.read_view(execution_id, tenant_id=principal.tenant_id, observed=observed)
         if current is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if current[0].owner_principal_id != owner.owner_principal_id:
             await self._authorization.authorize(principal, action, current[0])
             authorized_owner = current[0].owner_principal_id
             current = await self._port.read_view(execution_id, tenant_id=principal.tenant_id, observed=observed)
             if current is None or current[0].owner_principal_id != authorized_owner:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return current[1]
 
 
@@ -893,7 +893,7 @@ class ExecutionManager:
                                ) -> ExecutionRecord | ExecutionResultRecord:
         record = await read(execution_id, tenant_id=principal.tenant_id)
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self.authorize_loaded_execution(
             record, principal, action, owner_principal_id=None,
         )
@@ -902,7 +902,7 @@ class ExecutionManager:
         # Application policies may suspend while the canonical owner or result changes.
         current = await read(execution_id, tenant_id=principal.tenant_id)
         if current is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if current.principal_id != record.principal_id:
             await self.authorize_loaded_execution(
                 current, principal, action, owner_principal_id=record.principal_id,
@@ -910,7 +910,7 @@ class ExecutionManager:
             authorized_owner = current.principal_id
             current = await read(execution_id, tenant_id=principal.tenant_id)
             if current is None or current.principal_id != authorized_owner:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return current
 
 
@@ -932,20 +932,20 @@ def terminal_error(
     details = dict(execution.safe_error_details)
     if execution.status is ExecutionStatus.SUCCEEDED:
         if execution.error_code is not None or details:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return None, {}
     if execution.status is ExecutionStatus.CANCELLED:
         if execution.error_code != ErrorCode.EXECUTION_CANCELLED.value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return execution.error_code, details
     if execution.status is not ExecutionStatus.FAILED or execution.error_code is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         code = ErrorCode(execution.error_code)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if code is ErrorCode.EXECUTION_CANCELLED:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return code.value, details
 
 
@@ -955,12 +955,12 @@ def execution_recovery_error(execution: ExecutionRecord | ExecutionResultRecord)
         or execution.error_code is None
         or execution.error_diagnostics is not None
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
         code = ErrorCode(execution.error_code)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
-    return AIError(code, safe_details=execution.safe_error_details)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+    return AIError.from_durable(code, phase="execution_recovery", safe_details=execution.safe_error_details)
 
 
 def operation_result(
@@ -1094,20 +1094,20 @@ def terminal_idempotency_matches(
 
 def stable_idempotency_error(error_code: str | None, fallback: ErrorCode) -> AIError:
     if error_code is None:
-        return AIError(fallback, safe_details={})
+        return AIError.from_durable(fallback, phase="execution_idempotency_replay")
     try:
-        return AIError(ErrorCode(error_code), safe_details={})
+        return AIError.from_durable(ErrorCode(error_code), phase="execution_idempotency_replay")
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def stable_operation_error(error_code: "str | None") -> AIError:
     if error_code is None:
-        return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     try:
-        return AIError(ErrorCode(error_code), safe_details={})
+        return AIError.from_durable(ErrorCode(error_code), phase="execution_operation_replay")
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 __all__ = ['ExecutionManager', 'ExecutionManagementPort', 'ExecutionDriver', 'CancelEffectOutcome', 'terminal_error', 'execution_recovery_error', 'operation_result', 'operation_failure', 'operation_status', 'next_execution', 'terminal_idempotency_matches', 'stable_idempotency_error', 'stable_operation_error']

@@ -103,12 +103,12 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         if current is not None:
             existing = await self._decode_history(current)
             if existing != record:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if head is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return existing
         if head is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         await transaction.insert_records(
             (
                 self._stored("conversation_history", (record.history_id,), record),
@@ -163,7 +163,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         """Read one branch's local canonical message count."""
         record = await transaction.get_record(self._key("transcript_head", (history_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         head = await self._decode(record, TranscriptHeadRecord)
         return head.message_count
 
@@ -205,14 +205,14 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         history = await self._decode_history(record)
         stored_head = records.get(head_key)
         if stored_head is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         head = await self._decode(stored_head, TranscriptHeadRecord)
         if (
             stored_head.kind != "transcript_head"
             or head.owner_domain is not TranscriptOwnerDomain.CONVERSATION
             or head.owner_id != history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return history, head
 
     async def get_index_node_in_transaction(
@@ -225,13 +225,13 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
             self._key("conversation_index_node", (node_id,))
         )
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         node = _decode_enveloped_domain(
             record.data,
             ConversationHistoryIndexNodeRecord,
         )
         if node.node_id != node_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return node
 
     async def get_index_node(
@@ -262,13 +262,13 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         visited: set[str] = set()
         while cursor is not None and len(roots) < max_roots:
             if cursor in visited:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             visited.add(cursor)
             node = await self.get_index_node_in_transaction(transaction, cursor)
             roots.append(node)
             cursor = node.next_forest_id
         if cursor is not None and max_roots > 2:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return tuple(roots)
 
     async def get_forest_roots(
@@ -294,7 +294,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
     ) -> None:
         key = self._key("conversation_index_node", (node.node_id,))
         if await transaction.get_record(key) is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         await transaction.insert_record(
             self._stored("conversation_index_node", (node.node_id,), node)
         )
@@ -320,7 +320,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
             or source.lease_fence != 0
             or source.lease_expires_at is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return StoredRecord(
             self._key("context_projection", (child_history_id,)),
             None,
@@ -352,7 +352,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
                 tenant_id=tenant_id,
             )
             if source is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             local_messages = await self.local_head_in_transaction(
                 transaction,
                 source_history_id,
@@ -405,7 +405,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
                 if existing_projection is None:
                     await transaction.insert_record(projection)
                 elif existing_projection.data != projection.data:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
             if current is None:
                 created = await self.create_in_transaction(transaction, child)
@@ -434,7 +434,7 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
                 )
                 await ensure_projection()
                 return child
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
 
         return await self._store.mutate(mutate)
 
@@ -526,10 +526,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or fact.data.get("version") != 1
             or not isinstance(fact.data.get("execution_id"), str)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         execution_id = str(fact.data["execution_id"])
         if fact.subject_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return SessionTurnRef(session_id, fact.sequence, execution_id)
 
     def _decode_timeline_commit(
@@ -544,10 +544,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or record.sort_key != record.key
             or record.state is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         value = decode_session_turn_commit(record.data)
         if value.session_id != session_id or value.turn_seq != turn_seq:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return value
 
     def _list_generation_key(self, owner_principal_id: str | None = None) -> bytes:
@@ -625,7 +625,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                     self._key("session", (record.session_id,))
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return await self._decode(current, SessionRecord), True
             await transaction.insert_records(
                 (
@@ -676,9 +676,9 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or operation.resource_id != target.session_id
             or operation.operation_kind is not OperationKind.SESSION_FORK
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if expected_source_revision < 0:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         target = _ensure_session_history(
             replace(target, history_id=None),
             self._tenant_id,
@@ -698,14 +698,14 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 )
             source_stored = await transaction.get_record(self.session_record_key(source_session_id))
             if source_stored is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             source = await self._decode(source_stored, SessionRecord)
             if source.owner_principal_id != target.owner_principal_id:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if source.revision != expected_source_revision:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if source.history_id is None or source.history_quality == "unavailable":
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if (
                 await transaction.guard_record(
                     self._key("session", (source_session_id,)),
@@ -713,10 +713,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 )
                 is None
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             child_history_id = target.history_id
             if child_history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             source_history_key = self._key("conversation_history", (source.history_id,))
             target_key = self._key("session", (target.session_id,))
             child_history_key = self._key("conversation_history", (child_history_id,))
@@ -736,18 +736,18 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             )
             source_history_stored = related.get(source_history_key)
             if source_history_stored is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             source_history = await self._decode_history(source_history_stored)
             if (
                 source_history.session_id != source.session_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             target_stored = related.get(target_key)
             child_stored = related.get(child_history_key)
             source_head_stored = related.get(source_head_key)
             source_projection_stored = related.get(source_projection_key)
             if source_head_stored is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             source_head = _decode_enveloped_domain(
                 source_head_stored.data,
                 TranscriptHeadRecord,
@@ -767,7 +767,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 committed_total < source_history.inherited_message_count
                 or committed_total > physical_total
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             local_messages = (
                 committed_total - source_history.inherited_message_count
             )
@@ -802,7 +802,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             )
             if source.active_execution_id is not None:
                 if turn_head < 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 timeline_cutoff = turn_head - 1
             else:
                 timeline_cutoff = turn_head
@@ -835,7 +835,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 ),
             )
             if target_stored is not None or child_stored is not None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             child_projection = histories.fork_projection_record(
                 source_projection_stored,
                 source.history_id,
@@ -890,7 +890,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
     ) -> tuple[SessionRecord, bool]:
         target_history_id = target.history_id
         if target_history_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         source_key = self._key("session", (source_session_id,))
         target_key = self._key("session", (target.session_id,))
         child_key = self._key("conversation_history", (target_history_id,))
@@ -908,7 +908,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or child_stored is None
             or head_stored is None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         source = await self._decode(source_stored, SessionRecord)
         existing_target = await self._decode(target_stored, SessionRecord)
         child = await self._decode_history(child_stored)
@@ -922,7 +922,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or child.session_id != target.session_id
             or child.parent_history_id != source.history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         head = _decode_enveloped_domain(
             head_stored.data,
             TranscriptHeadRecord,
@@ -931,7 +931,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             head.owner_domain is not TranscriptOwnerDomain.CONVERSATION
             or head.owner_id != target_history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _logger.info(
             "session fork replayed: source=%s target=%s",
             source_session_id,
@@ -975,7 +975,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         if tuple(fact.sequence for fact in selected) != tuple(
             range(start_turn_seq, end_turn_seq)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return tuple(
             self._decode_timeline_turn(session_id, fact) for fact in selected
         )
@@ -1035,14 +1035,14 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             if not turns and allow_unadmitted:
                 return None
             if len(turns) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             turn = self._decode_timeline_turn(session_id, turns[0])
         else:
             turn = admitted_turn
             if turn.session_id != session_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if turn.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         commit_key = self._timeline_commit_key(session_id, turn.turn_seq)
         existing = await transaction.get_record(commit_key)
         if existing is not None:
@@ -1050,15 +1050,15 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 session_id, turn.turn_seq, existing
             )
             if committed.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if (
                 committed.end_message_index != end_message_index
                 or committed.start_message_index != start_message_index
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return committed
         if start_message_index < 0 or end_message_index < start_message_index:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         committed = SessionTurnCommit(
             session_id,
             turn.turn_seq,
@@ -1122,7 +1122,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 self._list_generation_key(owner_principal_id)
             )
             if snapshot is not None and snapshot != generation:
-                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+                raise AIError(ErrorCode.CURSOR_INVALID)
             after_sort_key, after_key = _decode_record_cursor(cursor)
             records = await transaction.list_records(
                 RecordQuery(
@@ -1169,22 +1169,22 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         operation: OperationLedgerInput,
     ) -> tuple[SessionRecord, bool]:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         _require_tenant(next_record, self._tenant_id)
         _require_tenant(operation, self._tenant_id)
 
         async def mutate(transaction: StateTransaction) -> tuple[SessionRecord, bool]:
             current = await transaction.get_record(self._key("session", (session_id,)))
             if current is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             value = await self._decode(current, SessionRecord)
             if value.owner_principal_id != next_record.owner_principal_id:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             _, replayed = await _append_operation(transaction, self, operation)
             if replayed:
                 return value, True
             if value.revision != expected_revision:
-                raise AIError(ErrorCode.SESSION_REVISION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SESSION_REVISION_CONFLICT)
             proposed = next_record
             if (
                 value.active_execution_id is not None
@@ -1214,10 +1214,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         async def mutate(transaction: StateTransaction) -> SessionRecord:
             record = await transaction.get_record(self._key("session", (session_id,)))
             if record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             current = await self._decode(record, SessionRecord)
             if current.revision != expected_revision:
-                raise AIError(ErrorCode.SESSION_REVISION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SESSION_REVISION_CONFLICT)
             proposed = next_record
             if (
                 current.active_execution_id is not None
@@ -1361,7 +1361,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         async def mutate(transaction: StateTransaction) -> SessionRecord:
             current = await transaction.get_record(self._key("session", (session_id,)))
             if current is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             value = await self._decode(current, SessionRecord)
             if release:
                 published_turn = committed_turn
@@ -1388,27 +1388,27 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             else:
                 if expected_session is not None:
                     if value.session_id != expected_session.session_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if value.owner_principal_id != expected_session.owner_principal_id:
-                        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                     if value.agent_id != expected_session.agent_id:
-                        raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
                     if value.cwd != expected_session.cwd:
-                        raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.SESSION_CONFLICT)
                 if value.history_quality == "unavailable":
-                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
                 if (
                     value.active_execution_id == execution_id
                     and value.continuation == expected
                 ):
                     return value
                 if value.status is not SessionStatus.OPEN:
-                    raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.SESSION_CONFLICT)
                 if (
                     value.active_execution_id is not None
                     or value.continuation != expected
                 ):
-                    raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                    raise AIError(ErrorCode.SESSION_BUSY)
                 next_value = replace(value, active_execution_id=execution_id)
             candidate = _projected_record(self, current, next_value)
             await self._replace_observed(transaction, candidate, current.storage_revision)
@@ -1429,7 +1429,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                     None,
                     execution_id,
                 }:
-                    raise AIError(ErrorCode.SESSION_BUSY, safe_details={}) from error
+                    raise AIError(ErrorCode.SESSION_BUSY) from error
             raise
 
     async def transition_status(
@@ -1444,22 +1444,22 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         expected_owner_principal_id: str | None = None,
     ) -> SessionRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         async def mutate(transaction: StateTransaction) -> SessionRecord:
             record = await transaction.get_record(self._key("session", (session_id,)))
             if record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             current = await self._decode(record, SessionRecord)
             if (
                 expected_owner_principal_id is not None
                 and current.owner_principal_id != expected_owner_principal_id
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if current.status not in expected:
-                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SESSION_CONFLICT)
             if require_no_active and current.active_execution_id is not None:
-                raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS, safe_details={})
+                raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS)
             now = await transaction.now()
             next_value = replace(
                 current,
@@ -1489,7 +1489,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         history_quality: str | None = None,
     ) -> SessionRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         return await self._store.mutate(
             lambda transaction: self.advance_continuation_in_transaction(
@@ -1515,10 +1515,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         _require_repository_tenant(tenant_id, self._tenant_id)
         record = await transaction.get_record(self._key("session", (session_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         current = await self._decode(record, SessionRecord)
         if current.active_execution_id != execution_id:
-            raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+            raise AIError(ErrorCode.SESSION_BUSY)
         merged = tuple(sorted(set(current.repository_instruction_scopes).union(scopes)))
         if merged == current.repository_instruction_scopes:
             return current
@@ -1542,10 +1542,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         tenant_id: str,
     ) -> SessionRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         record = await transaction.get_record(self._key("session", (session_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         return await self._decode(record, SessionRecord)
 
     async def _decode_history(self, record: StoredRecord) -> ConversationHistoryRecord:
@@ -1561,16 +1561,16 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         if not turns and allow_unadmitted:
             return None
         if len(turns) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         turn = self._decode_timeline_turn(session_id, turns[0])
         record = await transaction.get_record(self._timeline_commit_key(session_id, turn.turn_seq))
         if turn.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if record is None:
-            raise AIError(ErrorCode.SESSION_TURN_PENDING if allow_pending else ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.SESSION_TURN_PENDING if allow_pending else ErrorCode.STORAGE_RECOVERY_REQUIRED)
         committed = self._decode_timeline_commit(session_id, turn.turn_seq, record)
         if committed.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return committed
 
     async def _record_admitted_turn(
@@ -1598,14 +1598,14 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         _require_tenant(expected, self._tenant_id)
         record = await transaction.get_record(self._key("session", (expected.session_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         current = await self._decode(record, SessionRecord)
         if (current != expected or current.status is not SessionStatus.OPEN
                 or current.active_execution_id is not None):
-            raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+            raise AIError(ErrorCode.SESSION_BUSY)
         if (successful != (next_cursor is not None)
                 or not successful and (start_message_index != 0 or end_message_index != 0)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         final = replace(current,
                         continuation=next_cursor if successful else current.continuation,
                         history_quality="complete" if successful else current.history_quality,
@@ -1638,11 +1638,11 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         history_quality: str | None = None,
     ) -> SessionRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         record = await transaction.get_record(self._key("session", (session_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         current = await self._decode(record, SessionRecord)
         if current.continuation == next_cursor:
             return current
@@ -1656,7 +1656,7 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 SessionStatus.CLEANUP_REQUIRED,
             }
         ):
-            raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+            raise AIError(ErrorCode.SESSION_BUSY)
         now = await transaction.now()
         next_value = replace(
             current,
@@ -1722,7 +1722,7 @@ def _ensure_session_history(value: SessionRecord, tenant_id: str) -> SessionReco
 
 def _new_session_history(value: SessionRecord) -> ConversationHistoryRecord:
     if value.history_id is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return ConversationHistoryRecord(
         history_id=value.history_id,
         session_id=value.session_id,
@@ -1746,11 +1746,11 @@ def _empty_conversation_transcript_head(
 
 def _require_explicit_session_agent_id(value: SessionRecord) -> None:
     if value.agent_id is None:
-        raise AIError(ErrorCode.AGENT_ID_INVALID, safe_details={})
+        raise AIError(ErrorCode.AGENT_ID_INVALID)
     try:
         validate_agent_id(value.agent_id)
     except TypeError as error:
-        raise AIError(ErrorCode.AGENT_ID_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.AGENT_ID_INVALID) from error
 
 
 __all__ = [

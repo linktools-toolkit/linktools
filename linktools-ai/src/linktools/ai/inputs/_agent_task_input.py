@@ -67,14 +67,14 @@ class AgentTaskInput(Mapping[str, JsonValue]):
                 None if thinking is None else normalize_thinking(thinking)
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         if (
             not isinstance(parameter_values, dict)
             or any(not isinstance(key, str) or not key for key in parameter_values)
             or any(not isinstance(path, str) or not path for path in normalized_files)
             or (planning is not None and not isinstance(planning, bool))
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if session_id is not None:
             validate_session_id(session_id)
         values: dict[str, JsonValue] = {
@@ -91,7 +91,7 @@ class AgentTaskInput(Mapping[str, JsonValue]):
             values["accepted_input_view"] = dict(canonical_prompt.view)
         if input_context is not None:
             if not isinstance(input_context, ExecutionInputContext):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             values["capture_context"] = input_context.to_payload()
         self._values = ImmutableJsonMapping(values)
         self._stored_prompt: "StoredUserInput | None" = None
@@ -99,16 +99,16 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     @classmethod
     def from_mapping(cls, value: Mapping[str, JsonValue]) -> "AgentTaskInput":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if "version" not in value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         version = value["version"]
         if isinstance(version, bool) or not isinstance(version, int):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         if not _AGENT_TASK_INPUT_FIELD_SET.issubset(value) or value.get("kind") != "agent-task-input":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         prompt = value["prompt"]
         parameters = value["parameters"]
         files = value["files"]
@@ -121,7 +121,7 @@ class AgentTaskInput(Mapping[str, JsonValue]):
             or not isinstance(planning, bool)
             or (thinking is not None and not isinstance(thinking, (bool, str)))
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             stored_prompt = None
             if prompt.get("kind") == "stored-user-content-v1":
@@ -142,7 +142,7 @@ class AgentTaskInput(Mapping[str, JsonValue]):
                         for character in source_intent_digest
                     )
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 from ..persistence.codec import decode_domain
                 from ..execution import StoredUserInput
 
@@ -170,9 +170,9 @@ class AgentTaskInput(Mapping[str, JsonValue]):
         except AIError as error:
             if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
                 raise
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     @classmethod
     def from_authoring(
@@ -182,11 +182,11 @@ class AgentTaskInput(Mapping[str, JsonValue]):
         if value is None or (isinstance(value, Mapping) and not value):
             return cls()
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if ("kind" in value or "version" in value) and not _AGENT_TASK_INPUT_FIELD_SET.issubset(value):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if "kind" in value and value.get("kind") != "agent-task-input":
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if "version" in value:
             version = value.get("version")
             if (
@@ -194,7 +194,7 @@ class AgentTaskInput(Mapping[str, JsonValue]):
                 or not isinstance(version, int)
                 or version != 1
             ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         try:
             prompt_value = value.get("prompt", "")
             prompt = (
@@ -219,9 +219,9 @@ class AgentTaskInput(Mapping[str, JsonValue]):
         except AIError as error:
             if error.code is ErrorCode.REQUEST_FIELD_INVALID:
                 raise
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
     def execution_payload(self) -> Mapping[str, JsonValue]:
         return ImmutableJsonMapping(
@@ -242,10 +242,10 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     @property
     def prompt(self) -> CanonicalUserInput:
         if self._stored_prompt is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         prompt = self._values["prompt"]
         if not isinstance(prompt, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         decoded = decode_task_prompt_draft(prompt)
         view = self._values.get("accepted_input_view")
         return MaterializedUserContent(decoded, view) if view is not None and not isinstance(decoded, str) else decoded
@@ -254,14 +254,14 @@ class AgentTaskInput(Mapping[str, JsonValue]):
     def parameters(self) -> Mapping[str, JsonValue]:
         value = self._values["parameters"]
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return value
 
     @property
     def files(self) -> tuple[str, ...]:
         value = self._values["files"]
         if not isinstance(value, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return tuple(value)
 
     @property
@@ -363,9 +363,7 @@ class AgentTaskInputContext:
                 ) from error
             reference = self._result_ref_cache[selected]
             if canonical_sha256(value) != reference.result_digest:
-                raise AgentTaskContextError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"reason": "dependency_result_digest_mismatch"},
-                )
+                raise AgentTaskContextError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             self._result_cache[selected] = value
         return normalize_json_value(self._result_cache[selected])
 
@@ -383,13 +381,9 @@ class AgentTaskInputContext:
 
     def _validate_name(self, name: str) -> str:
         if not isinstance(name, str) or not name:
-            raise AgentTaskContextError(
-                ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "dependency", "reason": "name_required"},
-            )
+            raise AgentTaskContextError(ErrorCode.REQUEST_FIELD_INVALID)
         if name not in self._invocation.node.dependencies and name not in self._invocation.node.input_refs and name not in self._invocation.dependency_states:
-            raise AgentTaskContextError(
-                ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "dependency", "reason": "not_declared"},
-            )
+            raise AgentTaskContextError(ErrorCode.REQUEST_FIELD_INVALID)
         return name
 
 

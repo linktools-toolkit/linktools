@@ -24,7 +24,7 @@ async def test_deferred_readback_does_not_claim_competing_cancel(
         before = await state.execution.executions.get("execution", tenant_id="tenant")
         group = state.execution.executions.state_store.storage_group
         original = group.mutate
-        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         async def competing_commit_then_failure(stores, callback):
             # The requested callback is not called. A different authorized
@@ -111,7 +111,7 @@ async def test_deferred_readback_does_not_claim_resumed_terminal(
                 expected_execution=resumed,
             )
             assert final.execution.status is ExecutionStatus.FAILED
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         monkeypatch.setattr(group, "mutate", normal_completion_then_failure)
         result = None
@@ -164,7 +164,7 @@ async def test_deferred_readback_accepts_own_cancel_before_later_terminal(
                 expected_execution=cancelled,
             )
             assert final.execution.status is ExecutionStatus.CANCELLED
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", complete_then_lose_ack)
         result = await operation()

@@ -239,7 +239,7 @@ class _RegenerableTurnRunner:
 
     def _prepare_turn_budget(self, key, generation, native_step):
         if self._prepare_budget is None or native_step is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Canonical run budgets require coowned SQL Step", safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Canonical run budgets require coowned SQL Step")
         budget = self._prepare_budget(key, generation)
         native_step[1].configure_canonical_budget(budget.scope_id, budget.repository)
         return budget
@@ -255,7 +255,7 @@ class _RegenerableTurnRunner:
     def observe_lifecycle(self, callback: Callable[[dict[str, JsonValue]], None]) -> Callable[[], None]:
         """Offer only committed turn identifiers and revisions to a host carrier."""
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
 
         def listener(notice: dict[str, JsonValue]) -> None:
             callback(notice)
@@ -327,9 +327,9 @@ class _RegenerableTurnRunner:
         self, session_id: str, callback: Callable[[dict[str, JsonValue]], None], *, local_tool_feedback: bool = False,
     ) -> Callable[[], None]:
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
         if not _OBSERVER_SLOTS.acquire(blocking=False):
-            raise AIError(ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED)
 
         def listener(frame: dict[str, JsonValue]) -> None:
             if not local_tool_feedback:
@@ -451,7 +451,7 @@ class _RegenerableTurnRunner:
         metadata: dict[str, JsonValue], request_key: str | None = None, cwd: str | None = None,
     ) -> dict[str, JsonValue]:
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(principal, AuthorizationAction.SESSION_CREATE, ResourceRef(
             ResourceKind.SESSION, session_id, tenant_id,
         ))
@@ -465,10 +465,10 @@ class _RegenerableTurnRunner:
             )
             existing = await self._store.get_session(session_id)
             if request_key is None or existing is None:
-                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={}) from None
+                raise AIError(ErrorCode.SESSION_CONFLICT) from None
             previous_config = existing["config_json"]
             if {key: value for key, value in previous_config.items() if key != "instruction_scopes"} != config:
-                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={}) from None
+                raise AIError(ErrorCode.SESSION_CONFLICT) from None
             return {
                 "session_id": session_id, "revision": existing["revision"],
                 "metadata": metadata, "state": existing["status"], "cwd": cwd,
@@ -495,7 +495,7 @@ class _RegenerableTurnRunner:
         authorization: AuthorizationPolicy, expected_revision: int, request_id: str,
     ) -> bool:
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ,
             ResourceRef(ResourceKind.SESSION, source_id, tenant_id),
@@ -506,7 +506,7 @@ class _RegenerableTurnRunner:
         )
         source = await self._store.get_session(source_id)
         if source is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorize_lineage(
             decode_session_lineage(source["lineage_json"]), principal=principal,
             tenant_id=tenant_id, authorization=authorization,
@@ -531,7 +531,7 @@ class _RegenerableTurnRunner:
         if stored is not None:
             content = native_graph_input_content(stored)
             if content is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         else:
             manifest = row["input"]
             stored = None if manifest is None else decode_domain(manifest, StoredUserInput)
@@ -550,17 +550,17 @@ class _RegenerableTurnRunner:
     ) -> _SessionTurnStartReceipt:
         """Start on the authoritative SQL session after session and execution authorization."""
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         session = await self._store.get_session_for_admission(session_id, request_key)
         if session is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ,
             ResourceRef(ResourceKind.SESSION, session_id, tenant_id),
         )
         # A closed session still owns its admitted receipts, but cannot admit new work.
         if session["status"] != "open" and not session["has_request"]:
-            raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SESSION_CONFLICT)
         lineage = decode_session_lineage(session["lineage_json"])
         await self._authorize_lineage(
             lineage, principal=principal, tenant_id=tenant_id, authorization=authorization,
@@ -641,24 +641,24 @@ class _RegenerableTurnRunner:
                 or (prior.get("binding_digest") is not None) != (selected_binding is not None)
                 or output_mismatch
             ):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if selected_binding is not None and prior["binding_digest"] != (await bind()).binding_digest:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if budget is not None:
                 if self._prepare_budget is None:
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
                 budget_owner = self._prepare_budget(SessionTurnKey(session_id, identity), 1)
                 confirmed = await budget_owner.repository.read(budget_owner.scope_id)
                 if confirmed.limits != budget:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             return identity
 
         if session["has_request"] or session["active_turn_id"] is not None:
             if (identity := await replay()) is not None:
                 return _SessionTurnStartReceipt(identity, replayed=True)
             if session["has_request"]:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
-            raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.SESSION_BUSY)
 
         key = SessionTurnKey(session_id, secrets.token_hex(16))
         await authorization.authorize(
@@ -692,19 +692,19 @@ class _RegenerableTurnRunner:
             raise
         if (identity := await replay()) is not None:
             return _SessionTurnStartReceipt(identity, replayed=True)
-        raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.SESSION_CONFLICT)
 
     async def read_budget_usage(
         self, key: SessionTurnKey, *, principal: Principal, tenant_id: str, authorization: AuthorizationPolicy,
     ) -> BudgetUsage | None:
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ, ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
         )
         turn = await self._store.get_turn(key)
         if turn is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         request = turn["request_json"]
         await authorization.authorize(
             principal, AuthorizationAction.EXECUTION_READ,
@@ -713,7 +713,7 @@ class _RegenerableTurnRunner:
         if not request.get("budgeted", False):
             return None
         if self._prepare_budget is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         budget = self._prepare_budget(key, turn["generation"])
         return await budget.repository.read(budget.scope_id)
 
@@ -723,7 +723,7 @@ class _RegenerableTurnRunner:
     ) -> bool:
         """Release an expired ordinary turn without certifying or repeating its effects."""
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ, ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
         )
@@ -741,12 +741,12 @@ class _RegenerableTurnRunner:
         frozen = row["binding_json"]
         contract = None if frozen is None else AgentBindingContract.from_payload(frozen)
         if request.get("graph_execution") or request.get("split_step"):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         child_guard = None
         if contract is not None and contract.subagents:
             children = self._abandon_child_repository
             if children is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
             async def require_terminal_children(transaction):
                 await children.require_children_terminal_for_abandon(transaction, key.turn_id)
@@ -771,10 +771,10 @@ class _RegenerableTurnRunner:
         self, key: SessionTurnKey, *, principal: Principal, tenant_id: str, authorization: AuthorizationPolicy,
     ) -> bool:
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         session = await self._store.get_session(key.session_id)
         if session is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await authorization.authorize(
             principal, AuthorizationAction.SESSION_READ, ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
         )
@@ -787,7 +787,7 @@ class _RegenerableTurnRunner:
         )
         if turn["request_json"].get("graph_execution") == key.turn_id:
             if self._cancel_graph_turn is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             return await self._cancel_graph_turn(key, principal)
         split = turn["request_json"].get("split_step", False)
         result = turn["result_json"]
@@ -797,7 +797,7 @@ class _RegenerableTurnRunner:
             return True
         if not split and turn["state"] in ("waiting", "ready"):
             if self._stop_deferred is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             frontier = await self._store.get_waiting_turn(key)
             if frontier is None or frontier.generation != turn["generation"]:
                 return await self._cancellation_accepted(key)
@@ -831,7 +831,7 @@ class _RegenerableTurnRunner:
             producer.cancel()
         if producer is None and split:
             if self._split_recovery_source is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             source = await self._split_recovery_source()
             outcome, _, _ = await source.recover_open_turn(
                 key, generation=turn["generation"], turn_no=turn["turn_no"], lease_seconds=_LEASE_SECONDS,
@@ -841,7 +841,7 @@ class _RegenerableTurnRunner:
                 self._gap(key)
                 self._notice_lifecycle(key, "terminal", session["revision"] + 1)
             elif outcome != "not_acquired":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return True
 
     async def _cancellation_accepted(self, key: SessionTurnKey) -> bool:
@@ -867,7 +867,7 @@ class _RegenerableTurnRunner:
         result = row["result_json"]
         if isinstance(result, Mapping) and result.get("cancel_effects_unresolved") is True:
             if self._stop_deferred is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             frontier = CanonicalDeferredFrontier.from_json(
                 key, generation, {name: value for name, value in result.items() if name != "cancel_effects_unresolved"},
             )
@@ -879,7 +879,7 @@ class _RegenerableTurnRunner:
             return False
         if has_subagents:
             if self._cancel_subagents is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             await self._cancel_subagents(key, admitted, actor)
         stored = self._stored_input(request)
         turn = _AdmittedTurn(
@@ -920,16 +920,16 @@ class _RegenerableTurnRunner:
         """Explicit recovery or exact authorized decision resumes the admitted request."""
         if ((ready is None) != (settled_results is None) or (ready is None) != (settled_continuation is None)
                 or ready is not None and ready.key != key):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if principal.tenant_id != tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
 
         async def recover() -> bool:
             session = await self._store.get_session(key.session_id)
             if session is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await authorization.authorize(
                 principal, AuthorizationAction.SESSION_READ,
                 ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
@@ -970,9 +970,9 @@ class _RegenerableTurnRunner:
             mode = request.get("mode", "run")
             planning = request.get("planning", False)
             if mode not in ("run", "plan") or type(planning) is not bool or mode == "plan" and not planning:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if ready is not None and admitted != principal:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             split_recovery = None
             split_wait_resume = False
             if request.get("split_step", False):
@@ -1000,7 +1000,7 @@ class _RegenerableTurnRunner:
                         cancel_result=cancel_result,
                     )
                     if outcome not in ("settled", "not_acquired"):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     recovered = outcome == "settled"
                 elif source is not None and source.phase == "waiting":
                     frozen_binding = row["binding_json"]
@@ -1142,7 +1142,7 @@ class _RegenerableTurnRunner:
                     agent_id=binding.compiled_agent.spec.id, correlation=request.get("correlation", {}),
                 )
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
             model_prompt = await self._restore_prompt(prompt, stored)
             continuation = deferred_results = recover_native_results = None
             completed_checkpoint = False
@@ -1160,7 +1160,7 @@ class _RegenerableTurnRunner:
                 capability, tools = native_step
                 steps = capability.store
                 if not isinstance(steps, RuntimeStepStore):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 if split_wait is not None:
                     granted, instruction_frontier = await split_recovery.reacquire_waiting_recovery(
                         split_wait, lease_seconds=_LEASE_SECONDS,
@@ -1382,7 +1382,7 @@ class _RegenerableTurnRunner:
         # A Runtime may be one of several (even on distinct event loops).
         # Reserve before reading input bodies/context, never wait in a queue.
         if not _TURN_SLOTS.acquire(blocking=False):
-            raise AIError(ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED)
         coroutine = operation()
         try:
             task = asyncio.create_task(coroutine, name=name)
@@ -1412,7 +1412,7 @@ class _RegenerableTurnRunner:
     ) -> bool:
         """Return only after admission commits; a disconnected observer cannot cancel the producer."""
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CLOSED)
 
         accepted: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
 
@@ -1630,20 +1630,20 @@ class _RegenerableTurnRunner:
             if row is not None and row["state"] == "cancelling" and row["generation"] == turn.generation:
                 result = row["result_json"]
                 if isinstance(result, Mapping) and result.get("cancel_effects_unresolved") is True:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                 # A worker handoff only drains local tasks. Durable child
                 # cancellation is authorized by this committed parent state.
                 terminal_children: frozenset[str] = frozenset()
                 if binding.binding_contract.subagents:
                     if self._cancel_subagents is None:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     terminal_children = await self._cancel_subagents(turn.key, context.principal, context.principal)
                 if turn.native_step is not None and turn.split_source is None:
                     # A bare CancelledError after tool tasks have drained is
                     # not evidence that an ordinary business effect settled.
                     _, tools = turn.native_step
                     if type(tools._repository) is not ToolRepositoryImpl:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     unsettled = await tools._repository.list_by_execution(
                         turn.key.turn_id, tenant_id=context.principal.tenant_id,
                         _states=frozenset({ToolOperationStatus.CLAIMED.value, ToolOperationStatus.EFFECT_UNKNOWN.value}),
@@ -1657,7 +1657,7 @@ class _RegenerableTurnRunner:
                            not in turn.native_stopped_delegates
                         for operation in unsettled
                     ):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                 code = ErrorCode.EXECUTION_CANCELLED.value
                 if await self._finish_retained_turn(
                     turn, state="cancelled",
@@ -1688,15 +1688,15 @@ class _RegenerableTurnRunner:
         after = context_from - 1
         if (not 0 <= context_through - after <= 128 or session_context not in ("all", "current_turn")
                 or session_context == "current_turn" and after != context_through):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted context range is invalid", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted context range is invalid")
         if remaining < 0 or remaining_media < 0:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
         history: list[ModelMessage] = []
         if compacted_context_turn is not None and (
             not isinstance(compacted_context_turn, str) or not compacted_context_turn
             or lineage or session_context == "current_turn"
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         positions = await self._store.read_context_range(
             key.session_id, through=context_through, after=after, lineage=lineage,
             missing=ErrorCode.STORAGE_RECOVERY_REQUIRED, compacted_context=compacted_context_turn or False,
@@ -1704,13 +1704,13 @@ class _RegenerableTurnRunner:
         if compacted_context_turn is not None:
             if (not positions or positions[0].turn_id != compacted_context_turn
                     or not positions[0].compacted_context):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, "The admitted compaction context is missing", safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, "The admitted compaction context is missing")
             projected = positions[0].compacted_context
             if binary_content_usage(projected)[0]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted compaction context contains media", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted compaction context contains media")
             remaining -= len(encode_model_messages(projected))
             if remaining < 0:
-                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
             history.extend(projected)
             positions = positions[1:]
         for position in positions:
@@ -1720,7 +1720,7 @@ class _RegenerableTurnRunner:
             remaining -= input_bytes + position.transcript_bytes
             remaining_media -= media_bytes
             if remaining < 0 or remaining_media < 0:
-                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
             restored = await self._restore_prompt(prior["prompt"], prior_input)
             history.extend(restore_turn_context(restored, position.messages, interrupted=position.interrupted))
         return tuple(history)
@@ -1740,21 +1740,21 @@ class _RegenerableTurnRunner:
                 or task_invocation.principal != principal or task_admission.principal != principal
                 or task_admission.budget_scope_id != execution.budget_scope_id
                 or task_admission.tool_effects != execution.tool_effects):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if (principal.tenant_id != tenant_id
                 or (principal.principal_id, principal.kind) != (execution.principal_id, execution.principal_kind)):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if (not execution.requires_task_invocation_capture or execution.session_id is not None
                 or execution.root_execution_id != execution.execution_id or execution.parent_execution_id is not None
                 or execution.input_context is not None or execution.repository_instructions is not None
                 or not isinstance(execution.binding, AgentBindingContract)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         key = SessionTurnKey(session_id, execution.execution_id)
         await authorization.authorize(
             principal, AuthorizationAction.EXECUTION_RUN, ResourceRef(ResourceKind.EXECUTION, key.turn_id, tenant_id),
         )
         if session["status"] != "open":
-            raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SESSION_CONFLICT)
         lineage = decode_session_lineage(session["lineage_json"])
         await self._authorize_lineage(lineage, principal=principal, tenant_id=tenant_id, authorization=authorization)
         config = session["config_json"]
@@ -1765,7 +1765,7 @@ class _RegenerableTurnRunner:
         native_input = None if captured is None else native_graph_input_content(captured)
         if (native_input is None or (native_input != prompt if isinstance(prompt, str)
                                     else isinstance(native_input, str) or tuple(native_input) != tuple(prompt))):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         text = native_input if isinstance(native_input, str) else ""
         stored_input = None if isinstance(native_input, str) else encode_domain(captured)
         instruction_scopes = decode_instruction_scopes(config)
@@ -1797,7 +1797,7 @@ class _RegenerableTurnRunner:
             "binding": execution.binding.to_payload(),
         }))
         if terminal_bytes < _TERMINAL_RESERVE:
-            raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.PROMPT_TOO_LARGE)
         input_bytes, media_bytes = self._input_usage(text, captured if stored_input is not None else None)
         context_from, history, _, _, _ = await self._admission_history(
             key, through=through, lineage=lineage, session_context=execution.session_context,
@@ -1846,10 +1846,10 @@ class _RegenerableTurnRunner:
         split = (native_step[0].store._canonical_split_source
                  if native_step is not None and isinstance(native_step[0].store, RuntimeStepStore) else None)
         if split is not None and (budget is not None or planning or mode != "run"):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         run_budget = None if budget is None else self._prepare_turn_budget(key, 1, native_step)
         if planning and self._prepare_plan is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         plan_store = self._prepare_plan(key, 1) if planning else None
         trace_enabled = self._observes_turn_trace(binding)
         native_subagents = self._allows_native_subagents(
@@ -1916,7 +1916,7 @@ class _RegenerableTurnRunner:
                 )
             input_size, media_bytes = self._input_usage("", captured, content=model_prompt)
             if input_size > _CONTEXT_BYTES:
-                raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.PROMPT_TOO_LARGE)
             # The payload already contains the ordered text and native content
             # metadata. Only retain the derived attachment summaries as a view.
             captured = replace(captured, view={"version": 1, "attachments": list(attachments)})
@@ -1939,10 +1939,10 @@ class _RegenerableTurnRunner:
             captured = self._input_materializer.capture(detached)
             input_size, media_bytes = self._input_usage(text, captured, content=model_prompt[:-1])
             if input_size > _CONTEXT_BYTES:
-                raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.PROMPT_TOO_LARGE)
             stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
             if not stored.payload.object_refs():
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Attachment object storage is required", safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Attachment object storage is required")
             request["input"] = encode_domain(stored)
             attachments = stored_input_attachment_views(stored)
         else:
@@ -1951,7 +1951,7 @@ class _RegenerableTurnRunner:
         scopes = _merging_instruction_scopes(instruction_scopes, repository_instructions)
         terminal_bytes = _TURN_BYTES - len(canonical_json_bytes({**request, "binding": frozen_binding}))
         if input_size > _CONTEXT_BYTES:
-            raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.PROMPT_TOO_LARGE)
         if terminal_bytes < _TERMINAL_RESERVE and isinstance(prompt, str) and not files:
             # Leave completed/competing receipts to the same replay path before
             # placing another body. Inline starts retain the no-extra-read path.
@@ -1959,7 +1959,7 @@ class _RegenerableTurnRunner:
                 return None
             request["prompt"] = ""
             if _TURN_BYTES - len(canonical_json_bytes({**request, "binding": frozen_binding})) < _TERMINAL_RESERVE:
-                raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.PROMPT_TOO_LARGE)
             source = self._input_materializer.capture(prompt)
             placed = await self._input_materializer.materialize_payload(
                 source, tenant_id=context.principal.tenant_id, externalize_text=True,
@@ -1967,7 +1967,7 @@ class _RegenerableTurnRunner:
             request["input"] = encode_domain(placed)
             terminal_bytes = _TURN_BYTES - len(canonical_json_bytes({**request, "binding": frozen_binding}))
         if terminal_bytes < _TERMINAL_RESERVE:
-            raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+            raise AIError(ErrorCode.PROMPT_TOO_LARGE)
 
         checkpoint = (None if native_step is None or split is not None
                       else native_step[0].store.canonical_context_checkpoint())
@@ -1984,7 +1984,7 @@ class _RegenerableTurnRunner:
         if interrupted or projection is not None:
             terminal_bytes = _TURN_BYTES - len(canonical_json_bytes({**request, "binding": frozen_binding}))
             if terminal_bytes < _TERMINAL_RESERVE:
-                raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.PROMPT_TOO_LARGE)
 
         if not await self._store.accept(
             key, expected_revision=revision, context_from=context_from, context_through=through,
@@ -2032,7 +2032,7 @@ class _RegenerableTurnRunner:
                     context_from, projection, baseline = candidate.turn_no, candidate.turn_id, None
                     break
             if not isinstance(candidate.request, dict) or not isinstance(candidate.request.get("prompt"), str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Missing admitted session input", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Missing admitted session input")
             candidate_prompt = candidate.request["prompt"]
             stored = self._stored_input(candidate.request)
             input_bytes, media_bytes = self._input_usage(candidate_prompt, stored)
@@ -2083,7 +2083,7 @@ class _RegenerableTurnRunner:
         overlay = None if frontier is None else frontier.overlay
         if overlay is not None:
             if resolver is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             resolver.validate(_merge_repository_instructions(initial, overlay))
 
         if resolver is None:
@@ -2170,7 +2170,7 @@ class _RegenerableTurnRunner:
         try:
             if turn.completed_checkpoint:
                 if turn.continuation is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                 messages = turn.continuation
                 output = reply_from_turn(messages, structured=structured)
                 binding.output_binding.validate_payload(output)
@@ -2179,7 +2179,7 @@ class _RegenerableTurnRunner:
                 native_subagents = nullcontext()
                 if turn.native_subagents or turn.recover_native_results is not None:
                     if self._prepare_subagents is None:
-                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                     native_subagents = self._prepare_subagents(
                         turn, binding, context.principal,
                         repository_boundary.current_instructions if repository_boundary is not None
@@ -2234,15 +2234,15 @@ class _RegenerableTurnRunner:
                     )
                 if isinstance(outcome, DeferredToolRequests):
                     if turn.native_step is None or self._publish_deferred is None:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     capability, tools = turn.native_step
                     if turn.split_source is not None and (
                         turn.generation != 1 or tools._split_approval_ref is None
                         or len(outcome.approvals) != 1 or outcome.calls or any(outcome.metadata.values())
                     ):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     if not isinstance(capability.store, RuntimeStepStore):
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     checkpoint_id = capability.store.require_interrupted_checkpoint()
                     committed = await self._publish_deferred(
                         turn, checkpoint_id, tools, outcome,
@@ -2274,7 +2274,7 @@ class _RegenerableTurnRunner:
             # The transcript is published as a native archive root, not in the
             # turn row. Bound its body separately from the terminal receipt.
             if len(encode_model_messages(transcript)) > _CONTEXT_BYTES:
-                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
             output_ref = canonical_structured_output_reference(transcript) if structured else None
             receipt_metadata = {}
             if binding_refs:
@@ -2286,7 +2286,7 @@ class _RegenerableTurnRunner:
             # Leave the existing reservation for the root descriptor and fixed
             # receipt fields; only variable metadata competes with that margin.
             if receipt_metadata and len(canonical_json_bytes(receipt_metadata)) > turn.terminal_bytes - _TERMINAL_RESERVE:
-                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
         except Exception as error:
             if (turn.native_step is not None and isinstance(error, AIError)
                     and (error.code in {ErrorCode.STORAGE_RECOVERY_REQUIRED, ErrorCode.STORAGE_COMMIT_UNKNOWN,

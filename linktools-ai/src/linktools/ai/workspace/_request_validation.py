@@ -32,12 +32,12 @@ def validate_request_values(**params: object) -> None:
     for field, value in params.items():
         accepted_types = _REQUEST_VALUE_TYPES[field]
         if isinstance(value, bool) and (int in accepted_types or float in accepted_types):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if not isinstance(value, accepted_types):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if field == "timeout_seconds" and isinstance(value, float):
             if not math.isfinite(value):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 

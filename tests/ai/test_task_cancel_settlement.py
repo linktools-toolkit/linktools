@@ -177,7 +177,7 @@ async def test_late_control_failure_is_retained_by_runtime() -> None:
     bundle = await _Bundle.create()
     try:
         release = asyncio.Event()
-        error = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        error = AIError(ErrorCode.AUTHORIZATION_DENIED)
 
         async def cancel(graph_id, request, *, admission_guard=None):
             if admission_guard is not None:
@@ -238,7 +238,7 @@ async def test_activation_timeout_does_not_submit_later() -> None:
 async def test_control_and_authority_errors_are_not_reclassified(phase) -> None:
     bundle = await _Bundle.create()
     try:
-        error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         async def cancel(graph_id, request, *, admission_guard=None):
             if admission_guard is not None:

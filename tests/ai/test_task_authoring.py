@@ -173,7 +173,7 @@ async def test_typed_dependency_reads_preserve_failure_and_integrity_checks(fail
     async def read(dependency: TaskDependency) -> JsonValue:
         calls.append(dependency.node_id)
         if failure == "denied":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return "wrong result"
 
     reference = TaskNodeResultRef(TaskNode("prepare", task=Task("authoring.prepare", prepare)))

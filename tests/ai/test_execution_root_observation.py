@@ -32,7 +32,7 @@ class _Reader(_ExecutionReader):
     async def inspect(self, execution_id: str, *, principal: Principal) -> ExecutionView:
         assert principal == _PRINCIPAL
         if self.revoked:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return self.root if execution_id == "execution" else self.child
 
     async def list_children(self, execution_id: str, *, principal: Principal) -> tuple[ExecutionView, ...]:
@@ -291,7 +291,7 @@ async def test_shared_topology_falls_back_when_coverage_is_unusable(
 
         async def inspect(self, execution_id: str, *, principal: Principal) -> ExecutionView:
             if execution_id == "not-found":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             return await super().inspect(execution_id, principal=principal)
 
         async def list_children(self, execution_id: str, *, principal: Principal) -> tuple[ExecutionView, ...]:

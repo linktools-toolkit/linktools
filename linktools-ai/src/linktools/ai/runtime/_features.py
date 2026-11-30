@@ -94,16 +94,16 @@ class RuntimeFeaturesResolution(Generic[AppT]):
             not isinstance(value, CapabilityContribution)
             for value in contributions
         ):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if not isinstance(self.instructions, RepositoryInstructions):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if (self._asset_reader is None) != (self.source_revision is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (
             self.source_revision is not None
             and not isinstance(self.source_revision, StorageRevision)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         object.__setattr__(self, "contributions", contributions)
 
     @property
@@ -408,7 +408,7 @@ def _runtime_declarations(contributions):
             def collect_leaf(leaf: AbstractCapability[object]) -> None:
                 if isinstance(leaf, (ReferencedInputsCapability, ProviderMessagesCapability)) and scope != "agent":
                     raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
-                                  f"{type(leaf).__name__} requires Agent scope", safe_details={})
+                                  f"{type(leaf).__name__} requires Agent scope")
                 if isinstance(leaf, ToolResponsesCapability):
                     response_capabilities.append(leaf)
                 elif isinstance(leaf, ShellCapability):
@@ -430,9 +430,9 @@ def _runtime_declarations(contributions):
         after = tuple(map(len, (filesystem_capabilities, shells, memories, asset_capabilities, response_capabilities)))
         if scope != "runtime" and before != after:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
-                          "host capabilities require Runtime scope", safe_details={})
+                          "host capabilities require Runtime scope")
     if any(len(values) > 1 for values in (filesystem_capabilities, asset_capabilities, response_capabilities)):
-        raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_CONFLICT)
     return (asset_capabilities[0] if asset_capabilities else None,
             filesystem_capabilities[0] if filesystem_capabilities else None,
             tuple(shells), tuple(memories))
@@ -482,7 +482,7 @@ def _adapt_tool(function: Callable[..., object], *, name: str, sequential: bool)
     signature = inspect.signature(function)
     parameters = tuple(signature.parameters.values())
     if not parameters:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "tool requires AgentContext", safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "tool requires AgentContext")
 
     invoke: Callable[..., object]
     if inspect.iscoroutinefunction(function):
@@ -529,9 +529,9 @@ def _validate_business_tool_name(value: str) -> None:
         or _TOOL_NAME.fullmatch(value) is None
         or value.startswith(("linktools.", "mcp__"))
     ):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     if parse_mcp_tool_selector(value) is not None:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
 
 def _capability_registration_id(
@@ -541,21 +541,21 @@ def _capability_registration_id(
     capability_id = value.id
     if capability_id is None:
         if value.defer_loading or explicit_id is None:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         capability_id = explicit_id
     elif explicit_id is not None and explicit_id != capability_id:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     if not isinstance(capability_id, str) or not capability_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     return capability_id
 
 
 
 def _validate_tool_effect_policy(effect_policy: str, plan_safe: bool) -> None:
     if not is_tool_effect_policy(effect_policy):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     if not isinstance(plan_safe, bool):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
 
 

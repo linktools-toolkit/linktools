@@ -82,7 +82,7 @@ class _HostSessionAuthority(TenantAuthorizationPolicy):
     async def authorize(self, principal, action, resource):
         await super().authorize(principal, action, resource)
         if principal.principal_id != "owner":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 def _features(model):

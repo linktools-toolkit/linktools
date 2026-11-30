@@ -181,7 +181,7 @@ class TranscriptRepository:
         if self._content_archive is None:
             group = self._store.storage_group
             if not isinstance(group, StateStorageGroup):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             opened = group.opened_archive
             if opened is None and active_state_scope() is None:
                 from ._sql import SqlStateStorageGroup
@@ -191,7 +191,7 @@ class TranscriptRepository:
                 else:
                     opened = await group.open_archive(create=create)
             if opened is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             scope, store = opened
             self._content_archive = ContentArchive(store, scope, namespace=self._namespace,
                 tenant_id=self._tenant_id, object_store=self._archive_object_store,
@@ -234,7 +234,7 @@ class TranscriptRepository:
         if (type(store) is not SqlStepStore or not isinstance(self._store, SqlStateStore)
                 or store.storage_context.engine is not self._store.context.engine
                 or store.store_key != SqlStepStore.scope_key(namespace=self._namespace, tenant_id=self._tenant_id)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self._native_messages = store
         if self._content_archive is not None:
             store.bind_message_archive(self._content_archive)
@@ -272,7 +272,7 @@ class TranscriptRepository:
         try:
             return TranscriptOwnerDomain(self._runtime_domain.value)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     async def get_head(self, owner_id: str) -> TranscriptHeadRecord | None:
         """Read the typed transcript head without legacy fallback."""
@@ -326,15 +326,15 @@ class TranscriptRepository:
 
     def _decode_head(self, record: StoredRecord) -> TranscriptHeadRecord:
         if record.kind != "transcript_head":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             head = _decode_enveloped_domain(record.data, TranscriptHeadRecord)
         except AIError:
             raise
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if head.owner_domain is not self._owner_domain:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return head
 
     def decode_head(self, record: StoredRecord) -> TranscriptHeadRecord:
@@ -383,14 +383,14 @@ class TranscriptRepository:
                 limit=min(_TRANSCRIPT_PAGE_SIZE, head.pending_part_count - start - len(chunks)),
             ))
             if not facts:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             for fact in facts:
                 if (
                     fact.kind != "transcript_pending_part"
                     or fact.owner_key != self._head_key(head.owner_id)
                     or fact.sequence != start + len(chunks) + 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 key = decode_envelope(fact.data).value.get("pending_key")
                 self._require_pending_key(key)
                 chunk = self.decode_chunk(fact)
@@ -400,7 +400,7 @@ class TranscriptRepository:
                     or chunk.first_message_index != head.message_count
                     or chunk.message_count != 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 chunks.append(chunk)
                 keys.append(key)
                 seen_keys.add(key)
@@ -416,18 +416,18 @@ class TranscriptRepository:
         self, pending: RuntimePayloadRef, parts: Sequence[TranscriptChunk],
     ) -> Callable[[], Awaitable[ModelMessage]]:
         if pending.source_domain is not self._runtime_domain:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         load_parts = await self._capture_chunk_ranges(tuple((part, 0, part.message_count) for part in parts))
 
         async def load() -> ModelMessage:
             shells = decode_model_messages(await self._read_payload(pending.payload))
             if len(shells) != 1 or shells[0].parts:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             shell = shells[0]
             values = []
             for messages in await load_parts():
                 if len(messages) != 1 or type(messages[0]) is not type(shell) or len(messages[0].parts) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 values.extend(messages[0].parts)
             return replace(shell, parts=values)
 
@@ -466,7 +466,7 @@ class TranscriptRepository:
                 and (suffix == "0" or not suffix.startswith("0"))
             ):
                 return key
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     @classmethod
     def _completed_parts(cls, message: ModelMessage) -> dict[str, object]:
@@ -477,7 +477,7 @@ class TranscriptRepository:
             if isinstance(part, ToolReturnPart):
                 key = f"tool_result:{part.tool_call_id}"
                 if key in result:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 result[key] = part
         return result
 
@@ -532,12 +532,12 @@ class TranscriptRepository:
 
         async def prepare() -> PreparedTranscriptObservation:
             if head.message_count != first_message_index:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             loaded = list(cached)
             for key, chunk in zip(previous_keys, previous_chunks, strict=True):
                 values = await self._decode_chunk_messages(chunk)
                 if len(values) != 1 or len(values[0].parts) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 loaded.append(_PendingPart.from_message(key, values[0], chunk))
             previous = tuple(loaded)
             values = tuple(messages)
@@ -545,19 +545,19 @@ class TranscriptRepository:
                 completed_parts = self._completed_parts(values[0])
                 for part in previous:
                     if part.key not in completed_parts:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     final = self._part_message(values[0], completed_parts[part.key])
                     if not part.matches(final):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 previous = ()
             if pending is None:
                 if pending_keys or previous:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             else:
                 for key in pending_keys:
                     self._require_pending_key(key)
                 if len(pending.parts) != len(pending_keys) or len(set(pending_keys)) != len(pending_keys) or not pending_keys:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             archive = prepared_archive
             alias_chunks = ()
             aliased = 0
@@ -583,7 +583,7 @@ class TranscriptRepository:
                         ),)
                         aliased = matching
                 if not partial_native_alias and aliased != len(values):
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             chunks = (*alias_chunks, *await self.prepare_chunks(
                 owner_id, values[aliased:], first_message_index=first_message_index + aliased, prepared=archive,
             ))
@@ -593,7 +593,7 @@ class TranscriptRepository:
             additions: list[StoredFact] = []
             if pending is not None:
                 if len(pending_keys) < len(previous):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 shell = head.pending if previous else RuntimePayloadRef(
                     StoredPayload.inline_bytes(encode_model_messages((replace(pending, parts=[]),))),
                     self._runtime_domain,
@@ -601,20 +601,20 @@ class TranscriptRepository:
                 for index, (key, part) in enumerate(zip(pending_keys, pending.parts, strict=True)):
                     if key.startswith("part:"):
                         if not isinstance(pending, ModelResponse):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     else:
                         _, _, call_id = key.partition(":")
                         if (not isinstance(pending, ModelRequest) or not isinstance(part, ToolReturnPart)
                                 or part.tool_call_id != call_id):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if index < len(previous):
                         existing = previous[index]
                         if existing.key != key:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         if existing.source_part is not part:
                             candidate = self._part_message(pending, part)
                             if not existing.matches(candidate):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         next_parts.append(replace(existing, source_part=part))
                         continue
                     message = self._part_message(pending, part)
@@ -655,17 +655,17 @@ class TranscriptRepository:
         entry = await self.get_head_in_transaction(transaction, prepared.owner_id)
         if entry is None:
             if prepared.base_storage_revision != -1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             await self.create_head_in_transaction(transaction, prepared.owner_id)
             entry = await self.get_head_in_transaction(transaction, prepared.owner_id)
         if entry is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         head, record = entry
         if (
             record.storage_revision != max(0, prepared.base_storage_revision)
             or head.message_count != prepared.base_message_count
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if (
             not prepared.chunks and not prepared.new_pending_parts
             and head.pending == prepared.pending
@@ -675,7 +675,7 @@ class TranscriptRepository:
                 record.key, expected_storage_revision=record.storage_revision,
             )
             if guarded is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return
         if prepared.chunks:
             await self._append_chunks(
@@ -690,7 +690,7 @@ class TranscriptRepository:
                 storage_revision=record.storage_revision + 1,
             )
             if not await transaction.replace_record(upgraded, expected_storage_revision=record.storage_revision):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         if prepared.new_pending_parts:
             await transaction.insert_facts(prepared.new_pending_parts)
         await self.publish_native_archive(transaction, prepared.archive, owner_written=True)
@@ -703,7 +703,7 @@ class TranscriptRepository:
             if head.pending is None or head.pending_part_count < len(prepared.pending_parts):
                 return False
             if head.pending != prepared.pending:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for chunk in prepared.chunks:
             expected = await self._decode_chunk_messages(chunk)
             actual = tuple([value async for value in self.iter_message_range(
@@ -711,27 +711,27 @@ class TranscriptRepository:
                 end=chunk.first_message_index + chunk.message_count,
             )])
             if encode_model_messages(actual) != encode_model_messages(expected):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if prepared.pending_parts and head.message_count > prepared.target_message_count:
             messages = tuple([value async for value in self.iter_message_range(
                 prepared.owner_id, start=prepared.target_message_count,
                 end=prepared.target_message_count + 1,
             )])
             if len(messages) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             completed = self._completed_parts(messages[0])
             for part in prepared.pending_parts:
                 if part.key not in completed:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if not part.matches(self._part_message(messages[0], completed[part.key])):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         elif prepared.pending_parts:
             cut = replace(head, pending_part_count=len(prepared.pending_parts))
             chunks, keys = await self._store.read(
                 lambda transaction: self.capture_pending_in_transaction(transaction, cut)
             )
             if keys != tuple(part.key for part in prepared.pending_parts) or chunks != tuple(part.chunk for part in prepared.pending_parts):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return True
 
     async def prepare_chunks(
@@ -896,7 +896,7 @@ class TranscriptRepository:
             return
         head_entry = await self.get_head_in_transaction(transaction, owner_id)
         if head_entry is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         base_head, head_record = head_entry
         stream = self._transcript_stream(owner_id)
         owner = self._head_key(owner_id)
@@ -916,7 +916,7 @@ class TranscriptRepository:
                     expected,
                     chunk.first_message_index,
                 )
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             expected += chunk.message_count
         next_head = replace(
             base_head,
@@ -939,7 +939,7 @@ class TranscriptRepository:
                 upgraded,
                 expected_storage_revision=head_record.storage_revision,
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         else:
             value = self._projection_record(owner_id, projection)
             current = await transaction.get_record(value.key)
@@ -960,7 +960,7 @@ class TranscriptRepository:
         requests = {stream: len(chunks)}
         if checkpoint_fact is not None:
             if checkpoint_fact.stream_key == stream:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             requests[checkpoint_fact.stream_key] = 1
         high_waters = await transaction.reserve_sequences(requests)
         final = high_waters[stream]
@@ -1177,7 +1177,7 @@ class TranscriptRepository:
     ) -> AsyncIterator[ModelMessage]:
         require_no_run_history_lock("TranscriptRepository.iter_message_range")
         if start < 0 or end < start:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         async for message in self._iter_range(
             self._transcript_stream(owner_id),
             start=start,
@@ -1192,7 +1192,7 @@ class TranscriptRepository:
         """Read immutable raw chunks and their bodies from one bounded owner snapshot."""
         require_no_run_history_lock("TranscriptRepository.capture_raw_native_range")
         if not 0 <= start <= end:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if start == end:
             return ()
 
@@ -1206,7 +1206,7 @@ class TranscriptRepository:
                         if (chunk.owner_id != owner_id or chunk.origin is not TranscriptOrigin.RAW
                                 or not isinstance(chunk.content, NativeMessageRoot)
                                 or chunk.first_message_index + left != cursor):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         ranges.append((chunk, left, right))
                         cursor += right - left
                         if cursor == end:
@@ -1217,7 +1217,7 @@ class TranscriptRepository:
                         self._transcript_stream(owner_id),
                         after_sequence=facts[-1].sequence, limit=_TRANSCRIPT_PAGE_SIZE,
                     )))
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
             ranges = await self._store.read(read)
             return ranges, await self._capture_chunk_ranges(ranges)
@@ -1251,13 +1251,13 @@ class TranscriptRepository:
         native = tuple(root for root in roots if isinstance(root, NativeMessageRoot))
         generic = tuple(root for root in roots if isinstance(root, ArchiveRoot))
         if len(native) + len(generic) != len(roots):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if native and self._native_messages is None:
             from ._step_store import SqlStepStore
 
             reader = SqlStepStore.for_state_store(self._store, namespace=self._namespace, tenant_id=self._tenant_id)
             if reader is None:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             reader.bind_message_archive(archive)
             self._native_messages = reader
         native_load = await self._native_messages.capture_message_roots(native) if native else None
@@ -1291,7 +1291,7 @@ class TranscriptRepository:
         roots = []
         for chunk, start, end in ranges:
             if chunk.content.count != chunk.message_count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             roots.append(chunk.content.slice(start, end))
         load_roots = await self._capture_message_roots(tuple(roots))
 
@@ -1305,10 +1305,10 @@ class TranscriptRepository:
                 else:
                     decoded = tuple(decode_model_messages(value) for value in group)
                     if any(len(values) != 1 for values in decoded):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     messages = tuple(values[0] for values in decoded)
                 if len(messages) != end - start:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 if whole_chunk:
                     decode_payload_bytes(raw, codec=chunk.codec, raw_digest=chunk.raw_digest, raw_size=chunk.raw_size)
                 results.append(messages)
@@ -1378,7 +1378,7 @@ class TranscriptRepository:
                     self._part_message(messages[0], messages[0].parts[0])
                 )
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def _validate_head_record(self, record: StoredRecord) -> None:
         head = self._decode_head(record)
@@ -1403,31 +1403,31 @@ class TranscriptRepository:
                     fact.kind != "transcript_chunk"
                     or fact.owner_key != record.key
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 chunk = self.decode_chunk(fact)
                 if (
                     chunk.owner_id != head.owner_id
                     or chunk.first_message_index != expected_message_index
                     or chunk.message_count <= 0
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 messages = await self._decode_chunk_messages(chunk)
                 if len(messages) != chunk.message_count:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 expected_message_index += chunk.message_count
                 expected_chunks += 1
         if (
             expected_message_index != head.message_count
             or expected_chunks != head.chunk_count
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if head.pending is not None:
             await self.load_pending(head)
         current = await self._store.read(
             lambda transaction: transaction.get_record(record.key)
         )
         if current is None or current.storage_revision != record.storage_revision:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     async def history_message_count(self, history_id: str, *, tenant_id: str) -> int:
         require_no_run_history_lock("TranscriptRepository.history_message_count")
@@ -1447,35 +1447,35 @@ class TranscriptRepository:
                 )
             )
             if captured is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             record, head = captured
             head = self._validate_observed_head(history_id, head)
         else:
             record = await self._history_repository.get(history_id, tenant_id=tenant_id)
             if record is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if record.inherited_message_count < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             head = await self.get_head(history_id)
             if head is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if record.inherited_message_count < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return record.inherited_message_count + head.message_count
 
     async def inherited_message_count(self, history_id: str, *, tenant_id: str) -> int:
         if self._history_repository is None:
-            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         record = await self._history_repository.get(history_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         return record.inherited_message_count
 
     async def transcript_message_count(self, owner_id: str) -> int:
         require_no_run_history_lock("TranscriptRepository.transcript_message_count")
         head = await self.get_head(owner_id)
         if head is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return head.message_count
 
     async def load_session_model_context(
@@ -1496,15 +1496,15 @@ class TranscriptRepository:
             if projection is not None:
                 return await self.capture_projected_contexts(history_id, (projection,))
             if head is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if capture is None and self._history_repository is not None:
                 history = await self._history_repository.get(
                     history_id, tenant_id=tenant_id,
                 )
             if history is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if head.message_count or history.inherited_message_count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return await self.capture_projected_contexts(history_id, (ContextProjection(()),))
 
         load = await self.read_content(capture_context)
@@ -1537,7 +1537,7 @@ class TranscriptRepository:
                    _decode_enveloped_domain(stored_history.data, ConversationHistoryRecord))
         if history is not None:
             if history.history_id != history_id or history.inherited_message_count < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if head is not None:
             head = self._validate_observed_head(history_id, head)
         return projection, history, head
@@ -1562,7 +1562,7 @@ class TranscriptRepository:
         history_capture = None
         if observed_history is not None:
             if self._history_repository is None or not self.accepts_history_capture(self._history_repository):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             history_capture = (self._history_repository, *observed_history)
         async def resolve():
             return await self._history_message_segments(
@@ -1604,9 +1604,9 @@ class TranscriptRepository:
                         )))
                         index += 1
             if index != segment.end:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if len(values) != message_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return LoadedModelContext(tuple(values))
 
     async def iter_session_messages(
@@ -1643,7 +1643,7 @@ class TranscriptRepository:
             "TranscriptRepository.iter_session_message_range"
         )
         if start < 0 or end < start:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         resolution = await self._history_message_segments(
             history_id,
             tenant_id=tenant_id,
@@ -1666,7 +1666,7 @@ class TranscriptRepository:
                 emitted += 1
                 yield message
         if emitted != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def store_projection(
         self,
@@ -1689,7 +1689,7 @@ class TranscriptRepository:
             ),
             expected_storage_revision=current.storage_revision,
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     def _projection_record(
         self,
@@ -1794,7 +1794,7 @@ class TranscriptRepository:
                 for block, group in zip(archive_blocks, groups, strict=True):
                     raw, messages = decode_model_message_payloads(group)
                     if len(messages) != block.root.count or len(raw) != block.raw_size:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     archived_messages[block.root] = messages
                     archived_payloads[block.root] = tuple(group)
             resolved_index = 0
@@ -1824,14 +1824,14 @@ class TranscriptRepository:
                             if any(not isinstance(item.root, NativeMessageRoot)
                                    or (item.root.group_id, item.root.store_key) != (first.root.group_id, first.root.store_key)
                                    for item, _refs in items):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             root = NativeMessageRoot(first.root.group_id, first.root.store_key,
                                 tuple(span for item, _refs in items for span in item.root.slices))
                         else:
                             if any(not isinstance(item.root, ArchiveRoot)
                                    or (item.root.scope_id, item.root.content_scope) != (first.root.scope_id, first.root.content_scope)
                                    for item, _refs in items):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                             root = ArchiveRoot(first.root.scope_id, first.root.content_scope,
                                 tuple(span for item, _refs in items for span in item.root.slices))
                         raw = combine_model_message_payloads(body for item, _refs in items for body in archived_payloads[item.root])
@@ -1871,7 +1871,7 @@ class TranscriptRepository:
                 self._context_sources.get(ref.source_domain)
             )
             if source is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             ordered_sources.append((source, ref))
             grouped.setdefault((source, ref.owner_id), []).append(ref.message_index)
         captures = []
@@ -1904,7 +1904,7 @@ class TranscriptRepository:
                 mapping = {}
                 for (start, end), messages in zip(windows, loaded, strict=True):
                     if len(messages) != end - start:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     mapping.update((start + offset, message) for offset, message in enumerate(messages))
                 resolved[(source, owner_id)] = mapping
             result: list[LoadedContextMessage] = []
@@ -1912,7 +1912,7 @@ class TranscriptRepository:
                 try:
                     message = resolved[(source, ref.owner_id)][ref.message_index]
                 except KeyError as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
                 result.append(LoadedContextMessage(message, ref))
             return tuple(result)
 
@@ -1928,7 +1928,7 @@ class TranscriptRepository:
             projection, head = await self._load_context_metadata(owner_id)
             if projection is None:
                 if head is None or head.message_count:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 projection = ContextProjection(())
             return await self.capture_projected_contexts(owner_id, (projection,))
 
@@ -1998,13 +1998,13 @@ class TranscriptRepository:
         if not windows:
             return _empty_message_groups
         if any(start < 0 or end < start for start, end in windows):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         stop_at = max(end for _, end in windows)
         empty = all(start == end for start, end in windows)
         if empty and observed_head is not None:
             head = self._validate_observed_head(owner_id, observed_head)
             if stop_at > head.message_count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return lambda: _empty_spans(windows)
         read_from = stop_at if empty else min(start for start, end in windows if start < end)
         facts = await self._store.read(
@@ -2088,7 +2088,7 @@ class TranscriptRepository:
         stream = self._transcript_stream(owner_id)
         facts = await transaction.get_facts(stream, sequences)
         if len(facts) != len(sequences):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         previous_end = None
         for sequence, fact in zip(sequences, facts, strict=True):
             chunk = self.decode_chunk(fact)
@@ -2098,10 +2098,10 @@ class TranscriptRepository:
                     or (sequence == 1 and chunk.first_message_index != 0)
                     or (previous_end is None and chunk.first_message_index > start)
                     or (previous_end is not None and chunk.first_message_index != previous_end)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             previous_end = chunk.first_message_index + chunk.message_count
         if previous_end != end:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return facts
 
     async def _read_range_start(
@@ -2129,7 +2129,7 @@ class TranscriptRepository:
             head = await self._resolve_observed_head(transaction, owner_id, observed_head)
             sequence = None
         if end > head.message_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if start == end:
             return ()
         if not batch_head_and_seek:
@@ -2147,7 +2147,7 @@ class TranscriptRepository:
         message_index: int,
     ) -> int | None:
         if message_index < 0:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if message_index == 0:
             return None
         block = (message_index // _TRANSCRIPT_SEEK_BLOCK) * _TRANSCRIPT_SEEK_BLOCK
@@ -2193,7 +2193,7 @@ class TranscriptRepository:
             or head.owner_domain is not self._owner_domain
             or head.owner_id != owner_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return head
 
     def _validate_spans(
@@ -2207,7 +2207,7 @@ class TranscriptRepository:
             or len(value) != end - start
             for (start, end), value in zip(windows, values, strict=True)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return values
 
 
@@ -2225,9 +2225,9 @@ class TranscriptRepository:
             "TranscriptRepository._history_message_segments"
         )
         if start < 0 or end < start:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if self._history_repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
 
         async def read(
             transaction: StateTransaction,
@@ -2235,9 +2235,9 @@ class TranscriptRepository:
             if history_capture is not None:
                 owner, record, captured_head = history_capture
                 if tenant_id != self._tenant_id or not self.accepts_history_capture(owner):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 if record.history_id != history_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 transcript_head = self._validate_observed_head(history_id, captured_head)
                 local_messages = transcript_head.message_count
             elif (
@@ -2249,7 +2249,7 @@ class TranscriptRepository:
                     transaction, history_id, tenant_id=tenant_id,
                 )
                 if captured is None:
-                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
                 record, captured_head = captured
                 transcript_head = self._validate_observed_head(history_id, captured_head)
                 local_messages = transcript_head.message_count
@@ -2259,20 +2259,20 @@ class TranscriptRepository:
                     transaction, history_id, tenant_id=tenant_id,
                 )
                 if record is None:
-                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
                 local_messages = await self._history_repository.local_head_in_transaction(
                     transaction, history_id,
                 )
                 transcript_entry = await self.get_head_in_transaction(transaction, history_id)
                 if transcript_entry is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 transcript_head, _transcript_record = transcript_entry
                 if transcript_head.message_count != local_messages:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             inherited = record.inherited_message_count
             total = inherited + transcript_head.message_count
             if end > total:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if start == end:
                 return _HistoryResolution(())
             roots = await self._history_repository.get_forest_roots_in_transaction(
@@ -2324,7 +2324,7 @@ class TranscriptRepository:
                 return await self.read_content(lambda: source.read(read))
             return await source.read(read)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     def _chunk_ranges(
         self, facts: Sequence[StoredFact], start: int, end: int,
@@ -2383,7 +2383,7 @@ class TranscriptRepository:
                     or len(facts) < _TRANSCRIPT_PAGE_SIZE):
                 break
         if emitted != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def _read_payload(self, payload: StoredPayload) -> bytes:
         require_no_run_history_lock("TranscriptRepository._read_payload")
@@ -2392,7 +2392,7 @@ class TranscriptRepository:
                 if self._object_reader is not None:
                     return await self._object_reader(self._runtime_domain, reference)
                 if self._object_store is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return await read_object(self._object_store, reference.key,
                                          expected_digest=reference.digest, expected_size=reference.size)
             return await read_attachment_payload(payload, read_object=resolve)
@@ -2400,20 +2400,20 @@ class TranscriptRepository:
             try:
                 value = payload.decode()
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
             if payload.encoding == "json":
                 return canonical_json_bytes(value)
             if isinstance(value, str):
                 return value.encode("utf-8")
             if not isinstance(value, bytes):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return value
         if payload.ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if self._object_reader is not None:
             return await self._object_reader(self._runtime_domain, payload.ref)
         if self._object_store is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return await read_object(
             self._object_store,
             payload.ref.key,
@@ -2425,17 +2425,17 @@ class TranscriptRepository:
         self, payload: StoredPayload, *, source_domain: PersistenceDomain | None = None,
     ) -> bytes:
         if source_domain is not None and not isinstance(source_domain, PersistenceDomain):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if payload.encoding == "json-attachments" and source_domain not in (None, self._runtime_domain):
             require_no_run_history_lock("TranscriptRepository.read_payload")
             if self._object_reader is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             return await read_attachment_payload(payload, read_object=lambda ref: self._object_reader(source_domain, ref))
         if source_domain is None or source_domain is self._runtime_domain or payload.kind == "inline":
             return await self._read_payload(payload)
         require_no_run_history_lock("TranscriptRepository.read_payload")
         if self._object_reader is None or payload.ref is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         return await self._object_reader(source_domain, payload.ref)
 
     def decode_chunk(self, fact: StoredFact) -> TranscriptChunk:
@@ -2444,7 +2444,7 @@ class TranscriptRepository:
         except AIError:
             raise
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
     def _owner_key(self, owner_id: str) -> bytes:
         return self._head_key(owner_id)

@@ -33,7 +33,7 @@ class AgentSpecCodec:
     def to_contract_payload(self, value: AgentSpec) -> "dict[str, JsonValue]":
         """Return the canonical resolved Agent declaration payload."""
         if not isinstance(value, AgentSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid")
         payload: dict[str, JsonValue] = {
             "version": 1,
             "id": value.id,
@@ -91,13 +91,13 @@ class AgentSpecCodec:
         description = raw.get("description")
         metadata = raw.get("metadata", {})
         if not isinstance(identity, str) or not identity.strip():
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent id must be a non-empty string", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent id must be a non-empty string")
         if not isinstance(model, str) or not model.strip():
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent model must be a non-empty string", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent model must be a non-empty string")
         if not isinstance(system_prompt, str):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "system_prompt must be a string", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "system_prompt must be a string")
         if not isinstance(instructions, list) or any(not isinstance(item, str) for item in instructions):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "instructions must be a string array", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "instructions must be a string array")
         for name, value in (
             ("allow_tools", allow_tools),
             ("allow_skills", allow_skills),
@@ -106,12 +106,11 @@ class AgentSpecCodec:
             ("allow_capabilities", allow_capabilities),
         ):
             if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, f"{name} must be a string array", safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, f"{name} must be a string array")
         if not isinstance(planning, bool):
             raise AIError(
                 ErrorCode.OUTPUT_CONTRACT_INVALID,
                 "planning must be bool",
-                safe_details={},
             )
         for name, value in (
             ("tool_retries", tool_retries),
@@ -121,12 +120,11 @@ class AgentSpecCodec:
                 raise AIError(
                     ErrorCode.OUTPUT_CONTRACT_INVALID,
                     f"{name} must be a non-negative integer or None",
-                    safe_details={},
                 )
         if description is not None and (
             not isinstance(description, str) or not 1 <= len(description) <= 1024
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "description must contain 1..1024 characters", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "description must contain 1..1024 characters")
         try:
             normalized_thinking = normalize_thinking(thinking)
             return AgentSpec(
@@ -152,9 +150,9 @@ class AgentSpecCodec:
         except AIError as error:
             if error.code in {ErrorCode.STORAGE_INTEGRITY_ERROR, ErrorCode.STORAGE_VERSION_UNSUPPORTED}:
                 raise
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid", safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid") from error
         except (TypeError, ValueError, UnicodeError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid", safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "agent spec is invalid") from error
 
     def encode(self, value: AgentSpec) -> bytes:
         return _encode(self.to_wire_payload(value))
@@ -167,13 +165,13 @@ class SkillSpecCodec:
     def model_content(self, value: SkillSpec) -> str:
         """Return the model-visible Skill content used by durable semantics."""
         if not isinstance(value, SkillSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
         return _skill_model_content(value.content)
 
     def to_contract_payload(self, value: SkillSpec) -> "dict[str, JsonValue]":
         """Return the canonical resolved Skill declaration payload."""
         if not isinstance(value, SkillSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
         payload: dict[str, JsonValue] = {
             "version": 1,
             "id": value.id,
@@ -186,7 +184,7 @@ class SkillSpecCodec:
 
     def to_wire_payload(self, value: SkillSpec) -> "dict[str, JsonValue]":
         if not isinstance(value, SkillSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
         payload: dict[str, JsonValue] = {
             "version": 1,
             "id": value.id,
@@ -205,13 +203,13 @@ class SkillSpecCodec:
         revision = _decode_revision(raw)
         content = raw.get("content")
         if not isinstance(identity, str) or not identity.strip() or not isinstance(content, str):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
         description = raw.get("description")
         metadata = raw.get("metadata", {})
         if description is not None and (
             not isinstance(description, str) or not 1 <= len(description) <= 1024
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill description must contain 1..1024 characters", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill description must contain 1..1024 characters")
         try:
             return SkillSpec(
                 identity,
@@ -221,7 +219,7 @@ class SkillSpecCodec:
                 revision=revision,
             )
         except (TypeError, ValueError, UnicodeError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid", safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid") from error
 
     def encode(self, value: SkillSpec) -> bytes:
         return _encode(self.to_wire_payload(value))
@@ -279,7 +277,7 @@ class MCPServerSpecCodec:
     def to_wire_payload(self, value: MCPServerSpec) -> "dict[str, JsonValue]":
         """Return the complete declaration wire payload, including connection data."""
         if not isinstance(value, MCPServerSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP server spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP server spec is invalid")
         payload: dict[str, JsonValue] = {
             "version": 1,
             "id": value.id,
@@ -307,7 +305,7 @@ class MCPServerSpecCodec:
     def to_contract_payload(self, value: MCPServerSpec) -> "dict[str, JsonValue]":
         """Return connection-free semantic MCP behavior for durable bindings."""
         if not isinstance(value, MCPServerSpec):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP server spec is invalid", safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP server spec is invalid")
         payload: dict[str, JsonValue] = {
             "version": 1,
             "id": value.id,
@@ -337,17 +335,17 @@ class MCPServerSpecCodec:
             payload["execution_policy"] = _execution_policy_payload(execution_policy)
         if value.resource is None:
             if resource_versions is not None or asset_source_id is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return payload
         if resource_versions is None or any(
             not isinstance(item, AssetVersionRef) for item in resource_versions
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         versions = tuple(sorted(resource_versions, key=lambda item: (item.key.kind, item.key.id)))
         if len({item.key for item in versions}) != len(versions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if not isinstance(asset_source_id, str) or not asset_source_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         payload["resource_versions"] = [item.to_payload() for item in versions]
         payload["asset_source_id"] = asset_source_id
         return payload
@@ -358,7 +356,6 @@ class MCPServerSpecCodec:
             raise AIError(
                 ErrorCode.OUTPUT_CONTRACT_INVALID,
                 "MCP binding fields are Runtime-owned",
-                safe_details={},
             )
         return _decode_mcp_wire_server(raw)
 
@@ -370,7 +367,7 @@ class MCPServerSpecCodec:
     ) -> "tuple[AssetVersionRef, ...] | None":
         semantic, resource_versions = _decode_mcp_binding_contract(raw)
         if semantic["id"] != declaration.id or semantic["revision"] != declaration.revision:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return resource_versions
 
     def encode(self, value: MCPServerSpec) -> bytes:
@@ -390,31 +387,31 @@ def _decode_mcp_wire_server(raw: Mapping[str, object]) -> MCPServerSpec:
         or not isinstance(transport, str)
         or transport not in {"stdio", "streamable-http", "sse"}
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
 
     if "type" in raw:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     try:
         if transport == "stdio":
             if "url" in raw or "headers" in raw:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             command = raw.get("command")
             args = raw.get("args", [])
             env = raw.get("env", {})
             resource = _decode_asset_key(raw.get("resource"))
             if not isinstance(command, str) or not command.strip():
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             if not isinstance(args, list) or any(
                 not isinstance(item, str) for item in args
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             if not isinstance(env, Mapping) or any(
                 not isinstance(key, str)
                 or not key
                 or not isinstance(value, str)
                 for key, value in env.items()
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             return MCPServerSpec(
                 identity,
                 command,
@@ -428,18 +425,18 @@ def _decode_mcp_wire_server(raw: Mapping[str, object]) -> MCPServerSpec:
             )
 
         if any(key in raw for key in ("command", "args", "env", "resource")):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         url = raw.get("url")
         headers = raw.get("headers", {})
         if not isinstance(url, str) or not url.strip():
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         if not isinstance(headers, Mapping) or any(
             not isinstance(key, str)
             or not key
             or not isinstance(value, str)
             for key, value in headers.items()
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         return MCPServerSpec(
             identity,
             transport=transport,
@@ -452,7 +449,7 @@ def _decode_mcp_wire_server(raw: Mapping[str, object]) -> MCPServerSpec:
     except AIError:
         raise
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
 
 
 def _decode_mcp_binding_contract(
@@ -463,7 +460,7 @@ def _decode_mcp_binding_contract(
         key in raw
         for key in ("command", "url", "env", "headers", "init_timeout", "read_timeout")
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     identity = raw.get("id")
     revision = _decode_revision(raw)
     transport = raw.get("transport")
@@ -477,9 +474,9 @@ def _decode_mcp_binding_contract(
         or not isinstance(args, list)
         or any(not isinstance(item, str) for item in args)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if transport != "stdio" and (args or resource is not None):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     semantic: dict[str, JsonValue] = {
         "version": 1,
         "id": identity,
@@ -496,26 +493,26 @@ def _decode_mcp_binding_contract(
     raw_versions = raw.get("resource_versions")
     if has_resource_versions:
         if not isinstance(raw_versions, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             parsed = tuple(AssetVersionRef.from_payload(item) for item in raw_versions)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         keys = tuple(item.key for item in parsed)
         if len(keys) != len(set(keys)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         resource_versions = tuple(sorted(parsed, key=lambda item: (item.key.kind, item.key.id)))
     asset_source_id = raw.get("asset_source_id")
     if resource is None:
         if has_resource_versions or "asset_source_id" in raw:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     elif (
         not has_resource_versions
         or resource_versions is None
         or not isinstance(asset_source_id, str)
         or not asset_source_id
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if "execution_policy" in raw:
         _execution_policy_payload(raw["execution_policy"])
     return semantic, resource_versions
@@ -527,7 +524,7 @@ def _encode(value: "dict[str, object]") -> bytes:
 
 def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     policy = dict(value)
     boundary = policy.get("boundary")
     version = policy.get("version")
@@ -536,24 +533,24 @@ def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
         or type(version) is not int
         or version != 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     tool_effect_policy = policy.pop("tool_effect_policy", None)
     if "tool_effect_policy" in value and (
         not isinstance(tool_effect_policy, str)
         or tool_effect_policy not in {"replay_safe", "non_replay_safe"}
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     tool_policy = {} if tool_effect_policy is None else {"tool_effect_policy": tool_effect_policy}
     cwd = policy.pop("cwd", None)
     if cwd is not None and (cwd != "resource" or boundary == "host-network"):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if "cwd" in value and cwd is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     cwd_policy = {} if cwd is None else {"cwd": cwd}
     if boundary in {"host-stdio", "host-network"}:
         expected = {"version": 1, "boundary": boundary}
         if policy != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return {**expected, **cwd_policy, **tool_policy}
     expected = {
         "version",
@@ -574,7 +571,7 @@ def _execution_policy_payload(value: object) -> dict[str, JsonValue]:
         or any(not isinstance(path, str) or not path for path in hidden_paths)
         or hidden_paths != sorted(set(hidden_paths))
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return {
         "version": 1,
         "boundary": "workspace-stdio",
@@ -590,24 +587,24 @@ def _decode_asset_key(value: object) -> AssetKey | None:
     if value is None:
         return None
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid", safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid")
     kind = value.get("kind")
     identity = value.get("id")
     if not isinstance(kind, str) or not isinstance(identity, str):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid", safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid")
     try:
         return AssetKey(kind, identity)
     except ValueError as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid", safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "MCP resource is invalid") from error
 
 
 def _decode(data: bytes) -> "dict[str, object]":
     try:
         value = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if not isinstance(value, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
@@ -620,9 +617,9 @@ def decode_author_json_mapping(data: bytes) -> dict[str, object]:
             parse_constant=_reject_json_constant,
         )
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
     if not isinstance(value, dict):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     return value
 
 
@@ -635,9 +632,9 @@ def decode_author_yaml_mapping(data: bytes) -> dict[str, object]:
     except AIError:
         raise
     except (UnicodeDecodeError, yaml.YAMLError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     return normalized
 
 
@@ -657,11 +654,11 @@ def _reject_json_constant(value: str) -> object:
 def _require_version(raw: Mapping[str, object], supported: set[int]) -> int:
     version = raw.get("version")
     if version is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if version not in supported:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     return version
 
 
@@ -675,7 +672,6 @@ def _decode_revision(raw: Mapping[str, object]) -> int:
         raise AIError(
             ErrorCode.OUTPUT_CONTRACT_INVALID,
             "revision must be a positive integer",
-            safe_details={},
         )
     return value
 
@@ -684,14 +680,14 @@ def _decode_usage_limits(value: object) -> "AgentUsageLimits | None":
     if value is None:
         return None
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "usage_limits must be an object or null", safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "usage_limits must be an object or null")
     if any(not isinstance(name, str) for name in value):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "usage_limits field name is invalid", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "usage_limits field name is invalid")
     kwargs = {name: value[name] for name in _USAGE_LIMIT_FIELDS if name in value}
     try:
         return AgentUsageLimits(**kwargs)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "usage_limits values are invalid", safe_details={}) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "usage_limits values are invalid") from error
 
 
 _SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -718,39 +714,39 @@ _StrictSafeLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG
 
 def _skill_revision(value: object) -> int:
     if isinstance(value, bool):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     if isinstance(value, int):
         revision = value
     elif isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value) is not None:
         revision = int(value)
     else:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     if revision < 1:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     return revision
 
 
 def _parse_skill_markdown(content: str) -> dict[str, object]:
     lines = content.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     closing = next((index for index, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---"), None)
     if closing is None:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     raw = yaml.load("".join(lines[1:closing]), Loader=_StrictSafeLoader)
     if not isinstance(raw, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     frontmatter = dict(raw)
     name = frontmatter.get("name")
     description = frontmatter.get("description")
     if not isinstance(name, str) or not 1 <= len(name) <= 64 or _SKILL_NAME.fullmatch(name) is None:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     if not isinstance(description, str) or not 1 <= len(description) <= 1024:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     if "metadata" in frontmatter:
         metadata = frontmatter["metadata"]
         if not isinstance(metadata, Mapping):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
         _skill_revision(metadata.get("linktools-revision", 1))
         try:
             normalized = normalize_json_value(dict(metadata))
@@ -761,7 +757,7 @@ def _parse_skill_markdown(content: str) -> dict[str, object]:
                 )
             )
         except (TypeError, ValueError, UnicodeError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
     return frontmatter
 
 

@@ -140,7 +140,7 @@ class RuntimeRetentionController:
                 and not session_release_confirmed):
             # New native Graph executions are sessionless; a historical
             # session-bound row must carry durable terminal-release proof.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if (sessions is not None and retained is not None and not retained.retention_closed
                 and retained.session_id is not None and retained.conversation
                 and not self.terminal_publication_confirmed(retained)):
@@ -190,7 +190,7 @@ class RuntimeRetentionController:
         if (execution is not None and execution.session_id is not None
                 and not session_release_confirmed):
             if sessions is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
             async def read_session(_transaction: "StateTransaction"):
                 return await sessions.get(execution.session_id, tenant_id=tenant_id)

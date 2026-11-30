@@ -162,7 +162,7 @@ class Metrics:
                 safe_details={"field": "dimensions"},
             )
         if source.measurement_name is None or source.measurement_revision is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         sample = validate_metric_value(definition.metric_type, value)
         observation = Observation(
             version=1,
@@ -198,7 +198,7 @@ class Metrics:
             raise TypeError("observations must be a sequence")
         batch = tuple(observations)
         if len(batch) > _MAX_RECORD_BATCH:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         total_bytes = 0
         for observation in batch:
             if not isinstance(observation, Observation):
@@ -207,7 +207,7 @@ class Metrics:
                 canonical_json_bytes(observation_envelope(self._namespace, observation))
             )
             if total_bytes > _MAX_RECORD_BATCH_CANONICAL_BYTES:
-                raise AIError(ErrorCode.OBSERVATION_PAYLOAD_TOO_LARGE, safe_details={})
+                raise AIError(ErrorCode.OBSERVATION_PAYLOAD_TOO_LARGE)
         try:
             await self._store.put_observations(self._namespace, batch)
             return
@@ -258,7 +258,7 @@ class Metrics:
         if stored is None:
             return None
         if not same_definition_contract(stored, definition):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return stored
 
     async def _readback_observations(
@@ -270,7 +270,7 @@ class Metrics:
             digest = observation_payload_digest(self._namespace, observation)
             current = expected.get(observation.observation_id)
             if current is not None and current != digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             expected[observation.observation_id] = digest
 
         complete = True
@@ -283,7 +283,7 @@ class Metrics:
                 complete = False
                 continue
             if observation_payload_digest(self._namespace, stored) != expected_digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         return complete
 
     async def _resolve_definition(

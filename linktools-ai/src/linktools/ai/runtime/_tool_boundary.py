@@ -107,9 +107,9 @@ def managed_tool_descriptor_from_metadata(
     tool_class = tool_class_from_metadata(metadata)
     path_fields = tool_path_fields_from_metadata(metadata)
     if effect_policy is None or tool_class is None:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     if tool_class == "business" and path_fields:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     return ManagedToolDescriptor(
         effect_owner="none" if effect_policy == "none" else "tool_operation",
         effect_policy=effect_policy,
@@ -131,9 +131,9 @@ def require_tool_effects(
 ) -> None:
     """Authorize a current declaration without retaining its directory."""
     if restriction == "deny":
-        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "target tools require explicit effect policy", safe_details={})
+        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "target tools require explicit effect policy")
     if restriction == "read_only" and (kind == "mcp" or effect_policy != "none"):
-        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "tool contract does not establish read-only effects", safe_details={})
+        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "tool contract does not establish read-only effects")
 
 
 _ClaimedLeaf = Callable[
@@ -245,12 +245,12 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             raw_tools = await toolset.get_tools(ctx)
             for name, raw_tool in raw_tools.items():
                 if name in result:
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 if callable(self._descriptor):
                     self._descriptors[name] = self._descriptor(raw_tool.tool_def.metadata)
                 elif name not in self._descriptors:
                     if self._descriptor is None:
-                        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                     self._descriptors[name] = self._descriptor
                 metadata = dict(raw_tool.tool_def.metadata or {})
                 metadata[TOOL_METRICS_MANAGED_METADATA_KEY] = True
@@ -291,7 +291,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         tool: ToolsetTool[AgentContext[object]],
     ) -> Any:
         if not isinstance(tool_args, dict):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         bridge = self._tool_operations
         split_approved = None
         if isinstance(bridge, RuntimeToolOperationBridge) and (
@@ -302,16 +302,16 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     or (ctx.tool_call_id, name) != (split_approved.tool_call_id, split_approved.tool_name)
                     or tool_capability_ref(tool.tool_def) != split_approved.capability_ref):
                 # A later model-proposed call never acquires this approval.
-                raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_NOT_READY)
         processors = () if self._result_callbacks is None else self._result_callbacks.tool_results(ctx.tool_call_id)
         if not isinstance(tool, _BoundaryTool) or tool.boundary is not self or tool.tool_def.name != name:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         descriptor = tool.descriptor
         path_fields = descriptor.workspace_path_fields
         raw_toolset, raw_tool = tool.source_toolset, tool.source_tool
         call_id = ctx.tool_call_id
         if not isinstance(call_id, str) or not call_id:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         raw_call = ToolCallPart(name, args=tool_args, tool_call_id=call_id)
         try:
             final_args = await self._canonicalize_args(tool_args, path_fields)
@@ -389,7 +389,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         )
         if split_approved is not None or descriptor.effect_owner != "none" or prior_call:
             if bridge is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             decision = await bridge.begin(
                 ctx, call, tool.tool_def, final_args, replay_safe,
                 capability_ref=descriptor.capability_ref,
@@ -435,7 +435,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
 
         if decision is None:
             if claimed_leaf is not None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             if self._budget is not None:
                 await self._budget.admit_tool(call_id)
             if bridge is not None and descriptor.effect_owner != "none":
@@ -463,7 +463,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
 
         async def unknown_after_leaf(error: BaseException) -> None:
             await bridge.unknown(decision, error)
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={}) from error
+            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
 
         entered = False
 
@@ -533,7 +533,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         try:
             try:
                 if claimed_leaf is not None and (decision.staged or decision.replay_safe):
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 if self._budget is not None and not decision.budget_admitted:
                     await self._budget.admit_tool(
                         call_id, operation_id=decision.operation_id, fence=decision.fence,
@@ -633,7 +633,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         try:
             decision = policy.decide(tool_name=name, tool_class=descriptor.tool_class)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={}) from error
+            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT) from error
         if decision == "deny":
             raise ToolCallFailed(
                 "Workspace policy does not allow this tool in the current run. "
@@ -663,7 +663,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             return dict(args)
         session = self._workspace_backend
         if session is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
         result = dict(args)
         for field in path_fields:
             if field not in result:
@@ -682,7 +682,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     canonical_values.append(await session.canonicalize_path(item))
                 result[field] = canonical_values
             else:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return result
 
 __all__ = [

@@ -312,7 +312,7 @@ async def test_failed_step_materializations_stay_owned_until_quiescence(
     await store.initialize()
     roots, cleanups, events = [], [], []
     client_can_close = False
-    failure = AIError(ErrorCode.MCP_CLEANUP_FAILED, safe_details={})
+    failure = AIError(ErrorCode.MCP_CLEANUP_FAILED)
     primary = ValueError("entry failed")
 
     class FailingMCP(FunctionToolset):

@@ -174,7 +174,7 @@ async def test_terminal_graph_does_not_hide_recovery_integrity_or_effect_error(
                 lease, tenant_id=principal.tenant_id, execution_id="execution",
                 result_digest=canonical_sha256("result"),
             )
-            raise AIError(code, safe_details={})
+            raise AIError(code)
 
         monkeypatch.setattr(runner, "recover_bound_executions", fail_after_completion)
         with pytest.raises(AIError) as raised:

@@ -46,7 +46,7 @@ async def _assert_offline_owner_revision(engine: AsyncEngine) -> None:
             replace(record, storage_revision=2, data={}), expected_storage_revision=1))
         async def abort(tx):
             assert await tx.delete_record(record.key, expected_storage_revision=0)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         with pytest.raises(AIError):
             await state.mutate(abort)
         retained = await native.purge_unreferenced_content(exclusive=_Offline())

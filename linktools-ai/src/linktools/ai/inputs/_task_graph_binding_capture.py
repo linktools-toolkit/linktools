@@ -205,10 +205,10 @@ def task_declaration_semantics(
         return semantic
     config = declaration.get("config")
     if not isinstance(config, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     binding_payload = config.get("binding_contract")
     if not isinstance(binding_payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     binding = AgentBindingContract.from_payload(binding_payload)
     semantic["config"] = {
         "agent_id": config.get("agent_id"),
@@ -225,13 +225,13 @@ def _task_declarations(
     declarations = dict(_BUILTIN_TASKS)
     for task in tasks:
         if not isinstance(task, Task):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         contract = {"id": task.id, "revision": task.revision, **dict(task.contract)}
         identity = task_declaration_identity(contract)
         if identity != (task.id, task.revision):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if identity in declarations:
-            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.BINDING_CONFLICT)
         declarations[identity] = contract
     return dict(sorted(declarations.items()))
 
@@ -242,13 +242,13 @@ def _expander_declarations(
     declarations: dict[tuple[str, int], dict[str, JsonValue]] = {}
     for expander in expanders:
         if not isinstance(expander, TaskExpander):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         contract = {"version": 1, "id": expander.id, "revision": expander.revision}
         identity = task_expander_declaration_identity(contract)
         if identity != (expander.id, expander.revision):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if identity in declarations:
-            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.BINDING_CONFLICT)
         declarations[identity] = contract
     return dict(sorted(declarations.items()))
 
@@ -316,7 +316,7 @@ def _validate_required_declarations(
     for node in graph.nodes:
         task_ref = node.task
         if task_ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         identity = (task_ref.id, task_ref.revision)
         captured = capture.tasks.get(identity)
         current = tasks.get(identity)
@@ -395,17 +395,17 @@ def _freeze_declarations(
     identity_of: Callable[[object], tuple[str, int]],
 ) -> dict[tuple[str, int], Mapping[str, JsonValue]]:
     if not isinstance(values, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     declarations: dict[tuple[str, int], Mapping[str, JsonValue]] = {}
     for identity, value in values.items():
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             declaration = ImmutableJsonMapping(value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if identity_of(declaration) != identity or identity in declarations:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         declarations[identity] = declaration
     return dict(sorted(declarations.items()))
 
@@ -418,7 +418,7 @@ def _validate_task_identity(task_id: object, revision: object) -> tuple[str, int
         or not isinstance(revision, int)
         or revision < 1
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return task_id, revision
 
 

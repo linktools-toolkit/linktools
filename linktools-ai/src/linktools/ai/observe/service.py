@@ -86,10 +86,10 @@ class MetricsService:
         normalized = {f"context.{key}": value for key, value in dimensions.items()}
         if self._runtime_dimensions_configured:
             if self._runtime_dimensions != normalized:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return
         if self._recording_started or self._execution_contexts:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         self._runtime_dimensions = normalized
         self._runtime_dimensions_configured = True
 
@@ -176,7 +176,7 @@ class MetricsService:
             )
             existing = correlation.get(normalized_key)
             if existing is not None and existing != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             correlation[normalized_key] = value
 
         raw_dimensions = dict(observation.dimensions)
@@ -184,7 +184,7 @@ class MetricsService:
         for key, value in raw_dimensions.items():
             existing = dimensions.get(key)
             if existing is not None and existing != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             dimensions[key] = value
 
         if correlation == raw and dimensions == raw_dimensions:

@@ -148,7 +148,7 @@ async def test_failed_load_never_dispatches_and_preserves_original_ref(failure: 
     async def load(ctx, content):
         try:
             if failure == "denied":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             if failure == "cancelled":
                 raise asyncio.CancelledError
             return b"changed bytes"

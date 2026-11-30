@@ -93,8 +93,8 @@ async def test_model_can_correct_memory_content_after_feedback() -> None:
     "error",
     (
         ValueError("backend invariant failed"),
-        AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
-        AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}),
+        AIError(ErrorCode.STORAGE_UNAVAILABLE),
+        AIError(ErrorCode.AUTHORIZATION_DENIED),
     ),
 )
 async def test_memory_backend_errors_are_not_model_retries(error: Exception) -> None:

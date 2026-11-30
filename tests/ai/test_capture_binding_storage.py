@@ -107,7 +107,7 @@ async def test_capture_binding_and_owner_rollback_together(
 
         async def fail_after_content(self: ContentArchive, transaction: StateTransaction, prepared: PreparedArchive) -> None:
             await original(self, transaction, prepared)
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         with monkeypatch.context() as patch:
             patch.setattr(ContentArchive, "publish", fail_after_content)

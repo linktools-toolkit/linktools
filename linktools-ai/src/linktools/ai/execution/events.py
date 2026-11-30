@@ -110,7 +110,7 @@ def project_event_payload(
         if not include_output_preview:
             return {}
         if not isinstance(payload, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         fields = {"text", "preview_field", "preview_seq", "agent_run_seq", "model_request_seq",
                   "stream_attempt_seq", "part_index", "part_start", "stream_truncated"}
         return {key: value for key, value in payload.items() if key in fields}
@@ -123,13 +123,13 @@ def project_event_payload(
         ExecutionEventType.MODEL_ATTEMPT_FINISHED.value,
     }:
         if not isinstance(payload, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return dict(payload)
     fields = _BOUNDARY_METADATA_FIELDS.get(event_type)
     if fields is None:
         return {}
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return {key: value for key, value in payload.items() if key in fields}
 
 
@@ -459,7 +459,7 @@ class LiveExecutionEventBroker:
     ) -> None:
         event_name = str(event_type)
         if not isinstance(event_type, str) or not event_name:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if execution_id not in self._base_event_seqs:
             return
         if durable_seq is None:
@@ -467,7 +467,7 @@ class LiveExecutionEventBroker:
                 self._pending_event_counts.get(execution_id, 0) + 1
             )
         elif durable_seq < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         if execution_id in self._replay_required:
             if durable_seq is not None:
@@ -566,7 +566,7 @@ class LiveExecutionEventBroker:
         if lease is None:
             return None
         if lease.base_event_seq is None:
-            raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_NOT_READY)
         self._prepared.pop(execution_id, None)
         subscription = _LiveSubscription(self, execution_id, self._max_bytes)
         self._subscriptions.setdefault(execution_id, set()).add(subscription)
@@ -1001,7 +1001,7 @@ class DefaultEventService:
         except Exception as error:
             raise ExecutionStreamFailure(error) from error
         if base_event_seq is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if live is None:
             try:
                 live = self._live.subscribe(execution_id)
@@ -1032,10 +1032,10 @@ class DefaultEventService:
                 )
                 items = tuple(item for item in page.items if item.event_seq <= base_event_seq)
                 if not items:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 for event in items:
                     if event.event_seq != cursor + 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     cursor = event.event_seq
                     yield ExecutionStreamEvent(
                         event.execution_id,
@@ -1069,7 +1069,7 @@ class DefaultEventService:
                             continue
                         yield event
                     if skipped != ephemeral_semantic_count:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     return
                 if replay_cursor is not None:
                     if isinstance(item, ExecutionDelta):
@@ -1163,7 +1163,7 @@ class DefaultEventService:
                 expected_event_seq = cursor + ephemeral_semantic_count + 1
                 if item.durable_seq != expected_event_seq:
                     if item.durable_seq < expected_event_seq:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     async for event in self._catch_up_live_gap(
                         execution_id, principal.tenant_id, item, after_event_seq=cursor,
                     ):
@@ -1210,7 +1210,7 @@ class DefaultEventService:
             tenant_id=principal.tenant_id,
         )
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if execution.status in _OBSERVATION_BOUNDARY_STATUSES:
             if cursor >= execution.event_seq:
                 return
@@ -1225,23 +1225,23 @@ class DefaultEventService:
                     continue
                 yield event
             if skipped != ephemeral_semantic_count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def _catch_up_live_gap(
         self, execution_id: str, tenant_id: str,
         item: _LiveEvent, *, after_event_seq: int,
     ) -> AsyncIterator[ExecutionStreamEvent]:
         if item.durable_seq is None or item.durable_seq <= after_event_seq:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         confirmed = await self._read_durable(
             execution_id, tenant_id=tenant_id, after_event_seq=item.durable_seq - 1, limit=1,
         )
         if confirmed.items != (ExecutionEvent(
             execution_id, item.durable_seq, item.event_type, item.payload,
         ),):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         # Catch up through this confirmed event without dropping future live deltas.
         # Previously delivered provisional events may be delivered again.
         cursor = after_event_seq
@@ -1251,11 +1251,11 @@ class DefaultEventService:
                 limit=min(200, item.durable_seq - cursor),
             )
             if not page.items:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             for event in page.items:
                 if (event.execution_id != execution_id or event.event_seq != cursor + 1
                         or event.event_seq > item.durable_seq):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 cursor = event.event_seq
                 yield ExecutionStreamEvent(
                     event.execution_id, event.event_seq, event.event_type, event.payload,
@@ -1424,7 +1424,7 @@ class DefaultEventService:
                             while prefetched and cursor < target:
                                 event = prefetched.popleft()
                                 if event.event_seq != cursor + 1:
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                                 cursor = event.event_seq
                                 yield SharedStreamEvent(
                                     execution_id, cursor, event.event_type, event.payload,
@@ -1521,7 +1521,7 @@ class DefaultEventService:
                 poll_backoff = 1.0
                 for event in page.items:
                     if event.event_seq != cursor + 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     cursor = event.event_seq
                     yield ExecutionStreamEvent(
                         event.execution_id,
@@ -1533,7 +1533,7 @@ class DefaultEventService:
                         return
                 continue
             if terminal_high_water is not None and cursor < terminal_high_water:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             failure = self._worker_failure(execution_id, tenant_id=tenant_id)
             if failure is not None:
                 raise failure
@@ -1551,7 +1551,7 @@ class DefaultEventService:
                         ErrorCode.STORAGE_RECOVERY_REQUIRED,
                         safe_details={"reason": "pending_execution_unavailable"},
                     )
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if execution is not None and execution.status in _OBSERVATION_BOUNDARY_STATUSES:
                 if cursor >= execution.event_seq:
                     return
@@ -1618,7 +1618,7 @@ class DefaultEventService:
             execution_id, tenant_id=principal.tenant_id,
         ))
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(principal, AuthorizationAction.EVENT_READ, header)
         await self._authorization.authorize(principal, AuthorizationAction.EXECUTION_READ, header)
         return pending is not None

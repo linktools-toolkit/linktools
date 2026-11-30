@@ -75,7 +75,7 @@ async def test_payload_partition_preserves_custom_state_isolation_and_rollback(t
 
         async def fail(transaction) -> None:
             assert await transaction.delete_record(key, expected_storage_revision=original.storage_revision)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "rollback payload deletion", safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "rollback payload deletion")
 
         with pytest.raises(AIError) as raised:
             await store.mutate(fail)

@@ -28,7 +28,7 @@ def _merge_repository_instructions(
         return initial
     initial_sources = {document.source for document in initial.documents}
     if any(document.source in initial_sources for document in overlay.documents):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return RepositoryInstructions((*initial.documents, *overlay.documents))
 
 
@@ -49,7 +49,7 @@ def _instruction_paths(
         ):
             paths.extend(value)
             continue
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return tuple(paths)
 
 async def _discover_repository_overlay(
@@ -107,14 +107,14 @@ def _validate_repository_instruction_overlay(
     overlay: RepositoryInstructions | None,
 ) -> None:
     if execution.recovery is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     reference = execution.recovery.repository_instruction_overlay
     if reference is None:
         if overlay is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return
     if overlay is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     RepositoryInstructionPayload.from_reference(reference, source_domain=PersistenceDomain.CHECKPOINT)
 
 

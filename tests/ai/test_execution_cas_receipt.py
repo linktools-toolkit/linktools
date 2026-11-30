@@ -46,7 +46,7 @@ async def test_cas_receipt_matches_committed_owner_and_outer_rollback(tmp_path: 
                 initial.execution_id, tenant_id='tenant', expected_revision=1,
                 next_record=replace(candidate, revision=2),
             )
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         with pytest.raises(AIError) as aborted:
             await repository.state_store.mutate(abort)
@@ -94,7 +94,7 @@ async def test_input_context_does_not_publish_unconfirmed_or_retired_owner(outco
                 result = await original(callback)
                 if depth == 1:
                     if outcome == 'unknown':
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                     backend._turn_owners[initial.execution_id] = SimpleNamespace(observed=None)
                 return result
             finally:

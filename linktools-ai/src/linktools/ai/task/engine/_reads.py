@@ -28,7 +28,7 @@ class TaskExecutionReads:
             return self._tasks
         port = self._ports.get(execution_id) or self._ports.get(record.root_execution_id)
         if port is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
         return port
 
     async def _authorized(
@@ -41,7 +41,7 @@ class TaskExecutionReads:
             return self._tasks, view
         port = self._ports.get(execution_id) or self._ports.get(view.root_execution_id)
         if port is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
         return port, None
 
     async def inspect(self, execution_id: str, *, principal: Principal) -> ExecutionView:

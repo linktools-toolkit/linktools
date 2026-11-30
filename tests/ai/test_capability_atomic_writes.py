@@ -210,7 +210,7 @@ class _Capability(AbstractCapability[AgentContext[None]]):
             self.probe.entered.set()
             await self.probe.release.wait()
         if self.id in self.probe.fail:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "injected capability conflict", safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "injected capability conflict")
 
 
 class _Audit(_Capability):
@@ -475,7 +475,7 @@ async def test_lost_commit_reply_is_resolved_before_acknowledging_the_buffer(tmp
             result = await original(stores, callback)
             if opened.probe.writes:
                 assert await buffer.pending() == 2 and buffer.acknowledged == []
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "commit reply was lost", safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "commit reply was lost")
             return result
 
         with monkeypatch.context() as patch:
@@ -499,7 +499,7 @@ async def test_unresolved_commit_outcome_retains_all_entries_until_receipt_readb
 
         async def lost_reply(stores, callback):
             await original(stores, callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "commit reply was lost", safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "commit reply was lost")
 
         original_readback = group.read_many
 

@@ -203,7 +203,7 @@ async def test_failed_or_uncertain_commit_does_not_confirm_event_source(store, m
         await original(context, callback, **kwargs)
         if failure == "cancelled_ack":
             raise asyncio.CancelledError()
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
     with monkeypatch.context() as patch:
         patch.setattr(type(adapter.storage_context), "run_mutation", fail)

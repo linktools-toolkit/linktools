@@ -119,7 +119,7 @@ async def test_sql_preprotected_first_clock_error_keeps_existing_caught_error_co
 ):
     record = replace(_record(1), lease_owner="owner", lease_fence=7,
                      lease_expires_at=_STAMP + timedelta(seconds=30))
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) if error_kind == "unavailable" else asyncio.CancelledError()
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE) if error_kind == "unavailable" else asyncio.CancelledError()
     async with _open_store("sql", tmp_path / "sql") as store:
         if source != "insert":
             await store.mutate(lambda tx: tx.insert_record(record))
@@ -150,7 +150,7 @@ async def test_sql_preprotected_lease_write_failure_aborts_even_when_caught(
 ):
     record = replace(_record(1), lease_owner="owner", lease_fence=7,
                      lease_expires_at=_STAMP + timedelta(seconds=30))
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) if error_kind == "unavailable" else asyncio.CancelledError()
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE) if error_kind == "unavailable" else asyncio.CancelledError()
     async with _open_store("sql", tmp_path / "sql") as store:
         if source != "insert":
             await store.mutate(lambda tx: tx.insert_record(record))

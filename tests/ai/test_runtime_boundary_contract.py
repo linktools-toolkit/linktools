@@ -46,7 +46,7 @@ class _AllowAuthorization:
 class _DenyAuthorization:
     async def authorize(self, principal: object, action: object, resource: object) -> None:
         del principal, action, resource
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 class _ExecutionRepository:
@@ -260,7 +260,7 @@ async def test_wait_authorizes_before_abandoning_stream() -> None:
         action: object,
     ) -> object:
         del execution_id, principal, action
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     service._manager = SimpleNamespace(load_result_authorized=denied)
     principal = Principal("principal", "tenant", "service")
@@ -448,7 +448,7 @@ async def test_event_list_authorizes_before_reading_and_preserves_page(denied_at
     principal = Principal("principal", "tenant", "service")
     header = ResourceRef(ResourceKind.EXECUTION, "execution", "tenant")
     actions: list[AuthorizationAction] = []
-    error = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    error = AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     async def authorize(actor: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
         assert actor is principal
@@ -511,7 +511,7 @@ async def test_event_broker_preserves_typed_failures(
 ) -> None:
     from linktools.ai.observe.stream import ExecutionStreamFailure
 
-    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) if typed else OSError("broker failed")
+    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE) if typed else OSError("broker failed")
     broker = LiveExecutionEventBroker()
     broker.register_local_producer("execution", 0)
 
@@ -533,7 +533,7 @@ async def test_live_subscription_preserves_typed_failures(operation: str, typed:
     from linktools.ai.execution.events import _close_live, _iterate_live, _wait_live_activity
     from linktools.ai.observe.stream import ExecutionStreamFailure
 
-    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) if typed else OSError("broker failed")
+    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE) if typed else OSError("broker failed")
 
     class Subscription:
         def __aiter__(self):
@@ -576,7 +576,7 @@ async def test_live_stream_missing_base_sequence_is_authoritative(
 
 @pytest.mark.asyncio
 async def test_live_close_authoritative_error_overrides_optional_broker_error():
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     class Live(LiveExecutionEventBroker):
         def __init__(self):
             super().__init__()

@@ -112,7 +112,7 @@ async def test_memory_capture_retry_resolves_committed_partial_seed(
             await apply_write(record, expected_revision=expected_revision, operation=operation)
             if cancelled:
                 raise asyncio.CancelledError()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as patch:
             patch.setattr(state.memory.records, "apply_write", lose_acknowledgment)

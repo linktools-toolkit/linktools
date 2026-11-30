@@ -69,7 +69,7 @@ class _Authorization:
         self.calls.append("authorize")
         assert action is AuthorizationAction.EXECUTION_READ
         if not self.allowed:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 class _Service:

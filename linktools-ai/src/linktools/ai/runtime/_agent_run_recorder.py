@@ -184,15 +184,15 @@ class AgentRunRecorder:
     def stage_run_source(self, record: NativeRunRecord) -> None:
         """Pass admitted native metadata without treating it as a commit receipt."""
         if record.run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if isinstance(self._store, RuntimeAgentRunStore):
             self._store.stage_run_source(record)
 
     async def register_agent_run(self, record: AgentRunRecord) -> None:
         if record.agent_run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if self._run is not None and self._run != record:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         self._run = record
         await self._store.register_agent_run(record, execution_id=self._execution_id)
         # Native StepPersistence registers a fresh run for each attempt; a
@@ -212,7 +212,7 @@ class AgentRunRecorder:
             if observed.pending is not None:
                 self._restored_pending = True
                 if len(observed.pending.parts) != len(observed.pending_keys):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 tool_timings = ((observed.pending.metadata or {}).get(TOOL_ELAPSED_MS_METADATA_KEY)
                                 if isinstance(observed.pending, ModelRequest) else None)
                 for key, part in zip(observed.pending_keys, observed.pending.parts):
@@ -237,13 +237,13 @@ class AgentRunRecorder:
                 if isinstance(part, ToolCallPart) and part.tool_call_id:
                     previous_call = self._restored_tool_calls.get(part.tool_call_id)
                     if previous_call is not None and not self._same_tool_call(previous_call, part):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     self._restored_tool_calls[part.tool_call_id] = part
                 if (isinstance(part, ToolReturnPart) and part.tool_call_id
                         and not self._is_interrupted_tool_placeholder(part)):
                     previous_result = self._tool_results.get(part.tool_call_id)
                     if previous_result is not None and not self._same_tool_result(previous_result, part):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     self._tool_results[part.tool_call_id] = part
         events = await self._store.list_events(agent_run_id=record.agent_run_id)
         for event in events:
@@ -257,19 +257,19 @@ class AgentRunRecorder:
                     or not model_request_seq.isdigit()
                     or int(model_request_seq) < 1
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 message_index = int(message_seq) - 1
                 if message_index >= len(self._transcript_messages):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 response = self._transcript_messages[message_index]
                 if not isinstance(response, ModelResponse):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 replayed_indices: list[int] = []
                 seen_call_ids: set[str] = set()
                 for part_index, part in enumerate(response.parts):
                     if isinstance(part, ToolCallPart):
                         if part.tool_call_id in seen_call_ids:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                         seen_call_ids.add(part.tool_call_id)
                         if part.tool_call_id in self._tool_call_origins:
                             replayed_indices.append(part_index)
@@ -277,7 +277,7 @@ class AgentRunRecorder:
                             self._tool_call_origins[part.tool_call_id] = (int(model_request_seq), int(message_seq), part_index)
                 replayed = event.metadata.get(REPLAYED_TOOL_CALL_INDICES_METADATA_KEY)
                 if replayed != (json.dumps(replayed_indices) if replayed_indices else None):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if event.tool_call_id is not None and event.event_type.startswith(
                 "TOOL_CALL_"
             ) and not (
@@ -291,18 +291,18 @@ class AgentRunRecorder:
 
     async def append_event(self, event: StepEvent) -> None:
         if event.agent_run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self._store.append_event(event, execution_id=self._execution_id)
 
     async def record_native_event(self, run: NativeRunRecord, source: NativeStepEvent) -> None:
         """Keep the original Trace position while staging the canonical native lifecycle."""
         if not isinstance(self._store, RuntimeAgentRunStore) or self._run is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         event_index = self._next_event_index
         event = self._store.project_native_event(source, event_index=event_index)
         if (run.run_id != self._agent_run_id or source.run_id != run.run_id
                 or event.agent_run_id != self._run.agent_run_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self._store.stage_native_event(run, source, event)
         self._next_event_index += 1
         await self.append_event(event)
@@ -320,7 +320,7 @@ class AgentRunRecorder:
     ) -> None:
         run = self._run
         if run is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if tool_call_id is not None and event_type.startswith("TOOL_CALL_") and not (
             event_type == "TOOL_CALL_FAILED" and metadata is not None
             and metadata.get(TOOL_ERROR_CODE_METADATA_KEY) == ErrorCode.TOOL_EFFECT_UNKNOWN.value
@@ -353,7 +353,7 @@ class AgentRunRecorder:
 
     async def save_checkpoint(self, checkpoint: AgentRunCheckpoint) -> None:
         if checkpoint.agent_run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         accepts_frozen = (self._checkpoint_sink_accepts_frozen if self._checkpoint_sink is not None
                           else type(self._store) in (RuntimeAgentRunStore, StagingAgentRunStore))
         if not accepts_frozen:
@@ -428,7 +428,7 @@ class AgentRunRecorder:
                     previous = self._tool_results.get(part.tool_call_id)
                     if previous is not None:
                         if not self._same_tool_result(previous, part):
-                            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_CONFLICT)
                         if part.tool_call_id in self._restored_tool_results:
                             continue
                         part = previous
@@ -448,7 +448,7 @@ class AgentRunRecorder:
                     and not self._is_interrupted_tool_placeholder(part)):
                 previous = self._tool_results.get(part.tool_call_id)
                 if previous is not None and not self._same_tool_result(previous, part):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 self._tool_results[part.tool_call_id] = part
         local_index = len(self._transcript_messages)
         self._transcript_messages = self._message_archive.append(self._transcript_messages, (frozen,))
@@ -472,13 +472,13 @@ class AgentRunRecorder:
             captured = self._transcript_messages[sequence - 1]
             if (not isinstance(captured, ModelResponse) or part_index < 0 or part_index >= len(captured.parts)
                     or captured.parts[part_index] != part):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             self._pending_parts.pop(f"part:{part_index}", None)
             return sequence
         if complete and isinstance(part, ToolCallPart) and part.tool_call_id in self._tool_call_origins:
             previous = self._restored_tool_calls.get(part.tool_call_id)
             if previous is None or not self._same_tool_call(previous, part):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         key = f"part:{part_index}"
         self._pending_parts[key] = freeze_model_messages(
             (ModelResponse(parts=[part]),)
@@ -491,7 +491,7 @@ class AgentRunRecorder:
         key = f"part:{part_index}"
         pending = self._pending_parts.get(key)
         if not isinstance(pending, ModelResponse) or len(pending.parts) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         self._pending_parts[key] = replace(pending, parts=[delta.apply(pending.parts[0])])
 
     def stage_tool_result(self, part: ToolReturnPart) -> None:
@@ -518,7 +518,7 @@ class AgentRunRecorder:
         """Retain the admitted identity for later immutable tool event facts."""
         prior = self._tool_operation_ids.get(tool_call_id)
         if prior is not None and prior != operation_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         self._tool_operation_ids[tool_call_id] = operation_id
 
     def remember_tool_execution(
@@ -595,7 +595,7 @@ class AgentRunRecorder:
         recorded = self._tool_events.get(part.tool_call_id, set())
         if previous is not None:
             if not self._same_tool_result(previous, part):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             if recorded.intersection({"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"}):
                 return
         else:
@@ -810,14 +810,14 @@ class AgentRunRecorder:
                 continue
             call_id = part.tool_call_id
             if not isinstance(call_id, str) or not call_id or call_id in seen_call_ids:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             seen_call_ids.add(call_id)
             if (preview := self._preview_tool_arguments(fact, part)) is not None:
                 previews[call_id] = preview
             if call_id in self._tool_call_origins:
                 previous_call = self._restored_tool_calls.get(call_id)
                 if previous_call is None or not self._same_tool_call(previous_call, part):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
                 replayed_indices.append(part_index)
             else:
                 new_calls[call_id] = part_index
@@ -894,7 +894,7 @@ class AgentRunRecorder:
     ) -> None:
         run = self._run
         if run is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         event_types = {
             "started": "MODEL_REQUEST_STARTED",
             "completed": "MODEL_REQUEST_SUCCEEDED",
@@ -903,7 +903,7 @@ class AgentRunRecorder:
         }
         event_type = event_types.get(phase)
         if event_type is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         captured_response = None
         if fact.purpose == "agent" and phase == "completed" and response is not None:
             captured_response = self._capture_model_response(fact, response)

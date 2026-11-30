@@ -95,7 +95,7 @@ class DefaultApprovalService:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             arguments = await _decode_arguments(self._objects, item.arguments_payload)
             views.append(
                 ApprovalView(
@@ -122,13 +122,13 @@ class DefaultApprovalService:
             continuation, execution_id, request.approval_id, tenant_id=request.principal.tenant_id,
         )
         if pending is None:
-            raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.APPROVAL_CONFLICT)
         record = await self._approvals.get(
             request.approval_id,
             tenant_id=request.principal.tenant_id,
         )
         if record is None or record.execution_id != execution_id:
-            raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.APPROVAL_CONFLICT)
         decision_digest = _decision_digest(request)
         idempotency_key = request.idempotency_key
 
@@ -174,7 +174,7 @@ class DefaultApprovalService:
                 frontier, self._approvals.state_store, settle, read_exact=read_exact,
             )
         if updated is None or updated.decision is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _logger.info(
             "approval resolved: execution=%s approval=%s decision=%s",
             execution_id,
@@ -194,7 +194,7 @@ class DefaultApprovalService:
     async def _waiting(self, execution_id: str | SessionTurnKey, *, principal: Principal, action: AuthorizationAction):
         if isinstance(execution_id, SessionTurnKey):
             if self._session_deferred is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             current = await self._session_deferred.read(execution_id, principal=principal, action=action)
             return (None, None) if current is None else current
         execution = await self._waiting_execution(execution_id, principal=principal, action=action)
@@ -211,7 +211,7 @@ class DefaultApprovalService:
             lambda _transaction: self._executions.get(execution_id, tenant_id=principal.tenant_id)
         )
         if execution is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(
             principal, action,
             ResourceRef(
@@ -223,7 +223,7 @@ class DefaultApprovalService:
             return None
         if (execution.recovery_state is not ExecutionRecoveryState.WAITING
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return execution
 
     async def _reconcile(self, execution_id: str, tenant_id: str) -> None:
@@ -274,17 +274,17 @@ def _pending_approval(
 async def _decode_arguments(objects: ObjectStore, payload: StoredPayload) -> object:
     if payload.kind == "inline":
         if payload.encoding not in {"json", "base64"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             value = payload.decode()
             return normalize_json_value(json.loads(value) if payload.encoding == "base64" else value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     try:
         raw = await read_runtime_object(objects, payload.ref)
         return normalize_json_value(json.loads(raw.decode("utf-8")))
     except (UnicodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def _decision_digest(request: ApprovalDecisionRequest) -> str:

@@ -96,10 +96,10 @@ async def execute_sql_metric_query(
     ):
         scanned = await session.scalar(text(_scan_count_sql()), params)
         if scanned is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         scanned_count = int(scanned)
         if scanned_count > plan.max_scanned_observations:
-            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
         return _MetricQueryPushdownResult(
             rows=(
                 _MetricQueryPushdownRow(
@@ -537,7 +537,7 @@ def _indicator_condition(
 ) -> str:
     field = plan.indicator_field
     if field not in {"status", "error_code"} or not plan.indicator_values:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     values = []
     for index, value in enumerate(plan.indicator_values):
         parameter = f"indicator_{index}"
@@ -700,7 +700,7 @@ def _measurement_reduce_sql(
         MetricAggregation.RATE,
     }:
         return _measurement_sum_sql(dialect_name, aggregation, partition_columns)
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _measurement_sum_sql(
@@ -1104,12 +1104,12 @@ def _validate_scan_count(
     plan: _MetricQueryPushdownPlan,
 ) -> None:
     if not rows:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if int(rows[0]["scanned_count"]) > plan.max_scanned_observations:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
     record_error = rows[0].get("record_error")
     if record_error is not None:
-        raise AIError(ErrorCode(record_error), safe_details={})
+        raise AIError.from_durable(ErrorCode(record_error), phase="metric_record_verify")
 
 
 def _decode_aggregate_rows(
@@ -1119,7 +1119,7 @@ def _decode_aggregate_rows(
     _validate_scan_count(rows, plan)
     materialized = [row for row in rows if row["sample_count"] is not None]
     if len(materialized) > _result_row_limit(plan):
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
     decoded = tuple(
         _decode_row(row, plan, selected=False)
         for row in materialized
@@ -1136,13 +1136,13 @@ def _decode_measurement_rows(
     extracted = int(rows[0]["extracted_count"])
     invalid = int(rows[0]["invalid_count"])
     if invalid:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if extracted > plan.max_extracted_samples:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
 
     materialized = [row for row in rows if row.get("sample_count") is not None]
     if len(materialized) > _result_row_limit(plan):
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
     selected = plan.aggregation in _SELECTED_MEASUREMENT_AGGREGATIONS
     decoded = tuple(
         _decode_row(row, plan, selected=selected)
@@ -1150,7 +1150,7 @@ def _decode_measurement_rows(
     )
     _validate_groups(decoded, plan)
     if sum(row.sample_count for row in decoded) != extracted:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return _MetricQueryPushdownResult(rows=decoded)
 
 
@@ -1164,18 +1164,18 @@ def _decode_row(
     for index in range(len(plan.group_by)):
         value = row[f"g{index}"]
         if value is not None and not isinstance(value, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         group_values.append(value)
 
     bucket_index = row.get("bucket_index")
     if bucket_index is not None:
         bucket_index = int(bucket_index)
         if not 0 <= bucket_index < plan.bucket_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     sample_count = int(row["sample_count"])
     if sample_count < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     selected_value = (
         _coerce_sample_number(row.get("selected_value")) if selected else None
@@ -1187,7 +1187,7 @@ def _decode_row(
                 high = _coerce_aggregate_number(row["integer_sum_high"])
                 low = _coerce_aggregate_number(row["integer_sum_low"])
                 if not isinstance(high, int) or not isinstance(low, int):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 sample_sum = high * _SUM_LIMB_BASE + low
             else:
                 sample_sum = _coerce_aggregate_number(row["sample_sum"])
@@ -1206,45 +1206,45 @@ def _coerce_sample_number(value: object) -> int | float | None:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if isinstance(value, int):
         if not _INT64_MIN <= value <= _INT64_MAX:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return 0.0 if value == 0.0 else value
     if isinstance(value, str):
         try:
             decoded = json.loads(value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         return _coerce_sample_number(decoded)
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _coerce_aggregate_number(value: object) -> int | float | None:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if isinstance(value, int):
         return value
     if isinstance(value, float):
         if math.isnan(value):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return 0.0 if value == 0.0 else value
     if isinstance(value, Decimal):
         if not value.is_finite():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if value == value.to_integral_value():
             return int(value)
         floating = float(value)
         if not math.isfinite(floating):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return 0.0 if floating == 0.0 else floating
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _validate_groups(
@@ -1254,11 +1254,11 @@ def _validate_groups(
     if plan.group_by:
         groups = {row.group for row in rows}
         if len(groups) > plan.max_groups:
-            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
         if len(groups) * plan.bucket_count > plan.max_result_points:
-            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
     elif plan.bucket_count > plan.max_result_points:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
 
 
 __all__: list[str] = []

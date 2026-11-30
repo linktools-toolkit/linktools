@@ -64,7 +64,7 @@ def capture_contributions(
     for item in captured:
         identity = (item.kind, item.id, item.revision)
         if identity in identities:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         identities.add(identity)
     declarations = sorted(
         (item for item in captured if item.kind != "capability"),
@@ -88,11 +88,11 @@ class AgentDeclarationLoader:
             self._defaults: Mapping[str, JsonValue] | None = None
         else:
             if not isinstance(defaults, Mapping):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             try:
                 self._defaults = ImmutableJsonMapping(defaults)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
             AgentSpecAdapter().from_mapping(
                 {"system_prompt": ""},
                 logical_id="defaults-validation",
@@ -150,7 +150,7 @@ async def _load_agents(
         try:
             validate_logical_id(logical_id)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
         result.append(adapter.decode_markdown(data, logical_id=logical_id, defaults=defaults))
     return result
 
@@ -170,7 +170,7 @@ async def _load_skills(
         try:
             validate_logical_id(logical_id)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
         value = adapter.decode_markdown(data, logical_id=logical_id)
         prefix = f"{logical_id}/"
         resource_entries: list[tuple[str, CapabilityLoadEntry]] = []
@@ -198,7 +198,7 @@ async def _load_skills(
                 try:
                     mode = await asyncio.to_thread(_local_skill_resource_mode, path, declaration_path)
                 except (OSError, RuntimeError) as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
                 if mode is None:
                     continue
             resources.append(SkillResource(relative, ref, mode))
@@ -256,7 +256,7 @@ def _bind_mcp_declaration(
     if root is None:
         return CapabilityContribution.from_declaration(value)
     if context is None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
     resources = tuple(
         (relative, candidate.key)
@@ -286,7 +286,7 @@ def _bind_mcp_contribution(
         or contribution.kind != "mcp"
         or not isinstance(contribution.value, MCPServerSpec)
     ):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     value = contribution.value
     contract = contribution.contract
     is_bound = any(
@@ -302,17 +302,17 @@ def _bind_mcp_contribution(
     if root is None:
         return CapabilityContribution.from_mcp_contract(contract, value)
     if context is None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
     source_id = contract.get("asset_source_id")
     if source_id != context.group_id or versions is None:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     paths: set[str] = set()
     keys = tuple(ref.key for ref in versions)
     for key in keys:
         relative = mcp_resource_path(key, root)
         if relative is None:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         paths.add(relative)
     validate_resource_tree(paths)
     _validate_resource_arguments(value.args, paths)
@@ -320,10 +320,10 @@ def _bind_mcp_contribution(
         current = context.bind_versions(keys)
     except AIError as error:
         if error.code is ErrorCode.SNAPSHOT_CONFLICT:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
         raise
     if current != versions:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
     return CapabilityContribution.from_mcp_contract(contract, value)
 
 
@@ -339,7 +339,7 @@ async def _load_rules(
         try:
             validate_logical_id(entry.key.id[:-3])
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
     entries = tuple(
         entry
         for entry in candidates
@@ -364,7 +364,7 @@ def _validate_resource_arguments(
         relative = argument[len("resource:") :]
         validate_resource_path(relative)
         if relative not in available:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
 
 def _package_declarations(
@@ -379,7 +379,7 @@ def _package_declarations(
         suffix = next(suffix for suffix in suffixes if entry.key.id.endswith(suffix))
         root = entry.key.id[: -len(suffix)]
         if not root or root in root_ids:
-            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
         root_ids.append(root)
     _validate_package_roots(tuple(sorted(root_ids)))
     return tuple(sorted(declarations, key=lambda entry: entry.key.id))
@@ -389,7 +389,7 @@ def _validate_package_roots(roots: Sequence[str]) -> None:
     for index, root in enumerate(roots):
         for other in roots[index + 1 :]:
             if other.startswith(f"{root}/") or root.startswith(f"{other}/"):
-                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
 
 
 def _inside_package(identifier: str, roots: Sequence[str]) -> bool:

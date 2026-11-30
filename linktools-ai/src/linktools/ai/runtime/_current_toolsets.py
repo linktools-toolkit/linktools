@@ -75,12 +75,12 @@ def create_business_toolset(
     for candidate in candidates:
         metadata = candidate.contract.get("metadata")
         if not isinstance(metadata, Mapping):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         tool_class = tool_class_from_metadata(metadata)
         if tool_class in {"memory", "filesystem.read", "filesystem.write", "shell"}:
             continue
         if tool_class != "business" or candidate.id in reserved_tool_names:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         tool = candidate.materialize_tool()
         requires_approval = manage_approval and tool.requires_approval
         if requires_approval:
@@ -225,7 +225,7 @@ def _candidate_mcp_binding(
     versions = codec.decode_binding_payload(contract, declaration=server)
     source_id = contract.get("asset_source_id")
     if source_id is not None and not isinstance(source_id, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     current_policy = (
         {"version": 1, "boundary": "host-network"} if response_fixture is not None
         else dict(_mcp_execution_policy(server, workspace_backend))
@@ -237,9 +237,9 @@ def _candidate_mcp_binding(
         policy = codec.normalize_execution_policy(retained_policy)
         if (response_fixture is None and
                 {key: value for key, value in policy.items() if key != "tool_effect_policy"} != current_policy):
-            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
     else:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return _MCPBinding(versions, source_id, policy)
 
 
@@ -369,7 +369,7 @@ class _MCPToolsetScope(AbstractToolset[AgentContext[object]]):
 
     async def get_tools(self, ctx: RunContext[AgentContext[object]]) -> dict[str, ToolsetTool[AgentContext[object]]]:
         if self._inner is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._inner.get_tools(ctx)
 
     async def get_instructions(self, ctx: RunContext[AgentContext[object]]) -> str | InstructionPart | Sequence[str | InstructionPart] | None:
@@ -377,7 +377,7 @@ class _MCPToolsetScope(AbstractToolset[AgentContext[object]]):
 
     async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: RunContext[AgentContext[object]], tool: ToolsetTool[AgentContext[object]]) -> Any:
         if self._inner is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._inner.call_tool(name, tool_args, ctx, tool)
 
 

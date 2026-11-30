@@ -180,7 +180,7 @@ async def test_refresh_cleans_admission_before_page_errors(
             async def unavailable(*args, **kwargs):
                 record = await state.conversation.sessions.get("session", tenant_id="tenant")
                 assert record.active_execution_id is None
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             monkeypatch.setattr(state.conversation.sessions, "timeline_head", unavailable)
         with pytest.raises(AIError) as error:
             await service.refresh("session", principal=_PRINCIPAL, **kwargs)

@@ -123,7 +123,7 @@ async def test_inspect_preserves_scorer_graph_read_boundaries_without_saved_scor
     async def read_trials(value, actor):
         return (TrialView(trial, value.manifest.trials[0].case_ref, "target", 1),), {}
 
-    failure = AIError(ErrorCode.AUTHORIZATION_DENIED if boundary == "author" else ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    failure = AIError(ErrorCode.AUTHORIZATION_DENIED if boundary == "author" else ErrorCode.STORAGE_INTEGRITY_ERROR)
     graph_reads = 0
 
     async def read_graph(intent, actor):

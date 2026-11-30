@@ -127,7 +127,7 @@ async def test_admission_cancellation_preserves_authorization_and_request_identi
         ) -> None:
             authorized_resources.append(resource)
             if action is self.denied:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await super().authorize(principal, action, resource)
 
     authorization = Authorization(PRINCIPAL.tenant_id)

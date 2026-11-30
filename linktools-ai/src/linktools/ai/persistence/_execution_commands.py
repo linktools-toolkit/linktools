@@ -56,7 +56,7 @@ class ExecutionStateCommands:
         audit_events: Sequence[ExecutionEventAppend] = (),
     ) -> ExecutionTerminalCommitResult:
         if not commit.execution.durable_trace and (agent_run is not None or step_events or checkpoints):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if isinstance(self._executions, ExecutionRepositoryImpl):
             await self._executions.prepare_content(replace(commit.execution, result=commit.result))
         prepared_checkpoints = ()
@@ -109,10 +109,10 @@ class ExecutionStateCommands:
                 and agent_run is not None
                 and (step_events or checkpoints)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if self._steps is not None and agent_run is not None:
                 if step_transaction is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
                 await self._steps.sync_projection_in_transaction(
                     step_transaction,
                     agent_run,
@@ -178,7 +178,7 @@ class ExecutionStateCommands:
             if execution.result is not None:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}),
+                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
                 )
             return CommitObservation(DurableCommitState.NOT_COMMITTED)
 
@@ -200,21 +200,20 @@ class ExecutionStateCommands:
         )
         if outcome.state is DurableCommitState.COMMITTED:
             if outcome.value is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if outcome.cancelled:
                 raise asyncio.CancelledError
             return outcome.value
         if outcome.state is DurableCommitState.NOT_COMMITTED:
             if outcome.error is not None:
                 raise outcome.error
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "terminal checkpoint left partial durable state",
-                safe_details={},
             ) from outcome.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from outcome.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_terminal_checkpoint_commit"}) from outcome.error
 
 
 def _execution_history_seal(

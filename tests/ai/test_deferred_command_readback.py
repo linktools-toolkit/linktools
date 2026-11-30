@@ -114,7 +114,7 @@ async def test_deferred_readback_preserves_uncommitted_error(tmp_path: Path, mon
     async with Persistence.open("readback", tenant_id="tenant", storage=_storage(backend, tmp_path)) as state:
         operation, _, _, _, approvals, calls = await _prepare(state, phase)
         before = await _facts(state, approvals, calls)
-        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
         _fail_before(monkeypatch, state.execution.executions.state_store.storage_group, failure)
         with pytest.raises(AIError) as caught:
             await operation()
@@ -133,7 +133,7 @@ async def test_deferred_readback_accepts_independent_member_changes(tmp_path: Pa
         else:
             await _resolve_members(state, approvals, calls)
         before = await _facts(state, approvals, calls)
-        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
         _fail_before(monkeypatch, state.execution.executions.state_store.storage_group, failure)
         with pytest.raises(AIError) as caught:
             await operation()
@@ -157,7 +157,7 @@ async def test_deferred_readback_recognizes_lost_ack_with_resolved_members(tmp_p
             await original(stores, callback)
             if phase == "pause":
                 await _resolve_members(state, approvals, calls)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_ack)
         result = await operation()
@@ -199,7 +199,7 @@ async def test_deferred_readback_rejects_inconsistent_target(tmp_path: Path, mon
             monkeypatch.setattr(group, "mutate", original)
             await original(stores, callback)
             await repository.state_store.mutate(break_member)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", lose_ack)
         with pytest.raises(AIError) as caught:
@@ -228,7 +228,7 @@ async def test_deferred_readback_rejects_cancel_target_with_pending_members(tmp_
                 recovery=replace(waiting.recovery, pending_tools=None),
             ))
             # The real execution component committed, but no member cancellation did.
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", partial)
         with pytest.raises(AIError) as caught:
@@ -245,10 +245,10 @@ async def test_deferred_readback_unavailable_stays_unknown(tmp_path: Path, monke
     async with Persistence.open("readback", tenant_id="tenant", storage=_storage("memory", tmp_path)) as state:
         operation, _, _, _, _, _ = await _prepare(state, phase)
         group = state.execution.executions.state_store.storage_group
-        _fail_before(monkeypatch, group, AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}))
+        _fail_before(monkeypatch, group, AIError(ErrorCode.STORAGE_UNAVAILABLE))
 
         async def unavailable(stores, callback):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         with monkeypatch.context() as reads:
             reads.setattr(group, "read_many", unavailable)
@@ -266,7 +266,7 @@ async def test_deferred_readback_different_source_frontier_stays_unknown(tmp_pat
             next_record=replace(initial, revision=initial.revision + 1,
                                 recovery=replace(initial.recovery, agent_run_id="different-source")),
         )
-        _fail_before(monkeypatch, state.execution.executions.state_store.storage_group, AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}))
+        _fail_before(monkeypatch, state.execution.executions.state_store.storage_group, AIError(ErrorCode.STORAGE_UNAVAILABLE))
         with pytest.raises(AIError) as caught:
             await operation()
         assert caught.value.code is ErrorCode.STORAGE_COMMIT_UNKNOWN
@@ -286,7 +286,7 @@ async def test_deferred_readback_settles_commit_before_caller_cancellation(tmp_p
             entered.set()
             await release.wait()
             await original(stores, callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(group, "mutate", blocked)
         task = asyncio.create_task(operation())
@@ -322,7 +322,7 @@ async def test_deferred_readback_runtime_cancel_preserves_uncommitted_error(tmp_
             lambda current: current is not None and current.status is ExecutionStatus.WAITING_DEFERRED,
         )
         original = StateCommands.commit_deferred_cancel_checkpoint
-        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         async def fail_command(self, *args, **kwargs):
             _fail_before(monkeypatch, self._execution.state_store.storage_group, failure)

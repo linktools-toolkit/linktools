@@ -106,7 +106,7 @@ class ReferencedInputsCapability(AbstractCapability[AgentContext[AppT]], Generic
             return {}
         selected = await resolver(context, ImmutableJsonMapping(arguments))
         if not isinstance(selected, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, retryable=False, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, retryable=False)
         values = dict(selected)
         if any(not isinstance(field, str) or field not in arguments
                or not isinstance(arguments[field], str) for field in values):
@@ -120,7 +120,7 @@ class ReferencedInputsCapability(AbstractCapability[AgentContext[AppT]], Generic
         if isinstance(contents, (str, bytes)) or not isinstance(contents, Sequence):
             raise TypeError("contents must be a sequence of ReferencedContent")
         if self._limits is not None and len(contents) > self._limits.max_binary_input_parts:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False)
         result = []
         total = 0
         for content in contents:
@@ -128,13 +128,13 @@ class ReferencedInputsCapability(AbstractCapability[AgentContext[AppT]], Generic
                 raise TypeError("contents must contain ReferencedContent")
             value = decode_user_content_item(encode_user_content_item(content))
             if not isinstance(value, ReferencedContent):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, retryable=False, safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, retryable=False)
             value.content = content.content
             value.metadata = deepcopy(content.metadata)
             total += value.ref.size
             result.append(value)
         if self._limits is not None and total > self._limits.max_binary_input_bytes:
-            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False, safe_details={})
+            raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, retryable=False)
         return tuple(result)
 
     async def load(self, context: AgentContext[AppT], content: ReferencedContent) -> bytes:
@@ -224,7 +224,7 @@ class ReferencedInputsCapability(AbstractCapability[AgentContext[AppT]], Generic
         except AIError as error:
             if error.code is not ErrorCode.STORAGE_INTEGRITY_ERROR:
                 raise
-            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False, safe_details={}) from error
+            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False) from error
 
 
 __all__ = ["MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability"]

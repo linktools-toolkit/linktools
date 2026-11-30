@@ -128,7 +128,7 @@ content mode, and cursor without a callback are rejected before tasks start.
 Agent/Session convenience methods validate these options before admission.
 
 SDK deadlines include observation preparation. Before an authoritative result
-is available, expiry raises an `AIError` with code `WAIT_TIMEOUT` with scope, resource_id,
+is available, expiry raises `AIError(WAIT_TIMEOUT)` with scope, resource_id,
 and last ACK cursor. A result available in the same completion round is retained;
 an unfinished drain becomes an observation diagnostic instead. The deadline begins at the bound
 handle wait; Agent/Session start and facade get are outside it. Raw services keep
@@ -446,7 +446,7 @@ terminal state; WAITING and RECOVERY_REQUIRED are not terminal settlement.
 
 One monotonic deadline covers activation, control, and all state reads. The
 budget must be finite, nonnegative, and not boolean. Zero expires before
-activation or control. Expiry raises an `AIError` with code `STORAGE_RECOVERY_REQUIRED` with
+activation or control. Expiry raises `AIError(STORAGE_RECOVERY_REQUIRED)` with
 `phase="cancel_settlement"`, graph ID, and reason `control_pending`,
 `deadline_nonterminal`, `deadline_unknown`, or `cleanup_pending`. A known last
 state is included as `graph_status`; unfinished owned work adds

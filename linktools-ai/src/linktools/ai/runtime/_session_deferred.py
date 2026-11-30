@@ -42,7 +42,7 @@ class SessionDeferredCommands:
         self, key: SessionTurnKey, *, principal: Principal, action: AuthorizationAction,
     ) -> tuple[CanonicalDeferredFrontier, PendingToolContinuation] | None:
         if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         # The host owns session ACLs; the turn ID is also the exact resource
         # for the action-specific approval/external-result permission.
         await self._authorization.authorize(

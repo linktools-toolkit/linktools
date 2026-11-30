@@ -27,14 +27,14 @@ def _metrics_sqlite_engine(path: str | Path) -> "AsyncEngine":
         or not str(path).strip()
         or str(path) == ":memory:"
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     database = str(Path(path).expanduser().resolve(strict=False))
     try:
         from sqlalchemy.engine import URL
         from sqlalchemy.ext.asyncio import create_async_engine
         from sqlalchemy.pool import NullPool
     except (ImportError, ModuleNotFoundError) as error:
-        raise AIError(ErrorCode.OPTIONAL_DEPENDENCY_MISSING, safe_details={}) from error
+        raise AIError(ErrorCode.OPTIONAL_DEPENDENCY_MISSING) from error
     return create_async_engine(
         URL.create("sqlite+aiosqlite", database=database),
         poolclass=NullPool,

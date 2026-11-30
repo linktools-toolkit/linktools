@@ -118,7 +118,7 @@ async def test_terminal_payload_known_rollback_retries_same_ids_and_frozen_bytes
         original = repository.commit_terminal_in_transaction
 
         async def reject(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         monkeypatch.setattr(repository, "commit_terminal_in_transaction", reject)
         with pytest.raises(AIError):
@@ -240,12 +240,12 @@ async def test_terminal_payload_unknown_source_keeps_same_plan_until_exact_readb
             result = await mutate(stores, callback)
             if isinstance(result, ExecutionTerminalCommitResult):
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def unavailable(*args, **kwargs):
             if lost:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             return await get(*args, **kwargs)
 
         monkeypatch.setattr(group, "mutate", lose_reply)

@@ -584,7 +584,7 @@ async def test_remote_force_cancel_requires_explicit_tool_effect_resolution(
 
     async def uncertain_effect(_context: AgentContext[None]) -> str:
         effects.append("effect started")
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     async def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del messages, info
@@ -696,7 +696,7 @@ async def test_delegated_force_cancel_requires_available_ordinary_root(
             return descendant
         assert execution_id == "root"
         if root_state == "unreadable":
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         return None if root_state == "missing" else root
 
     monkeypatch.setattr(backend._execution.executions, "get", get)
@@ -796,7 +796,7 @@ async def test_unknown_delegated_tool_effect_prevents_parent_cancel(tmp_path: Pa
 
     async def uncertain_effect(_context: AgentContext[None]) -> str:
         effects.append("uncertain child effect")
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     async def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         del info
@@ -988,7 +988,7 @@ async def test_no_trace_terminal_readback_preserves_execution_and_single_metric(
         result = await original_commit(commands, request, **kwargs)
         if not committed_unknown:
             committed_unknown = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     monkeypatch.setattr(StateCommands, "commit_terminal_checkpoint", commit)

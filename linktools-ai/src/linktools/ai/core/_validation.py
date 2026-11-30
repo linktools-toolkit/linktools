@@ -45,31 +45,31 @@ def validate_asset_kind(value: str) -> str:
 def validate_capability_id(value: str) -> str:
     """Validate a nonblank capability identity of at most 128 UTF-8 bytes."""
     if not isinstance(value, str) or not value.strip():
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     try:
         if len(value.encode("utf-8")) > 128:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
     return value
 
 
 def validate_capability_revision(value: int) -> int:
     """Validate a capability's positive signed-64-bit behavior revision."""
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 9223372036854775807:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return value
 
 
 def validate_capability_write_key(value: str) -> str:
     """Keep an exact nonempty write key of at most 128 UTF-8 bytes."""
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID, safe_details={})
+        raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID)
     try:
         if len(value.encode("utf-8")) > 128:
-            raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID, safe_details={})
+            raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID)
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.IDEMPOTENCY_KEY_INVALID) from error
     return value
 
 
@@ -87,7 +87,7 @@ def validate_lease_owner(value: str) -> str:
 
 def validate_lease_seconds(value: int) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 3600:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return value
 
 
@@ -167,45 +167,45 @@ def validate_agent_id(value: str) -> str:
     try:
         return validate_logical_id(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.AGENT_ID_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.AGENT_ID_INVALID) from error
 
 
 def validate_user_prompt(value: str) -> str:
     if not isinstance(value, str) or not value.strip() or len(value.encode("utf-8")) > 1024 * 1024:
-        raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
+        raise AIError(ErrorCode.PROMPT_TOO_LARGE)
     return value
 
 
 def validate_external_payload(value: JsonValue) -> JsonValue:
     normalized = normalize_json_value(value)
     if len(canonical_json_bytes(normalized)) > 4 * 1024 * 1024:
-        raise AIError(ErrorCode.EXTERNAL_RESULT_TOO_LARGE, safe_details={})
+        raise AIError(ErrorCode.EXTERNAL_RESULT_TOO_LARGE)
     return normalized
 
 
 def validate_tool_arguments(value: JsonValue) -> JsonValue:
     normalized = normalize_json_value(value)
     if len(canonical_json_bytes(normalized)) > 1024 * 1024:
-        raise AIError(ErrorCode.TOOL_ARGUMENTS_TOO_LARGE, safe_details={})
+        raise AIError(ErrorCode.TOOL_ARGUMENTS_TOO_LARGE)
     return normalized
 
 
 def validate_observation_payload(value: JsonValue) -> JsonValue:
     normalized = normalize_json_value(value)
     if len(canonical_json_bytes(normalized)) > 1024 * 1024:
-        raise AIError(ErrorCode.OBSERVATION_PAYLOAD_TOO_LARGE, safe_details={})
+        raise AIError(ErrorCode.OBSERVATION_PAYLOAD_TOO_LARGE)
     return normalized
 
 
 def validate_page_limit(value: int) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 200:
-        raise AIError(ErrorCode.PAGE_LIMIT_INVALID, safe_details={})
+        raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
     return value
 
 
 def validate_shell_timeout(value: int) -> int:
     if value < 1 or value > 900:
-        raise AIError(ErrorCode.TOOL_TIMEOUT_INVALID, safe_details={})
+        raise AIError(ErrorCode.TOOL_TIMEOUT_INVALID)
     return value
 
 
@@ -213,7 +213,7 @@ def validate_enum(value: str, enum_type: type[Enum]) -> str:
     try:
         enum_type(value)
     except ValueError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
     return value
 
 
@@ -224,13 +224,13 @@ def _text(value: str, maximum: int, code: ErrorCode) -> str:
         or value != value.strip()
         or any(unicodedata.category(character) == "Cc" for character in value)
     ):
-        raise AIError(code, safe_details={})
+        raise AIError(code)
     try:
         size = len(value.encode("utf-8"))
     except UnicodeEncodeError as error:
-        raise AIError(code, safe_details={}) from error
+        raise AIError(code) from error
     if size > maximum:
-        raise AIError(code, safe_details={})
+        raise AIError(code)
     return value
 
 

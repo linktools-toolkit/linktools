@@ -47,7 +47,7 @@ class InMemoryMetricStore:
                 self._definitions[key] = definition
                 return definition
             if not same_definition_contract(current, definition):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return current
 
     async def get_definition(
@@ -89,7 +89,7 @@ class InMemoryMetricStore:
             )
             existing = pending.get(identity)
             if existing is not None and existing.payload_digest != payload:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             pending[identity] = candidate
         async with self._lock:
             for identity, candidate in pending.items():
@@ -98,9 +98,9 @@ class InMemoryMetricStore:
                     if (current.namespace, current.observation_id) != (
                         namespace, candidate.observation_id,
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if current.payload_digest != candidate.payload_digest:
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
             if any(
                 self._observations[identity].pruned_at is not None
                 for identity in pending if identity in self._observations
@@ -120,7 +120,7 @@ class InMemoryMetricStore:
             if current is None:
                 return None
             if (current.namespace, current.observation_id) != (namespace, observation_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return current.observation
 
     async def scan_observations(
@@ -134,7 +134,7 @@ class InMemoryMetricStore:
         limit: int,
     ) -> Page[Observation]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-            raise AIError(ErrorCode.PAGE_LIMIT_INVALID, safe_details={})
+            raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
         after = None if cursor is None else _parse_scan_cursor(cursor)
         async with self._lock:
             values = [

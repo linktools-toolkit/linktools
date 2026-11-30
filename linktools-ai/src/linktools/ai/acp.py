@@ -255,7 +255,7 @@ class ACPAgent:
                     session_id, target, principal=self._principal,
                     expected_revision=source["revision"], idempotency_key=uuid4().hex,
                 ):
-                    raise AIError(ErrorCode.SESSION_REVISION_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.SESSION_REVISION_CONFLICT)
                 return schema.ForkSessionResponse(sessionId=target)
             source = await self._runtime.sessions.get(session_id, principal=self._principal)
             session = await self._runtime.sessions.fork(
@@ -300,7 +300,7 @@ class ACPAgent:
                 if not await self._runtime.sessions.close_turn_session(
                     session_id, principal=self._principal, expected_revision=source["revision"],
                 ):
-                    raise AIError(ErrorCode.SESSION_REVISION_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.SESSION_REVISION_CONFLICT)
             except AIError as error:
                 raise _acp_error(acp, error, session_id=session_id) from error
         else:
@@ -337,7 +337,7 @@ class ACPAgent:
             else:
                 raise acp.RequestError.invalid_params({"reason": "unsupported_prompt_content"})
         if session_id in self._prompts:
-            raise _acp_error(acp, AIError(ErrorCode.SESSION_BUSY, safe_details={}), session_id=session_id)
+            raise _acp_error(acp, AIError(ErrorCode.SESSION_BUSY), session_id=session_id)
         connection = self._connection
         admitted: asyncio.Future[Execution | str | None] = asyncio.get_running_loop().create_future()
         self._prompts[session_id] = admitted
@@ -395,7 +395,7 @@ class ACPAgent:
                     if observer.incomplete and sent_text:
                         # ACP text chunks are append-only; silently appending a
                         # complete answer would duplicate a partial one.
-                        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+                        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             else:
                 execution = await start_bound_execution(
                     self._runtime, session_id, "".join(parts), principal=self._principal, idempotency_key=request_id,
@@ -411,15 +411,15 @@ class ACPAgent:
                     )
                 status, error_code = result.status, result.error_code if result.status is ExecutionStatus.FAILED else None
             if status in (ExecutionStatus.WAITING_DEFERRED, ExecutionStatus.WAITING_RETRY):
-                raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_NOT_READY)
             if status is ExecutionStatus.RECOVERY_REQUIRED:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             if status is ExecutionStatus.FAILED:
                 try:
                     code = ErrorCode(error_code)
                 except (TypeError, ValueError):
                     code = ErrorCode.EXECUTION_FAILED
-                raise AIError(code, safe_details={})
+                raise AIError(code, "ACP prompt execution failed")
         except AIError as error:
             raise _acp_error(acp, error, session_id=session_id, operation_id=request_id,
                              execution_id=execution_id) from error
@@ -532,7 +532,7 @@ def _acp_error(
     if error.code in {ErrorCode.SESSION_NOT_FOUND, ErrorCode.AUTHORIZATION_DENIED}:
         return acp.RequestError(-32002, "Resource not found", {"sessionId": session_id})
     safe = AIError(
-        error.code, retryable=error.retryable,
+        error.code, "ACP session request failed", retryable=error.retryable,
         safe_details={} if execution_id is None else {"execution_id": execution_id},
     )
     data = asdict(safe.to_safe_error(operation_id=operation_id or execution_id or uuid4().hex))

@@ -63,7 +63,7 @@ async def test_terminal_unknown_can_later_confirm_source_without_mutation(tmp_pa
             result = await mutate(self, stores, callback)
             if self is group:
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             return result
 
         async def unavailable(self, stores, callback):
@@ -120,7 +120,7 @@ async def test_promotion_unknown_confirms_only_original_source_receipt(tmp_path,
             finally:
                 inside = False
             lost = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def unavailable(self, stores, callback):
             if self is group and lost:

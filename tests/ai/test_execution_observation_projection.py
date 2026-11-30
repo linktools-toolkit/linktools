@@ -36,7 +36,7 @@ async def test_observation_does_not_expand_result(tmp_path: Path, monkeypatch: p
         assert len(items) == 1 and items[0].model_request_seq == 1
         class Deny:
             async def authorize(self, principal, action, resource):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         with pytest.raises(AIError) as error:
             await _service(state, authorization=Deny()).read_model_interaction_updates("execution", principal=_PRINCIPAL)
         assert error.value.code is ErrorCode.AUTHORIZATION_DENIED

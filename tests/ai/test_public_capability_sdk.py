@@ -42,7 +42,7 @@ async def test_public_capabilities_allow_model_correction_without_runtime(kind: 
 
         async def list_files(self, path: str = ".", *, include_glob: str = "*") -> list[object]:
             if path != ".":
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             return []
 
         async def close(self) -> None:

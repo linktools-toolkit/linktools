@@ -498,7 +498,7 @@ async def test_archived_message_rollback_revokes_receipts_but_preserves_exact_re
             return receipt
 
         monkeypatch.setattr(content, "publish_retained", capture)
-        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         async def publish_owner(transaction):
             await archive.publish(transaction, bundle)

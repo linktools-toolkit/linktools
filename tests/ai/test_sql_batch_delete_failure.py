@@ -151,7 +151,7 @@ async def test_caught_delete_failures_retain_first_error(tmp_path: Path, monkeyp
     await store.initialize()
     records = (_record(1), _record(2))
     await _seed(store, records)
-    first, second = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}), AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    first, second = AIError(ErrorCode.STORAGE_CONFLICT), AIError(ErrorCode.STORAGE_UNAVAILABLE)
     errors = iter((first, second))
     execute = _SqlTransaction._execute
 

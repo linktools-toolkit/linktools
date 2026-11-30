@@ -54,7 +54,7 @@ async def test_nested_owner_receipts_wait_for_outer_commit(tmp_path: Path, monke
         if outcome == "unknown":
             async def lose_ack(self, callback, **kwargs):
                 await actual_mutation(self, callback, **kwargs)
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             monkeypatch.setattr(type(state.context), "run_mutation", lose_ack)
 
         async def write(transaction):
@@ -138,7 +138,7 @@ async def test_failed_owner_cas_cannot_confirm_candidate_and_retry_can_publish(t
         async def replace_owner(transaction, expected):
             updated = replace(original, storage_revision=expected + 1, data=_owner_data(root, messages))
             if not await transaction.replace_record(updated, expected_storage_revision=expected):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             await native.publish_archived_messages(transaction, prepared)
 
         with pytest.raises(AIError) as caught:

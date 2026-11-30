@@ -72,13 +72,13 @@ class _CapabilityAssetReader:
                 current = await self._store.resolve_versions(visible)
             except AIError as error:
                 if error.code is ErrorCode.STORAGE_NOT_FOUND:
-                    raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={}) from error
+                    raise AIError(ErrorCode.SNAPSHOT_CONFLICT) from error
                 raise
             if any(
                 ref != self._versions[key]
                 for key, ref in zip(visible, current, strict=True)
             ):
-                raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         by_key = dict(zip(requested, paths, strict=True))
         return tuple(
             by_key.get(key) if key in self._versions else None
@@ -101,7 +101,7 @@ class _CapabilityAssetReader:
         for key in keys:
             ref = self._versions.get(key)
             if ref is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             result.append(ref)
         return tuple(result)
 
@@ -131,11 +131,11 @@ class CapabilityLoadEntry:
             or not isinstance(self.size, int)
             or self.size < 0
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             metadata = ImmutableJsonMapping(self.metadata)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         object.__setattr__(self, "metadata", metadata)
 
 
@@ -172,7 +172,7 @@ class CapabilityLoadContext:
                 for entry in self._entries
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     @classmethod
     async def read_current(
@@ -184,20 +184,20 @@ class CapabilityLoadContext:
         not require unrelated Assets to stop changing or pin later resolutions.
         """
         if not store.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         revision = await store.current_revision()
         metadata = await store.capture_metadata()
         try:
             versions = await store.resolve_versions(tuple(info.key for info in metadata))
         except AIError as error:
             if error.code is ErrorCode.STORAGE_NOT_FOUND:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
             raise
         if len(versions) != len(metadata) or any(
             not ref.matches_info(info)
             for info, ref in zip(metadata, versions, strict=True)
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         entries = tuple(
             CapabilityLoadEntry(info.key, info.digest, info.size, info.metadata)
             for info in metadata
@@ -239,7 +239,7 @@ class CapabilityLoadContext:
         for key in keys:
             ref = self._versions.get(key)
             if ref is None:
-                raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
             result.append(ref)
         return tuple(result)
 
@@ -249,7 +249,7 @@ class CapabilityLoadContext:
     async def read_many(self, keys: Sequence[AssetKey]) -> "tuple[bytes, ...]":
         requested = tuple(dict.fromkeys(keys))
         if any(key not in self._by_key for key in requested):
-            raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         async with AsyncExitStack() as stack:
             pending = tuple(key for key in requested if key not in self._cache)
             for key in sorted(pending, key=lambda value: (value.kind, value.id)):
@@ -265,7 +265,7 @@ class CapabilityLoadContext:
                         ErrorCode.ASSET_VERSION_NOT_FOUND,
                         ErrorCode.ASSET_VERSION_LAYER_UNKNOWN,
                     }:
-                        raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={}) from error
+                        raise AIError(ErrorCode.SNAPSHOT_CONFLICT) from error
                     raise
                 for key, data in zip(pending, values, strict=True):
                     self._cache[key] = data

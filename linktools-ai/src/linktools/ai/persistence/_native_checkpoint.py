@@ -43,7 +43,7 @@ class NativeCheckpoint(ContinuableSnapshot):
     def from_snapshot(cls, snapshot: ContinuableSnapshot, *, output_retries_used: int) -> "NativeCheckpoint":
         """Bind retry state without rebuilding an already captured message sequence."""
         if type(output_retries_used) is not int or output_retries_used < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return cls(**{field.name: getattr(snapshot, field.name) for field in fields(ContinuableSnapshot)},
                    output_retries_used=output_retries_used)
 
@@ -82,7 +82,7 @@ class NativeCheckpoint(ContinuableSnapshot):
         messages = snapshot.messages
         outer = None if not messages else messages[-1].metadata
         if outer is not None and not isinstance(outer, dict):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if outer is None or _STATE_KEY not in outer:
             # An upstream-authored snapshot has no Runtime retry fact. It can
             # supply history, but cannot restore the same execution budget.
@@ -92,7 +92,7 @@ class NativeCheckpoint(ContinuableSnapshot):
             return snapshot
         last = messages[-1]
         if set(outer) != {_STATE_KEY}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if (set(state) != {
             "protocol", "version", "empty_messages", "run_id", "step_index", "state", "timestamp", "idempotency_key",
             "output_retries_used", "metadata",
@@ -104,11 +104,11 @@ class NativeCheckpoint(ContinuableSnapshot):
                 or state["state"] != snapshot.state or state["idempotency_key"] != snapshot.idempotency_key
                 or type(state["output_retries_used"]) is not int or state["output_retries_used"] < 0
                 or state["metadata"] is not None and not isinstance(state["metadata"], dict)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if state["empty_messages"]:
             if (len(messages) != 1 or not isinstance(last, ModelRequest)
                     or last.parts or state["metadata"] is not None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             messages = MessageArchive().snapshot(()) if isinstance(messages, MessageSnapshot) else []
         else:
             decoded_last = replace(last, metadata=state["metadata"])

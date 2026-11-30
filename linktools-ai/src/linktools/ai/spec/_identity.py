@@ -28,13 +28,13 @@ class CapabilityRef:
             or not isinstance(self.id, str)
             or not self.id.strip()
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if self.kind == "capability":
             try:
                 validate_capability_id(self.id)
                 validate_capability_revision(self.revision)
             except AIError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         else:
             _positive_int(self.revision)
 
@@ -44,7 +44,7 @@ class CapabilityRef:
     @classmethod
     def from_payload(cls, value: object) -> "CapabilityRef":
         if not isinstance(value, Mapping) or not {"kind", "id", "revision"}.issubset(value):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return cls(value["kind"], value["id"], value["revision"])
 
 
@@ -61,11 +61,11 @@ def capability_ref_payload(
     contract: Mapping[str, JsonValue],
 ) -> "dict[str, JsonValue]":
     if not isinstance(contract, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     _require_format_v1(contract)
     reference = CapabilityRef(kind, identity, _revision(contract))
     if reference.kind in {"agent", "skill", "mcp"} and contract.get("id") != reference.id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return reference.to_payload()
 
 
@@ -73,7 +73,7 @@ def binding_digest_payload(
     payload: Mapping[str, JsonValue],
 ) -> "dict[str, JsonValue]":
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     required = {
         "version",
         "agent_spec",
@@ -84,14 +84,14 @@ def binding_digest_payload(
         "output_schema",
     }
     if not required.issubset(payload):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     _require_format_v1(payload)
     agent_spec = _mapping(payload["agent_spec"])
     _mapping(payload["model_contract"])  # Diagnostic metadata, not model identity.
     selected = payload["selected"]
     subagents = payload["subagents"]
     if not isinstance(selected, list) or not isinstance(subagents, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     selected_refs: list[JsonValue] = [
         CapabilityRef.from_payload(item).to_payload() for item in selected
@@ -101,7 +101,7 @@ def binding_digest_payload(
     for item in subagents:
         value = _mapping(item)
         if value.get("kind") != "agent":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         subagent_refs.append(
             CapabilityRef(
                 "agent",
@@ -115,7 +115,7 @@ def binding_digest_payload(
     if output_mode not in {"text", "structured"} or not isinstance(
         output_schema, Mapping
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     result: dict[str, JsonValue] = {
         "contract": "agent-binding-v1",
@@ -131,7 +131,7 @@ def binding_digest_payload(
     children = payload.get("subagent_bindings")
     if children is not None:
         if not isinstance(children, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         child_refs: list[dict[str, JsonValue]] = []
         for child in children:
             child_payload = _mapping(child)
@@ -152,9 +152,9 @@ def binding_digest_payload(
 def _require_format_v1(value: Mapping[str, JsonValue]) -> None:
     version = value.get("version")
     if isinstance(version, bool) or not isinstance(version, int):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     if version != 1:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
 
 
 def _revision(value: Mapping[str, JsonValue]) -> int:
@@ -163,19 +163,19 @@ def _revision(value: Mapping[str, JsonValue]) -> int:
 
 def _positive_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
 def _text(value: object) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return value
 
 
 def _mapping(value: object) -> "dict[str, JsonValue]":
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return dict(value)
 
 

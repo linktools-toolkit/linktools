@@ -45,7 +45,7 @@ async def test_effect_ledger_is_the_only_physical_owner(tmp_path: Path, backend:
 
         async def abort_after_delete(transaction: StateTransaction) -> None:
             assert await transaction.delete_record(key, expected_storage_revision=raw.storage_revision)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError) as error:
             await store.mutate(abort_after_delete)

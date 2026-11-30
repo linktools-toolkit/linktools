@@ -629,7 +629,7 @@ async def test_acp_optional_sdk_serializes_terminal_prompt_outcomes(
     schema = pytest.importorskip("acp.schema")
     monkeypatch.setattr("linktools.ai.acp._require_acp", lambda: (acp, schema))
     result = (
-        AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         if status is ExecutionStatus.RECOVERY_REQUIRED else _acp_result(status)
     )
     agent = ACPAgent(

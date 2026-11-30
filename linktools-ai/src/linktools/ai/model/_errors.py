@@ -191,7 +191,7 @@ def model_request_error(
             code = ErrorCode.INTERNAL_ERROR
     return AIError(
         code, retryable=classified.retryable if isinstance(classified, AIError) else False,
-        safe_details=details, diagnostics=diagnostics,
+        safe_details=details or {"phase": "model_request"}, diagnostics=diagnostics,
     )
 
 

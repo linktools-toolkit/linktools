@@ -272,7 +272,7 @@ async def test_recovery_cancel_claim_reports_concurrent_intent_as_conflict(
             if not advanced:
                 advanced = True
                 await commands.commit_cancel_intent(recovery, concurrent)
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return await original_compare_and_swap(*args, **kwargs)
 
         monkeypatch.setattr(repository, "compare_and_swap", race_compare_and_swap)
@@ -662,7 +662,7 @@ async def test_recovery_write_failure_rolls_back_its_operation_receipt(
                 async def reject(*args, **kwargs):
                     nonlocal reached_write
                     reached_write = True
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
                 with monkeypatch.context() as patch:
                     patch.setattr(
@@ -714,7 +714,7 @@ async def test_recovery_repository_rejects_stale_state_before_receipt_admission(
     async def admit_operation() -> OperationLedgerRecord:
         nonlocal admission_attempted
         admission_attempted = True
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     try:
         await state.execution.executions.create_execution(execution)

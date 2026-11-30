@@ -169,7 +169,7 @@ async def test_retention_case_batch_failure_propagates_without_retry(
                 calls += 1
                 if failure == "cancel":
                     raise asyncio.CancelledError
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             return value
 
         with monkeypatch.context() as patch:

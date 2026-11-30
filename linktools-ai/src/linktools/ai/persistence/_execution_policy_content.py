@@ -39,13 +39,13 @@ def decode_policy(raw: bytes) -> Mapping[str, JsonValue]:
             raise ValueError("invalid Runtime policy owner")
         return value["fields"]
     except (UnicodeError, ValueError, TypeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 def expand_policy(record: StoredRecord, raw: bytes) -> StoredRecord:
     reference = policy_reference(record)
     if reference is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     return expand_policy_records((record,), {reference: raw})[0]
 
 
@@ -67,7 +67,7 @@ def expand_policy_records(records: Sequence[StoredRecord], contents: Mapping[tup
         overrides = fields.pop("runtime_overrides", {})
         if (not isinstance(overrides, Mapping) or set(overrides) - set(EXECUTION_POLICY_FIELDS)
                 or set(fields).intersection(EXECUTION_POLICY_FIELDS)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         fields.pop("runtime_policy")
         fields.update(values)
         fields.update(overrides)

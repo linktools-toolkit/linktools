@@ -412,7 +412,7 @@ class _UnavailableSessionTimeline:
     ) -> Page[object]:
         assert self.allow_timeline, "Metadata-only inspection must not load timeline content"
         assert session_id == "session" and principal.tenant_id == self.tenant_id
-        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
 
 
 @pytest.mark.asyncio

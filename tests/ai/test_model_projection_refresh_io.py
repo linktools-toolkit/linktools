@@ -120,7 +120,7 @@ async def test_batched_refresh_propagates_authority_and_integrity_failures(failu
         original = service.read_model_interaction_updates if composed else service.read_model_interaction_metadata
         async def read(*args, **kwargs):
             if failure == "denied":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             result = await original(*args, **kwargs)
             boundary, rows = result if composed else (None, result)
             rows = () if failure == "missing" else (replace(rows[0], execution_id="another"), *rows[1:])

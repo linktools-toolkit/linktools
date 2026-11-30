@@ -103,7 +103,7 @@ class SubagentDispatcher:
             raise TypeError("binding must be AgentBindingContract")
         allowed = {ref.id: ref for ref in refs}
         if len(allowed) != len(refs):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         frozen_children = dict(binding.subagent_binding_map)
         if require_frozen_bindings and set(frozen_children) != set(allowed):
             missing = tuple(sorted(set(allowed).difference(frozen_children)))
@@ -115,7 +115,7 @@ class SubagentDispatcher:
                 },
             )
         if frozen_children and set(frozen_children) != set(allowed):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
         async def dispatch(
             ref: SubagentRef,
@@ -126,7 +126,7 @@ class SubagentDispatcher:
         ) -> "dict[str, JsonValue]":
             expected = allowed.get(ref.id)
             if expected is None or expected != ref:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
             return await self.dispatch(
                 parent_execution_id=parent_execution_id,
                 parent_producer_generation=parent_producer_generation,
@@ -152,10 +152,10 @@ class SubagentDispatcher:
         agent_id = args.get("subagent_id")
         task = args.get("task")
         if not isinstance(agent_id, str) or not isinstance(task, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         frozen = binding.subagent_binding_map.get(agent_id)
         if frozen is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         files = normalize_input_files(args.get("files", ()))
         invocation_id = original.tool_call_id
         child = await self._execution._load_native_child(
@@ -173,7 +173,7 @@ class SubagentDispatcher:
                 or not isinstance(captured_files, list)
                 or any(not isinstance(item, Mapping) for item in captured_files)
                 or tuple(item.get("path") for item in captured_files) != files):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         child, result = await self._execution._wait_native_child_result(
             child, key=key, principal=principal, original=original, timeout_seconds=timeout_seconds, reserved=reserved,
         )
@@ -196,7 +196,7 @@ class SubagentDispatcher:
         async def invoke(decision, call, args, context):
             if (call.tool_name != "delegate_task" or call.tool_call_id != context.tool_call_id
                     or context.deps.execution_id != key.turn_id or context.deps.principal != principal):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             proof = NativeSubagentAdmission(
                 turns, key, generation, tools, decision, call.tool_call_id, principal,
                 instructions=instructions(),
@@ -205,7 +205,7 @@ class SubagentDispatcher:
             async def launch(ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str):
                 child_binding = frozen.get(ref.id)
                 if child_binding is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return await self.dispatch(
                     parent_execution_id=key.turn_id, parent_producer_generation=generation,
                     root_execution_id=key.turn_id, memory_scope=context.deps.memory_scope,
@@ -240,17 +240,17 @@ class SubagentDispatcher:
         if not isinstance(ref, SubagentRef):
             raise TypeError("ref must be SubagentRef")
         if not isinstance(invocation_id, str) or not invocation_id.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if not isinstance(files, Sequence) or isinstance(
             files,
             (str, bytes, bytearray),
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         files = tuple(files)
         if any(
             not isinstance(path, str) or not path for path in files
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         child_mode: ExecutionMode = "plan" if mode == "plan" else "run"
         idempotency_key = _child_request_key(parent_execution_id, invocation_id)
         child = await self._dispatch(
@@ -316,7 +316,7 @@ class SubagentDispatcher:
             child_binding = self._compiler.bind_subagent(compiled_agent)
         else:
             if frozen_binding.agent_spec.id != ref.id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             child_binding = (self._compiler.restore(frozen_binding) if self._restore_binding is None
                              else await self._restore_binding(frozen_binding))
             compiled_agent = child_binding.compiled_agent
@@ -364,7 +364,7 @@ class SubagentDispatcher:
             parent_invocation_id=invocation_id,
         )
         if replay is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return replay
 
     async def _wait_child(
@@ -430,7 +430,7 @@ class SubagentDispatcher:
                     "subagent child cleanup failed: execution=%s",
                     execution_id,
                 )
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}) from primary
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from primary
             raise
         finally:
             if scope is not None and waiter is not None:
@@ -456,14 +456,14 @@ class SubagentDispatcher:
                 ErrorCode.TOOL_EXECUTION_FAILED,
                 safe_details=details,
             )
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def cancel_native_children(
         self, repository: ExecutionRepositoryImpl, key: SessionTurnKey, admitted: Principal, actor: Principal,
     ) -> frozenset[str]:
         """Drain durable children after the authorized native turn enters cancelling."""
         if admitted.tenant_id != actor.tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         children = await repository.list_children(key.turn_id, tenant_id=admitted.tenant_id)
         if any(
             child.lineage_kind is not ExecutionLineageKind.SUBAGENT
@@ -473,7 +473,7 @@ class SubagentDispatcher:
             or child.principal_kind != admitted.kind
             for child in children
         ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         for child in sorted(children, key=lambda value: value.execution_id):
             if child.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
                 self._background_failures.pop(child.execution_id, None)
@@ -566,7 +566,7 @@ class SubagentDispatcher:
         except AIError:
             raise
         except BaseException as error:  # noqa: BLE001
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
 
     async def _cancel_child_operation(
         self,
@@ -582,7 +582,7 @@ class SubagentDispatcher:
             except AIError:
                 raise
             except BaseException as error:  # noqa: BLE001
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
             if not result.cancelled:
                 current = await self._execution.inspect(
                     execution_id,
@@ -593,7 +593,7 @@ class SubagentDispatcher:
                     ExecutionStatus.FAILED,
                     ExecutionStatus.CANCELLED,
                 }:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             current = await self._execution.inspect(
                 execution_id,
                 principal=principal,
@@ -603,7 +603,7 @@ class SubagentDispatcher:
                 ExecutionStatus.FAILED,
                 ExecutionStatus.CANCELLED,
             }:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         except asyncio.CancelledError:
             raise
         except BaseException as error:  # noqa: BLE001

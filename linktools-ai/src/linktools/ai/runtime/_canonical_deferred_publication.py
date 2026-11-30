@@ -21,12 +21,12 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
     async def publish(turn, checkpoint_id, tool_bridge, requests, *, split_source=None, **trace_opts) -> bool:
         owner = approvals.state_store
         if external.state_store is not owner:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         staged = None
         if split_source is not None and tool_bridge._split_approval_ref is not None:
             if (len(requests.approvals) != 1 or requests.calls
                     or any(requests.metadata.values()) or trace_opts):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             staged = await tool_bridge._consume_split_approval(requests.approvals[0])
         operations = ({staged.tool_call_id: staged} if staged is not None else
                       {operation.tool_call_id: operation for operation in await tool_bridge.list_operations()})
@@ -40,12 +40,12 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 or operation.producer_generation != turn.generation
                 or operation.arguments_payload is None
             ):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             metadata = dict(requests.metadata.get(call.tool_call_id, {}))
             if approval and "linktools" in metadata:
                 evidence = metadata.pop("linktools")
                 if not isinstance(evidence, Mapping) or evidence.get("kind") != "workspace_approval":
-                    raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_POLICY_CONFLICT)
                 # The owned tool receipt already contains the canonical arguments.
             return PendingDeferredCall(
                 call.tool_call_id, call.tool_name, operation.arguments_payload,
@@ -76,10 +76,10 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
         if split_source is not None:
             leaves = (*continuation.approvals, *continuation.calls)
             if len(leaves) != 1 or trace_opts:
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
             item = leaves[0]
             if item.operation_id is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             approved = bool(continuation.approvals)
             framework_id = deferred_resource_id(
                 "approval-v1" if approved else "external-call-v1",
@@ -109,7 +109,7 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
         tools = checkpoint.tools
         owner = approvals.state_store
         if external.state_store is not owner or tools.state_store is not owner:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         turn_id = frontier.key.turn_id
         tenant_id = tools.tenant_id
         approval_ids = frontier.approval_operation_ids
@@ -124,7 +124,7 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 or record.agent_run_id != turn_id or record.producer_generation != frontier.generation
                 for identity in selected
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
             async def withdraw(repository, ids, *, prefix, stamp):
                 identities = tuple(

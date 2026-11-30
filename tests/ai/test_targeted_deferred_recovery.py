@@ -88,7 +88,7 @@ async def test_targeted_deferred_recovery_waits_retries_and_preserves_identity(
             assert await persistence.execution.operations.get(key, tenant_id="default") is None
 
         async def stop_before_reconciliation(*_args, **_kwargs):
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         # Acknowledged decisions survive an interruption before any resume claim.
         with monkeypatch.context() as fault:
@@ -164,7 +164,7 @@ async def test_concurrent_keyed_deferred_recovery_has_one_durable_producer(
         await runtime.handoff()
         pending = await runtime.external_calls.list(execution.execution_id, principal=Principal("resolver", "default", "service"))
         async def stop_before_reconciliation(*_args, **_kwargs):
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         with monkeypatch.context() as fault:
             fault.setattr(runtime._execution_service.runtime_backend(), "reconcile_deferred", stop_before_reconciliation)
             with pytest.raises(AIError):
@@ -242,7 +242,7 @@ async def test_deferred_claim_atomically_replays_operation_and_rejects_stale_cla
         result = await mutate(*args, **kwargs)
         if not injected:
             injected = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
     async def claim(recovery_operation):

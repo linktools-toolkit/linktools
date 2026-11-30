@@ -164,7 +164,7 @@ def _decode_custom_wire_values(
     version = runtime_codec.CURRENT_DATA_VERSION
     task_wire = value[runtime_codec.wire_type_id(_custom_task_node())]
     if not isinstance(task_wire, Mapping) or task_wire.get("schema") != version:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     task_payload = dict(task_wire)
     task_payload.pop("schema")
     task = runtime_codec.decode_domain(cast(JsonValue, task_payload), TaskNode)

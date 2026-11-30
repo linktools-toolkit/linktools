@@ -144,7 +144,7 @@ async def test_failed_admission_unblocks_existing_action_before_owner_drain() ->
         lineage_kind=ExecutionLineageKind.RUN,
     ), parent_producer_generation=None)
     entered, release = asyncio.Event(), asyncio.Event()
-    failure = AIError(ErrorCode.SESSION_BUSY, safe_details={})
+    failure = AIError(ErrorCode.SESSION_BUSY)
     installed = []
 
     async def admit(coordination):

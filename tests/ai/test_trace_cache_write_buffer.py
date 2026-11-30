@@ -74,7 +74,7 @@ async def test_trace_callback_failure_surfaces_original_source_error(tmp_path, c
     store = state.run_store
     owner = store.trace_persistence
     original = owner._publish
-    error = AIError(code, safe_details={})
+    error = AIError(code, safe_details={"phase": "fault_injection"})
     attempted = asyncio.Event()
     async def fail(*args, **kwargs):
         attempted.set()
@@ -185,7 +185,7 @@ async def test_trace_unknown_commit_keeps_authoritative_flight_and_buffer_payloa
         raise RuntimeError('write outcome unavailable')
     async def readback_failed(*args, **kwargs):
         if failed:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         return await original_head(*args, **kwargs)
     async def gated(*args, **kwargs):
         entered.set()

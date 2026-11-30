@@ -82,7 +82,7 @@ async def test_failed_admission_does_not_persist_private_templates(tmp_path: Pat
             before = await task_objects(persistence_61)
             if failure == "reservation":
                 async def reject(self, record):
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
                 monkeypatch.setattr(type(persistence_61.evaluation.records), "reserve_experiment", reject)
             with pytest.raises(AIError):
                 await evaluations.start(StartEvaluationRequest(spec, PRINCIPAL, "start"))

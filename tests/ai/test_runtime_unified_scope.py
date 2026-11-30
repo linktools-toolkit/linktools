@@ -147,7 +147,7 @@ class _Policy:
     async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
         self.actions.append(action)
         if action is self.denied:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 @pytest.mark.asyncio
@@ -196,7 +196,7 @@ async def test_close_failure_retains_persistence_and_can_be_retried(monkeypatch:
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         await original()
 
     monkeypatch.setattr(engine, "close", close)
@@ -248,7 +248,7 @@ async def test_body_error_is_preserved_when_cleanup_also_fails(monkeypatch: pyte
 
             async def fail() -> None:
                 if fail_cleanup:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                 await original()
 
             monkeypatch.setattr(engine, "close", fail)
@@ -281,7 +281,7 @@ async def test_partial_agent_initialization_retains_cleanup_for_the_host(monkeyp
 
     async def close(owner: object) -> None:
         if fail_cleanup:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         await cleanup(owner)
 
     monkeypatch.setattr(Persistence, "initialize", capture)
@@ -369,7 +369,7 @@ async def test_evaluations_stop_before_tasks_and_failed_task_close_does_not_clos
     async def close_engine() -> None:
         events.append("task")
         if fail:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         await original_close()
 
     monkeypatch.setattr(Evaluations, "create", opened)

@@ -43,7 +43,7 @@ async def test_recovered_native_start_requires_retained_receipt_and_pristine_chi
     async def stop_before_start(_proof, _commands, _claim):
         # The original reserve transaction has already committed; the child
         # first-start transaction is the precise failure point.
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
     dispatched_errors: list[Exception] = []
     dispatch = SubagentDispatcher.dispatch

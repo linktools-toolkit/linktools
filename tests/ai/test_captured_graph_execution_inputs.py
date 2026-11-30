@@ -181,7 +181,7 @@ async def test_graph_capture_rejects_unavailable_projected_input(
     models = FixtureModels()
 
     async def fail(context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
+        raise AIError(ErrorCode.TASK_NODE_FAILED)
 
     async def project(context: AgentTaskInputContext) -> str:
         return "should never be evaluated"
@@ -226,7 +226,7 @@ async def test_clean_recapture_replays_unstarted_fixed_projected_graph(
 
     async def gate(context: TaskNodeContext[None]) -> JsonValue:
         if context.input.get("block") and not ready:
-            raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_NODE_FAILED)
         return "ready"
 
     async with Persistence.open('recaptured-fixed', storage=PersistenceStorage.in_memory(), tenant_id='evaluation-consumers') as persistence_229, Runtime.open(persistence=persistence_229, context=CONTEXT, features=model_features(models, group)) as runtime, TaskEngine.open(persistence=persistence_229, context=runtime.context, authorization=runtime._execution_service._authorization) as runtime_engine:
@@ -354,7 +354,7 @@ async def test_clean_unstarted_literal_graph_can_reproject_its_admitted_files(tm
 
     async def prepare(context: TaskNodeContext[None]) -> JsonValue:
         if not context.input.get("succeed"):
-            raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
+            raise AIError(ErrorCode.TASK_NODE_FAILED)
         return "ready"
 
     async with Persistence.open('unstarted-literal', storage=PersistenceStorage.in_memory(), tenant_id='evaluation-consumers') as persistence_358, Runtime.open(persistence=persistence_358, context=CONTEXT, features=model_features(models, group)) as runtime, TaskEngine.open(persistence=persistence_358, context=runtime.context, authorization=runtime._execution_service._authorization) as runtime_engine:

@@ -34,7 +34,7 @@ async def test_tool_failure_trace_is_durable_and_does_not_fabricate_a_return(fai
     async def broken(_context: AgentContext[None]) -> str:
         effects.append("entered")
         if failure == "fatal":
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         if failure == "retry":
             raise ToolCallRetry("Correct the request")
         raise ToolCallFailed("The request failed")
@@ -162,7 +162,7 @@ async def test_pause_handoff_drains_only_its_execution_while_another_run_is_live
     release = asyncio.Event()
 
     async def broken(_context: AgentContext[None]) -> str:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     async def model(messages, info) -> ModelResponse:
         del info

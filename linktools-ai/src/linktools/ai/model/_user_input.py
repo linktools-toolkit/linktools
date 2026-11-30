@@ -52,10 +52,10 @@ def normalize_input_files(value: Sequence[str]) -> tuple[str, ...]:
         value,
         (str, bytes, bytearray),
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     files = tuple(value)
     if any(not isinstance(item, str) or not item for item in files):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     return files
 
 
@@ -85,7 +85,7 @@ class MaterializedUserContent(tuple):
         elif isinstance(prompt, Mapping) and isinstance(prompt.get("items"), list):
             items = list(prompt["items"])
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return type(self)(
             (*self, text),
             {
@@ -112,10 +112,10 @@ def validate_user_input(value: UserPromptInput) -> CanonicalUserInput:
         value,
         (str, bytes, bytearray),
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     content = tuple(value)
     if not content:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     validate_user_content(content)
     return value if isinstance(value, MaterializedUserContent) else content
 
@@ -125,13 +125,13 @@ def validate_user_content(
 ) -> None:
     for item in content:
         if not isinstance(item, _USER_CONTENT_TYPES):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if isinstance(item, BinaryContent) and (
             not isinstance(item.data, bytes)
             or not isinstance(item.media_type, str)
             or not item.media_type
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if isinstance(
             item,
             (
@@ -152,7 +152,7 @@ def validate_user_content(
             try:
                 normalize_json_value(metadata)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 __all__ = [

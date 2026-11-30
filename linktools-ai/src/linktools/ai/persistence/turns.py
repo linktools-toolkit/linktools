@@ -50,7 +50,7 @@ _IDENTITIES = {"turn_session": "session_key", "turn_request": "request_key", "tu
 
 
 def _integrity() -> AIError:
-    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 def _text(value: object) -> str:
@@ -171,7 +171,7 @@ class _ClockedRecordReader(Protocol):
 
 class _TurnGraphReadError(AIError):
     def __init__(self, anchor: StoredRecord) -> None:
-        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR)
         self.anchor = anchor
 
 
@@ -182,14 +182,14 @@ class SourceTurnWriteFence:
 
     async def guard(self, execution_id: str) -> None:
         if execution_id != self.authority.execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         await self.store._turn_transaction().require_execution_authority(self.authority)
 
     async def guard_execution_revision(
         self, target: StateStore, transaction: StateTransaction, execution_id: str, key: bytes, revision: int,
     ) -> int | None:
         if target is not self.store or execution_id != self.authority.execution_id or key != self.authority.key:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         return await self.store._turn_transaction().require_execution_authority(self.authority, revision=revision)
 
 
@@ -259,9 +259,9 @@ class StateTurnCoordination:
         if not isinstance(scope, TurnScopeIdentity):
             raise TypeError("turn scope must be a TurnScopeIdentity")
         if (scope.namespace, scope.tenant_id) != (self._records.namespace, self._records.tenant_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if self._coowned and self._sql_source(scope.scope) is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         return scope.scope
 
     def enter(
@@ -285,7 +285,7 @@ class StateTurnCoordination:
                               request_digest=request_digest, execution_id=execution_id, owner_id=owner_id)
         kind, _ = turn_session_address(session_key)
         if kind != STANDALONE and not self._split_execution_receipts:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         async def claim(seconds: float) -> TurnCoordination | None:
             token = uuid4().hex
@@ -306,7 +306,7 @@ class StateTurnCoordination:
                         split=self._split_execution_receipts,
                     )
                 except SqlTurnNotOwned as error:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_CONFLICT) from error
 
             return await self._mutation(regrant, lambda: self._confirmed(
                 local_scope, execution_id, receipt=token, kind="claim",
@@ -420,7 +420,7 @@ class StateTurnCoordination:
                     raise
             if attempt < 2:
                 await asyncio.sleep(0)
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     def _coordination(self, graph: _Graph, *, owned: bool = False) -> TurnCoordination:
         data = graph.execution.data
@@ -479,7 +479,7 @@ class StateTurnCoordination:
                     (observed.proof.session_key, observed.slot_revision) !=
                     (previous.proof.session_key, previous.slot_revision)
                 ):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
             return receipt, None if observed is None or observed.expired else observed.proof.coordination(scope)
 
         async def capture(
@@ -504,7 +504,7 @@ class StateTurnCoordination:
                 graph.session.key != previous.session.key
                 or graph.session.storage_revision != previous.session.storage_revision
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         return receipt, None if graph is None or expired else self._coordination(graph)
 
     async def read_turn_by_session(self, scope: TurnScopeIdentity, session_key: str) -> TurnCoordination | None:
@@ -535,7 +535,7 @@ class StateTurnCoordination:
     async def _replace(self, tx: StateTransaction, record: StoredRecord, **changes: object) -> StoredRecord:
         candidate = replace(record, storage_revision=record.storage_revision + 1, **changes)
         if not await tx.replace_record(candidate, expected_storage_revision=record.storage_revision):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return candidate
 
     async def _retire(self, tx: StateTransaction, graph: _Graph, *, receipt: str, kind: str) -> StoredRecord:
@@ -572,7 +572,7 @@ class StateTurnCoordination:
                 if not await self._anchor_advanced(error):
                     raise
                 if attempt == 2:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_CONFLICT) from error
                 await asyncio.sleep(0)
             except SqlTurnNotOwned:
                 raise
@@ -634,7 +634,7 @@ class StateTurnCoordination:
                 turn_hex(request_digest, 64)
                 turn_hex(owner_id, 32)
             except (UnicodeError, ValueError) as error:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         duration = _duration(lease_seconds)
         token = uuid4().hex
 
@@ -663,14 +663,14 @@ class StateTurnCoordination:
                 if self._split_execution_receipts:
                     from ._split_turn_anchor import SplitSessionTurnTransactions
                     if publish is not None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     return await SplitSessionTurnTransactions(source._turn_transaction(), scope).claim(
                         session_key=session_key, request_key=request_key, request_digest=request_digest,
                         execution_id=execution_id, owner_id=owner_id, token=token, duration=duration,
                     )
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             if address != turn_hex(request_key, TURN_REQUEST_MAX_BYTES):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             return await source._turn_transaction()._claim_execution_owned_standalone(
                 scope, execution_id=execution_id, request_key=request_key, request_digest=request_digest,
                 duration=duration, owner_id=owner_id, token=token, publish=publish,
@@ -703,7 +703,7 @@ class StateTurnCoordination:
                 transition=RecordLeaseTransition("acquire", token, session.lease_fence, duration),
             )
             if acquired is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return self._coordination(self._records.graph(execution, request, acquired), owned=True)
         graphs: dict[bytes, _Graph] = {}
         for kind, anchor in (("turn_session", session), ("turn_request", request)):
@@ -727,14 +727,14 @@ class StateTurnCoordination:
                                                  current.lease_owner, current.lease_fence),
             )
             if guarded is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             protected[key] = guarded, live
         if request is not None and request.state == "ACTIVE":
             graph = graphs[self._records.key(local_scope, "turn_session", _text(request.data["session_key"]))]
             guarded, live = protected[graph.session.key]
             if live:
                 if request.data["session_key"] != session_key or request.data["request_digest"] != request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
                 return self._coordination(replace(graph, session=guarded))
         if session is not None and protected[session.key][1]:
             return None
@@ -743,7 +743,7 @@ class StateTurnCoordination:
                     or proposed.data["request_key"] != request_key
                     or proposed.data["request_digest"] != request_digest
                     or proposed.data["owner_id"] == owner_id):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
         for key, graph in sorted(graphs.items()):
             guarded, live = protected[key]
             if live:
@@ -764,7 +764,7 @@ class StateTurnCoordination:
             transition=RecordLeaseTransition("acquire", token, session.lease_fence, duration),
         )
         if acquired is None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         common: dict[str, JsonValue] = {
             "format": 1, "scope": local_scope, "session_key": session_key, "request_key": request_key,
             "request_digest": request_digest, "execution_id": execution_id,

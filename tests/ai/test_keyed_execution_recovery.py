@@ -249,7 +249,7 @@ async def test_launch_and_settlement_outcomes_do_not_repeat_takeover(
             async def lose_ack(*args, **kwargs):
                 result = await cas(*args, **kwargs)
                 if result.operation_kind is OperationKind.EXECUTION_RECOVER:
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return result
 
             monkeypatch.setattr(state.execution.operations, "compare_and_swap", lose_ack)
@@ -260,7 +260,7 @@ async def test_launch_and_settlement_outcomes_do_not_repeat_takeover(
                 if outcome == "launched_ack_lost":
                     await launch(*args, **kwargs)
                 if outcome in {"unknown", "launched_ack_lost"}:
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "recovery_launch_rejected"})
 
             if outcome == "claims_unsettled":

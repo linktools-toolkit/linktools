@@ -335,7 +335,7 @@ async def test_session_lookup_does_not_turn_backend_failure_into_absence(monkeyp
     cache = InMemoryCacheBackend(max_bytes=1)
     owner = await _claim(cache)
     assert owner is not None
-    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
     def unavailable_clock() -> float:
         raise failure

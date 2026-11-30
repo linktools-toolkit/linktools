@@ -162,7 +162,7 @@ async def test_scheduler_definitions_do_not_escape_nested_rollback(storage: Pers
             )
             provisional = await repository.scheduler_state("graph", tenant_id="tenant")
             assert provisional.nodes[0].input == {"value": "uncommitted"}
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError) as aborted_error:
             await repository.state_store.mutate(aborted)
@@ -357,23 +357,23 @@ async def test_scheduler_definitions_publish_only_confirmed_reads(
         async def interrupt(operation):
             if outcome == "confirmed":
                 await original_mutate(operation)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             async def aborted(transaction):
                 await operation(transaction)
                 if outcome == "cancel":
                     raise asyncio.CancelledError()
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
             try:
                 return await original_mutate(aborted)
             except AIError as error:
                 if outcome == "unknown":
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from error
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"}) from error
                 raise
 
         async def unavailable(operation):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         with monkeypatch.context() as patch:
             patch.setattr(repository.state_store, "mutate", interrupt)
@@ -456,7 +456,7 @@ async def test_scheduler_definitions_preserve_delegated_nested_scope(storage: Pe
                 expanded_nodes=(TaskNode("child", ("source",), input={"value": "uncommitted"}),),
             )
             assert (await repository.scheduler_state("graph", tenant_id="tenant")).nodes[0].input == {"value": "uncommitted"}
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         with pytest.raises(AIError) as aborted_error:
             await store.mutate(aborted)

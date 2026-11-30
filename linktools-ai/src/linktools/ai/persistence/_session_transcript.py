@@ -33,11 +33,11 @@ def terminal_text_bytes(message: object) -> int:
 
 def decode_session_turn_usage(value: object) -> UsageMetrics:
     if not isinstance(value, dict) or value.keys() != _USAGE_KEYS:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session turn usage", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session turn usage")
     try:
         return UsageMetrics(**value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session turn usage", safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session turn usage") from error
 
 
 def decode_session_compacted_context(result: Mapping[str, object]) -> NativeMessageRoot | None:
@@ -49,42 +49,42 @@ def decode_session_compacted_context(result: Mapping[str, object]) -> NativeMess
             raise ValueError("Invalid Session compaction owner")
         return root
     except (TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Session compaction root", safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Session compaction root") from error
 
 
 def decode_session_transcript_root(result: object) -> NativeMessageRoot:
     if not isinstance(result, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference")
     fields = {"transcript", "binding_refs", "terminal_text_bytes"}
     charge = result.get("terminal_text_bytes")
     if type(charge) is not int or charge < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid terminal transcript charge", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid terminal transcript charge")
     if "output_ref" in result:
         fields.add("output_ref")
     if "graph_trace_suffix" in result:
         fields.add("graph_trace_suffix")
         if result["graph_trace_suffix"] is not True or result.get("binding_refs") != []:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid raw Graph transcript reference", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid raw Graph transcript reference")
         if "graph_step_source" in result:
             fields.add("graph_step_source")
             if result["graph_step_source"] is not True:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph Step transcript reference", safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph Step transcript reference")
     if not fields <= result.keys() <= fields | {"usage", "compacted_context"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference")
     if "usage" in result:
         decode_session_turn_usage(result["usage"])
     try:
         root = NativeMessageRoot.from_json(result["transcript"])
     except (TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference", safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference") from error
     compacted = decode_session_compacted_context(result)
     if compacted is not None and (compacted.group_id, compacted.store_key) != (root.group_id, root.store_key):
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
     if "output_ref" in result:
         ref = result["output_ref"]
         if (not isinstance(ref, list) or len(ref) != 2
                 or any(type(index) is not int or index < 0 for index in ref) or ref[0] >= root.count):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session output reference", safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session output reference")
     refs = result["binding_refs"]
     if not isinstance(refs, list) or any(
         not isinstance(ref, list) or len(ref) != 2
@@ -92,10 +92,10 @@ def decode_session_transcript_root(result: object) -> NativeMessageRoot:
         or ref[1] is not None and (type(ref[1]) is not int or ref[1] < 0)
         for ref in refs
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference")
     order = [(message, -1 if part is None else part) for message, part in refs]
     if not root.count or any(previous >= current for previous, current in zip(order, order[1:])):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid session transcript reference")
     return root
 
 
@@ -107,14 +107,14 @@ def decode_session_input_reference(
     if not has_native and request.get("graph_execution") is None:
         return None
     if not has_native or request.get("graph_execution") != turn_id or request.get("prompt") != "":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph session input reference", safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph session input reference")
     try:
         reference = NativeUserInputReference.from_json(value)
         if reference.part_index != 0:
             raise ValueError("Graph input must refer to the single native prompt")
         return reference
     except (TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph session input reference", safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Graph session input reference") from error
 
 
 async def scan_ordinary_message_roots(group: SqlStateStorageGroup) -> AsyncIterator[NativeMessageRoot]:
@@ -143,13 +143,13 @@ async def scan_ordinary_message_roots(group: SqlStateStorageGroup) -> AsyncItera
                     compacted = decode_session_compacted_context(row["result_json"])
                     if compacted is not None:
                         if row["split_source_receipt"] is not None:
-                            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                         roots = (*roots, compacted)
                 for root in roots:
                     _, namespace, tenant_id = decode_key_components(root.store_key, NATIVE_STORE_KEY_MAX_BYTES)
                     if (root.store_key != native_store_key(namespace, tenant_id)
                             or row["scope_key"] != state_store_key(namespace, tenant_id, "regenerable-session")):
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     yield root
             if len(rows) < 128:
                 return

@@ -288,7 +288,7 @@ async def test_empty_retry_boundary_keeps_database_fence_and_resolves_lost_ack(t
         if selected:
             assert len(snapshots) == 1
             lost.append(True)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "retry fence committed; acknowledgement lost", safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "retry fence committed; acknowledgement lost")
         return result
 
     event.listen(engine.sync_engine, "after_cursor_execute", record_sql)

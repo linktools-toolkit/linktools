@@ -137,7 +137,7 @@ class _ExecutionConflictRunner:
         await control.handoff_execution("execution-race")
         self.entered.set()
         await self.release.wait()
-        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     async def wait_bound(
         self,
@@ -353,7 +353,7 @@ async def test_handoff_conflict_preserves_recovery_without_false_waiting(
             occupies_concurrency: bool = True,
         ) -> object:
             del lease, tenant_id, execution_id, occupies_concurrency
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
         monkeypatch.setattr(task_local, "_HEARTBEAT_SECONDS", 0.01)
         monkeypatch.setattr(repository, "renew", observe_renew)
@@ -436,7 +436,7 @@ async def test_handoff_commit_unknown_reads_back_waiting_state_before_acknowledg
                 result = await original_mutate(operation)  # type: ignore[arg-type]
                 if not self.injected:
                     self.injected = True
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                 return result
 
             monkeypatch.setattr(store, "mutate", commit_then_unknown)
@@ -546,7 +546,7 @@ async def test_recover_waits_for_closing_graph_run_to_drain_before_rearming(
             del invocation, control
             self.calls += 1
             if self.calls == 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             self.completed.set()
             return TaskNodeRunResult(
                 "d" * 64,
@@ -855,7 +855,7 @@ async def test_scheduler_retries_transient_reconcile_conflict(
             nonlocal attempts
             attempts += 1
             if attempts == 1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return await original_reconcile(graph_id, tenant_id=tenant_id)
 
         monkeypatch.setattr(repository, "scheduler_state", reconcile)

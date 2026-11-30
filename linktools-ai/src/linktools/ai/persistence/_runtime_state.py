@@ -191,14 +191,14 @@ class Persistence:
     def namespace(self) -> str:
         self._require_ready()
         if self._namespace is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._namespace
 
     @property
     def tenant_id(self) -> str:
         self._require_ready()
         if self._tenant_id is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._tenant_id
 
     @property
@@ -253,13 +253,13 @@ class Persistence:
         async with self._lock:
             self._require_ready()
             if self._read_only:
-                raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_READ_ONLY)
             store = self.capability_stores.get(identity)
             if store is None:
                 key = capability_store_key(self.namespace, self.tenant_id, identity)
                 store = await self.execution.executions.state_store.storage_group.open_partition(key, create=True)
                 if store is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
                 self.capability_stores[identity] = store
                 if self._plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE:
                     self.durable_capability_ids = self.durable_capability_ids | {identity}
@@ -288,13 +288,12 @@ class Persistence:
         async with self._lock:
             self._require_ready()
             if self._read_only:
-                raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_READ_ONLY)
             state = self._stores[PersistenceDomain.EXECUTION]
             if not isinstance(state, SqlStateStore):
                 raise AIError(
                     ErrorCode.STORAGE_CAPABILITY_MISSING,
                     "Native SQL steps require a SQLite or SQL Execution route",
-                    safe_details={},
                 )
             store = SqlStepStore(
                 state.context, namespace=self.namespace, tenant_id=self.tenant_id,
@@ -306,7 +305,7 @@ class Persistence:
             mysql = self._mysql_split_archive
             opened = (mysql[2], mysql[3]) if mysql is not None else await state.storage_group.open_archive(create=True)
             if opened is None or self._objects is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
             scope_id, archive_store = opened
             store.bind_message_archive(ContentArchive(
                 archive_store, scope_id, namespace=self.namespace, tenant_id=self.tenant_id,
@@ -321,7 +320,7 @@ class Persistence:
         from ._step_materializer import build_runtime_agent_run_store
 
         if self._objects is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         store = build_runtime_agent_run_store(
             self._plan, self._stores, self._objects,
             history_repository=self.conversation.histories,
@@ -366,7 +365,7 @@ class Persistence:
         async with self._lock:
             self._require_ready()
             if self._read_only:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Persistence is read-only", safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Persistence is read-only")
             if (
                 execution_producer
                 and self.exclusive_execution_writer
@@ -375,7 +374,6 @@ class Persistence:
                 raise AIError(
                     ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                     "Persistence already has an exclusive execution producer",
-                    safe_details={},
                 )
             self._runtime_owners[owner] = execution_producer
 
@@ -414,7 +412,6 @@ class Persistence:
                 raise AIError(
                     ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                     "Persistence must be NEW",
-                    safe_details={},
                 )
             validate_persistence_namespace(namespace)
             if not tenant_id.strip():
@@ -449,7 +446,7 @@ class Persistence:
                     group = execution_store.storage_group
                     if materialized.execution.idempotency.state_store.storage_group is not group:
                         raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
-                                      "State turn authority and execution receipts must share their storage group", safe_details={})
+                                      "State turn authority and execution receipts must share their storage group")
                     # SQL always uses the canonical Execution receipt. Coownership
                     # only decides whether it may fence other durable writers and
                     # update Conversation in the same transaction.
@@ -511,7 +508,6 @@ class Persistence:
                 raise AIError(
                     ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                     "Persistence still has active Runtime or TaskEngine owners",
-                    safe_details={},
                 )
             self._lifecycle = _RuntimeStateLifecycle.CLOSING
             task = self._close_task
@@ -579,7 +575,6 @@ class Persistence:
             raise AIError(
                 ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                 "Persistence is not ready",
-                safe_details={},
             )
 
     def _require_materialized(self, value: _ValueT | None) -> _ValueT:
@@ -588,7 +583,6 @@ class Persistence:
             raise AIError(
                 ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                 "Persistence is not ready",
-                safe_details={},
             )
         return value
 
@@ -604,29 +598,28 @@ class Persistence:
         self._require_ready()
         if self._objects is None:
             raise AIError(
-                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                safe_details={},
+                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
             )
         return self._objects.object_store(domain)
 
     def archive_object_store(self, domain: PersistenceDomain) -> ObjectStore:
         self._require_ready()
         if self._objects is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return self._objects.archive_object_store(domain)
 
     async def read_object(self, domain: PersistenceDomain, reference: ObjectRef) -> bytes:
         """Read a referenced object through this storage's content cache."""
         self._require_ready()
         if self._objects is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._objects.read_object(domain, reference)
 
     async def read_archive_object(self, domain: PersistenceDomain, reference: ObjectRef) -> bytes:
         """Read a referenced object through this storage's content cache."""
         self._require_ready()
         if self._objects is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await self._objects.read_archive_object(domain, reference)
 
     def working_object_store(
@@ -638,8 +631,7 @@ class Persistence:
         self._require_ready()
         if self._objects is None:
             raise AIError(
-                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                safe_details={},
+                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
             )
         return self._objects.working_object_store(
             domain,
@@ -708,11 +700,11 @@ class Persistence:
             return self._mysql_split_archive
         source = self._configured_split_step_source()
         if source is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         group = source.storage_group
         opened = group.opened_archive or await group.open_archive(create=False)
         if opened is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
         group_id, archive_store = opened
         native = await self.checkpoint_backup_source(NativeStepSource(
             group_id=group_id, store_key=SqlStepStore.scope_key(namespace=self.namespace, tenant_id=self.tenant_id),
@@ -736,17 +728,17 @@ class Persistence:
         self._require_ready()
         state = self._stores[PersistenceDomain.EXECUTION]
         if not isinstance(source, NativeStepSource) or not isinstance(state, SqlStateStore):
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, safe_details={})
+            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
         mysql = self._mysql_split_archive
         if mysql is not None:
             if (source.group_id, source.store_key) != (mysql[2], mysql[1].store_key):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             return mysql[1]
         opened = await state.storage_group.open_archive()
         if (opened is None or opened[0] != source.group_id
                 or source.store_key != SqlStepStore.scope_key(
                     namespace=self.namespace, tenant_id=self.tenant_id)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         return self._bind_checkpoint_archive(state, opened, namespace=self.namespace, tenant_id=self.tenant_id)
 
     def _bind_checkpoint_archive(self, state, opened, *, namespace: str, tenant_id: str) -> "SqlStepStore":
@@ -755,7 +747,7 @@ class Persistence:
         from ._step_store import SqlStepStore
 
         if self._objects is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
         store = SqlStepStore(state.context, namespace=namespace, tenant_id=tenant_id)
         store.bind_message_archive(ContentArchive(
             opened[1], opened[0], namespace=namespace, tenant_id=tenant_id,

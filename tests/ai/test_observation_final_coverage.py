@@ -220,7 +220,7 @@ async def test_final_coverage_has_internal_budget_even_without_business_timeout(
 @pytest.mark.parametrize("code", [ErrorCode.AUTHORIZATION_DENIED, ErrorCode.STORAGE_INTEGRITY_ERROR])
 async def test_final_coverage_contract_failure_is_not_downgraded_to_presentation_error(code: ErrorCode) -> None:
     owner = _Owner()
-    cause = AIError(code, safe_details={})
+    cause = AIError(code)
 
     async def waiter() -> object:
         return object()

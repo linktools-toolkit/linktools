@@ -135,7 +135,7 @@ async def test_watch_does_not_publish_outer_transaction_rollback():
                 await repository.compare_and_swap('session', tenant_id=runtime.tenant_id,
                     expected_revision=current.revision,
                     next_record=replace(current, status=SessionStatus.CLOSED, revision=current.revision+1))
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             with pytest.raises(AIError) as failure:
                 await repository.state_store.mutate(mutate)
             assert failure.value.code is ErrorCode.STORAGE_CONFLICT
@@ -157,7 +157,7 @@ async def test_watch_rechecks_authorization_and_closes_with_runtime(monkeypatch)
             await anext(stream)
             class Deny:
                 async def authorize(self, *args):
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             monkeypatch.setattr(runtime._session_service, '_runtime_authorization', Deny())
             await session.close(idempotency_key='close')
             with pytest.raises(AIError) as caught:

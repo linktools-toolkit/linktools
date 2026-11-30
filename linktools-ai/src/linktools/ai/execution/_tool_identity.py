@@ -33,13 +33,13 @@ def tool_operation_references(events: Sequence["StepEvent"]) -> dict[str, str]:
             continue
         call_id = event.tool_call_id
         if not isinstance(call_id, str) or not isinstance(identity, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             validate_resource_id(call_id)
             validate_resource_id(identity)
         except AIError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if call_id in result and result[call_id] != identity:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         result[call_id] = identity
     return result

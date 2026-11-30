@@ -105,7 +105,7 @@ async def test_native_parent_approves_exact_child_without_shadow_execution(
 
             async def unconfirmed(proof, child_store, write):
                 await claim(proof, child_store, write)  # Real fenced checkpoint transaction commits.
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             monkeypatch.setattr(NativeSubagentAdmission, "guard_deferred_resume", unconfirmed)
 

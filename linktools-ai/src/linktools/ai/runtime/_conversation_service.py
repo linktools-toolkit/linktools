@@ -50,7 +50,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
         result: AgentRunResult[Any],
     ) -> AgentRunResult[Any]:
         if self._capture is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         await self._capture.after_run(ctx, result=result)
         await self._capture.context.save_checkpoint(
             ctx,
@@ -68,7 +68,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
         error: BaseException,
     ) -> AgentRunResult[Any]:
         if self._capture is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={}) from error
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY) from error
         self._capture.capture_interrupted_node()
         self._capture.recorder.finish_transcript(interrupted=True)
         await self._capture.context.save_checkpoint(
@@ -137,7 +137,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
         conversation_archive: AgentRunStore,
     ) -> LoadedModelContext:
         if session is not None and session.history_quality == "unavailable":
-            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         if isinstance(conversation_archive, StateStepArchive):
             owner = history_id
         elif session is not None and session.continuation is not None:
@@ -200,7 +200,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                 ]
             except AIError as error:
                 if error.code is ErrorCode.SESSION_HISTORY_UNAVAILABLE:
-                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={}) from error
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE) from error
                 raise
         if execution.conversation_agent_run_id is not None:
             try:
@@ -212,14 +212,14 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                     )
                 )
             except LookupError as error:
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={}) from error
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE) from error
         if execution.fork_base_execution_id is None:
             return []
         base = await load_execution(execution.fork_base_execution_id)
         if base is not None and not base.conversation:
-            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
         if base is None or base.agent_run_seq < 1:
-            raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
         agent_run_id = make_agent_run_id(
             namespace=namespace,
             tenant_id=tenant_id,
@@ -234,7 +234,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                     agent_run_id=agent_run_id
                 )
                 if checkpoint is None:
-                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
                 run = await execution_run_store.get_agent_run(agent_run_id=agent_run_id)
                 if (
                     run is None
@@ -246,7 +246,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                     or await execution_run_store.transcript_message_count_for_run(run)
                     != len(checkpoint.messages)
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 return list(
                     checkpoint.messages
                     if checkpoint.context_messages is None
@@ -264,7 +264,7 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                 or cursor.projection_digest is None
                 or cursor.agent_run_id != agent_run_id
             ):
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
             try:
                 context = (
                     await conversation_run_store.load_committed_session_model_context(
@@ -277,12 +277,12 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                 return list(context.model_messages())
             except AIError as error:
                 if error.code is ErrorCode.SESSION_HISTORY_UNAVAILABLE:
-                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={}) from error
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE) from error
                 raise
         try:
             return list(await cls._messages(execution_run_store, agent_run_id))
         except LookupError as error:
-            raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={}) from error
+            raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE) from error
 
 
 __all__ = ["ConversationService"]

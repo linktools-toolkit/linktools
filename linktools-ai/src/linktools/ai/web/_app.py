@@ -541,7 +541,7 @@ class _Console:
 
     def require_history(self) -> History:
         if self.history is None:
-            raise AIError(ErrorCode.EXECUTION_NOT_FOUND, safe_details={})
+            raise AIError(ErrorCode.EXECUTION_NOT_FOUND)
         return self.history
 
     @property
@@ -612,7 +612,7 @@ class _Console:
         if models is not None:
             if (models != "true" or not self.turn_sessions or include_timeline != "true"
                     or "execution_id" in request.query_params or "trace" in request.query_params):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Model interactions require an exact canonical turn", safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Model interactions require an exact canonical turn")
             sequence = request.query_params.get("model_request_seq")
             return _json(await history.turn_model_interactions(
                 identity, _text(request.query_params, "turn_id"), principal=self.principal,
@@ -623,14 +623,14 @@ class _Console:
         if trace is not None:
             if (trace != "true" or not self.turn_sessions or include_timeline != "true"
                     or "execution_id" in request.query_params):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Trace requires an exact canonical turn", safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Trace requires an exact canonical turn")
             return _json(await history.turn_trace(
                 identity, _text(request.query_params, "turn_id"), principal=self.principal,
                 local_workspace=self.local_turn_workspace, **_paging(request),
             ))
         if self.turn_sessions:
             if "execution_id" in request.query_params:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Identify the conversation turn with turn_id", safe_details={})
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Identify the conversation turn with turn_id")
             if "turn_id" in request.query_params:
                 turn = await history.turn_result(
                     identity, _text(request.query_params, "turn_id"), principal=self.principal,
@@ -702,7 +702,7 @@ class _Console:
                 if planning is not None and type(planning) is not bool:
                     raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "planning"})
                 if upload is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                 prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.get("attachments", []), upload)
                 turn = await runtime.sessions.start_turn(
                     session_id, prompt, agent="default",
@@ -744,7 +744,7 @@ class _Console:
                         expected_revision=revision, idempotency_key=request_id,
                     )
                     if not created:
-                        raise AIError(ErrorCode.SESSION_CONFLICT, "The source conversation changed", safe_details={})
+                        raise AIError(ErrorCode.SESSION_CONFLICT, "The source conversation changed")
                     return _json({"session_id": target_id}, 201)
                 receipt: dict[str, object] = {"session_id": session_id, "revision": revision + 1}
                 if action == "update":
@@ -766,7 +766,7 @@ class _Console:
                     receipt["status"] = "CLOSED"
                     receipt["active_turn_id"] = None
                 if not changed:
-                    raise AIError(ErrorCode.SESSION_CONFLICT, "The conversation changed or has an active turn", safe_details={})
+                    raise AIError(ErrorCode.SESSION_CONFLICT, "The conversation changed or has an active turn")
                 return _json(receipt)
             return _json({"error_code": "ACTION_NOT_FOUND"}, 404)
         if action == "messages":
@@ -1092,7 +1092,7 @@ class _Console:
                 run, sequence = value.split(":")
                 identities.append((int(run), int(sequence)))
             except ValueError:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from None
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from None
         items = await self.require_history().read_model_interactions(
             request.path_params["execution_id"], principal=self.principal,
             identities=tuple(identities), include_content=_content(request),

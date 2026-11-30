@@ -36,7 +36,7 @@ class Policy:
     async def authorize(self, principal, action, resource):
         self.calls.append((principal, action, resource))
         if self.denied:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
 
 @pytest.mark.asyncio

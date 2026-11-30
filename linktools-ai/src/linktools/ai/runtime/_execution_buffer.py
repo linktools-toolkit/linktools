@@ -56,7 +56,7 @@ class _ExecutionPayloadCapture:
                                   else decode_domain(value["checkpoint_payload"], bytes))
             return cls(execution, reservation, terminal, audit_events, checkpoint_payload)
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 @dataclass(slots=True)
@@ -114,7 +114,7 @@ class _ExecutionPayloadBuffer:
             return
         if (not scope.retired or not scope.released or scope.producer_generation is None
                 or producer_generation <= scope.producer_generation):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if scope.entries or scope.cleanup_failure is not None:
             self._retired_scopes.append((execution_id, scope))
         self._scopes[execution_id] = _Scope(producer_generation=producer_generation)
@@ -122,31 +122,31 @@ class _ExecutionPayloadBuffer:
     def producer_generation(self, execution_id: str) -> int:
         scope = self._scopes.get(execution_id)
         if scope is None or scope.producer_generation is None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return scope.producer_generation
 
     def require_producer(self, execution_id: str, producer_generation: int) -> None:
         scope = self._scopes.get(execution_id)
         if scope is None or scope.released or scope.producer_generation != producer_generation:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     def retire(self, execution_id: str, producer_generation: int, *, abandon: bool = False) -> None:
         scope = self._scopes.get(execution_id)
         if scope is None or scope.producer_generation != producer_generation:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         if abandon:
             if scope.sealed and any(not entry.settled for entry in scope.entries):
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "execution_buffer_retire"})
             self.discard(execution_id)
         elif any(not entry.settled for entry in scope.entries):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         scope.released = True
         scope.retired = True
         self._drop_settled_payload(execution_id, scope)
 
     async def append(self, capture: _ExecutionPayloadCapture) -> None:
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         execution_id, content = capture.execution.execution_id, capture.encode()
         task = asyncio.create_task(self._append(execution_id, content), name="execution-buffer-admission")
         self._tasks.add(task)
@@ -165,7 +165,7 @@ class _ExecutionPayloadBuffer:
             if scope.failure is not None:
                 raise scope.failure
             if scope.sealed or scope.released:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             # Confirmation carries the Execution ID, not the producer scope.
             entry = _Entry(uuid4().hex, hashlib.sha256(content).hexdigest())
             scope.entries.append(entry)
@@ -198,12 +198,12 @@ class _ExecutionPayloadBuffer:
             entry = expected.get(id)
             if (entry is None or id in found or key != execution_id or not isinstance(content, bytes)
                     or hashlib.sha256(content).hexdigest() != entry.digest):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             found[id] = content
         if tuple(id for id, _key, _content in entries if not expected[id].settled) != tuple(
             entry.id for entry in scope.entries if not entry.settled
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return found
 
     async def read(
@@ -211,7 +211,7 @@ class _ExecutionPayloadBuffer:
     ) -> tuple[_ExecutionPayloadCapture, tuple[str, ...]]:
         scope = self._scopes.get(execution_id)
         if scope is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         async with scope.lock:
             if scope.failure is not None and not (
                 rejection is scope.failure and self.is_rejection(execution_id, rejection)
@@ -220,13 +220,13 @@ class _ExecutionPayloadBuffer:
             try:
                 pending = tuple(entry for entry in scope.entries if not entry.settled)
                 if not pending:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 found = await self._read_entries(scope, execution_id)
                 ids = tuple(entry.id for entry in pending)
                 captures = tuple(_ExecutionPayloadCapture.decode(found[id]) for id in ids)
                 for index, captured in enumerate(captures):
                     if captured.execution.execution_id != execution_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                     if index:
                         previous = captures[index - 1]
                         if (captured.execution.stored_user_input.digest != previous.execution.stored_user_input.digest
@@ -246,7 +246,7 @@ class _ExecutionPayloadBuffer:
                                     or captured.execution.input_context.payload.digest
                                     != previous.execution.input_context.payload.digest)
                                 or captured.audit_events[:len(previous.audit_events)] != previous.audit_events):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
                 scope.audit_verified = len(captures[-1].audit_events)
                 scope.sealed = scope.sealed or seal
                 return captures[-1], ids
@@ -262,7 +262,7 @@ class _ExecutionPayloadBuffer:
         """Reject a source-sealed or successor prefix before any sibling cleanup."""
         scope = self._scopes.get(execution_id)
         if scope is not None and (scope.sealed or scope.producer_generation not in {None, 2}):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
 
     def has_scope(self, execution_id: str) -> bool:
         return execution_id in self._scopes
@@ -306,17 +306,17 @@ class _ExecutionPayloadBuffer:
         scope = self._scopes.get(execution_id)
         if (scope is None or scope.audit_confirmed != start or count < 0
                 or start + count > scope.audit_verified):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         scope.audit_confirmed += count
 
     def seal(self, execution_id: str, ids: tuple[str, ...]) -> None:
         """Fence the verified prefix immediately before its owned source dispatch."""
         scope = self._scopes.get(execution_id)
         if scope is None or (scope.failure is not None and scope.rejection_prefix is None) or scope.released:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         pending = tuple(entry for entry in scope.entries if not entry.settled)
         if tuple(entry.id for entry in pending) != ids or any(not entry.admitted for entry in pending):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         scope.sealed = True
 
     def reject_source(self, execution_id: str, ids: tuple[str, ...]) -> None:
@@ -324,18 +324,18 @@ class _ExecutionPayloadBuffer:
         scope = self._scopes.get(execution_id)
         if (scope is None or not scope.sealed or scope.released
                 or tuple(entry.id for entry in scope.entries if not entry.settled) != ids):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         scope.sealed = False
 
     def confirm(self, execution_id: str, ids: tuple[str, ...]) -> None:
         """Mark the exact source-covered prefix without waiting for transport locks."""
         scope = self._scopes.get(execution_id)
         if scope is None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         selected = tuple(entry for entry in scope.entries if entry.id in ids)
         if (len(set(ids)) != len(ids) or set(ids) - scope.confirmed - {entry.id for entry in selected}
                 or any(not entry.admitted for entry in selected)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         for entry in selected:
             entry.settled = True
         scope.confirmed.update(ids)

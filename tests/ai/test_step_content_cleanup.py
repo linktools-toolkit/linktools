@@ -176,7 +176,7 @@ async def test_cleanup_lost_acknowledgement_clears_body_cache_before_new_writes(
         result = await original(context, callback, **kwargs)
         if kwargs.get("domain") == "steps.content_cleanup":
             if outcome == "unknown":
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
             raise asyncio.CancelledError()
         return result
 

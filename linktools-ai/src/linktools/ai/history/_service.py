@@ -81,7 +81,7 @@ class DefaultExecutionHistoryService:
     async def list(self, request: ListExecutionRequest) -> Page[ExecutionView]:
         signer = self._cursor_signer
         if signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         filter_digest = _execution_filter_digest(request)
         repository_cursor = _decode_execution_cursor(
             request.cursor,
@@ -427,7 +427,7 @@ class DefaultExecutionHistoryService:
     ) -> Page[ModelInteractionItem]:
         await self._authorize_metadata(execution_id, principal)
         if not isinstance(include_client_requests, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         selectors = {
             "agent_run_seq": agent_run_seq,
             "model_request_seq": model_request_seq,
@@ -504,7 +504,7 @@ class DefaultExecutionHistoryService:
         filters: Mapping[str, JsonValue] | None = None,
     ) -> str:
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return canonical_sha256(
             {
                 "execution_id": execution_id,
@@ -526,7 +526,7 @@ class DefaultExecutionHistoryService:
             return None
         signer = self._cursor_signer
         if signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         payload = decode_runtime_cursor(
             cursor,
             signer,
@@ -535,7 +535,7 @@ class DefaultExecutionHistoryService:
             filter_digest=filter_digest,
         )
         if payload.revision != 0:
-            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+            raise AIError(ErrorCode.CURSOR_INVALID)
         return payload.position
 
     def _encode_query_cursor(
@@ -550,7 +550,7 @@ class DefaultExecutionHistoryService:
             return None
         signer = self._cursor_signer
         if signer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return encode_runtime_cursor(
             signer,
             tenant_id=tenant_id,
@@ -576,7 +576,7 @@ class DefaultExecutionHistoryService:
         else:
             header = await self._executions.get_header(execution_id, tenant_id=tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(
             principal,
             AuthorizationAction.EXECUTION_READ,
@@ -595,7 +595,7 @@ class DefaultExecutionHistoryService:
             if pending is not None:
                 return
         if await self._executions.get_header(execution_id, tenant_id=principal.tenant_id) is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
 
     async def _authorize_view(
         self,
@@ -612,7 +612,7 @@ class DefaultExecutionHistoryService:
             tenant_id=principal.tenant_id,
         )
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return record[1]
 
 
@@ -629,7 +629,7 @@ async def _read_model_interaction_updates(
             after_model_request_seq=after, through_model_request_seq=through, limit=through - after,
         )
         if not rows:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         items.extend(rows)
     return boundary, tuple(items)
 
@@ -690,7 +690,7 @@ def _decode_execution_cursor(
         filter_digest=filter_digest,
     )
     if payload.revision != 0:
-        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
+        raise AIError(ErrorCode.CURSOR_INVALID)
     return payload.position
 
 

@@ -78,7 +78,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     async def stop_before_start(_proof, _commands, _claim):
         # Exact failure point: the original reservation and tool claim are
         # durable, but the native first-start CAS has not been attempted.
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
     name = "web-recovered-reserved-child"
     features = RuntimeFeatures(name, defaults={"execution": {"retain_history": True}})
@@ -107,7 +107,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     params = {"session_id": _SESSION}
     payload = {"prompt": "Delegate once", "request_id": "original-turn"}
     async def stop_before_reservation(_proof, _repository, _request, *, authority):
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
     missing = outcome == "reservation-missing"
     with monkeypatch.context() as fault:
@@ -172,7 +172,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             async def lose_start_ack(*args, **kwargs):
                 started = await commit(*args, **kwargs)
                 assert started.execution_id == reserved.execution_id
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             monkeypatch.setattr(commands, "commit_recovered_native_subagent_start", lose_start_ack)
         if unknown_settlement:
@@ -181,7 +181,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             async def lose_settlement_ack(*args, **kwargs):
                 completed = await settle(*args, **kwargs)
                 assert completed.status is ToolOperationStatus.COMPLETED
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
             monkeypatch.setattr(commands, "settle_native_subagent_result", lose_settlement_ack)
 

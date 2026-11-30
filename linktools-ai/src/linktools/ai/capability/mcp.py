@@ -133,7 +133,7 @@ class MCPToolset(SDKMCPToolset[object]):
             _raise_connection_failure(error, self._details("tools/list"))
         names = tuple(tool.name for tool in tools)
         if len(names) != len(set(names)):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         return tools
 
     async def close_resources(self) -> None:
@@ -156,7 +156,7 @@ class MCPToolset(SDKMCPToolset[object]):
 
 def _raise_cleanup_failure(
     error: BaseException,
-    details: Mapping[str, JsonValue] | None = None,
+    details: Mapping[str, JsonValue],
 ) -> NoReturn:
     if isinstance(error, (AIError, asyncio.CancelledError)):
         raise error

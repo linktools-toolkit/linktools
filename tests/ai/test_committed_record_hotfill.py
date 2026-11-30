@@ -70,7 +70,7 @@ async def test_unknown_commit_never_publishes_even_if_source_contains_record(
 
         async def unknown(context, *args, **kwargs):
             await run(context, *args, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(context_type, "run_mutation", unknown)
         record = _execution(1)

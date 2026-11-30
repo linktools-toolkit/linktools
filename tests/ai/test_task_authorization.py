@@ -123,7 +123,7 @@ async def test_graph_access_rechecks_authorization_before_returning_data() -> No
     authorization = _Authorization(events, None)
     service = DefaultTaskGraphService(SimpleNamespace(tasks=Graphs(_HEADER, events)), authorization)
     assert await service.inspect(_GRAPH_ID, principal=_PRINCIPAL) is view
-    authorization.error = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+    authorization.error = AIError(ErrorCode.AUTHORIZATION_DENIED)
     with pytest.raises(AIError) as caught:
         await service.inspect(_GRAPH_ID, principal=_PRINCIPAL)
     assert caught.value is authorization.error

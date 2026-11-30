@@ -150,7 +150,7 @@ async def test_text_load_failure_never_dispatches_or_rewrites_the_reference(fail
     async def load(ctx, content):
         calls.append("load")
         if failure == "denied":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         if failure == "cancelled":
             raise asyncio.CancelledError()
         return b"changed" if failure == "changed" else body

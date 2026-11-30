@@ -26,7 +26,7 @@ class CompiledAgent:
 
     def __post_init__(self) -> None:
         if not isinstance(self.spec, AgentSpec):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         groups = (
             ("tool", self.selected_tools),
             ("skill", self.selected_skills),
@@ -38,12 +38,12 @@ class CompiledAgent:
             previous: str | None = None
             for value in values:
                 if value.kind != expected_kind:
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 if expected_kind != "capability" and previous is not None and value.id < previous:
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 identity = (value.kind, value.id)
                 if identity in identities:
-                    raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_CONFLICT)
                 identities.add(identity)
                 previous = value.id
         tools = {item.id: item for item in self.selected_tools}
@@ -53,14 +53,14 @@ class CompiledAgent:
                 tool = tools.get(ref.id)
                 if (tool is None or tool.revision != ref.revision
                         or tool_class_from_metadata(tool.contract.get("metadata")) != "business"):
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 if ref.id in owned:
-                    raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
+                    raise AIError(ErrorCode.CAPABILITY_CONFLICT)
                 owned.add(ref.id)
         if any(item.scope != "runtime" for item in self.runtime_contributions):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if tuple(sorted(set(self.selected_subagents))) != self.selected_subagents:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     @property
     def skill_definitions(self) -> "tuple[SkillDefinition, ...]":

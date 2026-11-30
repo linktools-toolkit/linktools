@@ -449,7 +449,7 @@ async def test_split_admission_unknown_preserves_only_committed_turn_after_resta
             attempted.append(key)
             if committed:
                 assert await accept(key, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         with monkeypatch.context() as fault:
             fault.setattr(store, "accept", lose_ack)
@@ -785,7 +785,7 @@ async def test_cancel_intent_replay_readback_preserves_sqlite_state(
                         and value.operation_kind is OperationKind.EXECUTION_CANCEL
                     ):
                         injected = True
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
                     return value
 
                 async def unavailable_readback(
@@ -794,7 +794,7 @@ async def test_cancel_intent_replay_readback_preserves_sqlite_state(
                     tenant_id: str,
                 ) -> Any:
                     if injected:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
                     return await original_get(operation_id, tenant_id=tenant_id)
 
                 async def leave_projection_unchanged(
@@ -807,7 +807,7 @@ async def test_cancel_intent_replay_readback_preserves_sqlite_state(
                         expected_storage_revision=expected_version,
                     )
                     if guarded is None:
-                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
 
                 error_code = None
                 cancelled = None
@@ -1448,13 +1448,13 @@ async def test_unverified_unknown_effect_write_does_not_terminalize_execution(
 
         async def fail_unknown_write(*_args, **_kwargs):
             attempted.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
         async def read_operation(operation_id, *, tenant_id):
             if attempted.is_set():
                 proof_reads.append(operation_id)
                 if readback == "unavailable":
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
             return await get_operation(operation_id, tenant_id=tenant_id)
 
         await runtime.sessions.create_turn_session("session", principal=principal)
@@ -2038,7 +2038,7 @@ async def test_trace_checkpoint_readback_ignores_transient_before_coordinate(
             result = await original(stores, callback)
             if outer and not injected:
                 injected = True
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
             return result
         finally:
             depth -= 1
@@ -2370,7 +2370,7 @@ async def test_tool_effect_waits_for_durable_response_checkpoint(tmp_path: Path,
             for part in message.parts
         ):
             rejected.set()
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
         return await original(store, transaction, prepared, **kwargs)
 
     monkeypatch.setattr(SqlStepStore, "write_prepared_step", reject_response)
@@ -2433,7 +2433,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
             async def rollback(transaction, prepared):
                 assert await finish(transaction, prepared)
                 injected.append(True)
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
             with monkeypatch.context() as fault:
                 fault.setattr(store, "_finish_in_group", rollback)
@@ -2485,7 +2485,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
         result = await original(self, *args, **kwargs)
         if not injected:
             injected = True
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return result
 
     monkeypatch.setattr(
@@ -2555,7 +2555,7 @@ async def test_conversation_preparation_failure_keeps_owner_retryable(
     original_snapshot = await native.latest_snapshot(run_id="run")
 
     async def fail_resolution(*args: Any, **kwargs: Any) -> Any:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
     try:
         with monkeypatch.context() as patch:

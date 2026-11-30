@@ -40,7 +40,7 @@ async def test_callable_settlement_round_trips_without_agent_host(tmp_path: Path
         elif outcome == "failure":
             await service.fail_task(
                 started.execution_id, principal=principal,
-                error=AIError(ErrorCode.TASK_NODE_FAILED, safe_details={}), attempt=attempt,
+                error=AIError(ErrorCode.TASK_NODE_FAILED), attempt=attempt,
             )
             status = ExecutionStatus.FAILED
         else:

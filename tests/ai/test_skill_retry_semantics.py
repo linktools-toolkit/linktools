@@ -32,7 +32,7 @@ class _OutsideRootSource:
 
     async def read(self, source: SkillSourceRef, path: str) -> bytes:
         del source, path
-        raise AIError(ErrorCode.ASSET_PATH_OUTSIDE_ROOT, safe_details={})
+        raise AIError(ErrorCode.ASSET_PATH_OUTSIDE_ROOT)
 
 
 class _MissingRootSource:
@@ -42,7 +42,7 @@ class _MissingRootSource:
 
     async def inspect(self, source: SkillSourceRef) -> SkillSourceView:
         del source
-        raise AIError(ErrorCode.ASSET_NOT_FOUND, safe_details={})
+        raise AIError(ErrorCode.ASSET_NOT_FOUND)
 
     async def read(self, source: SkillSourceRef, path: str) -> bytes:
         del source, path

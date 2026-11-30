@@ -283,9 +283,9 @@ class SQLiteDialect:
             try:
                 value = datetime.fromisoformat(value)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
         if not isinstance(value, datetime):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return (
             value.replace(tzinfo=timezone.utc)
             if value.tzinfo is None
@@ -384,7 +384,7 @@ class SQLiteDialect:
         )
         result = await session.execute(statement)
         if result.rowcount != len(rows):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def upsert(
         self,
@@ -437,7 +437,7 @@ class SQLiteDialect:
         )
         result = (await session.execute(statement)).scalar_one_or_none()
         if result is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return int(result)
 
     async def upsert_many(
@@ -488,7 +488,7 @@ class SQLiteDialect:
         ).returning(table.c[returning_key], value_column)
         result = (await session.execute(statement)).all()
         if identity_columns and len(result) != len(rows):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _logger.debug(
             "SQL batch executed: backend=%s operation=reserve_sequences "
             "batch_size=%s statement_count=1",
@@ -725,7 +725,7 @@ class MySQLDialect(SQLiteDialect):
         })
         result = await session.execute(statement, [dict(row) for row in rows])
         if result.rowcount != len(rows):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
     async def upsert(
         self,
@@ -787,7 +787,7 @@ class MySQLDialect(SQLiteDialect):
                       for name in (*index_elements, *identity_columns)]
         value = await session.scalar(select(value_column).where(*predicates))
         if value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return int(value)
 
     async def upsert_many(
@@ -861,7 +861,7 @@ class MySQLDialect(SQLiteDialect):
         )
         values = {row[0]: int(row[1]) for row in result.all()}
         if identity_columns and set(values) != {row[returning_key] for row in rows}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return values
 
     async def delete_returning(
@@ -876,7 +876,7 @@ class MySQLDialect(SQLiteDialect):
 
         primary_columns = tuple(table.primary_key.columns)
         if not primary_columns:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return_columns = tuple(table.c[column] for column in returning)
         selected = tuple(
             (
@@ -907,7 +907,7 @@ class MySQLDialect(SQLiteDialect):
             )
             deleted_count += result.rowcount
         if deleted_count != len(selected):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return tuple({column: row[column] for column in returning} for row in selected)
 
     def classify_integrity_error(self, error: BaseException) -> IntegrityViolationKind:
@@ -1211,7 +1211,7 @@ def _validate_index_columns(columns: tuple[str, ...]) -> None:
 
 async def configure_sqlite_engine(engine: "AsyncEngine") -> None:
     if engine.dialect.name != "sqlite":
-        raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+        raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
     from sqlalchemy import event
 
     sync_engine = engine.sync_engine

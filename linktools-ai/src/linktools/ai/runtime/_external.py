@@ -102,7 +102,7 @@ class DefaultExternalService:
             )
             record = await self._calls.get(call_id, tenant_id=principal.tenant_id)
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             arguments = await _decode_json_payload(self._objects, item.arguments_payload)
             views.append(
                 ExternalCallView(
@@ -129,20 +129,20 @@ class DefaultExternalService:
             continuation, execution_id, request.call_id, tenant_id=request.principal.tenant_id,
         )
         if pending is None:
-            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
         record = await self._calls.get(
             request.call_id,
             tenant_id=request.principal.tenant_id,
         )
         if record is None or record.execution_id != execution_id:
-            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
         async def read_exact():
             observed = await self._calls.get(request.call_id, tenant_id=request.principal.tenant_id)
             return observed if await self._is_exact_replay(observed, execution_id=execution_id, request=request) else None
 
         if record.status is ExternalCallStatus.SUPPLIED:
             if not await self._is_exact_replay(record, execution_id=execution_id, request=request):
-                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
             if frontier is not None and self._session_deferred.uses_split_receipts(self._calls.state_store):
                 # Resume the handoff, not the already completed supply command.
                 async def existing():
@@ -187,7 +187,7 @@ class DefaultExternalService:
                     frontier, self._calls.state_store, settle, read_exact=read_exact,
                 )
         if updated is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         _logger.info(
             "external result resolved: execution=%s call=%s kind=%s",
             execution_id,
@@ -217,18 +217,18 @@ class DefaultExternalService:
             if record.resolution_kind != "succeeded":
                 return False
             if record.result_payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             stored = await _decode_json_payload(self._objects, record.result_payload)
             return tool_return_content_matches(resolution.value, stored)
         if isinstance(resolution, (ExternalCallRetry, ExternalCallFailed)):
             return (record.resolution_kind == ("retry" if isinstance(resolution, ExternalCallRetry) else "failed")
                     and record.result_payload == StoredPayload.inline_text(resolution.message))
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
     async def _waiting(self, execution_id: str | SessionTurnKey, *, principal: Principal, action: AuthorizationAction):
         if isinstance(execution_id, SessionTurnKey):
             if self._session_deferred is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             current = await self._session_deferred.read(execution_id, principal=principal, action=action)
             return (None, None) if current is None else current
         execution = await self._waiting_execution(execution_id, principal=principal, action=action)
@@ -245,7 +245,7 @@ class DefaultExternalService:
             lambda _transaction: self._executions.get(execution_id, tenant_id=principal.tenant_id)
         )
         if execution is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(
             principal, action,
             ResourceRef(ResourceKind.EXECUTION, execution.execution_id, principal.tenant_id),
@@ -254,7 +254,7 @@ class DefaultExternalService:
             return None
         if (execution.recovery_state is not ExecutionRecoveryState.WAITING
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         return execution
 
     async def _resolution_payload(
@@ -275,7 +275,7 @@ class DefaultExternalService:
             return StoredPayload.inline_text(resolution.message), "retry"
         if isinstance(resolution, ExternalCallFailed):
             return StoredPayload.inline_text(resolution.message), "failed"
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 def _pending_call(
@@ -307,20 +307,20 @@ async def _decode_json_payload(objects: ObjectStore, payload: StoredPayload) -> 
         ))
     if payload.kind == "inline":
         if payload.encoding not in {"json", "base64"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         try:
             value = payload.decode()
             return normalize_json_value(json.loads(value) if payload.encoding == "base64" else value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
     if payload.ref is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     raw = await read_runtime_object(objects, payload.ref)
     try:
         value = json.loads(raw.decode("utf-8"))
         return normalize_json_value(value)
     except (UnicodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
 
 
 async def _reconcile(

@@ -92,7 +92,7 @@ async def test_source_first_rule_admission_survives_deleted_head_before_context(
                     assert context.repository_instructions["documents"][0]["content"] == body
                     entered.set()
                     if outcome == "failure":
-                        raise AIError(ErrorCode.INPUT_CONTEXT_UNAVAILABLE, safe_details={})
+                        raise AIError(ErrorCode.INPUT_CONTEXT_UNAVAILABLE)
                     if outcome == "cancelled":
                         await asyncio.Event().wait()
                     return await original_context(context, **kwargs)

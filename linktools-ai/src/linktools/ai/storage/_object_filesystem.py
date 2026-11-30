@@ -238,7 +238,7 @@ class FilesystemObjectStore:
             if current is None:
                 return False
             if current.digest != expected_digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
             return await asyncio.to_thread(
                 _delete_filesystem_object,
                 self._root,
@@ -329,7 +329,7 @@ def _publish_filesystem_object(
     if _path_present(destination):
         current = _read_filesystem_metadata(destination, key)
         if current.digest != digest or current.size != size:
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
+            raise AIError(ErrorCode.STORAGE_CONFLICT)
         return True
     parent_missing = not _path_present(destination.parent)
     destination.parent.mkdir(parents=True, exist_ok=True)

@@ -23,7 +23,7 @@ class _ByteSession:
         self.reads.append(path)
         value = self._values[path]
         if max_bytes is not None and len(value) > max_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return value
 
     async def close(self) -> None:
@@ -55,7 +55,7 @@ async def test_workspace_access_retries_failed_session_cleanup(tmp_path: Path) -
         async def close(self) -> None:
             self.closed += 1
             if self.closed == 1:
-                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
+                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
 
     session = FailingSession({"a": b"a"})
     access = WorkspaceAccess(session, owns_backend=True)
@@ -112,7 +112,7 @@ async def test_workspace_access_uses_local_workspace_boundary(tmp_path: Path) ->
 async def test_workspace_access_does_not_fallback_from_disabled_sandbox(tmp_path: Path) -> None:
     class Unavailable(_ByteSession):
         async def read_bytes(self, path, *, max_bytes=None):
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
     access = WorkspaceAccess(Unavailable({}), owns_backend=True)
     with pytest.raises(AIError) as raised:
         await access.read_bytes("evidence.bin")

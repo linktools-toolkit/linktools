@@ -276,7 +276,7 @@ def _runtime_process(
                     original = getattr(backend, name)
 
                     async def unavailable(*args, **kwargs):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
                     setattr(backend, name, unavailable)
                     try:

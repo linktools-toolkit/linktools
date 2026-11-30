@@ -63,9 +63,12 @@ def _is_sha256(value: object) -> bool:
     )
 
 
-def _safe_json_mapping(
-    value: "Mapping[str, _SafeJsonValue]",
+def normalize_safe_error_details(
+    value: "Mapping[str, _SafeJsonValue] | None",
 ) -> "dict[str, _SafeJsonValue]":
+    """Validate and copy the safe JSON fields without constructing an exception."""
+    if value is None:
+        return {}
     normalized = _safe_json_value(value, set())
     if not isinstance(normalized, dict):
         raise TypeError("safe error details must be a mapping")
@@ -449,10 +452,21 @@ class SafeError:
     cause_digest: str
 
 
-class AIError(Error):
-    """An error with a stable machine-readable code and explicit safe details.
+_DIAGNOSTIC_REQUIRED_CODES = frozenset({ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN})
 
-    Pass an empty mapping when no diagnostic fields can safely be disclosed.
+
+def durable_error_details(
+    code: ErrorCode, *, phase: str,
+    safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
+) -> "Mapping[str, _SafeJsonValue] | None":
+    """Preserve stored error details or identify their readback phase."""
+    return {"phase": phase} if not safe_details and code in _DIAGNOSTIC_REQUIRED_CODES else safe_details
+
+
+class AIError(Error):
+    """A stable error code with optional safe details.
+
+    INTERNAL_ERROR and STORAGE_COMMIT_UNKNOWN require a message or details.
     """
 
     def __init__(
@@ -460,12 +474,15 @@ class AIError(Error):
         code: ErrorCode,
         message: str = "",
         *,
-        safe_details: "Mapping[str, _SafeJsonValue]",
         category: "str | None" = None,
         retryable: "bool | None" = None,
         operation_id: "str | None" = None,
+        safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
         diagnostics: "ErrorDiagnostics | None" = None,
     ) -> None:
+        details = normalize_safe_error_details(safe_details)
+        if code in _DIAGNOSTIC_REQUIRED_CODES and not (message.strip() or details):
+            raise ValueError(f"{code.value} requires a nonempty message or safe_details")
         super().__init__(message or code.value)
         if diagnostics is not None and not isinstance(diagnostics, ErrorDiagnostics):
             raise TypeError("error diagnostics are invalid")
@@ -496,8 +513,16 @@ class AIError(Error):
             else retryable
         )
         self.operation_id = operation_id
-        self.safe_details = _safe_json_mapping(safe_details)
+        self.safe_details = details
         self.diagnostics = diagnostics
+
+    @classmethod
+    def from_durable(
+        cls, code: ErrorCode, *, phase: str,
+        safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
+    ) -> "AIError":
+        """Re-expose a stored error using its actual readback phase if needed."""
+        return cls(code, safe_details=durable_error_details(code, phase=phase, safe_details=safe_details))
 
     def to_safe_error(self, *, operation_id: str) -> SafeError:
         return SafeError(
@@ -512,7 +537,7 @@ class AIError(Error):
 
 class StorageError(AIError):
     def __init__(self, message: str, code: ErrorCode = ErrorCode.STORAGE_UNAVAILABLE) -> None:
-        super().__init__(code, message, safe_details={})
+        super().__init__(code, message)
 
 
 class InvalidStoragePathError(StorageError):
@@ -522,7 +547,7 @@ class InvalidStoragePathError(StorageError):
 
 class AssetError(AIError):
     def __init__(self, message: str, code: ErrorCode = ErrorCode.STORAGE_UNAVAILABLE) -> None:
-        super().__init__(code, message, safe_details={})
+        super().__init__(code, message)
 
 
 class ObservationError(AIError):
@@ -557,7 +582,7 @@ class ObservationError(AIError):
         )
         super().__init__(
             code,
-            safe_details={} if safe_details is None else safe_details,
+            safe_details=safe_details,
             diagnostics=diagnostics,
         )
         self.origin = origin
@@ -575,5 +600,7 @@ __all__ = [
     "StorageError",
     "ObservationError",
     "current_error_log_id",
+    "durable_error_details",
     "error_log_scope",
+    "normalize_safe_error_details",
 ]

@@ -55,7 +55,7 @@ class _ObservedOverlay(StorageOverlay):
 class _Validator:
     def validate_value(self, key: AssetKey, value: bytes, info: AssetInfo) -> None:
         if hashlib.sha256(value).hexdigest() != info.digest or len(value) != info.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
 
 
 async def _fixture():
@@ -232,7 +232,7 @@ async def test_cancelled_waiter_does_not_cancel_shared_origin_or_close_early() -
 @pytest.mark.asyncio
 async def test_shared_origin_failure_reaches_waiters_and_next_read_retries() -> None:
     backend, overlay, store, (key, _, _) = await _fixture()
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
     backend.failure = failure
     reads = [asyncio.create_task(store.get(key)) for _ in range(8)]
     for _ in reads:
@@ -303,7 +303,7 @@ async def test_one_invalid_origin_does_not_poison_other_inflight_keys() -> None:
     class RejectOne:
         def validate_value(self, key, value, info):
             if key == bad:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
     overlay.validator = RejectOne()
     batch = asyncio.create_task(store.get_many((bad, good)))
     await backend.started.get()
@@ -355,7 +355,7 @@ async def test_shared_origin_does_not_share_mutable_decoded_values() -> None:
 @pytest.mark.parametrize("preload", (False, True))
 async def test_cancelled_waiter_does_not_leave_unobserved_origin_error(active_waiter: bool, preload: bool) -> None:
     backend, overlay, store, (key, _, _) = await _fixture()
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
     backend.failure = failure
     loop = asyncio.get_running_loop()
     errors = []
@@ -394,7 +394,7 @@ async def test_layer_origin_failure_does_not_poison_or_abandon_other_layer() -> 
     a, b = AssetKey("test", "bad-layer"), AssetKey("test", "good-layer")
     await bad.put(a, b"bad")
     await good.put(b, b"good")
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
     bad.failure = failure
     overlay = _ObservedOverlay(bad, layers=(StorageLayer("good", good),),
                                content_cache=AssetContentCache(InMemoryCacheBackend(max_bytes=1024)))

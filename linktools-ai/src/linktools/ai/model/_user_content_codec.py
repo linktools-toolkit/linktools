@@ -87,8 +87,8 @@ def encode_user_content_item(item: UserContent) -> JsonValue:
         if isinstance(item, CachePoint):
             return {"kind": "cache-point", "ttl": item.ttl}
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
-    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+    raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
 
 def _native_value_snapshot(value: object) -> JsonValue:
