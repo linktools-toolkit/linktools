@@ -184,7 +184,9 @@ class CapabilityLoadContext:
         not require unrelated Assets to stop changing or pin later resolutions.
         """
         if not store.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "capability_load", "reason": "asset_store_not_initialized",
+            })
         revision = await store.current_revision()
         metadata = await store.capture_metadata()
         try:

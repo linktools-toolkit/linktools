@@ -7,6 +7,7 @@ import json
 from contextlib import AsyncExitStack
 
 import pytest
+from pydantic_ai.exceptions import ModelInvalidResponseError
 from pydantic_ai.messages import ModelResponse, TextPart, ThinkingPart
 
 pytest.importorskip("starlette")
@@ -23,13 +24,15 @@ from .test_web_console import _HEADERS, client
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("step_enabled", (False, True))
-async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tmp_path, step_enabled):
+@pytest.mark.parametrize(("step_enabled", "fails"), ((False, False), (True, False), (False, True)))
+async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tmp_path, step_enabled, fails):
     class WorkspacePolicy(TenantAuthorizationPolicy):
         async def authorize(self, principal, action, resource):
             await super().authorize(principal, action, resource)
 
     async def model(_messages, _info):
+        if fails:
+            raise ModelInvalidResponseError("fixture", "private provider failure", body={"raw": "private response"})
         return ModelResponse(parts=[
             ThinkingPart("displayable thought", signature="private-provider-signature"), TextPart("done"),
         ])
@@ -105,16 +108,23 @@ async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tm
                         if frame["type"] == "terminal":
                             break
                     assert seen[0] == "admitted"
-                    assert deltas == [("thinking", "displayable thought"), ("text", "done")]
-                    assert frame.get("error_code") is None
-                    assert thinking_timing is not None
-                    assert set(thinking_timing) == {
-                        "type", "turn_id", "generation", "model_key", "attempt", "part_index", "elapsed_ms",
-                    }
-                    assert thinking_timing["model_key"] == "model:1:1"
-                    assert thinking_timing["attempt"] == 1 and thinking_timing["part_index"] == 0
-                    assert isinstance(thinking_timing["elapsed_ms"], int) and thinking_timing["elapsed_ms"] >= 0
-                    assert seen.index("thinking_completed") < seen.index("terminal")
+                    if fails:
+                        assert frame["error_code"] == "MODEL_RESPONSE_INVALID"
+                        assert frame["safe_error_details"] == {
+                            "phase": "model_response", "reason": "provider_response_invalid",
+                        }
+                        assert "private" not in json.dumps(frame)
+                    else:
+                        assert deltas == [("thinking", "displayable thought"), ("text", "done")]
+                        assert frame.get("error_code") is None
+                        assert thinking_timing is not None
+                        assert set(thinking_timing) == {
+                            "type", "turn_id", "generation", "model_key", "attempt", "part_index", "elapsed_ms",
+                        }
+                        assert thinking_timing["model_key"] == "model:1:1"
+                        assert thinking_timing["attempt"] == 1 and thinking_timing["part_index"] == 0
+                        assert isinstance(thinking_timing["elapsed_ms"], int) and thinking_timing["elapsed_ms"] >= 0
+                        assert seen.index("thinking_completed") < seen.index("terminal")
             finally:
                 disconnect.set()
                 await stream
@@ -123,6 +133,9 @@ async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tm
             assert result.status_code == 200
             assert result.json()["turn_id"] == turn_id
             assert result.json()["conversation_committed"] is True
+            if fails:
+                assert result.json()["safe_error_details"] == frame["safe_error_details"]
+                assert "private" not in result.text
             stored = await state.session_turn_reader.get_turn(SessionTurnKey("chat", turn_id))
             assert stored["request_json"].get("planning", False) is step_enabled
 

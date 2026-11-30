@@ -475,9 +475,15 @@ class SqlAssetBackend:
         except AIError:
             raise
         except IntegrityError as error:
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
+                "phase": "asset_sql", "reason": "apply_integrity_conflict",
+                "exception_type": type(error).__name__,
+            }) from error
         except Exception as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "asset_sql", "reason": "apply_transaction_failed",
+                "exception_type": type(error).__name__,
+            }) from error
 
     async def _apply_once_transaction(
         self,
@@ -851,7 +857,9 @@ class SqlAssetBackend:
 
     def _ensure_ready(self) -> None:
         if not self._ready:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "asset_sql", "reason": "store_not_initialized",
+            })
 
 
 def _asset_locator(asset_id: str) -> str:

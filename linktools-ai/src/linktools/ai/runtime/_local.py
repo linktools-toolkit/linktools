@@ -547,7 +547,10 @@ class LocalExecutionBackend:
     def _legacy_sessions(self) -> SessionRepository:
         sessions = self._conversation.sessions
         if sessions is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_session", "reason": "session_repository_missing"},
+            )
         return sessions
 
     async def _load_session(self, session_id: str, *, tenant_id: str) -> SessionRecord | None:
@@ -976,7 +979,10 @@ class LocalExecutionBackend:
                 turns, key, generation = link
                 if current.status is ExecutionStatus.WAITING_DEFERRED:
                     if pending:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "subagent_cancel", "reason": "child_execution_has_unsettled_operations"},
+                        )
                     row = await turns.get_turn(key)
                     checkpoint = await self._execution.executions.get_recovery(
                         commit.execution_id, tenant_id=self._tenant_id,
@@ -2081,7 +2087,10 @@ class LocalExecutionBackend:
         if (proof.original is None or execution.status is not ExecutionStatus.PENDING_START
                 or execution.session_id is not None or execution.stored_user_input is None
                 or execution.requires_task_invocation_capture):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "subagent_reserved_start", "reason": "execution_not_eligible_for_reserved_start"},
+            )
 
         async def start() -> None:
             owner = self._turn_owners.get(execution.execution_id)
@@ -2089,7 +2098,10 @@ class LocalExecutionBackend:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             identity = owner.reservation.idempotency
             if identity.scope != "execution.subagent" or identity.status is not IdempotencyStatus.RESERVED:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_reserved_start", "reason": "idempotency_reservation_not_confirmed"},
+                )
             request = ExecutionRequest(
                 user_prompt=await self.restore_user_input(execution), principal=proof.principal,
                 idempotency_key=identity.idempotency_key, memory_scope=execution.memory_scope,
@@ -2340,7 +2352,10 @@ class LocalExecutionBackend:
                 or self._execution_buffer is not None
                 or execution.status is not ExecutionStatus.STARTED
                 or execution.recovery_state is not ExecutionRecoveryState.ADMITTED):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_native_resume", "reason": "execution_not_eligible_for_native_resume"},
+            )
         if not self._accepting or self.worker_installed(execution.execution_id):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         turn = await self._hydrate_attached_graph_recovery(
@@ -2417,20 +2432,29 @@ class LocalExecutionBackend:
 
         hydrate = await state.storage_group.read_many((state,), capture)
         if hydrate is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_native_resume", "reason": "interrupted_checkpoint_missing"},
+            )
         snapshot = NativeCheckpoint.decode(await hydrate())
         if not isinstance(snapshot, NativeCheckpoint) or snapshot.state != "interrupted":
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         history = tuple(native_checkpoint_messages(snapshot.messages, restore=True))
         if source is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_native_resume", "reason": "checkpoint_archive_reference_missing"},
+            )
         digest, size = MessageArchive().snapshot(history).encoded_digest()
         if (source[1:] != (digest, size) or source[0].count != len(history)
                 or history[:len(turn.history)] != turn.history
                 or not graph.step_store.can_reuse_message_root(source[0], raw_digest=digest, raw_size=size)):
             # The original checkpoint is the only authority for the earlier
             # attempt. Do not copy or synthesize a new Trace prefix.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_native_resume", "reason": "checkpoint_archive_reference_mismatched"},
+            )
         identity = await self._recovery_idempotency(execution)
         if identity.status is not IdempotencyStatus.STARTED or execution.mode is None or execution.planning is None:
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
@@ -2451,7 +2475,10 @@ class LocalExecutionBackend:
         )
         observed = await self._execution.executions.get_observed(execution.execution_id, tenant_id=self._tenant_id)
         if observed is None or observed.value != resumed:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_native_resume", "reason": "claimed_producer_not_observed"},
+            )
         resume = _DeferredResume(
             resumed, history, resolved, resumed.producer_generation, binding,
             snapshot.output_retries_used,
@@ -2539,7 +2566,10 @@ class LocalExecutionBackend:
                     and receipt.execution.producer_generation == 0):
                 # No confirmed producer: replay is only observation, not permission
                 # to install a new worker or advance the Graph turn generation.
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "graph_admission_readback", "reason": "owner_not_confirmed"},
+                )
             if dependency_hold_id is not None and dependency_hold_id not in receipt.execution.dependency_hold_ids:
                 await self._execution.executions.acquire_dependency_hold(
                     receipt.execution.execution_id, tenant_id=self._tenant_id, hold_id=dependency_hold_id,
@@ -2586,7 +2616,10 @@ class LocalExecutionBackend:
             )
             if state is not None and state[1] in {"cancelling", "cancelled", "succeeded", "failed"}:
                 return ExecutionHandle(state[0].execution_id, task_invocation_captured=True)
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_admission_readback", "reason": "failed_claim_has_no_terminal_or_cancelling_owner"},
+            ) from error
         handle = await self._launch_attached_graph(
             request, identity, claimed, turn, turns, principal=request.principal,
             terminal_notice=runner._terminal, producer_stopped=runner._producer_stopped,
@@ -3070,7 +3103,9 @@ class LocalExecutionBackend:
         if resolve is None:
             owner = self._turn_owners.get(execution.execution_id)
             if owner is not None and owner.graph_turn is not None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "execution_runtime", "reason": "graph_turn_attempt_repository_missing",
+                })
             return None
         actor = _execution_cancel_actor.get()
         principal = (actor[1] if actor is not None and actor[0] == execution.execution_id
@@ -3211,7 +3246,10 @@ class LocalExecutionBackend:
             proof = native.child_approvals.get(execution_id)
             pending = None if execution.recovery is None else execution.recovery.pending_tools
             if proof is None or pending is None or not pending.approvals or pending.calls:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_approval_resume", "reason": "parent_proof_or_pending_approvals_missing"},
+                )
             def parent_stopped() -> bool:
                 return native.stopping or self._native_parents.get(native.key.turn_id) is not native
 
@@ -3371,7 +3409,10 @@ class LocalExecutionBackend:
         graph_wait = None
         if owner is not None and owner.graph_turn is not None:
             if owner.graph_turns is None or owner.graph_wait_owner is None or owner.graph_interrupted_step is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "graph_checkpoint_resume", "reason": "interrupted_step_owner_incomplete"},
+                )
             native, run_id, conversation_id, checkpoint_id = owner.graph_interrupted_step
             if continuation.source_agent_run_id != run_id:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -3826,7 +3867,10 @@ class LocalExecutionBackend:
         _require_atomic_execution_trace(checkpoint.durable_trace, self._execution_trace_atomic)
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_terminal_recovery", "reason": "terminal_handoff_missing"},
+            )
         outcome = handoff.outcome
         if outcome.terminal_status in {
             ExecutionStatus.FAILED,
@@ -4336,7 +4380,10 @@ class LocalExecutionBackend:
     ) -> ExecutionRecord:
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_terminal_recovery", "reason": "terminal_handoff_missing"},
+            )
         outcome = handoff.outcome
         current = await self.load_execution(
             checkpoint.execution_id,
@@ -4494,7 +4541,10 @@ class LocalExecutionBackend:
     ) -> None:
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_terminal_recovery", "reason": "terminal_handoff_missing"},
+            )
         execution = await self.load_execution(
             checkpoint.execution_id,
             tenant_id=self._tenant_id,
@@ -4787,7 +4837,9 @@ class LocalExecutionBackend:
                 return
             coordinator = self._pending_turns.coordination
             if coordinator is None or turn.coordination is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "execution_runtime", "reason": "pending_turn_coordination_unavailable",
+                })
             if await coordinator.read_owner(execution_id, tenant_id=self._tenant_id) is not None:
                 raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
                               safe_details={"phase": "pending_cleanup_owner"})
@@ -4961,7 +5013,10 @@ class LocalExecutionBackend:
                 producer_claim_id=execution.producer_claim_id,
             )
             if current.status in {ToolOperationStatus.EFFECT_UNKNOWN, ToolOperationStatus.CANCELLED}:
-                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                raise AIError(
+                    ErrorCode.TOOL_EFFECT_UNKNOWN,
+                    safe_details={"phase": "tool_claim", "reason": "claim_receipt_unknown_or_cancelled"},
+                )
             if current.status is ToolOperationStatus.CLAIMED:
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
 
@@ -5284,7 +5339,10 @@ class LocalExecutionBackend:
                                     or operation.status not in {ToolOperationStatus.PENDING,
                                                                 ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
                                     or operation.status is ToolOperationStatus.PENDING and operation.owner is not None):
-                                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                                raise AIError(
+                                    ErrorCode.TOOL_EFFECT_UNKNOWN,
+                                    safe_details={"phase": "approved_tool_recovery", "reason": "approved_receipt_not_recoverable"},
+                                )
                         graph_pending_approvals = frozenset(item.operation_id for item in approved
                             if operations[item.operation_id].status is ToolOperationStatus.PENDING)
                         settled = {item.operation_id for item in pending.approvals if item not in approved}
@@ -5293,7 +5351,10 @@ class LocalExecutionBackend:
                                     and not (operation.status is ToolOperationStatus.CANCELLED
                                              and operation.tool_operation_id in settled))
                                for operation in operations.values()):
-                            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                            raise AIError(
+                                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                                safe_details={"phase": "approved_tool_recovery", "reason": "unexpected_unsettled_receipt"},
+                            )
                         unresolved = ()
                     else:
                         unresolved = tuple(operation for operation in operations.values()
@@ -5890,7 +5951,10 @@ class LocalExecutionBackend:
             if graph_turn is not None and not isinstance(result, DeferredToolRequests):
                 assert graph_turns is not None
                 if agent_run_id is None or producer_generation is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_terminal_settlement", "reason": "trace_run_or_producer_generation_missing"},
+                    )
                 try:
                     committed = await self._commit_attached_graph_success(
                         current, binding, result.output, result.usage, agent_run_id,
@@ -6073,7 +6137,13 @@ class LocalExecutionBackend:
                         execution_id, tenant_id=self._tenant_id,
                     )
                     if effects or active_claims:
-                        raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN if effects else ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.TOOL_EFFECT_UNKNOWN if effects else ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={
+                                "phase": "graph_cancel",
+                                "reason": "unconfirmed_tool_effects" if effects else "active_tool_claims",
+                            },
+                        )
                     settled = await self._commit_attached_graph_error(
                         observed, ExecutionStatus.CANCELLED, self._captured_usage.get(execution_id, UsageMetrics()),
                         turn=graph_turn, turns=graph_turns, producer_generation=producer_generation,
@@ -6130,7 +6200,10 @@ class LocalExecutionBackend:
                         safe_details={"phase": "runtime_handoff", "active_tool_claims": active_claims})
                 if effects:
                     current = await self._commit_recovery_required(
-                        current, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN), effects,
+                        current, AIError(
+                            ErrorCode.TOOL_EFFECT_UNKNOWN,
+                            safe_details={"phase": "graph_cancel", "reason": "unconfirmed_tool_effects"},
+                        ), effects,
                         producer_generation=producer_generation,
                     )
                 elif not current.restart_checkpoints:
@@ -6595,7 +6668,10 @@ class LocalExecutionBackend:
         if current.restart_checkpoints:
             self._require_attached_graph_step_source(current, turns)
             if current.agent_run_seq < 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "graph_terminal_settlement", "reason": "agent_run_missing"},
+                )
             step = (
                 self._run_store.step_store,
                 make_agent_run_id(namespace=self._namespace, tenant_id=self._tenant_id,
@@ -6793,10 +6869,16 @@ class LocalExecutionBackend:
                 if current.restart_checkpoints and status is not ExecutionStatus.SUCCEEDED:
                     if (current.recovery is None or current.recovery.pending_tools is not None
                             or current.recovery_state is not ExecutionRecoveryState.ACTIVE):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "graph_split_settlement", "reason": "active_checkpoint_not_confirmed"},
+                        )
                     marker = owner.graph_step_terminal_marker
                     if marker is None or marker[1].outcome != status.value.lower():
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "graph_split_settlement", "reason": "terminal_marker_missing_or_mismatched"},
+                        )
                     native, event = marker
                     if trace_run_id != event.run_id or event.conversation_id is None:
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -7409,7 +7491,10 @@ class LocalExecutionBackend:
                 if captured is not None and (captured.terminal is not None or captured.checkpoint_payload is not None):
                     # This control boundary only covers admission and audits,
                     # not an uncommitted terminal/checkpoint candidate.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "execution_recovery", "reason": "candidate_requires_checkpoint_settlement"},
+                    )
             pending = await self._source_audit_prefix(current.execution_id)
             committed = await self._recovery_commands_for(
                 current.execution_id
@@ -7555,7 +7640,11 @@ class LocalExecutionBackend:
         *,
         producer_generation: int | None = None,
     ) -> ExecutionRecord:
-        details: dict[str, JsonValue] = {}
+        details: dict[str, JsonValue] = {
+            "phase": "tool_effect_reconciliation",
+            "reason": "unconfirmed_tool_effects",
+            "effect_count": len(effects),
+        }
         if len(effects) == 1:
             details["operation_id"] = effects[0].operation_id
         return await self._commit_recovery_required(
@@ -7630,7 +7719,10 @@ class LocalExecutionBackend:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if self._has_graph_execution_link is not None and await self._has_graph_execution_link(execution_id):
             # This entry has no Task lease or graph-recovery receipt.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_recovery", "reason": "graph_control_authority_required"},
+            )
         if recovery_operation is not None:
             task = asyncio.create_task(self._recover_keyed_execution(
                 execution_id, expected_revision, recovery_operation,
@@ -7778,7 +7870,10 @@ class LocalExecutionBackend:
         elif result.status is ExecutionStatus.CANCELLED:
             status = OperationStatus.CANCELLED
         else:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_recovery", "reason": "unexpected_recovery_outcome"},
+            )
         await self._settle_recovery(receipt, status)
         return result
 

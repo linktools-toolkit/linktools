@@ -27,7 +27,7 @@ from starlette.routing import Route
 
 from linktools.core import environ
 from ..core import Page, Principal, PrincipalKind, PromptLimits
-from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError, error_log_scope
+from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError, error_log_scope, public_error_context
 from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
 from ..history import History
@@ -68,6 +68,11 @@ _INFRASTRUCTURE_FAILURES = frozenset({
     ErrorCode.INTERNAL_ERROR, ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, ErrorCode.SERVICE_NOT_READY,
     ErrorCode.STORAGE_UNAVAILABLE, ErrorCode.STORAGE_INTEGRITY_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN,
     ErrorCode.STORAGE_RECOVERY_REQUIRED, ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+})
+_EXECUTION_DIAGNOSTIC_FAILURES = frozenset({
+    ErrorCode.EXECUTION_FAILED, ErrorCode.EXECUTION_START_UNKNOWN, ErrorCode.TASK_NODE_FAILED,
+    ErrorCode.TASK_EFFECT_UNKNOWN, ErrorCode.TOOL_EFFECT_UNKNOWN, ErrorCode.MODEL_API_ERROR,
+    ErrorCode.MODEL_RESPONSE_INVALID,
 })
 
 _SSE_HEADERS = {
@@ -137,7 +142,7 @@ def _chat_timeline(page: Page[SessionTurn]) -> Page[SessionTurn]:
             elif item.item_kind == "tool_call" and item.tool_call_id and item.tool_call_id not in seen_calls:
                 seen_calls.add(item.tool_call_id)
                 items.append(replace(item, content=None, tool_name=None))
-        turns.append(replace(turn, items=tuple(items), safe_error_details={}))
+        turns.append(replace(turn, items=tuple(items), safe_error_details=public_error_context(turn.safe_error_details)))
     return replace(page, items=tuple(turns))
 
 
@@ -253,6 +258,8 @@ def _json(value: object, status: int = 200) -> JSONResponse:
 
 def _ordinary_turn_wire(turn: Mapping[str, object]) -> Mapping[str, object]:
     """Keep one copy of the final output when the Web timeline already displays it."""
+    if isinstance(details := turn.get("safe_error_details"), Mapping) and details:
+        turn = {**turn, "safe_error_details": public_error_context(details)}
     items, output = turn.get("items"), turn.get("output")
     if not isinstance(items, list):
         return turn
@@ -536,7 +543,10 @@ class _Console:
 
     def require_runtime(self) -> Runtime:
         if self.runtime is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={"read_only": True})
+            raise AIError(
+                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "web_runtime", "reason": "runtime_not_configured", "read_only": True},
+            )
         return self.runtime
 
     def require_history(self) -> History:
@@ -702,7 +712,10 @@ class _Console:
                 if planning is not None and type(planning) is not bool:
                     raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "planning"})
                 if upload is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "session_message_admission", "reason": "attachment_upload_not_configured"},
+                    )
                 prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.get("attachments", []), upload)
                 turn = await runtime.sessions.start_turn(
                     session_id, prompt, agent="default",
@@ -1212,7 +1225,7 @@ class _Console:
                 request.state.phase = "execution.metadata"
             info = await self.require_history().inspect_execution(execution_id, principal=self.principal)
             if chat:
-                info = replace(info, safe_error_details={}, error_diagnostics=None)
+                info = replace(info, safe_error_details=public_error_context(info.safe_error_details), error_diagnostics=None)
             yield "snapshot", _wire(info), None
         except AIError as error:
             yield self._execution_error_frame(request, error, chat=chat)
@@ -1224,7 +1237,7 @@ class _Console:
         payload = _stream_error_payload(request, error)
         details = error.safe_details
         if chat:
-            details = {key: value for key, value in details.items() if key == "cleanup_pending"}
+            details = public_error_context(details)
         payload["safe_details"] = details
         if isinstance(error, ObservationError):
             payload.update(cursor=error.cursor, origin=error.origin)
@@ -1289,24 +1302,27 @@ def _log_server_error(request: Request, error: Exception, code: str, operation_i
     # sufficient for those routes; fixed phases on other routes are server-owned.
     phase = (route if request.path_params.keys() & {"action", "kind"}
              else getattr(request.state, "phase", route))
-    details = error.safe_details if isinstance(error, AIError) else {}
+    details = public_error_context(error.safe_details) if isinstance(error, AIError) else {}
     _logger.error(
         "Web request failed: route=%s phase=%s code=%s operation_id=%r correlation_id=%s error_type=%s "
-        "cause_type=%s at=%s:%s:%s error_phase=%r reason=%r",
+        "cause_type=%s at=%s:%s:%s error_phase=%r reason=%r recovery_stage=%r status_code=%r",
         route, phase, code, operation_id, request.state.correlation_id,
         type(error).__name__, type(cause).__name__,
         frame.tb_frame.f_globals.get("__name__", "?") if frame is not None else "unknown",
         frame.tb_frame.f_code.co_name if frame is not None else "unknown",
         frame.tb_lineno if frame is not None else 0, details.get("phase"), details.get("reason"),
+        details.get("recovery_stage"), details.get("status_code"),
     )
 
 
 def _stream_error_payload(request: Request, error: AIError) -> dict[str, object]:
     payload: dict[str, object] = {"error_code": error.code.value}
-    if error.code in _INFRASTRUCTURE_FAILURES:
+    if error.code in _INFRASTRUCTURE_FAILURES or error.code in _EXECUTION_DIAGNOSTIC_FAILURES:
         operation_id = _operation_id(request, error)
         _log_server_error(request, error, error.code.value, operation_id)
         payload["operation_id"] = operation_id
+        if details := public_error_context(error.safe_details):
+            payload["safe_details"] = details
     _debug_error(request, error)
     return payload
 
@@ -1330,7 +1346,8 @@ async def _error(request: Request, error: Exception) -> Response:
                 error.safe_details.get("reason"), request.state.correlation_id,
             )
         else:
-            if status >= 500 and error.code in _INFRASTRUCTURE_FAILURES:
+            if (status >= 500 and error.code in _INFRASTRUCTURE_FAILURES
+                    or error.code in _EXECUTION_DIAGNOSTIC_FAILURES):
                 _log_server_error(request, error, code, operation_id)
             _debug_error(request, error)
         return _json(asdict(error.to_safe_error(operation_id=operation_id)), status)

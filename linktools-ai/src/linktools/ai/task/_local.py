@@ -1021,7 +1021,10 @@ class LocalTaskGraphLauncher:
                             definitions[node_state.node_id],
                             node_state,
                             lease=inflight.lease_state.lease,
-                            cause=AIError(ErrorCode.TASK_EFFECT_UNKNOWN),
+                            cause=AIError(
+                                ErrorCode.TASK_EFFECT_UNKNOWN,
+                                safe_details={"phase": "task_cancel", "reason": "active_non_replay_safe_attempt"},
+                            ),
                         )
                         unknown_effect = True
                 elif node_state.status is TaskStatus.RUNNING:
@@ -2122,9 +2125,10 @@ class LocalTaskGraphLauncher:
                                 else "node"
                             ),
                             safe_error_details=(
-                                {}
+                                {"phase": "task_node", "reason": "unexpected_node_exception",
+                                 "exception_type": type(error).__name__}
                                 if not isinstance(error, AIError)
-                                or isinstance(error, TaskNodeRunError) and error.error_origin == "execution"
+                                else {} if isinstance(error, TaskNodeRunError) and error.error_origin == "execution"
                                 else error.safe_details
                             ),
                             execution_id=execution_id,

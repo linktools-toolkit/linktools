@@ -297,7 +297,9 @@ class AgentRunRecorder:
     async def record_native_event(self, run: NativeRunRecord, source: NativeStepEvent) -> None:
         """Keep the original Trace position while staging the canonical native lifecycle."""
         if not isinstance(self._store, RuntimeAgentRunStore) or self._run is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "native_agent_run_record", "reason": "canonical_run_store_or_run_missing",
+            })
         event_index = self._next_event_index
         event = self._store.project_native_event(source, event_index=event_index)
         if (run.run_id != self._agent_run_id or source.run_id != run.run_id

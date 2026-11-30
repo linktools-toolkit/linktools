@@ -39,7 +39,7 @@ async def test_failure_readback_preserves_direct_replay_semantics(
                                   "error_digest": "b" * 64, "execution_id": "other"}[changed]
 
         async def unknown(operation):
-            raise AIError(write_error)
+            raise AIError(write_error, safe_details={"phase": "fault_injection"})
 
         if write_error is not None:
             monkeypatch.setattr(repository, "_mutate_with_event_retry", unknown)
@@ -87,7 +87,7 @@ async def test_success_readback_does_not_reinterpret_retained_recovery_details(
         direct = await repository.complete(lease, tenant_id="tenant", execution_id="execution", result_digest="a" * 64)
 
         async def unknown(operation):
-            raise AIError(write_error)
+            raise AIError(write_error, safe_details={"phase": "fault_injection"})
 
         monkeypatch.setattr(repository, "_mutate_with_event_retry", unknown)
         readback = await repository.complete(lease, tenant_id="tenant", execution_id="execution", result_digest="a" * 64)

@@ -247,7 +247,10 @@ class PendingTurnCoordination:
             return None
         current = await self._read_execution(owner.execution_id, owner_id=owner.owner_id)
         if current is None:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "turn_admission_readback", "reason": "execution_view_unavailable"},
+            )
         return current
 
     async def _read_state_admission(
@@ -270,7 +273,10 @@ class PendingTurnCoordination:
         if receipt is not None:
             return receipt, None
         if pending is None or not self._same_generation(confirmed, owner):
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "turn_admission_readback", "reason": "pending_view_or_generation_unconfirmed"},
+            )
         return None, pending
 
     async def read_session_owner(

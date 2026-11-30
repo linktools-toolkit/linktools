@@ -112,7 +112,10 @@ class ExecutionStateCommands:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if self._steps is not None and agent_run is not None:
                 if step_transaction is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "execution_admission", "reason": "step_transaction_not_enlisted"},
+                    )
                 await self._steps.sync_projection_in_transaction(
                     step_transaction,
                     agent_run,

@@ -173,6 +173,9 @@ def test_model_message_reader_rejects_noncanonical_json() -> None:
         decode_model_messages(b" " + encoded)
 
     assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details == {
+        "phase": "model_message_decode", "reason": "model_message_json_noncanonical",
+    }
 
 
 @pytest.mark.parametrize("raw", (b"{", b"[NaN]", b"[Infinity]", b"[-Infinity]"))

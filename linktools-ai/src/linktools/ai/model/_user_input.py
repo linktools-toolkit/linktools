@@ -85,7 +85,10 @@ class MaterializedUserContent(tuple):
         elif isinstance(prompt, Mapping) and isinstance(prompt.get("items"), list):
             items = list(prompt["items"])
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "user_input_restore", "reason": "stored_user_prompt_invalid"},
+            )
         return type(self)(
             (*self, text),
             {

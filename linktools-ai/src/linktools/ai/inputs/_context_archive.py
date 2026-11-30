@@ -53,11 +53,15 @@ class ExecutionContextArchive:
         if self._archive is not None:
             return self._archive
         if not isinstance(self._store.storage_group, StateStorageGroup):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "input_context_archive", "reason": "state_storage_group_missing",
+            })
         group = self._store.storage_group
         opened = group.opened_archive or await group.open_archive(create=create)
         if opened is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={
+                "phase": "input_context_archive", "reason": "content_archive_not_open",
+            })
         scope, store = opened
         self._archive = ContentArchive(store, scope, namespace=self._namespace,
                                        tenant_id=self._tenant_id, object_store=self._objects, object_reader=self._object_reader)

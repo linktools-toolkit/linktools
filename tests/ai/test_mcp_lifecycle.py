@@ -143,7 +143,7 @@ async def test_sdk_untyped_negotiation_failures_are_safe_connection_errors(
     ErrorCode.MCP_CLEANUP_FAILED, ErrorCode.SANDBOX_CLEANUP_FAILED,
 ))
 def test_execution_keeps_primary_error_and_secondary_cleanup_code(code: ErrorCode) -> None:
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, "Simulated unconfirmed tool effect")
     primary.__cause__ = AIError(code)
     result = _with_cleanup_diagnostic(primary, primary)
     assert result.code is ErrorCode.TOOL_EFFECT_UNKNOWN
@@ -166,7 +166,7 @@ async def test_wrapper_exit_cleanup_does_not_replace_primary_failure(
     toolset = _discovery()
     close = AsyncMock()
     monkeypatch.setattr(toolset.client, "close", close)
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, "Simulated unconfirmed tool effect")
     with pytest.raises(AIError) as raised:
         try:
             raise primary
@@ -234,7 +234,7 @@ async def test_unconfirmed_host_process_cleanup_retains_asset_projection() -> No
         async def close(self) -> None:
             pytest.fail("resources may still be in use")
 
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, "Simulated unconfirmed tool effect")
     primary.__cause__ = AIError(ErrorCode.MCP_CLEANUP_FAILED)
     cancellation = asyncio.CancelledError()
     cancellation.__context__ = primary
@@ -253,7 +253,7 @@ async def test_asset_cleanup_fault_survives_safe_primary_error_serialization() -
         async def close(self) -> None:
             raise cleanup
 
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, "Simulated unconfirmed tool effect")
     with pytest.raises(AIError) as raised:
         await _cleanup_agent_run_resources(None, primary, materializer=Materializer())
     assert raised.value is primary

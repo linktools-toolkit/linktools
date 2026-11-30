@@ -794,7 +794,9 @@ class _SnapshotAssetStore(AssetStore):
     async def current_revision(self) -> StorageRevision:
         self._ensure_ready()
         if self._revision is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "asset_store", "reason": "revision_not_loaded",
+            })
         return StorageRevision(self._revision)
 
     async def stat(self, key: AssetKey) -> AssetInfo | None:
@@ -974,7 +976,9 @@ class _SnapshotAssetStore(AssetStore):
 
     def _ensure_ready(self) -> None:
         if not self._ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "asset_store", "reason": "store_not_initialized",
+            })
 
 
 def _snapshot_cursor(

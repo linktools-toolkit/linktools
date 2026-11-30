@@ -216,7 +216,7 @@ async def test_request_append_keeps_pending_interruption_before_actual_result() 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "error", (AIError(ErrorCode.TOOL_EFFECT_UNKNOWN), RuntimeError("TOOL_EFFECT_UNKNOWN")),
+    "error", (AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={"reason": "simulated_unconfirmed_tool_effect"}), RuntimeError("TOOL_EFFECT_UNKNOWN")),
     ids=("typed-unknown", "untyped-error"),
 )
 async def test_only_typed_unknown_effect_errors_are_unfinished_attempts(error: Exception) -> None:

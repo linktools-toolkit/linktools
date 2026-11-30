@@ -686,7 +686,10 @@ class DefaultExecutionService(TaskExecutionService):
         )
         if identity is None and pending is not None:
             if pending.uncertain or pending.failure is not None:
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_lookup", "reason": "pending_publication_unconfirmed"},
+                )
             record = pending.execution
         if identity is not None:
             if (identity.resource_kind is not ResourceKind.EXECUTION
@@ -694,7 +697,10 @@ class DefaultExecutionService(TaskExecutionService):
                     or (pending is not None and pending.execution.execution_id != identity.resource_id)):
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if identity.status in {IdempotencyStatus.RESERVED, IdempotencyStatus.START_UNKNOWN}:
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_lookup", "reason": "admission_reserved_or_start_unknown"},
+                )
             record = await self.load_source_execution(identity.resource_id, tenant_id=principal.tenant_id)
             if record is None:
                 if identity.status in {IdempotencyStatus.FAILED, IdempotencyStatus.CANCELLED}:
@@ -717,7 +723,10 @@ class DefaultExecutionService(TaskExecutionService):
                 fallback = (ErrorCode.EXECUTION_START_PERSISTENCE_FAILED
                             if identity.status is IdempotencyStatus.FAILED else ErrorCode.EXECUTION_CANCELLED)
                 raise _stable_idempotency_error(identity.error_code, fallback)
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_lookup", "reason": "start_timestamp_missing"},
+            )
         if identity is not None and record.status in {
             ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
         }:
@@ -858,7 +867,9 @@ class DefaultExecutionService(TaskExecutionService):
                 raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             return None
         if self._start_attached_graph is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "attached_graph_execution", "reason": "attached_graph_start_handler_missing",
+            })
         return await self._start(
             binding_digest, request, scope="execution.run", prepare_local_stream=True,
             dependency_hold_id=dependency_hold_id, requires_task_invocation_capture=True,
@@ -953,7 +964,10 @@ class DefaultExecutionService(TaskExecutionService):
 
     def _legacy_sessions(self) -> SessionRepository:
         if self._sessions is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_session", "reason": "session_repository_missing"},
+            )
         return self._sessions
 
     async def _read_session_start(self, session_id: str, idempotency_key: str, *, tenant_id: str) -> _SessionStartRead:
@@ -1479,11 +1493,17 @@ class DefaultExecutionService(TaskExecutionService):
                 )
         if existing is not None:
             if _native_parent is not None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_admission", "reason": "existing_child_admission_requires_parent_recovery"},
+                )
             if existing.request_digest != request_digest:
                 raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if existing.status is IdempotencyStatus.START_UNKNOWN:
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_admission", "reason": "idempotency_start_unknown"},
+                )
             if existing.status is IdempotencyStatus.RESERVED:
                 pending = await self.load_execution(
                     existing.resource_id, tenant_id=request.principal.tenant_id
@@ -1758,7 +1778,9 @@ class DefaultExecutionService(TaskExecutionService):
         if graph_task is not None:
             start_attached = self._start_attached_graph
             if start_attached is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "attached_graph_execution", "reason": "attached_graph_start_handler_missing",
+                })
             graph_session, session_row, admission, invocation = graph_task
             return await start_attached(
                 request, proposed_reservation, graph_session, session_row, admission, invocation, dependency_hold_id,
@@ -1829,7 +1851,10 @@ class DefaultExecutionService(TaskExecutionService):
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             if coordination is not None and coordination.lease is None and (grouped is None or grouped.receipt is None):
                 if _native_parent is not None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "subagent_admission", "reason": "duplicate_child_turn_has_no_confirmed_admission"},
+                    )
                 if coordinator is None:
                     raise RuntimeError("duplicate turn admission requires coordination")
                 return await self._join_coordinated_start(
@@ -1852,7 +1877,10 @@ class DefaultExecutionService(TaskExecutionService):
                             pending_id, tenant_id=request.principal.tenant_id,
                         )
                         if winner is None:
-                            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                            raise AIError(
+                                ErrorCode.EXECUTION_START_UNKNOWN,
+                                safe_details={"phase": "execution_admission", "reason": "winning_execution_missing"},
+                            )
                         await self._management.authorize_loaded_execution(
                             winner, request.principal, AuthorizationAction.EXECUTION_RUN,
                             owner_principal_id=None,
@@ -1943,9 +1971,15 @@ class DefaultExecutionService(TaskExecutionService):
                         budget_scope_id=budget_scope_id,
                     )
                     return ExecutionHandle(record.execution_id)
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_publication", "reason": "publication_state_unconfirmed"},
+                )
             if asyncio.get_running_loop().time() >= publication_deadline:
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_publication", "reason": "publication_wait_expired"},
+                )
             await asyncio.sleep(pause)
             pause = min(1.0, pause * 2)
 
@@ -2009,7 +2043,10 @@ class DefaultExecutionService(TaskExecutionService):
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 reservation = await _native_parent.reserve(self._state.executions, proposed_reservation, authority=authority)
                 if not reservation.created:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "subagent_admission", "reason": "child_reservation_already_exists"},
+                    )
             if reservation is None and prepared_context is None and self._runtime_bridge.prepare_reserved_start is not None:
                 reservation = await self._runtime_bridge.prepare_reserved_start(request, proposed_reservation, session, authority)
             if reservation is None:
@@ -2126,7 +2163,10 @@ class DefaultExecutionService(TaskExecutionService):
                 reservation.execution.status is ExecutionStatus.START_UNKNOWN
                 or reservation.idempotency.status is IdempotencyStatus.START_UNKNOWN
             ):
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(
+                    ErrorCode.EXECUTION_START_UNKNOWN,
+                    safe_details={"phase": "execution_reservation", "reason": "reserved_start_unknown"},
+                )
             else:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             return ExecutionHandle(reservation.execution.execution_id)
@@ -2500,7 +2540,10 @@ class DefaultExecutionService(TaskExecutionService):
         }:
             return
         if launch_record.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_launch", "reason": "launch_record_start_unknown"},
+            )
         if launch_record.status is not ExecutionStatus.STARTED:
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if launch_record.budget_scope_id is not None and (not confirmed_start or request.budget is None):
@@ -2573,7 +2616,10 @@ class DefaultExecutionService(TaskExecutionService):
             _logger.error(
                 "execution start outcome unknown: execution=%s", execution.execution_id
             )
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN) from error
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_launch", "reason": "launch_writeback_unconfirmed"},
+            ) from error
 
 
     @_observed_query

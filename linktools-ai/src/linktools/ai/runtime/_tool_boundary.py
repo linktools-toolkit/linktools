@@ -463,7 +463,15 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
 
         async def unknown_after_leaf(error: BaseException) -> None:
             await bridge.unknown(decision, error)
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={
+                    "phase": "tool_effect_settlement",
+                    "reason": "tool_started_without_confirmed_outcome",
+                    "operation_id": decision.operation_id,
+                    "exception_type": type(error).__name__,
+                },
+            ) from error
 
         entered = False
 

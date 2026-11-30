@@ -71,7 +71,9 @@ class _MemoryStoreAdapter:
 
     def _bound_store(self) -> MemoryStore:
         if self._store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "memory_toolset", "reason": "memory_store_not_bound",
+            })
         return self._store
 
     async def read(self, path: str, *, max_chars: int) -> MemoryFile | None:

@@ -29,13 +29,19 @@ class ConversationPersistence:
     async def read_conversation_payload(self, payload: StoredPayload) -> bytes:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "conversation_archive", "reason": "conversation_payload_archive_missing"},
+            )
         return await archive.transcript_repository.read_payload(payload)
 
     async def read_execution_payload(self, payload: StoredPayload) -> bytes:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "conversation_archive", "reason": "execution_payload_archive_missing"},
+            )
         return await archive.transcript_repository.read_payload(
             payload, source_domain=PersistenceDomain.EXECUTION,
         )
@@ -48,7 +54,10 @@ class ConversationPersistence:
     ) -> AsyncIterator[object]:
         archive = self.archive
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "conversation_archive", "reason": "conversation_message_archive_missing"},
+            )
         async for message in archive.transcript_repository.iter_session_messages(
             history_id,
             tenant_id=tenant_id,
@@ -91,7 +100,10 @@ class ConversationPersistence:
             async for message in archive.iter_messages(agent_run_id=agent_run_id):
                 yield message
             return
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "conversation_archive", "reason": "transcript_iteration_archive_missing"},
+        )
 
 
     async def committed_conversation_message_count(
@@ -105,7 +117,10 @@ class ConversationPersistence:
                 agent_run_id=agent_run_id, tenant_id=tenant_id)
         if isinstance(archive, InMemoryStepArchive):
             return await archive.transcript_message_count(agent_run_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "conversation_archive", "reason": "transcript_count_archive_missing"},
+        )
 
     async def conversation_message_count(
         self,
@@ -124,7 +139,10 @@ class ConversationPersistence:
             )
         if isinstance(archive, InMemoryStepArchive):
             return await archive.transcript_message_count(agent_run_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "conversation_archive", "reason": "session_transcript_count_archive_missing"},
+        )
 
 
     def iter_conversation_message_range(
@@ -181,7 +199,10 @@ class ConversationPersistence:
             ):
                 yield message
             return
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "conversation_archive", "reason": "session_transcript_iteration_archive_missing"},
+        )
 
 
     async def load_committed_conversation_context(
@@ -215,7 +236,10 @@ class ConversationPersistence:
                     if isinstance(value, (ModelRequest, ModelResponse))
                 )
             )
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "conversation_archive", "reason": "session_transcript_materialization_archive_missing"},
+        )
 
 
     async def load_conversation_model_context(

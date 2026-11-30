@@ -36,6 +36,7 @@ def test_atomic_write_failure_preserves_publication_state(
         with pytest.raises(AIError) as raised:
             write_bytes_atomic(path, b"published", fsync=True)
         assert raised.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert raised.value.safe_details["reason"] == "directory_sync_failed_after_replace"
         assert raised.value.__cause__ is error
         assert path.read_bytes() == b"published"
     else:

@@ -54,7 +54,10 @@ class OfficialStepReader:
     @property
     def step_store(self) -> StepStore:
         if self._step_store is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "checkpoint_read", "reason": "step_store_missing"},
+            )
         return self._step_store
 
     def confirm_run(self, record: RunRecord) -> None:
@@ -151,7 +154,10 @@ class OfficialStepReader:
             return None
         run = await self.get_run(run_id=agent_run_id)
         if run is None or snapshot.run_id != run.run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "checkpoint_read", "reason": "checkpoint_run_missing_or_mismatched"},
+            )
         return self.project_checkpoint(run, snapshot, include_transcript=include_transcript)
 
     @classmethod
@@ -166,7 +172,10 @@ class OfficialStepReader:
                 if str(start) != raw_start or start < 0:
                     raise ValueError("invalid snapshot transcript boundary")
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "checkpoint_read", "reason": "checkpoint_transcript_boundary_invalid"},
+                ) from error
             # Sticky history can trim SDK history. The original run's first
             # occurrence proves the boundary; absence does not invalidate context.
             transcript_run_id = run.metadata.get("linktools.transcript_run_id", run.run_id)
@@ -210,7 +219,10 @@ class OfficialStepReader:
     async def load_loaded_model_context(self, *, owner_id: str) -> LoadedModelContext:
         snapshot = await self.latest_snapshot(run_id=owner_id, include_interrupted=True)
         if snapshot is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "step_context_read", "reason": "checkpoint_snapshot_missing"},
+            )
         return LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in snapshot.messages))
 
     async def list_model_interactions(
@@ -227,5 +239,8 @@ class OfficialStepReader:
         include_content: bool = True,
     ) -> list[object]:
         if interactions:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "checkpoint_read", "reason": "model_interactions_unavailable_from_checkpoint_reader"},
+            )
         return []

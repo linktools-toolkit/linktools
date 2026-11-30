@@ -1922,12 +1922,18 @@ class TaskNodeExecutor(Generic[AppT]):
             if view.status is not ExecutionStatus.STARTED:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
             if view.task_attempt > 0 and node.effect_policy == "non_replay_safe":
+                details = {"phase": "task_claim", "reason": "previous_non_replay_safe_attempt_not_confirmed"}
                 await self._execution.require_task_recovery(
                     execution_id,
                     principal=principal,
                     error_code=ErrorCode.TASK_EFFECT_UNKNOWN.value,
+                    safe_details=details,
                 )
-                raise TaskNodeRunError(ErrorCode.TASK_EFFECT_UNKNOWN, execution_id)
+                raise TaskNodeRunError(
+                    ErrorCode.TASK_EFFECT_UNKNOWN,
+                    execution_id,
+                    safe_details=details,
+                )
             claimed = await self._execution.claim_task_attempt(
                 execution_id,
                 principal=principal,
@@ -1936,6 +1942,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 raise TaskNodeRunError(
                     ErrorCode.TASK_EFFECT_UNKNOWN,
                     execution_id,
+                    safe_details={"phase": "task_claim", "reason": "attempt_requires_recovery"},
                 )
             if claimed.status in {
                 ExecutionStatus.FAILED,
@@ -2045,7 +2052,14 @@ class TaskNodeExecutor(Generic[AppT]):
                 node,
                 execution_id,
                 principal,
-                AIError(ErrorCode.TASK_NODE_FAILED),
+                AIError(
+                    ErrorCode.TASK_NODE_FAILED,
+                    safe_details={
+                        "phase": "task_handler",
+                        "reason": "handler_raised",
+                        "exception_type": type(error).__name__,
+                    },
+                ),
                 unknown_effect=node.effect_policy == "non_replay_safe",
                 cause=error,
                 attempt=claimed,
@@ -2061,15 +2075,18 @@ class TaskNodeExecutor(Generic[AppT]):
                 else AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
             )
             if node.effect_policy == "non_replay_safe":
+                details = {"phase": "task_output", "reason": "output_could_not_be_validated_after_handler"}
                 await self._execution.require_task_recovery(
                     execution_id,
                     principal=principal,
                     error_code=ErrorCode.TASK_EFFECT_UNKNOWN.value,
+                    safe_details=details,
                     attempt=claimed,
                 )
                 raise TaskNodeRunError(
                     ErrorCode.TASK_EFFECT_UNKNOWN,
                     execution_id,
+                    safe_details=details,
                 ) from error
             await self._execution.fail_task(
                 execution_id,
@@ -2112,16 +2129,19 @@ class TaskNodeExecutor(Generic[AppT]):
         attempt: ExecutionView,
     ) -> TaskNodeRunResult:
         if unknown_effect:
+            details: dict[str, JsonValue] = {
+                "phase": "task_handler",
+                "reason": "handler_failed_after_effect_may_have_started",
+                "exception_type": type(cause if cause is not None else error).__name__,
+            }
             await self._execution.require_task_recovery(
                 execution_id,
                 principal=principal,
                 error_code=ErrorCode.TASK_EFFECT_UNKNOWN.value,
+                safe_details=details,
                 attempt=attempt,
             )
-            raised = TaskNodeRunError(
-                ErrorCode.TASK_EFFECT_UNKNOWN,
-                execution_id,
-            )
+            raised = TaskNodeRunError(ErrorCode.TASK_EFFECT_UNKNOWN, execution_id, safe_details=details)
             if cause is not None:
                 raise raised from cause
             raise raised from error
@@ -2194,7 +2214,11 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> TaskNodeRunResult:
         reconcile = getattr(handler, "reconcile", None)
         if reconcile is None:
-            raise TaskNodeRunError(ErrorCode.TASK_EFFECT_UNKNOWN, execution_id)
+            raise TaskNodeRunError(
+                ErrorCode.TASK_EFFECT_UNKNOWN,
+                execution_id,
+                safe_details={"phase": "task_reconcile", "reason": "reconciler_not_available"},
+            )
         context = TaskNodeContext(
             self._app,
             principal,
@@ -2263,7 +2287,7 @@ class TaskNodeExecutor(Generic[AppT]):
             raise TaskNodeRunError(
                 ErrorCode.TASK_EFFECT_UNKNOWN,
                 execution_id,
-                safe_details={"reconcile_outcome": resolution.kind},
+                safe_details={"phase": "task_reconcile", "reason": "effect_not_confirmed", "reconcile_outcome": resolution.kind},
             )
 
         if node.effect_policy == "non_replay_safe":
@@ -2313,6 +2337,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 raise TaskNodeRunError(
                     ErrorCode.TASK_EFFECT_UNKNOWN,
                     execution_id,
+                    safe_details={"phase": "task_reconcile", "reason": "attempt_still_requires_recovery"},
                 )
             if reconciled.status is not ExecutionStatus.SUCCEEDED:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
@@ -2542,6 +2567,7 @@ class TaskNodeExecutor(Generic[AppT]):
             raise TaskNodeRunError(
                 ErrorCode.TASK_EFFECT_UNKNOWN,
                 execution_id,
+                safe_details={"phase": "task_inspect", "reason": "attempt_requires_recovery"},
             )
         if view.status in {
             ExecutionStatus.STARTED,
@@ -2662,7 +2688,11 @@ class TaskNodeExecutor(Generic[AppT]):
             ):
                 return
         if execution_view.status is ExecutionStatus.RECOVERY_REQUIRED:
-            raise TaskNodeRunError(ErrorCode.TASK_EFFECT_UNKNOWN, execution_id)
+            raise TaskNodeRunError(
+                ErrorCode.TASK_EFFECT_UNKNOWN,
+                execution_id,
+                safe_details={"phase": "task_cancel", "reason": "attempt_requires_recovery"},
+            )
 
         if isinstance(handler, _TaskRunnerAdapter):
             if execution_cancelled and isinstance(

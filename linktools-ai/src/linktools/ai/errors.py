@@ -5,6 +5,7 @@
 import hashlib
 import json
 import math
+import re
 import sys
 import traceback
 from collections.abc import Iterator, Mapping
@@ -73,6 +74,23 @@ def normalize_safe_error_details(
     if not isinstance(normalized, dict):
         raise TypeError("safe error details must be a mapping")
     return normalized
+
+
+def public_error_context(details: object) -> dict[str, str | int | bool]:
+    """Project only structured diagnostic facts to restricted transport views."""
+    result: dict[str, str | int | bool] = {}
+    if not isinstance(details, Mapping):
+        return result
+    for key in ("phase", "reason", "recovery_stage", "exception_type"):
+        value = details.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.]{0,95}", value):
+            result[key] = value
+    status = details.get("status_code")
+    if type(status) is int and 100 <= status <= 599:
+        result["status_code"] = status
+    if details.get("cleanup_pending") is True:
+        result["cleanup_pending"] = True
+    return result
 
 
 def _safe_json_value(value: object, seen: set[int]) -> _SafeJsonValue:
@@ -452,7 +470,13 @@ class SafeError:
     cause_digest: str
 
 
-_DIAGNOSTIC_REQUIRED_CODES = frozenset({ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN})
+_DIAGNOSTIC_REQUIRED_CODES = frozenset({
+    ErrorCode.INTERNAL_ERROR,
+    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+    ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.TOOL_EFFECT_UNKNOWN,
+    ErrorCode.TASK_EFFECT_UNKNOWN,
+})
 
 
 def durable_error_details(
@@ -466,7 +490,7 @@ def durable_error_details(
 class AIError(Error):
     """A stable error code with optional safe details.
 
-    INTERNAL_ERROR and STORAGE_COMMIT_UNKNOWN require a message or details.
+    Selected fallback codes require a message or details.
     """
 
     def __init__(
@@ -603,4 +627,5 @@ __all__ = [
     "durable_error_details",
     "error_log_scope",
     "normalize_safe_error_details",
+    "public_error_context",
 ]

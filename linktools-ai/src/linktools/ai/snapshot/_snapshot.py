@@ -392,7 +392,10 @@ class Snapshot:
                     )
                     await asyncio.to_thread(_fsync_tree, staging)
                 except OSError as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_UNAVAILABLE,
+                        safe_details={"phase": "snapshot_filesystem", "reason": "staged_snapshot_write_or_sync_failed"},
+                    ) from error
                 generation_root = root / "generations" / generation
                 generation_root.parent.mkdir(parents=True, exist_ok=True)
                 publish_lock = locks / "publish.lock"
@@ -430,7 +433,10 @@ class Snapshot:
                             )
                             await asyncio.to_thread(_fsync_directory, root)
                         except OSError as error:
-                            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                            raise AIError(
+                                ErrorCode.STORAGE_UNAVAILABLE,
+                                safe_details={"phase": "snapshot_filesystem", "reason": "generation_publish_or_sync_failed"},
+                            ) from error
                         value = {
                             "snapshot_digest": ref.digest,
                             "generation": generation,
@@ -614,7 +620,10 @@ async def _capture_workspace(
         try:
             before = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_before_digest"},
+            ) from error
         remaining = limits.max_bytes - total_bytes
         if before.st_size > remaining:
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
@@ -622,7 +631,10 @@ async def _capture_workspace(
         try:
             after_digest = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_after_digest"},
+            ) from error
         if not _same_file_snapshot(before, after_digest, size):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
@@ -636,7 +648,10 @@ async def _capture_workspace(
         try:
             after_publish = path.stat()
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "source_stat_failed_after_publish"},
+            ) from error
         if not _same_file_snapshot(before, after_publish, size):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
@@ -721,7 +736,10 @@ async def _restore_workspace(
             current_mode = destination.stat().st_mode
             os.chmod(destination, (current_mode & ~0o111) | mode)
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.STORAGE_UNAVAILABLE,
+                safe_details={"phase": "snapshot_filesystem", "reason": "restore_executable_bits_failed"},
+            ) from error
 
     entry_by_path = {
         cast(str, entry["path"]): entry
@@ -917,7 +935,10 @@ async def _require_restored_writer_profile(restored: RestoredSnapshot, expected:
         if actual != expected:
             raise AIError(ErrorCode.SNAPSHOT_CONFLICT, "Restored SQLite writer profile does not match")
     except (OSError, SQLAlchemyError) as error:
-        primary_error = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        primary_error = AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "restored_sqlite_profile_read_failed"},
+        )
         raise primary_error from error
     except BaseException as error:
         primary_error = error
@@ -1165,7 +1186,10 @@ async def _read_file_digest(path: Path, limit: int) -> tuple[str, int]:
     try:
         return await asyncio.to_thread(_read_file_digest_sync, path, limit)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "source_digest_read_failed"},
+        ) from error
 
 
 def _read_file_digest_sync(path: Path, limit: int) -> tuple[str, int]:
@@ -1275,7 +1299,10 @@ def _write_current(path: Path, value: Mapping[str, object]) -> None:
         os.replace(temporary, path)
     except OSError as error:
         temporary.unlink(missing_ok=True)
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            safe_details={"phase": "snapshot_filesystem", "reason": "generation_pointer_write_or_replace_failed"},
+        ) from error
     try:
         _fsync_directory(path.parent)
     except OSError as error:

@@ -194,7 +194,7 @@ async def _turn_view(
         **activity,
         "output": output,
         "error_code": result.get("error_code") if isinstance(result, Mapping) else None,
-        "safe_error_details": {},
+        "safe_error_details": result.get("safe_error_details", {}) if isinstance(result, Mapping) else {},
     }
 
 
@@ -540,7 +540,10 @@ class _OrdinarySessionHistory:
         result = await self._read_turn_result(session_id, turn_id, principal=principal, local_workspace=local_workspace)
         if (producer_stopped_generation is not None and result.generation == producer_stopped_generation
                 and result.status in (ExecutionStatus.PENDING_START, ExecutionStatus.CANCELLING)):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "session_history_readback", "reason": "producer_stopped_before_terminal_confirmation"},
+            )
         return result.view
 
     async def _read_turn_result(

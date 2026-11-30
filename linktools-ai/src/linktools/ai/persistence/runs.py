@@ -374,7 +374,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 or root.count != len(snapshot)
                 or not native.can_reuse_message_root(root, raw_digest=digest, raw_size=size)):
             if resumed:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "run_persistence", "reason": "resumed_message_root_not_reusable"},
+                )
             return
         offset = self.trace_persistence.offsets.setdefault(agent_run_id, _ProjectionOffset())
         if resumed:
@@ -739,7 +742,10 @@ class RuntimeAgentRunStore(AgentRunStore):
             return
         repository = self._execution_repository
         if repository is None or self._tenant_id is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "execution_repository_or_tenant_missing"},
+            )
 
         await repository.require_active_producer(
             execution_id, tenant_id=self._tenant_id, expected_producer_generation=producer_generation,
@@ -1043,7 +1049,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                     owner_id=owner_id,
                 )
             return await archive.load_loaded_model_context(owner_id=owner_id)
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "run_persistence", "reason": "model_context_archive_missing"},
+        )
 
     async def resolve_transcript_message_refs(
         self,
@@ -1051,7 +1060,10 @@ class RuntimeAgentRunStore(AgentRunStore):
     ) -> tuple[LoadedContextMessage, ...]:
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "context_message_reference_archive_missing"},
+            )
         return await archive.resolve_transcript_message_refs(refs)
 
 
@@ -1091,10 +1103,16 @@ class RuntimeAgentRunStore(AgentRunStore):
         if target not in {PersistenceDomain.TRACE, PersistenceDomain.CONVERSATION}:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         if target is PersistenceDomain.TRACE and execution_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "run_persistence", "reason": "trace_archive_requires_execution_identity"},
+            )
         destination = self._archives.get(target)
         if destination is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "run_persistence", "reason": "destination_archive_missing"},
+            )
         run = await destination.get_agent_run(agent_run_id=agent_run_id)
         checkpoint = await destination.latest_checkpoint(agent_run_id=agent_run_id)
         if run is None or checkpoint is None or checkpoint.state != "complete":
@@ -1143,7 +1161,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         await self._ensure_business()
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "trace_transcript_archive_missing"},
+            )
         failed_agent_run_ids = tuple(
             run_id for run_id, producer in self._execution_producers.items()
             if producer[0] == execution_id and self.trace_persistence.failed_admission_settled(run_id)
@@ -1354,7 +1375,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         """Prove a clipped Graph suffix from this exact owned Trace terminal seal."""
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "graph_suffix_trace_archive_missing"},
+            )
         matches = tuple(value for value in plan.projections if value.run.agent_run_id == agent_run_id)
         seal = self._terminal_seals.get(agent_run_id)
         if (plan.execution_id != execution_id or len(matches) != 1 or seal is None
@@ -1437,7 +1461,10 @@ class RuntimeAgentRunStore(AgentRunStore):
     ) -> None:
         archive = self._archives.get(PersistenceDomain.TRACE)
         if not isinstance(archive, StateStepArchive):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "checkpoint_trace_archive_missing"},
+            )
         projections = {value.run.agent_run_id: value for value in plan.projections}
         for agent_run_id, _token in plan.seal_tokens:
             await self._settle_committed_terminal_projection(
@@ -2028,7 +2055,10 @@ class RuntimeAgentRunStore(AgentRunStore):
                 if (not self.step_store.can_reuse_message_root(resumed[1], raw_digest=digest, raw_size=size)
                         or MessageArchive().snapshot(captured.transcript.messages[:count]).encoded_digest()
                         != resumed[2][left:left + count].encoded_digest()):
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "run_persistence", "reason": "resumed_transcript_prefix_not_reusable"},
+                    )
                 # Carry the old exact scope through any overlap; only this
                 # attempt's tail may go through ordinary native preparation.
                 source = resumed
@@ -2399,7 +2429,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         await self._ensure_business()
         repository = self._execution_repository
         if repository is None or self._tenant_id is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "execution_repository_or_tenant_missing"},
+            )
         producers = tuple((run_id, producer) for run_id, producer in self._execution_producers.items()
                           if producer[0] == execution_id)
         for agent_run_id, producer in producers:
@@ -2464,7 +2497,10 @@ class RuntimeAgentRunStore(AgentRunStore):
         if not isinstance(archive, StateStepArchive):
             if archive is None and agent_run_id not in self.trace_persistence.dirty:
                 return
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_persistence", "reason": "pending_trace_archive_missing"},
+            )
         await archive.require_revoked_execution_producer(
             execution_id=execution_id, producer_generation=producer_generation,
             terminal_execution=terminal_execution,

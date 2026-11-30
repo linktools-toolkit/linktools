@@ -779,7 +779,10 @@ def _turn_updated_at(
     if execution.conversation and execution.status in {
         ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
     }:
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        raise AIError(
+            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+            safe_details={"phase": "session_history_readback", "reason": "terminal_conversation_timestamp_missing"},
+        )
     if execution.status is ExecutionStatus.SUCCEEDED:
         raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
     return execution.updated_at

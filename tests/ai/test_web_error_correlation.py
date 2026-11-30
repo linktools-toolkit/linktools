@@ -139,7 +139,8 @@ async def test_expected_session_denial_and_stream_infrastructure_failure_keep_sa
         if session_id == "private-failed":
             raise AIError(
                 ErrorCode.STORAGE_UNAVAILABLE, "private stack message",
-                safe_details={"phase": "session_watch", "reason": "storage_read_failed"},
+                safe_details={"phase": "session_watch", "reason": "storage_read_failed", "body": "private body",
+                              "exception_type": "private malformed diagnostic value"},
             )
         yield None
 
@@ -162,6 +163,10 @@ async def test_expected_session_denial_and_stream_infrastructure_failure_keep_sa
     assert event == "event: session_error"
     payload = json.loads(data.removeprefix("data: "))
     assert re.fullmatch("[0-9a-f]{32}", payload["operation_id"])
-    assert payload == {"error_code": "STORAGE_UNAVAILABLE", "operation_id": payload["operation_id"]}
+    assert payload == {
+        "error_code": "STORAGE_UNAVAILABLE", "operation_id": payload["operation_id"],
+        "safe_details": {"phase": "session_watch", "reason": "storage_read_failed"},
+    }
     assert f"operation_id={payload['operation_id']!r}" in caplog.text
     assert "private" not in caplog.text
+    assert "private" not in failure.text

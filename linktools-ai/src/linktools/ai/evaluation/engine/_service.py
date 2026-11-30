@@ -767,7 +767,9 @@ class Evaluations:
             with entered.borrow_engine() as selected:
                 self._ensure_open()
                 if selected is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                        "phase": "evaluation_initialize", "reason": "evaluation_feature_not_configured",
+                    })
                 persistence = selected.persistence
                 if (selected.shares_execution_owner(engine) or persistence.namespace != self._namespace
                         or persistence.tenant_id != self._tenant_id

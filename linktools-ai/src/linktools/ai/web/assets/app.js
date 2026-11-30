@@ -714,9 +714,10 @@ function watchOrdinarySession(id) {
     if(!current())return;
     source.close();watch.ready=false;setDisabled();
     try {
-      const code=JSON.parse(event.data).error_code;
-      notice(code==='EXECUTION_CONCURRENCY_LIMIT_EXCEEDED'
-        ? 'Too many conversations are being watched. Close another conversation or try Refresh.' : code);
+      const details=JSON.parse(event.data);
+      const message=details.error_code==='EXECUTION_CONCURRENCY_LIMIT_EXCEEDED'
+        ? 'Too many conversations are being watched. Close another conversation or try Refresh.' : details.error_code;
+      showError({message,details});
     } catch {notice('Conversation unavailable');}
   });
   source.onerror=()=>{
@@ -849,7 +850,7 @@ function watchOrdinarySession(id) {
         ? previous.user_input : ordinaryInput(frame.prompt,frame.attachments);
       patchOrdinaryTurn({turn_id:frame.turn_id,turn_no:frame.turn_no,status,
         user_input:input,items,process,liveParts:[],previewGap:null,interruptedPreview,
-        output:frame.output,error_code:frame.error_code,conversation_committed:true});
+        output:frame.output,error_code:frame.error_code,safe_error_details:frame.safe_error_details,conversation_committed:true});
     }
     renderList();setDisabled();
   });
@@ -872,8 +873,13 @@ function watchSession(id, {restart=false}={}) {
   if(prior)watch.refresh.reconnect++;
   sessionWatch=watch;
   const current=()=>sessionWatch===watch && state.selectedSession===id && !watch.failed;
-  source.addEventListener('session_error',()=>{
-    if(current()){source.close();watch.failed=true;watch.ready=false;setDisabled();}
+  source.addEventListener('session_error',event=>{
+    if(!current())return;
+    source.close();watch.failed=true;watch.ready=false;setDisabled();
+    try {
+      const details=JSON.parse(event.data);
+      showError({message:details.error_code,details});
+    } catch {notice('Conversation unavailable');}
   });
   source.onerror=()=>{if(current()){
     watch.ready=false;watch.refresh.reconnect++;

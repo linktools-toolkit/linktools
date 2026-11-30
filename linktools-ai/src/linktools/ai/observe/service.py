@@ -86,10 +86,14 @@ class MetricsService:
         normalized = {f"context.{key}": value for key, value in dimensions.items()}
         if self._runtime_dimensions_configured:
             if self._runtime_dimensions != normalized:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "metric_runtime_dimensions", "reason": "dimensions_already_configured_differently",
+                })
             return
         if self._recording_started or self._execution_contexts:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "metric_runtime_dimensions", "reason": "recording_already_started",
+            })
         self._runtime_dimensions = normalized
         self._runtime_dimensions_configured = True
 

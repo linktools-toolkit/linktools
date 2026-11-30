@@ -430,7 +430,10 @@ class SubagentDispatcher:
                     "subagent child cleanup failed: execution=%s",
                     execution_id,
                 )
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from primary
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_cleanup", "reason": "child_cleanup_not_confirmed"},
+                ) from primary
             raise
         finally:
             if scope is not None and waiter is not None:
@@ -566,7 +569,10 @@ class SubagentDispatcher:
         except AIError:
             raise
         except BaseException as error:  # noqa: BLE001
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "subagent_cleanup", "reason": "child_wait_failed"},
+            ) from error
 
     async def _cancel_child_operation(
         self,
@@ -582,7 +588,10 @@ class SubagentDispatcher:
             except AIError:
                 raise
             except BaseException as error:  # noqa: BLE001
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_cleanup", "reason": "child_cancel_failed"},
+                ) from error
             if not result.cancelled:
                 current = await self._execution.inspect(
                     execution_id,
@@ -593,7 +602,10 @@ class SubagentDispatcher:
                     ExecutionStatus.FAILED,
                     ExecutionStatus.CANCELLED,
                 }:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "subagent_cleanup", "reason": "child_cancel_not_confirmed"},
+                    )
             current = await self._execution.inspect(
                 execution_id,
                 principal=principal,
@@ -603,7 +615,10 @@ class SubagentDispatcher:
                 ExecutionStatus.FAILED,
                 ExecutionStatus.CANCELLED,
             }:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "subagent_cleanup", "reason": "child_still_nonterminal"},
+                )
         except asyncio.CancelledError:
             raise
         except BaseException as error:  # noqa: BLE001

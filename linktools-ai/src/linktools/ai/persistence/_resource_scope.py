@@ -212,7 +212,10 @@ async def _provision_sqlite_database(
             try:
                 sync_directory(path.parent)
             except BaseException as error:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "resource_scope_publish", "reason": "directory_sync_failed_after_link"},
+                ) from error
 
         await await_stream_cleanup(asyncio.to_thread(publish), None)
     except BaseException as primary_error:

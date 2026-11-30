@@ -88,7 +88,10 @@ class SplitSessionTranscriptReader:
                     # Conversation read and source read are distinct SQL
                     # snapshots. Deletion racing the former may retire a pin
                     # before this snapshot; never substitute another root.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "split_session_transcript", "reason": "source_snapshot_missing_pinned_ranges"},
+                    )
             return await self._capture(tuple(ref.root for ref in references), transaction=reader)
 
         load = await self._store.read(capture)

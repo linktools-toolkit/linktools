@@ -236,7 +236,10 @@ class ExecutionContent:
             return
         group = self._store.storage_group
         if not isinstance(group, StateStorageGroup):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "execution_content", "reason": "execution_content_storage_group_missing"},
+            )
         active = active_state_scope()
         if active is not None:
             opened = group.opened_archive
@@ -650,7 +653,10 @@ class ExecutionContent:
         if active is not None and (opened is None or opened[1] not in active.transactions):
             # An accepted execution must never fall back to a second inline owner.
             # Callers entering their own transaction must prepare content first.
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "execution_content", "reason": "execution_content_archive_not_enlisted"},
+            )
         archive = await self._archive(create=True)
         retained = {reference for _, payload in _payloads(previous)
                     if (reference := payload_reference(payload)) is not None} if previous is not None else set()

@@ -18,7 +18,7 @@ from linktools.ai.session import ToolProcessItem
 @pytest.mark.asyncio
 async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connection_owns(monkeypatch: pytest.MonkeyPatch) -> None:
     acp = pytest.importorskip("acp")
-    started, admit, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    started, admission_released, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
     principal = Principal("caller", "tenant")
     connection = SimpleNamespace(session_update=AsyncMock())
 
@@ -34,7 +34,7 @@ async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connectio
 
     async def start(*args, **kwargs):
         started.set()
-        await admit.wait()
+        await admission_released.wait()
         return execution
 
     async def admit(_runtime, *args, **kwargs):
@@ -56,13 +56,13 @@ async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connectio
         cancel = asyncio.create_task(agent.cancel("session"))
         await asyncio.sleep(0)
         assert not cancel.done()
-        admit.set()
+        admission_released.set()
         await asyncio.wait_for(cancel, 1)
         assert (await asyncio.wait_for(prompt, 1)).stop_reason == "cancelled"
         await agent.cancel("session")
         execution.cancel.assert_awaited_once()
     finally:
-        admit.set()
+        admission_released.set()
         finished.set()
         await asyncio.gather(prompt, return_exceptions=True)
 
@@ -85,6 +85,29 @@ async def test_acp_admission_busy_is_a_safe_protocol_error(monkeypatch: pytest.M
     assert failed.value.data["safe_details"] == {}
     await agent.cancel("session")
     start.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_acp_preserves_safe_durable_fault_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    acp = pytest.importorskip("acp")
+    result = SimpleNamespace(
+        status=ExecutionStatus.FAILED, error_code=ErrorCode.MODEL_RESPONSE_INVALID.value,
+        safe_error_details={"phase": "model_response", "reason": "provider_response_empty",
+                            "provider_body": "private response", "exception_type": "private text"},
+    )
+    wait = AsyncMock(return_value=SimpleNamespace(result=result, observation_error=None))
+    execution = SimpleNamespace(execution_id="execution", wait=wait)
+    monkeypatch.setattr("linktools.ai.acp.start_bound_execution", AsyncMock(return_value=execution))
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
+    await agent.initialize(acp.PROTOCOL_VERSION)
+    with pytest.raises(acp.RequestError) as failed:
+        await agent.prompt("session", [SimpleNamespace(text="hi")])
+    assert failed.value.data["code"] == ErrorCode.MODEL_RESPONSE_INVALID.value
+    assert failed.value.data["safe_details"] == {
+        "phase": "model_response", "reason": "provider_response_empty", "execution_id": "execution",
+    }
+    assert failed.value.data["operation_id"]
+    assert "private" not in str(failed.value.data)
 
 
 @pytest.mark.asyncio

@@ -224,7 +224,9 @@ class ExecutionInputMaterializer:
             try:
                 access = self._access
                 if access is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                        "phase": "model_input", "reason": "workspace_access_missing",
+                    })
                 canonical = normalize_workspace_input_path(
                     await access.canonicalize_path(path)
                 )
@@ -370,7 +372,9 @@ class ExecutionInputMaterializer:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             try:
                 if access is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                        "phase": "model_input", "reason": "workspace_access_missing",
+                    })
                 body = await access.read_bytes(path, max_bytes=remaining)
             except AIError as error:
                 mapped = _file_request_error(error, request_invalid_reason="file_invalid")
@@ -414,7 +418,9 @@ class ExecutionInputMaterializer:
     ) -> tuple[tuple[UserContent, ...], dict[str, JsonValue]]:
         access = self._access
         if access is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "model_input", "reason": "workspace_access_missing",
+            })
         media_type = item.mime_type or self._media_type(
             item.path,
             field="user_prompt",
@@ -493,7 +499,9 @@ class ExecutionInputMaterializer:
 
         async def write(data: bytes) -> ObjectRef:
             if not isinstance(self._object_key_factory, ObjectKeyFactory):
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "model_input", "reason": "object_key_factory_missing",
+                })
             return await put_runtime_object(
                 self._object_store, self._object_key_factory, self._object_domain, tenant_id, data,
             )
@@ -530,7 +538,9 @@ class ExecutionInputMaterializer:
         payload = value.payload
         if payload.encoding == "json-attachments":
             if self._object_store is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "model_input", "reason": "attachment_object_store_missing",
+                })
             from ..persistence.objects import read_runtime_object
 
             raw = await read_attachment_payload(
@@ -539,7 +549,9 @@ class ExecutionInputMaterializer:
             decoded = json.loads(raw)
         elif payload.kind == "object":
             if self._object_store is None or payload.ref is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "model_input", "reason": "object_store_or_payload_reference_missing",
+                })
             from ..persistence.objects import read_runtime_object
 
             raw = await read_runtime_object(self._object_store, payload.ref)

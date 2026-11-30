@@ -115,14 +115,20 @@ class ExecutionManager:
                 or identity.resource_kind is not ResourceKind.EXECUTION):
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         if identity.status is IdempotencyStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_lookup", "reason": "idempotency_start_unknown"},
+            )
         execution = await self._port.read_source_execution(identity.resource_id, tenant_id=principal.tenant_id)
         if execution is None:
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         await self.authorize_loaded_execution(execution, principal, AuthorizationAction.EXECUTION_RUN,
                                              owner_principal_id=None)
         if execution.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_lookup", "reason": "execution_start_unknown"},
+            )
         identity = await self.refresh_terminal_identity(identity, execution, tenant_id=principal.tenant_id)
         return identity, execution
 

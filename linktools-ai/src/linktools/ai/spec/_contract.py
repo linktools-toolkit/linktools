@@ -37,33 +37,47 @@ def parse_mcp_tool_selector(selector: str) -> "tuple[str, str | None] | None":
         return None
     parts = selector.split(":")
     if len(parts) != 3 or parts[0] != "mcp":
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "selector_component_count_invalid",
+        })
     server_id = _decode_selector_component(parts[1])
     if not server_id or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "server_id_empty",
+        })
     if parts[2] == "*":
         return server_id, None
     tool_name = _decode_selector_component(parts[2])
     if not tool_name or tool_name != tool_name.strip() or _has_control(tool_name):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "tool_name_invalid",
+        })
     return server_id, tool_name
 
 
 def mcp_server_selector(server_id: str) -> str:
     """Return the selector for every tool from one MCP server."""
     if not isinstance(server_id, str) or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "server_id_invalid",
+        })
     return f"mcp:{_encode_selector_component(server_id)}:*"
 
 
 def mcp_tool_selector(server_id: str, tool_name: str) -> str:
     """Return the selector for one exact upstream MCP tool."""
     if not isinstance(server_id, str) or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "server_id_invalid",
+        })
     if not isinstance(tool_name, str) or not tool_name:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "tool_name_empty_or_not_text",
+        })
     if tool_name != tool_name.strip() or _has_control(tool_name):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "tool_name_contains_padding_or_controls",
+        })
     return (
         f"mcp:{_encode_selector_component(server_id)}:"
         f"{_encode_selector_component(tool_name)}"
@@ -125,11 +139,16 @@ def canonical_selectors(
 
 def _encode_selector_component(value: str) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "selector_component_empty_or_not_text",
+        })
     try:
         payload = value.encode("utf-8", errors="strict")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "selector_component_cannot_encode_utf8",
+            "exception_type": type(error).__name__,
+        }) from error
     return "".join(
         chr(byte) if byte in _SELECTOR_SAFE_BYTES else f"%{byte:02X}"
         for byte in payload
@@ -138,32 +157,46 @@ def _encode_selector_component(value: str) -> str:
 
 def _decode_selector_component(value: str) -> str:
     if not value:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "selector_component_empty",
+        })
     payload = bytearray()
     index = 0
     while index < len(value):
         character = value[index]
         if character == "%":
             if index + 2 >= len(value):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "mcp_tool_selector", "reason": "percent_escape_incomplete",
+                })
             encoded = value[index + 1 : index + 3]
             if re.fullmatch(r"[0-9A-Fa-f]{2}", encoded) is None:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                    "phase": "mcp_tool_selector", "reason": "percent_escape_invalid",
+                })
             payload.append(int(encoded, 16))
             index += 3
             continue
         try:
             encoded = character.encode("ascii")
         except UnicodeEncodeError as error:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                "phase": "mcp_tool_selector", "reason": "unescaped_non_ascii_character",
+                "exception_type": type(error).__name__,
+            }) from error
         if encoded[0] not in _SELECTOR_SAFE_BYTES:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+                "phase": "mcp_tool_selector", "reason": "unescaped_reserved_character",
+            })
         payload.extend(encoded)
         index += 1
     try:
         return payload.decode("utf-8", errors="strict")
     except UnicodeDecodeError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={
+            "phase": "mcp_tool_selector", "reason": "selector_component_invalid_utf8",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _has_control(value: str) -> bool:

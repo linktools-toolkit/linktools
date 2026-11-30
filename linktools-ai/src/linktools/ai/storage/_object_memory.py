@@ -39,7 +39,10 @@ class InMemoryObjectStore:
         _validate_put(key, expected_size, expected_digest)
         data, digest = await _spool_memory(chunks, expected_size)
         if len(data) != expected_size or digest != expected_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_put", "reason": "object_size_or_digest_mismatch"},
+            )
         current = self._objects.get(key)
         if current is not None and current != data:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -181,7 +184,10 @@ async def _spool_memory(
         data.extend(chunk)
         digest.update(chunk)
         if len(data) > expected_size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_put", "reason": "object_exceeds_declared_size"},
+            )
     return bytes(data), digest.hexdigest()
 
 

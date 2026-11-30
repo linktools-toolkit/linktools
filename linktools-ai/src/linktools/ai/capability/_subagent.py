@@ -92,7 +92,9 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         ) -> dict[str, PydanticJsonValue]:
             """Delegate one task and an explicit file subset to a selected subagent."""
             if not ctx.tool_call_id:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "subagent_invocation", "reason": "tool_call_id_missing",
+                })
             return await self.invoke_delegate_tool(
                 subagent_id, task, files=files, invocation_id=ctx.tool_call_id,
             )
@@ -206,7 +208,9 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 raise _DelegatedTaskPromptError(ErrorCode.PROMPT_TOO_LARGE) from error
             raise
         if not isinstance(invocation_id, str) or not invocation_id.strip():
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "subagent_invocation", "reason": "invocation_id_missing_or_invalid",
+            })
         if not isinstance(files, Sequence) or isinstance(
             files,
             (str, bytes, bytearray),

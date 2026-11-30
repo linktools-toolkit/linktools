@@ -271,7 +271,7 @@ async def test_uncertain_consumer_start_reuses_prepared_prompt(
             execution = await start(*args, **kwargs)
             if accepted is None:
                 accepted = execution.execution_id
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={"reason": "simulated_unconfirmed_start"})
             return execution
 
         monkeypatch.setattr(type(b.agent_execution), "start", start_then_unknown)

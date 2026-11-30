@@ -46,7 +46,10 @@ class NativeSubagentAdmission:
         *, authority: ExecutionAuthority | None,
     ) -> ExecutionStartReservationResult:
         if self.original is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "native_subagent_admission", "reason": "recorded_child_already_exists"},
+            )
         self.require_child(reservation.execution, self.principal, reservation.parent_producer_generation)
         return await repository.reserve_native_subagent(
             reservation, turns=self.turns, key=self.key, tools=self.tools, operation_id=self.decision.operation_id,
@@ -76,7 +79,10 @@ class NativeSubagentAdmission:
         self, child_store: StateStore, write: Callable[[StateTransaction], Awaitable[ExecutionRecord]],
     ) -> ExecutionRecord:
         if self.original is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "native_subagent_admission", "reason": "recorded_child_already_exists"},
+            )
         return await self.turns.with_claimed_subagent_parent(
             self.key, generation=self.generation, tools=self.tools, operation_id=self.decision.operation_id,
             owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id,

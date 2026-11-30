@@ -402,6 +402,7 @@ class _RegenerableTurnRunner:
     def _terminal(
         self, turn: _AdmittedTurn | _AttachedGraphTurn, state: str, *, output: JsonValue = None,
         messages: tuple[ModelMessage, ...] = (), error_code: str | None = None,
+        safe_error_details: Mapping[str, JsonValue] | None = None,
         output_ref: Sequence[int] | None = None,
         compacted_context: tuple[ModelMessage, ...] = (),
     ) -> None:
@@ -424,7 +425,8 @@ class _RegenerableTurnRunner:
             "type": "terminal", "turn_id": turn.key.turn_id, "turn_no": turn.number,
             "generation": turn.generation, "revision": turn.revision + 1,
             "state": state, "prompt": self._notice_prompt(turn), "attachments": list(turn.attachments), "output": output,
-            "error_code": error_code, **activity,
+            "error_code": error_code,
+            **({"safe_error_details": dict(safe_error_details)} if safe_error_details else {}), **activity,
         })
         self._notice_lifecycle(turn.key, "terminal", turn.revision + 1)
 
@@ -713,7 +715,9 @@ class _RegenerableTurnRunner:
         if not request.get("budgeted", False):
             return None
         if self._prepare_budget is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "session_turn", "reason": "budget_store_factory_missing",
+            })
         budget = self._prepare_budget(key, turn["generation"])
         return await budget.repository.read(budget.scope_id)
 
@@ -741,12 +745,18 @@ class _RegenerableTurnRunner:
         frozen = row["binding_json"]
         contract = None if frozen is None else AgentBindingContract.from_payload(frozen)
         if request.get("graph_execution") or request.get("split_step"):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "session_abandon", "reason": "turn_requires_graph_or_split_recovery"},
+            )
         child_guard = None
         if contract is not None and contract.subagents:
             children = self._abandon_child_repository
             if children is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_abandon", "reason": "child_repository_missing"},
+                )
 
             async def require_terminal_children(transaction):
                 await children.require_children_terminal_for_abandon(transaction, key.turn_id)
@@ -787,7 +797,9 @@ class _RegenerableTurnRunner:
         )
         if turn["request_json"].get("graph_execution") == key.turn_id:
             if self._cancel_graph_turn is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "session_turn", "reason": "graph_turn_cancel_handler_missing",
+                })
             return await self._cancel_graph_turn(key, principal)
         split = turn["request_json"].get("split_step", False)
         result = turn["result_json"]
@@ -797,7 +809,9 @@ class _RegenerableTurnRunner:
             return True
         if not split and turn["state"] in ("waiting", "ready"):
             if self._stop_deferred is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "session_turn", "reason": "deferred_stop_handler_missing",
+                })
             frontier = await self._store.get_waiting_turn(key)
             if frontier is None or frontier.generation != turn["generation"]:
                 return await self._cancellation_accepted(key)
@@ -831,7 +845,10 @@ class _RegenerableTurnRunner:
             producer.cancel()
         if producer is None and split:
             if self._split_recovery_source is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_cancel", "reason": "split_recovery_source_missing"},
+                )
             source = await self._split_recovery_source()
             outcome, _, _ = await source.recover_open_turn(
                 key, generation=turn["generation"], turn_no=turn["turn_no"], lease_seconds=_LEASE_SECONDS,
@@ -867,7 +884,9 @@ class _RegenerableTurnRunner:
         result = row["result_json"]
         if isinstance(result, Mapping) and result.get("cancel_effects_unresolved") is True:
             if self._stop_deferred is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "session_turn", "reason": "deferred_stop_handler_missing",
+                })
             frontier = CanonicalDeferredFrontier.from_json(
                 key, generation, {name: value for name, value in result.items() if name != "cancel_effects_unresolved"},
             )
@@ -879,7 +898,10 @@ class _RegenerableTurnRunner:
             return False
         if has_subagents:
             if self._cancel_subagents is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_cancel", "reason": "subagent_cancellation_unavailable"},
+                )
             await self._cancel_subagents(key, admitted, actor)
         stored = self._stored_input(request)
         turn = _AdmittedTurn(
@@ -1630,20 +1652,29 @@ class _RegenerableTurnRunner:
             if row is not None and row["state"] == "cancelling" and row["generation"] == turn.generation:
                 result = row["result_json"]
                 if isinstance(result, Mapping) and result.get("cancel_effects_unresolved") is True:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "session_cancel", "reason": "tool_effects_unresolved"},
+                    )
                 # A worker handoff only drains local tasks. Durable child
                 # cancellation is authorized by this committed parent state.
                 terminal_children: frozenset[str] = frozenset()
                 if binding.binding_contract.subagents:
                     if self._cancel_subagents is None:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "session_cancel", "reason": "subagent_cancellation_unavailable"},
+                        )
                     terminal_children = await self._cancel_subagents(turn.key, context.principal, context.principal)
                 if turn.native_step is not None and turn.split_source is None:
                     # A bare CancelledError after tool tasks have drained is
                     # not evidence that an ordinary business effect settled.
                     _, tools = turn.native_step
                     if type(tools._repository) is not ToolRepositoryImpl:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "session_cancel", "reason": "canonical_tool_repository_required"},
+                        )
                     unsettled = await tools._repository.list_by_execution(
                         turn.key.turn_id, tenant_id=context.principal.tenant_id,
                         _states=frozenset({ToolOperationStatus.CLAIMED.value, ToolOperationStatus.EFFECT_UNKNOWN.value}),
@@ -1657,7 +1688,10 @@ class _RegenerableTurnRunner:
                            not in turn.native_stopped_delegates
                         for operation in unsettled
                     ):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "session_cancel", "reason": "tool_receipts_not_terminal"},
+                        )
                 code = ErrorCode.EXECUTION_CANCELLED.value
                 if await self._finish_retained_turn(
                     turn, state="cancelled",
@@ -2083,7 +2117,10 @@ class _RegenerableTurnRunner:
         overlay = None if frontier is None else frontier.overlay
         if overlay is not None:
             if resolver is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_instruction_restore", "reason": "repository_instruction_resolver_missing"},
+                )
             resolver.validate(_merge_repository_instructions(initial, overlay))
 
         if resolver is None:
@@ -2170,7 +2207,10 @@ class _RegenerableTurnRunner:
         try:
             if turn.completed_checkpoint:
                 if turn.continuation is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "session_checkpoint", "reason": "completed_checkpoint_messages_missing"},
+                    )
                 messages = turn.continuation
                 output = reply_from_turn(messages, structured=structured)
                 binding.output_binding.validate_payload(output)
@@ -2234,13 +2274,19 @@ class _RegenerableTurnRunner:
                     )
                 if isinstance(outcome, DeferredToolRequests):
                     if turn.native_step is None or self._publish_deferred is None:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "session_tool_deferred", "reason": "checkpoint_or_deferred_publisher_missing"},
+                        )
                     capability, tools = turn.native_step
                     if turn.split_source is not None and (
                         turn.generation != 1 or tools._split_approval_ref is None
                         or len(outcome.approvals) != 1 or outcome.calls or any(outcome.metadata.values())
                     ):
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "session_tool_deferred", "reason": "split_deferred_request_not_supported"},
+                        )
                     if not isinstance(capability.store, RuntimeStepStore):
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     checkpoint_id = capability.store.require_interrupted_checkpoint()
@@ -2307,11 +2353,26 @@ class _RegenerableTurnRunner:
                     "Canonical turn failed: turn=%s code=%s cause=%s at=%s",
                     turn.key.turn_id, code, type(cause).__name__, location,
                 )
-            committed = await self._finish_retained_turn(
-                turn, state="failed", result={"error_code": code},
+            details: dict[str, JsonValue] = (
+                dict(error.safe_details) if isinstance(error, AIError) else {
+                    "phase": "session_turn", "reason": "unexpected_turn_exception",
+                    "exception_type": type(error).__name__,
+                }
             )
+            result: dict[str, JsonValue] = {"error_code": code}
+            if details:
+                result["safe_error_details"] = details
+                try:
+                    reason = ("error_details_exceed_terminal_budget"
+                              if len(canonical_json_bytes(result)) > _TERMINAL_RESERVE else None)
+                except UnicodeEncodeError:
+                    reason = "error_details_not_utf8"
+                if reason is not None:
+                    details = {"phase": "session_turn", "reason": reason}
+                    result["safe_error_details"] = details
+            committed = await self._finish_retained_turn(turn, state="failed", result=result)
             if committed:
-                self._terminal(turn, "failed", error_code=code)
+                self._terminal(turn, "failed", error_code=code, safe_error_details=details)
                 if offer_trace is not None:
                     offer_trace("failed", code)
             return committed

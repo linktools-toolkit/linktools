@@ -160,7 +160,10 @@ class _NativeSessionTurn(Generic[AppT, ResultT]):
                         return await self.result()
             finally:
                 await events.aclose()
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        raise AIError(
+            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+            safe_details={"phase": "session_turn_wait", "reason": "terminal_turn_result_not_observed"},
+        )
 
     async def _wait_observed(
         self, observer: _NativeMetadataObserver, *, agent_id: str,
@@ -206,6 +209,8 @@ class _NativeSessionTurn(Generic[AppT, ResultT]):
                 payload = {"status": status}
                 if isinstance(code := frame.get("error_code"), str):
                     payload["error_code"] = code
+                if isinstance(details := frame.get("safe_error_details"), dict) and details:
+                    payload["safe_error_details"] = details
             else:
                 return
             await call_observer(on_event, ExecutionTreeEvent(

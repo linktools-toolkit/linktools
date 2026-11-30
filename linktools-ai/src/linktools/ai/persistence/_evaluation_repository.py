@@ -69,7 +69,10 @@ class EvaluationRepositoryImpl(RepositoryBase):
             return result.value
         if result.error is not None:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        raise AIError(
+            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+            safe_details={"phase": "evaluation_mutation", "reason": "mutation_result_unconfirmed"},
+        )
 
     async def _put(
         self, transaction: StateTransaction, kind: str, identity: tuple[str, ...],

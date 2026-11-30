@@ -101,7 +101,10 @@ class InMemoryStreamBackend:
             stream = self._streams.get(key)
             if stream is None:
                 if self.max_bytes == 0:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                    raise AIError(
+                        ErrorCode.STORAGE_UNAVAILABLE,
+                        safe_details={"phase": "memory_stream", "reason": "stream_storage_disabled"},
+                    )
                 stream = _MemoryStream(producer)
                 self._streams[key] = stream
                 self._size += stream.charge
@@ -167,10 +170,16 @@ class InMemoryStreamBackend:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return
             if stream.sealed or sequence != stream.sequence + 1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(
+                    ErrorCode.STORAGE_CONFLICT,
+                    safe_details={"phase": "memory_stream", "reason": "stream_sealed_or_sequence_changed"},
+                )
             charge = max(1, len(payload))
             if charge > self.max_bytes:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(
+                    ErrorCode.STORAGE_UNAVAILABLE,
+                    safe_details={"phase": "memory_stream", "reason": "payload_exceeds_stream_capacity"},
+                )
             self._size -= stream.charge
             stream.records[sequence] = payload
             stream.size += charge

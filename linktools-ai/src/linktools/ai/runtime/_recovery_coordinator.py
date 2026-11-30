@@ -806,6 +806,7 @@ class _RecoveryCoordinator:
                             "operation_id": first.operation_id,
                             "fence": first.fence,
                             "phase": "startup_reconcile",
+                            "reason": "tool_receipt_marked_effect_unknown",
                         },
                     ),
                     effects,
@@ -815,7 +816,10 @@ class _RecoveryCoordinator:
                 return False
             if active_claims and execution.status is ExecutionStatus.CANCELLING:
                 if recovery_operation is not None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "execution_recovery", "reason": "cancelling_execution_has_active_tool_claims"},
+                    )
                 self._port._defer_recovery_reconcile(execution.execution_id)
                 _logger.info(
                     "recovery reconciliation deferred by active tool claim: execution=%s count=%s",
@@ -926,7 +930,10 @@ class _RecoveryCoordinator:
             )
             return False
         elif execution.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_recovery", "reason": "execution_start_unknown"},
+            )
         elif execution.recovery_state is ExecutionRecoveryState.ADMITTED:
             await self._port._restore_recovery_idempotency(
                 execution,
@@ -1061,6 +1068,7 @@ class _RecoveryCoordinator:
                     "operation_id": first.operation_id,
                     "fence": first.fence,
                     "phase": "execution_recover",
+                    "reason": "tool_receipt_marked_effect_unknown",
                 },
             )
             if current.status is not ExecutionStatus.RECOVERY_REQUIRED:
@@ -1131,7 +1139,10 @@ class _RecoveryCoordinator:
                 recovery_operation is not None and not launched
                 and latest.status not in {ExecutionStatus.CANCELLED, ExecutionStatus.FAILED}
             ):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "execution_recovery", "reason": "latest_recovery_launch_not_confirmed"},
+                )
             return latest, launched
         resolved_binding = await self._port.validate_recovery_inputs(current)
         resumed = await self._port._commit_recovery_resume(
@@ -1158,7 +1169,10 @@ class _RecoveryCoordinator:
             recovery_operation is not None and not launched
             and latest.status not in {ExecutionStatus.CANCELLED, ExecutionStatus.FAILED}
         ):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_recovery", "reason": "latest_recovery_launch_not_confirmed"},
+            )
         return latest, launched
 
     async def reconcile_waiting_deferred(

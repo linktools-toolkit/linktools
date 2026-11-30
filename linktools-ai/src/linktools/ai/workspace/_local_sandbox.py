@@ -560,7 +560,10 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             except PermissionError as error:
                 raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "workspace_storage", "reason": "binary_read_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
 
         return await self._run_sync(operation)
 
@@ -579,7 +582,10 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             except FileNotFoundError as error:
                 raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "workspace_storage", "reason": "file_inspection_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
         return await self._run_sync(operation)
 
     async def read_text(
@@ -604,7 +610,10 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             except FileNotFoundError as error:
                 raise AIError(ErrorCode.STORAGE_NOT_FOUND) from error
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "workspace_storage", "reason": "text_read_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
         return await self._run_sync(operation)
 
 
@@ -1826,12 +1835,17 @@ def _read_optional_hash(path: Path, logical: str) -> str | None:
             while chunk := stream.read(64 * 1024):
                 digest.update(chunk)
             if _file_identity(stream.fileno()) != identity or _path_identity(path) != identity:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
+                    "phase": "workspace_storage", "reason": "source_changed_during_hash",
+                })
         return digest.hexdigest()
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "workspace_storage", "reason": "source_hash_read_failed",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _file_identity(fd: int) -> tuple[int, int, int, int]:
@@ -1908,7 +1922,9 @@ def _validate_glob(value: str) -> None:
 
 def _check_expected_digest(actual: str | None, expected: str) -> None:
     if actual is None or actual != expected:
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
+            "phase": "workspace_storage", "reason": "expected_digest_mismatch",
+        })
 
 
 def _create_temp_file(parent: Path) -> tuple[int, Path]:
@@ -1920,8 +1936,13 @@ def _create_temp_file(parent: Path) -> tuple[int, Path]:
         except FileExistsError:
             continue
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
-    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "workspace_storage", "reason": "temporary_file_create_failed",
+                "exception_type": type(error).__name__,
+            }) from error
+    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+        "phase": "workspace_storage", "reason": "temporary_name_attempts_exhausted",
+    })
 
 
 def _copy_windows_security(source: Path, target: Path) -> None:
@@ -1949,7 +1970,9 @@ def _copy_windows_security(source: Path, target: Path) -> None:
         ctypes.byref(required),
     )
     if not required.value:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "workspace_storage", "reason": "windows_security_descriptor_size_unavailable",
+        })
     descriptor = ctypes.create_string_buffer(required.value)
     if not get_file_security(
         str(source),
@@ -1958,7 +1981,9 @@ def _copy_windows_security(source: Path, target: Path) -> None:
         required,
         ctypes.byref(required),
     ):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "workspace_storage", "reason": "windows_source_security_read_failed",
+        })
     set_file_security = advapi32.SetFileSecurityW
     set_file_security.argtypes = [
         wintypes.LPCWSTR,
@@ -1967,7 +1992,9 @@ def _copy_windows_security(source: Path, target: Path) -> None:
     ]
     set_file_security.restype = wintypes.BOOL
     if not set_file_security(str(target), security_info, descriptor):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "workspace_storage", "reason": "windows_target_security_write_failed",
+        })
 
 
 def _atomic_write(root: Path, path: Path, content: str) -> None:
@@ -1998,7 +2025,10 @@ def _atomic_write(root: Path, path: Path, content: str) -> None:
             except (OSError, AIError):
                 pass
         if isinstance(error, OSError):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                "phase": "workspace_storage", "reason": "target_directory_prepare_failed",
+                "exception_type": type(error).__name__,
+            }) from error
         raise
 
 
@@ -2028,7 +2058,10 @@ def _atomic_stream_write(
                     for name in os.listxattr(path)
                 }
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "workspace_storage", "reason": "original_extended_attributes_read_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
     fd, temporary_path = _create_temp_file(parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -2042,7 +2075,10 @@ def _atomic_stream_write(
                     try:
                         os.fchown(stream.fileno(), *owner)
                     except (AttributeError, OSError) as error:
-                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                            "phase": "workspace_storage", "reason": "temporary_file_owner_set_failed",
+                            "exception_type": type(error).__name__,
+                        }) from error
             if mode is not None and os.name != "nt":
                 os.fchmod(stream.fileno(), mode)
         if attributes and hasattr(os, "setxattr"):
@@ -2050,7 +2086,10 @@ def _atomic_stream_write(
                 for name, value in attributes.items():
                     os.setxattr(temporary_path, name, value)
             except OSError as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+                    "phase": "workspace_storage", "reason": "temporary_file_attributes_write_failed",
+                    "exception_type": type(error).__name__,
+                }) from error
         if before_publish is not None:
             before_publish()
         os.replace(temporary_path, path)
@@ -2065,7 +2104,10 @@ def _atomic_stream_write(
             temporary_path.unlink(missing_ok=True)
         except OSError:
             pass
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={
+            "phase": "workspace_storage", "reason": "atomic_file_publish_failed",
+            "exception_type": type(error).__name__,
+        }) from error
 
 
 def _prepare_lock_root(lock_dir: Path) -> None:

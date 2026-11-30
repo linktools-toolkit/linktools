@@ -227,12 +227,18 @@ class SplitSessionTurnTransactions:
             # Keep the local anchor recoverable until the published execution
             # has finished its separate Conversation handoff. Otherwise a new
             # request can archive it, then fail to acquire Conversation.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_turn_anchor", "reason": "conversation_handoff_incomplete"},
+            )
         if row["candidate_id"] is not None and (
             previous is None or previous.execution_id != execution_id
             or row["kind"] != EXECUTION_SHELL_KIND or previous.request_key != request_key
         ):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_turn_anchor", "reason": "earlier_candidate_not_reconciled"},
+            )
         fence = 1 if previous is None else previous.fence + 1
         if not 1 <= fence <= 2**63 - 1:
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
@@ -346,12 +352,18 @@ class SplitSessionTurnTransactions:
             raise StateTransactionNestingError("split session recovery requires its active SQL write boundary")
         result = await self.read(route="execution", identity=execution_id)
         if result is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_turn_anchor", "reason": "execution_anchor_missing"},
+            )
         row, proof, observed = result
         if (proof.session_key, proof.request_key, proof.request_digest) != (session_key, request_key, request_digest):
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if row["turn_slot_kind"] != SESSION or row["kind"] != "execution":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_turn_anchor", "reason": "anchor_does_not_own_session_slot"},
+            )
         if row["turn_occupied_route"] != row["turn_slot_key"] or proof.owner_id == owner_id:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if observed is not None and not observed.expired:

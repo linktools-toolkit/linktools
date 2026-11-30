@@ -1070,11 +1070,17 @@ class SqlStateStorageGroup:
         if store._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED)
         if not store._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "sql_state", "reason": "partition_not_initialized"},
+            )
         if self._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "sql_state", "reason": "storage_group_not_initialized"},
+            )
 
 
 class SqlStateStore:
@@ -1345,7 +1351,10 @@ class SqlStateStore:
         if self._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "sql_state", "reason": "storage_group_not_initialized"},
+            )
 
 
 class _SqlTransactionClock:
@@ -1515,7 +1524,10 @@ class _SqlTransaction:
                     if not same_retained_execution:
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
                     if row["candidate_kind"] != EXECUTION_SHELL_KIND:
-                        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                        raise AIError(
+                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                            safe_details={"phase": "native_execution_receipt", "reason": "retained_candidate_is_not_execution_shell"},
+                        )
                     authority = ExecutionAuthority(scope, execution_id, session_key, token, fence)
                     values = source.standalone_control_claim_values(proof, expiry=expires_at)
                     insertion = InitialExecutionAuthority(authority, timedelta(seconds=duration), receipt_values={
@@ -1557,12 +1569,18 @@ class _SqlTransaction:
             raise StateTransactionNestingError("native recovery requires its source write boundary")
         result = await self._read_native_execution_receipt(scope, route="execution", identity=execution_id, split=split)
         if result is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "native_execution_receipt", "reason": "execution_receipt_missing"},
+            )
         row, proof, observed = result
         if (proof.session_key, proof.request_key, proof.request_digest) != (session_key, request_key, request_digest):
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if row["kind"] != "execution":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "native_execution_receipt", "reason": "receipt_not_published_as_execution"},
+            )
         if observed is not None and not observed.expired:
             return proof.coordination(scope)
         if proof.owner_id == owner_id:

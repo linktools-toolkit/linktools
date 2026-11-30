@@ -716,7 +716,10 @@ class StagingAgentRunStore(AgentRunStore):
         self, interaction: object, *, include_client_requests: bool = False, include_content: bool = True,
     ) -> object:
         del interaction
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "step_archive", "reason": "model_interaction_requires_state_archive"},
+        )
 
     async def resolve_model_interactions(
         self,
@@ -726,7 +729,10 @@ class StagingAgentRunStore(AgentRunStore):
         include_content: bool = True,
     ) -> list[object]:
         del interactions
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "step_archive", "reason": "model_interactions_require_state_archive"},
+        )
 
     async def load_loaded_model_context(
         self,
@@ -982,7 +988,10 @@ class InMemoryStepArchive(StagingAgentRunStore):
     ) -> tuple[LoadedContextMessage, ...]:
         if not refs:
             return ()
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "step_archive", "reason": "context_references_require_state_archive"},
+        )
 
     async def iter_messages(self, *, agent_run_id: str) -> AsyncIterator[object]:
         self._ensure_open()
@@ -1133,7 +1142,10 @@ class InMemoryStepArchive(StagingAgentRunStore):
                     continue
                 payload = item.content.payload
                 if payload.kind != "inline":
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "step_archive", "reason": "referenced_payload_requires_state_archive"},
+                    )
                 raw = payload.decode()
                 if not isinstance(raw, bytes):
                     raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
@@ -1283,7 +1295,10 @@ class StateStepArchive(AgentRunStore):
 
     async def stage_native_event(self, run: RunRecord, source: NativeStepEvent, event: StepEvent) -> None:
         if self._native_events is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "native_event_repository_missing"},
+            )
         await self._native_events.stage(run, source, event)
 
     def confirm_native_event_source(self, receipt: StepWriteReceipt) -> None:
@@ -1369,7 +1384,10 @@ class StateStepArchive(AgentRunStore):
         if not references:
             return tuple(records)
         if self._run_registrations is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "run_registration_repository_missing"},
+            )
         identities = tuple(dict.fromkeys(reference.run_id for reference in references.values()))
         if registrations is None:
             sources = {identity: self._registration_sources[identity] for identity in identities
@@ -2321,7 +2339,10 @@ class StateStepArchive(AgentRunStore):
                 content_keys = tuple(key for key in requests[content.store] if key not in (run_key, head_key))
                 async def capture(group: StateGroupTransaction):
                     if not isinstance(group, GroupRecordReader):
-                        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                        raise AIError(
+                            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                            safe_details={"phase": "step_archive", "reason": "execution_projection_group_record_reader_required"},
+                        )
                     return await group.get_records(requests)
 
                 captured = await self._store.storage_group.read_many(tuple(requests), capture)
@@ -2488,7 +2509,10 @@ class StateStepArchive(AgentRunStore):
                 RunRegistrationReference.capture(source, record).to_data() if source is not None else
                 None if self._native_runs is None else self._native_runs.encode(record))
         if data is None and self._run_registrations is not None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "run_registration_source_missing"},
+            )
         return StoredRecord(
             key,
             None
@@ -2833,7 +2857,10 @@ class StateStepArchive(AgentRunStore):
         producer_generation: int, allow_cancelling: bool = True,
     ) -> None:
         if self._execution_repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "execution_repository_missing"},
+            )
         await self._execution_repository.require_execution_producer_in_transaction(
             self._execution_transaction(transaction), execution_id,
             expected_producer_generation=producer_generation, allow_cancelling=allow_cancelling,
@@ -2848,7 +2875,10 @@ class StateStepArchive(AgentRunStore):
         require_no_run_history_lock("StateStepArchive.require_revoked_execution_producer")
         repository = self._execution_repository
         if repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "execution_repository_missing"},
+            )
         if (terminal_publication is not None and terminal_execution is not None
                 and terminal_publication.execution == terminal_execution
                 and terminal_execution.execution_id == execution_id
@@ -2931,7 +2961,10 @@ class StateStepArchive(AgentRunStore):
             await self.prepare_run_registration(run)
         elif (run.agent_run_id not in self._registration_sources
               and not self._run_registrations.joins(self._store)):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "run_registration_source_not_prepared"},
+            )
         values = tuple(checkpoints)
         if any(not isinstance(value, PreparedAgentRunCheckpoint) for value in values):
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
@@ -2991,7 +3024,10 @@ class StateStepArchive(AgentRunStore):
         """Commit projection metadata and report whether its AgentRun was admitted."""
         self._ensure_open()
         if interactions:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "projection_cannot_publish_model_interactions"},
+            )
         checkpoints = await self._normalize_checkpoints_in_transaction(
             transaction,
             run,
@@ -3382,7 +3418,10 @@ class StateStepArchive(AgentRunStore):
     async def interrupt_model_interactions(
         self, *, agent_run_id: str, execution_id: str, producer_generation: int,
     ) -> None:
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "step_archive", "reason": "model_interaction_interruption_unavailable"},
+        )
 
     @abstractmethod
     async def list_model_interactions(
@@ -3650,7 +3689,10 @@ class StateStepArchive(AgentRunStore):
         require_no_run_history_lock("StateStepArchive.load_committed_session_model_context")
         self._ensure_open()
         if self._runtime_domain is not PersistenceDomain.CONVERSATION:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "conversation_archive_required_for_model_context"},
+            )
         if tenant_id != self._tenant_id:
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         if (isinstance(checkpoint_sequence, bool) or not isinstance(checkpoint_sequence, int)
@@ -4309,7 +4351,10 @@ class StateStepArchive(AgentRunStore):
         require_no_run_history_lock("StateStepArchive.capture_history")
         self._ensure_open()
         if self._runtime_domain is not PersistenceDomain.TRACE:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "step_archive", "reason": "trace_archive_required_for_history_capture"},
+            )
         run_ids = tuple(dict.fromkeys(agent_run_ids))
         if not run_ids:
             return {}

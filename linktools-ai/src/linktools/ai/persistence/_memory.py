@@ -441,7 +441,10 @@ class InMemoryStateStore:
         if self._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED)
         if not self._initialized:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "memory_state", "reason": "state_store_not_initialized"},
+            )
 
     def _apply_transaction(self, transaction: _MemoryTransaction) -> None:
         transaction.records.apply_to(self._record_owners)

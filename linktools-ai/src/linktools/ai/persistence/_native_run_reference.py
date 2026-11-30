@@ -149,7 +149,10 @@ class NativeRunReferences:
         expected = expected_start if expected_start is not None else expected_terminal
         if expected is not None:
             if self._native is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "native_run_reference", "reason": "native_run_repository_missing"},
+                )
             # Inline Run views also require full pending lifecycle proof in
             # this existing SELECT, never a second source read.
             run_join = and_(records.c.kind == "agent_run", runs.c.store_locator == self._store_locator, runs.c.store_key == self._store_key,
@@ -216,7 +219,10 @@ class NativeRunReferences:
         if keys is not None and not keys:
             return ()
         if not isinstance(transaction, SqlStateRecordReader):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "native_run_reference", "reason": "record_reader_transaction_required"},
+            )
         projected = self._projections.setdefault(transaction, {})
         values: dict[bytes, StoredRecord] = {}
         missing = keys

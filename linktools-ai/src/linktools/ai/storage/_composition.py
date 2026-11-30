@@ -174,7 +174,10 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             None,
         )
         if writer is not None and self._writer_index is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_composition", "reason": "writer_missing_from_storage_views"},
+            )
         self._initialize_lock = asyncio.Lock()
         self._initialized = False
         self._close_started = False
@@ -747,7 +750,10 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             self._require_writer()
             capture = await self._capture_metadata()
             if capture.writer_state is None or self._writer_index is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_composition", "reason": "writer_metadata_route_missing"},
+                )
             result: dict[KeyT, StorageWriteState[InfoT]] = {}
             for key in dict.fromkeys(keys):
                 layer_index = capture.effective.layer_indexes.get(key)
@@ -958,7 +964,10 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
                 if capture.effective.revision != expected_revision:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 if capture.writer_state is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "storage_composition", "reason": "writer_metadata_snapshot_missing"},
+                    )
                 writer_expected_revision = capture.writer_state.revision
             result = await writer.apply_batch(
                 changes,

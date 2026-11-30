@@ -168,7 +168,10 @@ class SqlSplitStepSource:
         if generation < 1 or (predecessor is None) != (generation == 1):
             raise ValueError("split source adoption requires an exact predecessor")
         if predecessor is not None and predecessor.waiting is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step_source", "reason": "predecessor_waiting_for_recovery"},
+            )
         columns = self._runs.c
         previous = ((columns.turn_source_generation.is_(None),) if predecessor is None else (
             columns.turn_source_generation == generation - 1,
@@ -312,13 +315,22 @@ class SqlSplitStepSource:
             *self._where(table, turn_id=turn_id, session_id=session_id), table.c.pruned.is_(False),
         ).order_by(table.c.id.desc()).limit(1))).one_or_none()
         if row is None or row.state != "complete":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step_source", "reason": "terminal_source_record_missing_or_incomplete"},
+            )
         try:
             key = decode_native_replay_key(row.idempotency_key)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_step_source", "reason": "terminal_replay_key_invalid"},
+            ) from error
         if key is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "split_step_source", "reason": "terminal_replay_key_missing"},
+            )
         return key
 
     async def guard_sealed(self, session: AsyncSession, source: SplitStepSourceObservation) -> None:

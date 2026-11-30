@@ -2209,7 +2209,10 @@ async def restore_snapshot(
                     ordinary_destinations = dict(native_mapping) if native_groups else {}
                     if paired_split is not None:
                         if split_source_restored is None:
-                            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                            raise AIError(
+                                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                                safe_details={"phase": "snapshot_restore", "reason": "split_source_not_restored"},
+                            )
                         ordinary_destinations[paired_split.source_group] = split_source_restored
                     await restore_ordinary_snapshot(
                         store, transaction, namespace=resources.namespace, tenant_id=resources.tenant_id,

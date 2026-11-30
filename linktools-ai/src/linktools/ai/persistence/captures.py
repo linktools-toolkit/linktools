@@ -134,7 +134,10 @@ async def publish_capture_record(store: StateStore, *, namespace: str, tenant_id
             group = store.storage_group
             opened = group.opened_archive or await group.open_archive(create=True)
             if opened is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "capture_archive_open", "reason": "input_capture_archive_missing"},
+                )
             archive = ContentArchive(opened[1], opened[0], namespace=namespace, tenant_id=tenant_id, object_store=None)
 
             async def publish(transactions: StateGroupTransaction) -> StoredRecord:
@@ -461,7 +464,10 @@ async def prepare_task_binding_value(store: StateStore, manifest: Mapping[str, J
     raw = canonical_json_bytes({"tasks": manifest["tasks"], "expanders": manifest["expanders"]})
     opened = store.storage_group.opened_archive or await store.storage_group.open_archive(create=True)
     if opened is None:
-        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "capture_archive_open", "reason": "task_graph_capture_archive_missing"},
+        )
     scope, content_store = opened
     archive = ContentArchive(content_store, scope, namespace=namespace, tenant_id=tenant_id, object_store=None)
     prepared = PreparedArchive()

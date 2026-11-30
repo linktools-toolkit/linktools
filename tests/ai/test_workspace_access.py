@@ -47,6 +47,7 @@ async def test_workspace_access_reuses_one_owned_backend(tmp_path: Path) -> None
     with pytest.raises(AIError) as raised:
         await access.read_bytes("a.bin")
     assert raised.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert raised.value.safe_details == {"phase": "workspace_access", "reason": "access_closed"}
 
 
 @pytest.mark.asyncio

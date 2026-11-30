@@ -36,7 +36,9 @@ class ToolCallIdentity:
         Native run_step and retry never substitute for that sequence.
         """
         if ctx.run_id is None or ctx.tool_call_id is None or ctx.tool_name is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "tool_invocation_identity", "reason": "incomplete_run_or_tool_identity",
+            })
         trace = ctx.capabilities.get(TraceCapability.id)
         sequence = (
             trace.model_request_seq_for_tool_call(ctx.tool_call_id)

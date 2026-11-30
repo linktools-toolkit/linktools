@@ -190,7 +190,10 @@ class RunRegistrationStore:
             return await self._native.get_run_in_transaction(transaction, run_id=run_id)
         owner = active_state_transaction(self._store, writable=True)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "run_registration", "reason": "active_writable_owner_transaction_missing"},
+            )
         stored = await owner.get_record(key)
         if stored is None:
             return None
@@ -211,7 +214,10 @@ class RunRegistrationStore:
         else:
             owner = active_state_transaction(self._store, writable=True)
             if owner is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "run_registration", "reason": "active_writable_owner_transaction_missing"},
+                )
             await self._write(owner, run)
 
     async def publish(self, run: RunRecord) -> None:

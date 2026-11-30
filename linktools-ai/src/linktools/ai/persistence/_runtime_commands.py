@@ -293,7 +293,10 @@ class StateCommands:
     async def _load_session(self, session_id: str, *, tenant_id: str) -> SessionRecord | None:
         repository = self._conversation
         if repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "conversation_repository_missing"},
+            )
         return await repository.state_store.read(
             lambda _transaction: repository.get(session_id, tenant_id=tenant_id)
         )
@@ -1592,7 +1595,10 @@ class StateCommands:
             if replay is not None:
                 if (replay.idempotency.status is IdempotencyStatus.START_UNKNOWN
                         or replay.execution.status is ExecutionStatus.START_UNKNOWN):
-                    raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.EXECUTION_START_UNKNOWN,
+                        safe_details={"phase": "turn_admission", "reason": "receipt_reports_start_unknown"},
+                    )
                 if (replay.idempotency.status is IdempotencyStatus.RESERVED
                         or (replay.execution.status is ExecutionStatus.STARTED and replay.execution.agent_run_seq == 0)):
                     # Original replay/launch owns these incomplete start paths.
@@ -1741,7 +1747,10 @@ class StateCommands:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         transcript_store = turns._transcript_write_binding
         if transcript_store is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "session_transcript_write_binding_missing"},
+            )
         store, archive_provider, native = transcript_store
         if not _same_group((repository.state_store, store, task_repository.state_store)):
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
@@ -2058,7 +2067,10 @@ class StateCommands:
                     kind="tool_operation", parent_key=tools._parent("tool_operation", "execution", (key.turn_id,)), limit=1,
                 ))
                 if existing_effects:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "turn_takeover", "reason": "existing_tool_receipt_prevents_takeover"},
+                    )
             return renewed, generation + 1
 
         # An unknown commit cannot grant launch or a second takeover.
@@ -2101,7 +2113,10 @@ class StateCommands:
             }), limit=1,
         ))
         if unresolved:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "turn_cancel", "reason": "unsettled_tool_receipt"},
+            )
         if marker is None and _write_if_missing:
             await native._record_cold_cancelled_lifecycle(
                 execution_tx, run_id=run_id, conversation_id=conversation_id, occurred_at=await execution_tx.now(),
@@ -2800,7 +2815,10 @@ class StateCommands:
         repository = self._execution
         store = turns.transcript_state_store
         if type(tools) is not ToolRepositoryImpl or type(repository) is not ExecutionRepositoryImpl or store is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "runtime_state_commands", "reason": "tool_or_execution_repository_or_transcript_store_missing"},
+            )
         if (principal.tenant_id != self._tenant_id or original.execution_id != key.turn_id
                 or original.agent_run_id != key.turn_id or original.tool_name != "delegate_task"
                 or original.replay_safe or original.owner is None or original.fence < 1
@@ -3018,7 +3036,10 @@ class StateCommands:
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN),
+                    error=AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
@@ -3639,7 +3660,10 @@ class StateCommands:
                     if usage is None:
                         return await commit()
                 if source.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+                    ) from error
                 if source.status is ToolOperationStatus.CANCELLED:
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT) from error
                 if source.status in {
@@ -3654,7 +3678,10 @@ class StateCommands:
             try:
                 result = await attempt()
                 if result.value.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim_readback", "reason": "receipt_marked_effect_unknown"},
+                    )
                 return result
             except AIError as error:
                 if error.code is not ErrorCode.STORAGE_CONFLICT:
@@ -3682,7 +3709,10 @@ class StateCommands:
                 if not _tool_admission_matches(source, request):
                     raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT) from error
                 if source.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                    raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+                    raise AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+                    ) from error
                 if source.status is ToolOperationStatus.CANCELLED:
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT) from error
                 if source.status in {
@@ -4463,7 +4493,10 @@ class StateCommands:
 
             async def capture_preparation(group: StateGroupTransaction):
                 if not isinstance(group, GroupRecordReader):
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "runtime_state_commands", "reason": "group_record_reader_required_for_capture"},
+                    )
                 captured = await group.get_records(requests)
                 descriptor = await history_owner.get_in_transaction(
                     group.transaction(history_owner.state_store), history_id, tenant_id=self._tenant_id,

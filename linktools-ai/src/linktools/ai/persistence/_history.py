@@ -181,7 +181,10 @@ class TranscriptRepository:
         if self._content_archive is None:
             group = self._store.storage_group
             if not isinstance(group, StateStorageGroup):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "transcript_repository", "reason": "content_archive_storage_group_missing"},
+                )
             opened = group.opened_archive
             if opened is None and active_state_scope() is None:
                 from ._sql import SqlStateStorageGroup
@@ -1871,7 +1874,10 @@ class TranscriptRepository:
                 self._context_sources.get(ref.source_domain)
             )
             if source is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "transcript_repository", "reason": "context_reference_source_not_registered"},
+                )
             ordered_sources.append((source, ref))
             grouped.setdefault((source, ref.owner_id), []).append(ref.message_index)
         captures = []
@@ -2227,7 +2233,10 @@ class TranscriptRepository:
         if start < 0 or end < start:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if self._history_repository is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "transcript_repository", "reason": "history_repository_missing"},
+            )
 
         async def read(
             transaction: StateTransaction,
@@ -2429,13 +2438,19 @@ class TranscriptRepository:
         if payload.encoding == "json-attachments" and source_domain not in (None, self._runtime_domain):
             require_no_run_history_lock("TranscriptRepository.read_payload")
             if self._object_reader is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "transcript_repository", "reason": "attachment_object_reader_missing"},
+                )
             return await read_attachment_payload(payload, read_object=lambda ref: self._object_reader(source_domain, ref))
         if source_domain is None or source_domain is self._runtime_domain or payload.kind == "inline":
             return await self._read_payload(payload)
         require_no_run_history_lock("TranscriptRepository.read_payload")
         if self._object_reader is None or payload.ref is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "transcript_repository", "reason": "object_reader_or_payload_reference_missing"},
+            )
         return await self._object_reader(source_domain, payload.ref)
 
     def decode_chunk(self, fact: StoredFact) -> TranscriptChunk:

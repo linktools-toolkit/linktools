@@ -31,7 +31,7 @@ from ...core import (
     normalize_thinking,
     principal_identity_payload,
 )
-from ...errors import AIError, ErrorCode
+from ...errors import AIError, ErrorCode, durable_error_details
 from ...task.deadlines import deadline_policy
 from ...task import (
     AgentTaskNode,
@@ -832,7 +832,10 @@ class AgentTaskRunner(Generic[AppT]):
                 if view.status not in {
                     ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
                 } or view.terminal_at is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_execution_deadline", "reason": "terminal_execution_not_confirmed_after_cancellation"},
+                    )
             except Exception as error:
                 raise TaskNodeRunError(
                     ErrorCode.STORAGE_RECOVERY_REQUIRED, execution_id,
@@ -1013,7 +1016,11 @@ def _agent_task_result(result: object, execution_id: str) -> TaskNodeRunResult:
             code = ErrorCode(raw_code) if isinstance(raw_code, str) else ErrorCode.TASK_NODE_FAILED
         except ValueError:
             code = ErrorCode.TASK_NODE_FAILED
-        details = getattr(result, "safe_error_details", {})
+        details = durable_error_details(
+            code, phase="graph_agent_execution_readback", safe_details=getattr(result, "safe_error_details", None),
+        )
+        if not details and code is ErrorCode.TASK_NODE_FAILED:
+            details = {"phase": "graph_agent_execution_readback", "reason": "execution_failure_reason_unavailable"}
         raise TaskNodeRunError(
             code, execution_id, safe_details=details,
             terminal_status=status if status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} else None,

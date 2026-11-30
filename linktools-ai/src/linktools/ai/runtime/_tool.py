@@ -477,7 +477,10 @@ class RuntimeToolOperationBridge:
         captured, ref = self._split_approval_args, self._split_approval_ref
         if (captured is None or ref is None or self._producer_generation != 1
                 or (call.tool_call_id, call.tool_name) != captured[:2]):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "tool_admission", "reason": "captured_approval_identity_not_confirmed"},
+            )
         return await self._pending_tool_record(call, captured[3], replay_safe=captured[2], capability_ref=ref)
 
     def configure_canonical_budget(self, scope_id: str, repository) -> None:
@@ -1349,7 +1352,10 @@ class RuntimeToolOperationBridge:
             code, payload = _encode_tool_failure(ToolCallFailed(result))
             return None, code, payload
         if child.completed_at is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "subagent_tool_result", "reason": "child_completion_timestamp_missing"},
+            )
         message = ModelRequest(parts=[
             ToolReturnPart("runtime", result, tool_call_id=original.tool_operation_id, timestamp=child.completed_at),
         ], timestamp=child.completed_at)
@@ -1361,7 +1367,10 @@ class RuntimeToolOperationBridge:
         if value.status is ToolOperationStatus.COMPLETED:
             return await self._decode_result(value)
         if value.status is not ToolOperationStatus.FAILED:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_receipt_replay", "reason": "terminal_result_unavailable"},
+            )
         error = await self._decode_error(value)
         if isinstance(error, ToolCallRetry):
             return PydanticToolControlCapability.build_model_retry(error.message)
@@ -1400,7 +1409,10 @@ class RuntimeToolOperationBridge:
                 capability_ref=existing.capability_ref,
             )
         if existing.status is ToolOperationStatus.EFFECT_UNKNOWN:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_claim", "reason": "receipt_marked_effect_unknown"},
+            )
         if existing.status is not ToolOperationStatus.CLAIMED or existing.owner != self._owner:
             raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
         return ToolOperationDecision(
@@ -1668,6 +1680,8 @@ class RuntimeToolOperationBridge:
                     "execution_id": self._execution_id,
                     "operation_id": decision.operation_id,
                     "phase": "tool_effect",
+                    "reason": "tool_started_without_confirmed_outcome",
+                    "exception_type": type(error).__name__,
                 },
             ) from error
         if result.state is DurableCommitState.NOT_COMMITTED:
@@ -1889,7 +1903,10 @@ class RuntimeToolOperationBridge:
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN),
+                    error=AIError(
+                        ErrorCode.TOOL_EFFECT_UNKNOWN,
+                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown"},
+                    ),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,

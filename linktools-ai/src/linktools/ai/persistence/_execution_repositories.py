@@ -892,7 +892,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
 
         if (not isinstance(self._store, SqlStateStore) or self._store.context.engine.dialect.name != "sqlite"
                 or not isinstance(transaction, SqlStateRowReader)):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_repository", "reason": "local_sqlite_transaction_required_for_recovery"},
+            )
         store = self._store
         parent = self._parent("execution", "execution", (execution_id,))
         terminal = tuple(status.value for status in (
@@ -1259,13 +1262,22 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         receipt_key = self._idempotency._key("idempotency", self._idempotency._identity_key(scope, request_key))
         stored = await transaction.get_record(receipt_key)
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_repository", "reason": "child_idempotency_receipt_missing"},
+            )
         receipt = await self._idempotency._decode(stored, IdempotencyRecord)
         if receipt.resource_id != expected.execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(
+                ErrorCode.STORAGE_OWNER_MISMATCH,
+                safe_details={"phase": "execution_repository", "reason": "child_execution_differs_from_receipt_owner"},
+            )
         child = await self.get_in_transaction(transaction, receipt.resource_id, tenant_id=principal.tenant_id)
         if (child is None or child != expected or child.completed_at is None):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_repository", "reason": "matching_terminal_child_record_missing"},
+            )
         if (child.lineage_kind is not ExecutionLineageKind.SUBAGENT or child.session_id is not None
                 or (child.parent_execution_id, child.root_execution_id, child.parent_invocation_id,
                     child.principal_id, child.principal_kind)
@@ -1277,7 +1289,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             ExecutionStatus.CANCELLED: IdempotencyStatus.CANCELLED,
         }.get(child.status)
         if expected_status is None or receipt.status is not expected_status:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "execution_repository", "reason": "child_terminal_status_differs_from_receipt"},
+            )
         return child
 
     async def reserve_started(
@@ -1482,7 +1497,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                     or current.revision != 0 or current.event_seq != 0 or current.agent_run_seq != 0
                     or current.producer_generation != 0 or current.producer_claim_id is not None
                     or current.recovery is not None):
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "execution_repository", "reason": "execution_shell_no_longer_pristine_or_receipt_missing"},
+                )
         idempotency_created = idempotency_record is None
         if idempotency_record is None:
             idempotency = IdempotencyRecord(

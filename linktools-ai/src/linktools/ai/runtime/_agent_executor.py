@@ -539,7 +539,9 @@ class AgentExecutor:
         memory_scope = _runtime_feature_policy(binding.compiled_agent.runtime_contributions).memory_scope
         if memory_scope is not None and memory_names:
             if self._canonical_memory_store is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "agent_memory_attach", "reason": "canonical_memory_store_missing",
+                })
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
             context = replace(context, memory_scope=memory_scope)
         await store.initialize()
@@ -1274,7 +1276,16 @@ async def _materialize_agent(
 ]:
     compiled_agent = scope.binding.compiled_agent
     if scope.output_retries_used > compiled_agent.spec.output_retries:
-        raise AIError(ErrorCode.MODEL_RESPONSE_INVALID, retryable=False)
+        raise AIError(
+            ErrorCode.MODEL_RESPONSE_INVALID,
+            retryable=False,
+            safe_details={
+                "phase": "output_retry",
+                "reason": "output_retry_budget_exhausted",
+                "retries_used": scope.output_retries_used,
+                "retry_limit": compiled_agent.spec.output_retries,
+            },
+        )
     repository_boundary = scope.repository_instruction_boundary
     workspace_names: list[str] = []
     workspace_descriptors: dict[str, ManagedToolDescriptor] = {}
@@ -2021,12 +2032,14 @@ def _execution_error(
         return AIError(
             ErrorCode.MODEL_RESPONSE_INVALID,
             retryable=False,
+            safe_details={"phase": "model_response", "reason": "unexpected_model_behavior"},
             diagnostics=diagnostics,
         )
     if isinstance(error, ValidationError):
         return AIError(
             ErrorCode.OUTPUT_VALIDATION_FAILED,
             retryable=False,
+            safe_details={"phase": "output_validation", "reason": "validation_error"},
             diagnostics=diagnostics,
         )
     if isinstance(error, UserError):

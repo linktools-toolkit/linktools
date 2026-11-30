@@ -479,7 +479,10 @@ class TaskExecutionService:
                 )
             )
         elif current.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "execution_task_retry", "reason": "execution_start_unknown"},
+            )
         elif current.status not in {
             ExecutionStatus.STARTED,
             ExecutionStatus.WAITING_RETRY,
@@ -661,6 +664,7 @@ class TaskExecutionService:
         *,
         principal: Principal,
         error_code: str,
+        safe_details: Mapping[str, JsonValue] | None = None,
         attempt: ExecutionView | None = None,
     ) -> ExecutionView:
         current = await self.load_authorized(
@@ -675,6 +679,7 @@ class TaskExecutionService:
             return project_execution_view(current)
         if current.status is not ExecutionStatus.STARTED:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
+        details: dict[str, JsonValue] = {"effect": "unknown", **(safe_details or {})}
         now = datetime.now(timezone.utc)
         updated = await self._repositories.executions.transition_task_execution(
             execution_id,
@@ -687,9 +692,9 @@ class TaskExecutionService:
             task_deadline_at=current.task_deadline_at,
             task_next_attempt_at=None,
             error_code=error_code,
-            safe_error_details={"effect": "unknown"},
+            safe_error_details=details,
             event_type=ExecutionEventType.EXECUTION_RECOVERY_REQUIRED.value,
-            payload={"error_code": error_code, "safe_error_details": {"effect": "unknown"}},
+            payload={"error_code": error_code, "safe_error_details": details},
             occurred_at=now,
         )
         return project_execution_view(updated)
@@ -1031,18 +1036,23 @@ class TaskExecutionService:
         if current.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED}:
             return CancelExecutionResult(execution_id, False)
         if current.status is ExecutionStatus.RECOVERY_REQUIRED:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "task_cancel", "reason": "task_attempt_requires_effect_reconciliation"},
+            )
         if (
             current.binding.effect_policy == "non_replay_safe"
             and current.task_attempt > 0
             and current.status is ExecutionStatus.STARTED
         ):
+            details = {"phase": "task_cancel", "reason": "active_non_replay_safe_attempt"}
             await self.require_task_recovery(
                 execution_id,
                 principal=principal,
                 error_code=ErrorCode.TASK_EFFECT_UNKNOWN.value,
+                safe_details=details,
             )
-            raise AIError(ErrorCode.TASK_EFFECT_UNKNOWN)
+            raise AIError(ErrorCode.TASK_EFFECT_UNKNOWN, safe_details=details)
         now = datetime.now(timezone.utc)
         result = ResultRecord(
             None,

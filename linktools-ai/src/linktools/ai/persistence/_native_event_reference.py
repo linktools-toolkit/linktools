@@ -487,7 +487,10 @@ class NativeEventReferences:
         if sequences is not None and not sequences:
             return ()
         if not isinstance(transaction, SqlStateFactReader):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "native_event_read", "reason": "fact_reader_transaction_required"},
+            )
         values = []
         for fact, row in await transaction.read_joined_facts(self._state.context, self.statement(
                 query=query, sequences=sequences, scan=scan, full_source=full_source)):

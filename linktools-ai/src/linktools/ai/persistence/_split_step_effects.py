@@ -53,11 +53,17 @@ class SqlSplitStepEffects:
             records = await self._tools.list_by_execution(observation.turn_id, tenant_id=self._tenant_id)
             operations = {record.tool_operation_id: record for record in records}
             if len(operations) != len(records):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_step_effects", "reason": "duplicate_tool_receipt_identity"},
+                )
             for identity, call_id in expected_calls.items():
                 operation = operations.get(identity)
                 if operation is None or operation.tool_call_id != call_id:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "split_step_effects", "reason": "pending_tool_receipt_missing_or_mismatched"},
+                    )
 
             blocked = False
             for record in records:
@@ -84,4 +90,7 @@ class SqlSplitStepEffects:
         blocked = await self._store.storage_group.mutate(members, settle)
         if blocked:
             # Keep the unknown result durable; do not raise within its write.
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "split_tool_settlement", "reason": "receipt_marked_effect_unknown"},
+            )

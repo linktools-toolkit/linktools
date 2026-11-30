@@ -146,6 +146,7 @@ async def test_oversized_record_and_zero_budget_reject_without_mutation() -> Non
     with pytest.raises(AIError) as raised:
         await disabled.open_stream(b"stream", b"producer")
     assert raised.value.code is ErrorCode.STORAGE_UNAVAILABLE
+    assert raised.value.safe_details["reason"] == "stream_storage_disabled"
     assert (await _read(disabled)).gap
 
     backend = InMemoryStreamBackend(max_bytes=2)
@@ -155,6 +156,7 @@ async def test_oversized_record_and_zero_budget_reject_without_mutation() -> Non
         with pytest.raises(AIError) as raised:
             await operation(2, b"large")
         assert raised.value.code is ErrorCode.STORAGE_UNAVAILABLE
+        assert raised.value.safe_details["reason"] == "payload_exceeds_stream_capacity"
         assert await _read(backend) == StreamBatch(((1, b"a"),), False, False)
     await writer.seal(2, b"b")
     assert (await _read(backend)).sealed

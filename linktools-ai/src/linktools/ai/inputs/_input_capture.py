@@ -144,7 +144,9 @@ class InputCaptures:
         elif _persistence is not None:
             self._resolve_tasks = lambda: _persistence.task
         else:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "input_capture_initialize", "reason": "task_persistence_missing",
+            })
         self._persistence = _persistence
         self._object_stores = object_stores
         self._context_archive = context_archive

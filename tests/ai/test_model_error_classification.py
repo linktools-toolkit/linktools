@@ -87,7 +87,7 @@ def test_generic_model_message_does_not_invent_quota_category() -> None:
 
     assert projected is not None
     assert projected.code is ErrorCode.MODEL_API_ERROR
-    assert "reason" not in projected.safe_details
+    assert projected.safe_details["reason"] == "provider_sdk_error"
 
 
 @pytest.mark.parametrize("quota", (False, True))

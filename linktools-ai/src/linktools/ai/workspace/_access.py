@@ -28,7 +28,9 @@ class WorkspaceAccess:
 
     async def canonicalize_path(self, path: str) -> str:
         if self._closed:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "workspace_access", "reason": "access_closed",
+            })
         if self.backend is None:
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
         canonical = await self.backend.canonicalize_path(path)
@@ -36,7 +38,9 @@ class WorkspaceAccess:
 
     async def read_bytes(self, path: str, *, max_bytes: int | None = None) -> bytes:
         if self._closed:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "workspace_access", "reason": "access_closed",
+            })
         if self.backend is None:
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
         return await self.backend.read_bytes(path, max_bytes=max_bytes)
