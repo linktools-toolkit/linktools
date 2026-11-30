@@ -238,15 +238,15 @@ class _ExecutionPayloadBuffer:
                     )
                 found = await self._read_entries(scope, execution_id)
                 ids = tuple(entry.id for entry in pending)
-                captures = tuple(_ExecutionPayloadCapture.decode(found[id]) for id in ids)
-                for index, captured in enumerate(captures):
+                previous: _ExecutionPayloadCapture | None = None
+                for id in ids:
+                    captured = _ExecutionPayloadCapture.decode(found[id])
                     if captured.execution.execution_id != execution_id:
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
                             safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_owner_mismatch"},
                         )
-                    if index:
-                        previous = captures[index - 1]
+                    if previous is not None:
                         if (captured.execution.stored_user_input.digest != previous.execution.stored_user_input.digest
                                 or captured.execution.binding_digest != previous.execution.binding_digest
                                 or captured.execution.principal_id != previous.execution.principal_id
@@ -268,9 +268,10 @@ class _ExecutionPayloadBuffer:
                                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                                 safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_identity_changed"},
                             )
-                scope.audit_verified = len(captures[-1].audit_events)
+                    previous = captured
+                scope.audit_verified = len(captured.audit_events)
                 scope.sealed = scope.sealed or seal
-                return captures[-1], ids
+                return captured, ids
             except asyncio.CancelledError:
                 raise
             except BaseException as error:

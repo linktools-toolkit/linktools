@@ -331,6 +331,20 @@ async def test_execution_buffer_rejects_a_snapshot_that_rewrites_an_unconfirmed_
     await owner.close()
 
 
+@pytest.mark.asyncio
+async def test_execution_buffer_validates_intermediate_snapshots_before_returning_tail() -> None:
+    owner = _ExecutionPayloadBuffer(_Buffer(max_bytes=1024 * 1024))
+    first = _capture()
+    await owner.append(first)
+    await owner.append(replace(first, execution=_capture("rewritten input").execution))
+    await owner.append(replace(first, execution=replace(first.execution, revision=2)))
+    with pytest.raises(AIError) as raised:
+        await owner.read(first.execution.execution_id, seal=True)
+    assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    owner.discard(first.execution.execution_id)
+    await owner.close()
+
+
 async def _instruction_representations() -> tuple[RuntimePayloadRef, RuntimePayloadRef]:
     async with _assets() as assets, Persistence.open(
         "buffer-instructions", storage=PersistenceStorage.in_memory(),
