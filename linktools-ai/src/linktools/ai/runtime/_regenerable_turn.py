@@ -1745,8 +1745,11 @@ class _RegenerableTurnRunner:
                 if not producer.done():
                     producer.cancel()
                 await asyncio.gather(producer, return_exceptions=True)
-                if turn.native_step is not None and isinstance(turn.native_step[0].store, RuntimeStepStore):
-                    turn.native_step[0].store.release_snapshot_working_set()
+                if turn.native_step is not None:
+                    step, tools = turn.native_step
+                    if isinstance(step.store, RuntimeStepStore):
+                        step.store.release_snapshot_working_set()
+                    tools.release_turn_working_set()
 
     @property
     def attachment_limits(self) -> PromptLimits:

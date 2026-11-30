@@ -381,8 +381,9 @@ class RuntimeStepStore:
         return await self._store.list_events(run_id=run_id)
 
     def release_snapshot_working_set(self) -> None:
-        """Drop the attempt's in-memory delta baseline after its producer joins."""
+        """Drop the delta baseline and capture callback after the producer joins."""
         self._checkpoint_messages = None
+        self._output_retries_used = None
 
     def capture_snapshot(self, snapshot: ContinuableSnapshot) -> ContinuableSnapshot:
         """Capture mutable SDK history once; arbitrary historical edits remain visible.

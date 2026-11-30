@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Terminal ordinary turns release local capture owners, not durable evidence."""
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+
+from linktools.ai.capability import AgentContext, SessionCapability
+from linktools.ai.core import ExecutionStatus, ToolOperationStatus
+from linktools.ai.persistence import Persistence, PersistenceStorage
+from linktools.ai.runtime import Runtime
+from linktools.ai.runtime._step_store import RuntimeStepStore
+from linktools.ai.runtime._tool import RuntimeToolOperationBridge
+
+from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
+from .test_canonical_turn_subagents import _HostAuthorization
+
+
+@pytest.mark.asyncio
+async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def read_source(_ctx: AgentContext[None]) -> str:
+        """Read fixture source."""
+        return "retained tool text"
+
+    released = asyncio.Event()
+    steps: list[RuntimeStepStore] = []
+    bridges: list[RuntimeToolOperationBridge] = []
+    release_step = RuntimeStepStore.release_snapshot_working_set
+    release_tools = RuntimeToolOperationBridge.release_turn_working_set
+
+    def observe_step(store: RuntimeStepStore) -> None:
+        assert store._output_retries_used is not None
+        release_step(store)
+        steps.append(store)
+
+    def observe_tools(bridge: RuntimeToolOperationBridge) -> None:
+        assert not bridge._background_tasks
+        assert bridge._operation_observer is not None
+        release_tools(bridge)
+        bridges.append(bridge)
+        released.set()
+
+    monkeypatch.setattr(RuntimeStepStore, "release_snapshot_working_set", observe_step)
+    monkeypatch.setattr(RuntimeToolOperationBridge, "release_turn_working_set", observe_tools)
+
+    async def model(messages, _info):
+        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if returns:
+            assert "retained tool text" in str(returns[-1].content)
+            assert not released.is_set()
+            return ModelResponse(parts=[TextPart("read complete")])
+        return ModelResponse(parts=[ToolCallPart("read_source", {}, tool_call_id="read-source")])
+
+    name = "session-producer-working-set"
+    features = model_features(_Models(_UsageFunctionModel(model)))
+    features.tool(read_source, effect_policy="replay_safe")
+    features.capability(SessionCapability(checkpoints=True))
+    features.agent("default", model="default", allow_tools=("read_source",))
+
+    async with (
+        Persistence.open(name, storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as state,
+        Runtime.open(persistence=state, features=features, authorization=_HostAuthorization()) as runtime,
+    ):
+        principal = runtime.default_principal
+        await runtime.sessions.create_turn_session("session", principal=principal)
+        turn = await runtime.sessions.start_turn(
+            "session", "Read the source", agent="default", principal=principal, idempotency_key="read",
+        )
+        final = await turn.wait_final(timeout_seconds=5)
+        assert final.status is ExecutionStatus.SUCCEEDED
+        await asyncio.wait_for(released.wait(), timeout=5)
+        [store] = steps
+        [bridge] = bridges
+        assert store._output_retries_used is None
+        assert bridge._operation_observer is None
+        assert not bridge._decisions and not bridge._effect_receipts and not bridge._tool_events
+        [receipt] = await state.checkpoint.tools.list_by_execution(turn.key.turn_id, tenant_id=runtime.tenant_id)
+        assert receipt.status is ToolOperationStatus.COMPLETED
+        assert receipt.result_payload is not None
+        assert final.view["output"] == {"text": "read complete"}

@@ -1041,6 +1041,14 @@ class RuntimeToolOperationBridge:
         """Expose confirmed admission identity to this run's trace recorder."""
         self._operation_observer = observer
 
+    def release_turn_working_set(self) -> None:
+        """Drop local copies and the run recorder after the Session producer joins."""
+        self._operation_observer = None
+        self._effect_receipts.clear()
+        self._tool_events.clear()
+        self._decisions.clear()
+        self._reported_interruptions.clear()
+
     def _operation_id(self, run_id: str, tool_call_id: str) -> str:
         return tool_operation_id(tenant_id=self._tenant_id, execution_id=self._execution_id,
                                  agent_run_id=run_id, tool_call_id=tool_call_id)

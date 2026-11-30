@@ -212,8 +212,11 @@ class RunContextProjection:
             frozen_pending = freeze_model_messages((pending,))[0]
             pending_index = len(current)
             current = (*current, frozen_pending)
-        current = project_transient_binary_content(current)
-        return list(freeze_model_messages(current)), pending_index
+        checkpoint = project_transient_binary_content(current)
+        # An unchanged, unprojected context is already detached from the caller.
+        if checkpoint is current and projected is None:
+            return list(current), pending_index
+        return list(freeze_model_messages(checkpoint)), pending_index
 
     def source_refs_for(
         self,
