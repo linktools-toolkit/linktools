@@ -135,7 +135,7 @@ def _request_correlation(value: "Mapping[str, object] | None") -> CorrelationDat
     try:
         return normalize_correlation(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 
@@ -220,7 +220,7 @@ class Runtime(Generic[AppT]):
             if namespace is not None or storage is not None or tenant_id is not None:
                 raise ValueError("persistence cannot be combined with namespace, storage or tenant_id")
             if not isinstance(persistence, Persistence) or not persistence.ready or persistence.read_only:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "persistence must be open and writable")
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "persistence must be open and writable", safe_details={})
             return cls(
                 persistence=persistence, namespace=persistence.namespace, tenant_id=persistence.tenant_id,
                 owns_persistence=False, context=context, features=features, metrics=metrics,
@@ -245,13 +245,13 @@ class Runtime(Generic[AppT]):
         try:
             async with self._close_lock:
                 if self._entered or self._closing or self._closed:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Runtime cannot be entered twice")
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Runtime cannot be entered twice", safe_details={})
                 initializing = True
                 self._entered = True
                 if self._owns_persistence:
                     await self._state.initialize(namespace=self.namespace, tenant_id=self.tenant_id)
                 elif not self._state.ready or self._state.read_only:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
                 self._persistence_cleanup = await self._state.bind_runtime(
                     execution_producer=self._features is not None,
                     owns_persistence=self._owns_persistence,
@@ -395,7 +395,7 @@ class Runtime(Generic[AppT]):
                 artifact,
             )
         ):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         if not isinstance(context, ExecutionContext):
             raise TypeError("context must be ExecutionContext")
         self._catalog = catalog
@@ -507,7 +507,7 @@ class Runtime(Generic[AppT]):
         ready: asyncio.Event | None = None,
     ) -> AsyncIterator[ExecutionTreeEvent]:
         if self._tree_streamer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return self._tree_streamer.stream(
             execution_id,
             principal=principal,
@@ -525,7 +525,7 @@ class Runtime(Generic[AppT]):
         include_descendants: bool = True,
     ) -> tuple[tuple[ExecutionView, int, int], ...]:
         if self._tree_streamer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return await self._tree_streamer.capture(
             execution_id, principal=principal, after_event_seqs=after_event_seqs,
             include_descendants=include_descendants,
@@ -540,7 +540,7 @@ class Runtime(Generic[AppT]):
         include_content: bool = False,
     ) -> AsyncIterator[ExecutionTreeEvent]:
         if self._tree_streamer is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return self._tree_streamer.replay(
             captured, principal=principal, after_event_seqs=after_event_seqs,
             include_content=include_content,
@@ -574,7 +574,7 @@ class Runtime(Generic[AppT]):
             or not math.isfinite(timeout_seconds)
             or timeout_seconds < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         control = self._metric_control
         if control is None:
             return MetricFlushResult(True, disabled_metric_status())
@@ -638,7 +638,7 @@ class Runtime(Generic[AppT]):
     ) -> "Agent[AppT]":
         self._ensure_open()
         if not isinstance(agent, Agent) or agent.runtime is not self:
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         root = agent.compiled
         if all(
             value is None
@@ -697,12 +697,12 @@ class Runtime(Generic[AppT]):
             compiled_agent.spec.id != agent_id
             or compiled_agent.spec.revision != agent_revision
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return compiled_agent
 
     async def _resolve_agent_binding(self, binding: AgentBinding) -> AgentBinding:
         if self._binding_resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return await self._binding_resolver.resolve(binding)
 
     def _agent_execution_port(
@@ -717,7 +717,7 @@ class Runtime(Generic[AppT]):
             selected = self._compiled_agent(agent_id, revision)
         resolver = self._binding_resolver
         if resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return AgentExecutionPort(
             self._state, selected, binding_contract,
             self._compiler, self._execution_service, self._session_service, self._execution_binding,
@@ -784,7 +784,7 @@ class Runtime(Generic[AppT]):
         validate_agent_id(agent_id)
         values = dict(metadata or {})
         if any(key.startswith("linktools.ai.") for key in values):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return await self.sessions.create(
             agent_id,
             CreateSessionRequest(
@@ -871,7 +871,7 @@ class Runtime(Generic[AppT]):
 
     def _ensure_open(self) -> None:
         if not self._ready or self._closed or self._closing or not self._state.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False, safe_details={})
 
 
     def _resolve_principal(self, principal: "Principal | None") -> Principal:

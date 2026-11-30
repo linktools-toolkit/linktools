@@ -49,11 +49,11 @@ class OutputBinding:
 
     def __post_init__(self) -> None:
         if self.mode not in {"text", "structured"}:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         schema = self.schema_definition
         _validate_schema_definition(schema)
         if self.mode == "text" and schema != _TEXT_OUTPUT_SCHEMA:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
 
     @classmethod
     def create(cls, mode: OutputMode, schema: Mapping[str, JsonValue]) -> "OutputBinding":
@@ -65,9 +65,9 @@ class OutputBinding:
         try:
             value = json.loads(self._schema_payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         if not isinstance(value, dict):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         return cast("dict[str, JsonValue]", value)
 
     def validate_payload(self, value: JsonValue) -> None:
@@ -92,21 +92,21 @@ def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
     if output is None or output is AssistantTextOutput:
         return OutputBinding.create("text", _TEXT_OUTPUT_SCHEMA)
     if not isinstance(output, type) or not issubclass(output, BaseModel):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     try:
         schema = canonicalize_pydantic_model_schema(output)
         _durable_runtime_type(schema)
     except AIError:
         raise
     except Exception as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
     return OutputBinding.create("structured", schema)
 
 
 def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
     """Restore an output binding only from its historical v1 semantics."""
     if mode not in {"text", "structured"} or not isinstance(schema, Mapping):
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={})
     try:
         binding = OutputBinding.create(
             cast(OutputMode, mode),
@@ -118,7 +118,7 @@ def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
     except AIError:
         raise
     except Exception as error:
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE) from error
+        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE, safe_details={}) from error
 
 
 def _durable_runtime_type(
@@ -345,7 +345,7 @@ def _validate_schema_definition(schema: Mapping[str, JsonValue]) -> None:
     try:
         Draft202012Validator.check_schema(schema)
     except SchemaError as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
 
 
 def _normalize_schema(value: object) -> "dict[str, JsonValue]":
@@ -358,7 +358,7 @@ def canonicalize_output_schema_v1(
 ) -> "dict[str, JsonValue]":
     """Canonicalize one output schema using the shared schema contract."""
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     if output_type is not None:
         return canonicalize_pydantic_model_schema(output_type)
     return canonicalize_json_schema(cast(Mapping[str, JsonValue], value))

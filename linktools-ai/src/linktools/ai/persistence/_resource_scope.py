@@ -107,15 +107,15 @@ class StorageResourceScope:
             elif route.kind in {"sqlite", "sql"}:
                 if route.kind == "sqlite":
                     if route.path is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     key = ("sqlite", route.path)
                 else:
                     if route.engine is None:
-                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
                     key = ("sql", route.engine)
                 sql_groups.setdefault(key, []).append(index)
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         for key, indices in sql_groups.items():
             if key[0] == "sqlite" and len({requests[index].route.exclusive_writer for index in indices}) != 1:
@@ -131,9 +131,9 @@ class StorageResourceScope:
                     configure(metadata)
             if key[0] == "sqlite":
                 if route.path is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if read_only and not route.path.exists():
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                 context = create_sqlite_storage_context(route.path)
                 self._close_actions.append(context.close)
                 if not read_only:
@@ -149,11 +149,11 @@ class StorageResourceScope:
                         elif route.exclusive_writer:
                             if not await context.is_local_sqlite_source(route.path):
                                 raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                                    "Shared SQLite cannot be upgraded online; restore offline into a new exclusive root")
+                                    "Shared SQLite cannot be upgraded online; restore offline into a new exclusive root", safe_details={})
                             await context.acquire_local_sqlite(route.path)
             else:
                 if route.engine is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
                 context = create_sql_storage_context(route.engine)
             group = SqlStateStorageGroup(
                 context, metadata, read_only=read_only,
@@ -212,7 +212,7 @@ async def _provision_sqlite_database(
             try:
                 sync_directory(path.parent)
             except BaseException as error:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}) from error
 
         await await_stream_cleanup(asyncio.to_thread(publish), None)
     except BaseException as primary_error:

@@ -116,7 +116,7 @@ class _MutationReceipt:
         except AIError:
             raise
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
     def require_target(self, path: str, kind: str) -> None:
         if self.path != path or self.kind != kind:
@@ -179,11 +179,11 @@ class PersistentMemoryStore:
         for path, value in snapshot.items():
             _normalize_path(path)
             if not isinstance(value, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             content, version = value["content"], value["version"]
             _validate_content(content)
             if not isinstance(version, str) or _MEMORY_VERSION.fullmatch(version) is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             operation = MemoryOperation(id="capture:" + path, fingerprint=canonical_sha256(value))
             receipt = await self._get_receipt(operation, captured_version=version)
             if receipt is not None:
@@ -221,7 +221,7 @@ class PersistentMemoryStore:
         content = await self._content(record)
         version = _record_version(record)
         if version is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         operation_id = record.metadata.get("operation_id")
         return MemoryFile(
             content=content[:max_chars],
@@ -308,11 +308,11 @@ class PersistentMemoryStore:
         if replayed:
             replay = await self._get_receipt(operation)
             if replay is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             replay.require_target(logical_path, "write")
             return replay.mutation(replayed=True)
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         _logger.debug(
             "memory write committed: path=%s",
             logical_path,
@@ -362,11 +362,11 @@ class PersistentMemoryStore:
         if replayed:
             replay = await self._get_receipt(operation)
             if replay is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             replay.require_target(logical_path, "delete")
             return replay.mutation(replayed=True)
         if deleted != (current is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         _logger.debug(
             "memory delete committed: path=%s",
             logical_path,
@@ -390,7 +390,7 @@ class PersistentMemoryStore:
             )
             batch = _record_paths(list(page.items))
             if any(not path.startswith(normalized_prefix) for path in batch):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             paths.extend(batch)
             if page.next_cursor is None:
                 break
@@ -428,7 +428,7 @@ class PersistentMemoryStore:
             or not isinstance(record.sequence, int)
             or record.sequence < 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         receipt = _MutationReceipt.decode(record.result_ref)
         expected_kind = (
             OperationKind.MEMORY_WRITE
@@ -439,7 +439,7 @@ class PersistentMemoryStore:
             record.resource_id != _memory_id(self._memory_scope, receipt.path, self._transient_execution_id)
             or record.operation_kind is not expected_kind
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if receipt.version is not None and receipt.version != (captured_version or _version_token(
             self._namespace,
             self._tenant_id,
@@ -448,7 +448,7 @@ class PersistentMemoryStore:
             operation.id,
             transient_execution_id=self._transient_execution_id,
         )):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return receipt
 
     async def _map_mutation_error(
@@ -487,7 +487,7 @@ class PersistentMemoryStore:
             if record.content.kind == "inline":
                 content = record.content.decode()
                 if not isinstance(content, str):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             elif record.content.ref is not None:
                 content = (
                     await read_runtime_object(
@@ -496,13 +496,13 @@ class PersistentMemoryStore:
                     )
                 ).decode("utf-8")
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         except AIError:
             raise
         except (UnicodeDecodeError, TypeError, ValueError, OSError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if len(content) > _MAX_CONTENT_CHARS or "\x00" in content:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return content
 
 
@@ -511,13 +511,13 @@ def _record_paths(records: list[MemoryRecord]) -> list[str]:
     for record in records:
         path = record.metadata.get("path")
         if not isinstance(path, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         normalized = _normalize_path(path)
         if normalized != path:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         paths.append(normalized)
     if paths != sorted(paths):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return paths
 
 
@@ -610,7 +610,7 @@ def _validate_record(
         or record.metadata.get("path") != logical_path
         or not isinstance(record.metadata.get("operation_id"), str)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _version_token(
@@ -692,7 +692,7 @@ def _check_version(record: MemoryRecord | None, expected: str | None) -> None:
         return
     actual = _record_version(record)
     if actual is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if expected != actual:
         raise MemoryConflictError("memory version conflict")
 

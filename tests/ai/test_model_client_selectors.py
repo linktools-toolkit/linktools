@@ -268,7 +268,7 @@ async def test_client_body_failure_is_confined_to_the_selected_identity(
                 return load
             async def fail():
                 assert active_state_scope() is None
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return fail
         monkeypatch.setattr(ContentArchive, "capture_ranges", corrupt_selected_body)
         options = dict(principal=data.principal, agent_run_seq=1)
@@ -373,7 +373,7 @@ async def test_model_client_selectors_require_real_execution_and_tenant_authoriz
             async def authorize(self, principal, action, resource):
                 authorized.append(resource.id)
                 if resource.id == "child":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         history = History(DefaultExecutionHistoryService(
             data.storage.execution.executions, Policy(), data.reader, data.signer,

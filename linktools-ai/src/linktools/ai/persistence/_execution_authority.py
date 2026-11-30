@@ -23,7 +23,7 @@ class SourceTurnRevoked(AIError):
     """The exact persisted runtime authority can no longer authorize writes."""
 
     def __init__(self) -> None:
-        super().__init__(ErrorCode.STORAGE_OWNER_MISMATCH)
+        super().__init__(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)

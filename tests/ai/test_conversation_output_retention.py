@@ -102,7 +102,7 @@ class _OwnerAuthorization(_HostAuthorization):
     async def authorize(self, principal, action, resource):
         if action is AuthorizationAction.SESSION_READ and resource.kind is ResourceKind.SESSION:
             if principal.principal_id != "owner":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await super().authorize(principal, action, resource)
 
 
@@ -480,7 +480,7 @@ async def test_unknown_terminal_commit_retains_exactly_one_canonical_turn(
             assert kwargs["state"] == "succeeded"
             assert await original(key, **kwargs)
             lost.set()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         monkeypatch.setattr(turns, "finish", finish)
         turn = await runtime.sessions.start_turn("session", "original unknown-commit input", agent="default",
@@ -572,7 +572,7 @@ async def test_split_route_never_publishes_completed_output_before_terminal_rece
                 if publication == "confirmed":
                     return committed
                 assert committed
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(_CanonicalSplitStep, "publish_terminal", publish)

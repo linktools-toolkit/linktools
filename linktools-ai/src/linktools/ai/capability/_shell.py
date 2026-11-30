@@ -33,7 +33,7 @@ class _ShellTools:
 
     def _require_backend(self) -> SupportsCommandJobs:
         if self.backend is None:
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
         return self.backend
 
     async def _call(
@@ -183,7 +183,7 @@ class ShellCapability(AbstractCapability[Any]):
 
     def get_toolset(self) -> AbstractToolset[Any] | None:
         if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return self._toolset
 
 

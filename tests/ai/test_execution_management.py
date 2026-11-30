@@ -91,7 +91,7 @@ async def test_custom_authorization_refreshes_loaded_record_and_rechecks_each_op
         async def authorize(self, principal, action, resource):
             observations.append((action, resource.owner_principal_id))
             if not allowed:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             port.execution = refreshed
 
     manager = ExecutionManager(port, Authorization())
@@ -166,7 +166,7 @@ async def test_remote_cancel_requires_authorization_for_changed_pending_owner() 
     class Authorization:
         async def authorize(self, principal, action, resource):
             if resource.owner_principal_id == "winner":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     port = PendingPort(observed, header_owner="winner")
     manager = ExecutionManager(port, Authorization())

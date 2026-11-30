@@ -222,7 +222,7 @@ class _RepositoryBase:
             or not isinstance(limit, int)
             or not 1 <= limit <= 1001
         ):
-            raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
+            raise AIError(ErrorCode.PAGE_LIMIT_INVALID, safe_details={})
         after_sort_key, after_key = _decode_record_cursor(cursor)
         query_limit = None if limit is None else min(limit, 1000)
 
@@ -318,7 +318,7 @@ class _RepositoryBase:
         if isinstance(value, ToolOperationRecord):
             if (record.subject_id != value.tool_call_id
                     or record.key != self._key("tool_operation", (value.tool_operation_id,))):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return replace(value, owner=record.lease_owner, fence=record.lease_fence)
         if isinstance(value, TaskNodeView):
             return replace(
@@ -368,7 +368,7 @@ class _ResourceRepository(_RepositoryBase, Generic[ValueT]):
 
     def _validate_record_identity(self, record: StoredRecord, value: ValueT) -> None:
         if record.kind != self._kind or record.key != self._key(self._kind, self._identity(value)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def create(self, value: ValueT) -> ValueT:
         _require_tenant(value, self._tenant_id)
@@ -391,7 +391,7 @@ class _ResourceRepository(_RepositoryBase, Generic[ValueT]):
         if current is not None:
             existing = await self._decode(current, self._value_type)
             if existing != value:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             return existing
         await transaction.insert_record(
             await self._stored_content(self._kind, identity, value, state=_record_state(value))
@@ -455,16 +455,16 @@ class _ResourceRepository(_RepositoryBase, Generic[ValueT]):
         next_record: ValueT,
     ) -> ValueT:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         _require_tenant(next_record, self._tenant_id)
 
         async def mutate(transaction: StateTransaction) -> ValueT:
             current = await transaction.get_record(self._key(self._kind, (identity,)))
             if current is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             value = await self._decode(current, self._value_type)
             if _domain_revision(value) != expected_revision:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             await _replace_checked(
                 transaction,
                 _projected_record(self, current, next_record),
@@ -544,7 +544,7 @@ class OperationLedgerRepositoryImpl(_RepositoryBase):
             current = _decode_operation(existing, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
             if _operation_matches(current, value):
                 return current
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         stream = stream_key(
             self._namespace, self._tenant_id, self._domain.value,
             "operation", [value.resource_kind.value, value.resource_id],
@@ -587,14 +587,14 @@ class OperationLedgerRepositoryImpl(_RepositoryBase):
         next_record: OperationLedgerRecord,
     ) -> OperationLedgerRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         _require_tenant(next_record, self._tenant_id)
         key = operation_key(self._namespace, self._tenant_id, self._domain.value, operation_id)
 
         async def mutate(transaction: StateTransaction) -> OperationLedgerRecord:
             current = await transaction.get_operation(key)
             if current is None or current.state != expected_status.value:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if (
                 current.state
                 in {
@@ -604,16 +604,16 @@ class OperationLedgerRepositoryImpl(_RepositoryBase):
                 }
                 and next_record.status is not expected_status
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if not operation_cas_immutable_matches(
                 _decode_operation(current, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain), next_record
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             candidate = _stored_from_operation(next_record, current)
             if not await transaction.replace_operation(
                 candidate, expected_state=expected_status.value
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return next_record
 
         return await self._store.mutate(mutate)
@@ -662,7 +662,7 @@ class OperationLedgerRepositoryImpl(_RepositoryBase):
         through_sequence: int,
     ) -> None:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         stream = stream_key(
             self._namespace,
             self._tenant_id,
@@ -946,12 +946,12 @@ def _require_tenant(value: object, tenant_id: str) -> None:
     if isinstance(value, (OperationLedgerRecord, OperationLedgerInput)) and (
         value.tenant_id != tenant_id
     ):
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
 
 def _require_repository_tenant(actual: str, expected: str) -> None:
     if actual != expected:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
 
 def _record_state(value: object) -> str | None:
@@ -997,7 +997,7 @@ async def _replace_checked(
     if not await transaction.replace_record(
         candidate, expected_storage_revision=expected
     ):
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
 
 def _projected_record(
@@ -1035,7 +1035,7 @@ def _require_session_identity(
         current.history_id,
         current.created_at,
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 async def _append_operation(
@@ -1045,7 +1045,7 @@ async def _append_operation(
 ) -> tuple[OperationLedgerRecord, bool]:
     operation, replayed = await _reserve_operation(transaction, repository, value)
     if operation is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if replayed:
         return operation, True
     await _insert_operation(
@@ -1068,7 +1068,7 @@ async def _reserve_operation(
         current = _decode_operation(existing, namespace=repository._namespace, tenant_id=repository._tenant_id, domain=repository._domain)
         if _operation_matches(current, value):
             return current, True
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
     sequence = await transaction.next_sequence(
         stream_key(
             repository._namespace,
@@ -1121,11 +1121,11 @@ def _decode_operation(
             (candidate.resource_kind.value, candidate.resource_id),
         )
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     if (candidate.tenant_id != tenant_id or value.key != expected_key
             or value.stream_key != expected_stream or value.state != candidate.status.value
             or value.compactable != candidate.compactable):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return _operation_record(candidate, value.sequence)  # type: ignore[arg-type]
 
 
@@ -1135,7 +1135,7 @@ def _validate_page_limit(limit: int) -> None:
         or not isinstance(limit, int)
         or not 1 <= limit <= 1000
     ):
-        raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
+        raise AIError(ErrorCode.PAGE_LIMIT_INVALID, safe_details={})
 
 
 def _operation_record(
@@ -1218,7 +1218,7 @@ def _decode_record_cursor(cursor: str | None) -> tuple[bytes | None, bytes | Non
             raise ValueError("cursor encoding")
         return validate_sort_key(raw[2 + key_size:]), validate_record_key(raw[2:2 + key_size])
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 RepositoryBase = _RepositoryBase

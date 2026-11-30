@@ -85,7 +85,7 @@ class MetricRecording:
             or not math.isfinite(timeout_seconds)
             or timeout_seconds < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         # An unfinished direct call has not completed admission to this recorder.
         return MetricFlushResult(True, self.status())
 

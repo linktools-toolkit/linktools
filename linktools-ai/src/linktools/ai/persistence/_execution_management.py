@@ -70,7 +70,7 @@ class StoredExecutionManagementAdapter:
 
     async def write_output(self, content: bytes, *, tenant_id: str) -> ObjectRef:
         if self._object_key_factory is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return await put_runtime_object(
             self._object_store, self._object_key_factory, PersistenceDomain.EXECUTION, tenant_id, content,
         )
@@ -145,7 +145,7 @@ class StoredExecutionManagementAdapter:
         if self._object_reader is None:
             return await read_runtime_object(self._object_store, reference)
         if reference.store_id != RUNTIME_OBJECT_STORE_ID:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return await self._object_reader(PersistenceDomain.EXECUTION, reference)
 
 

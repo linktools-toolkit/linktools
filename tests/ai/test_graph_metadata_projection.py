@@ -565,7 +565,7 @@ async def test_graph_final_metadata_remains_available_without_live_notifications
             assert first is not None
 
             async def unavailable(*args, **kwargs):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
 
             monkeypatch.setattr(runtime.history, "subscribe_model_interactions", unavailable)
             remaining = [event async for event in stream]

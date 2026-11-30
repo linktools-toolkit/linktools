@@ -117,9 +117,9 @@ class TenantAuthorizationPolicy:
             or self._tenant_id is not None
             and principal.tenant_id != self._tenant_id
         ):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if resource.owner_principal_id is not None and resource.owner_principal_id != principal.principal_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if principal.kind == PrincipalKind.LOCAL_TRUSTED.value and action not in {
             AuthorizationAction.EXECUTION_RUN,
             AuthorizationAction.EXECUTION_READ,
@@ -134,7 +134,7 @@ class TenantAuthorizationPolicy:
             AuthorizationAction.TASK_READ,
             AuthorizationAction.TASK_CANCEL,
         }:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 __all__ = ["AuthorizationAction", "AuthorizationPolicy", "ResourceRef", "SessionListingAuthorization", "SessionToolReturnAuthorization", "TenantAuthorizationPolicy", "service_principal"]

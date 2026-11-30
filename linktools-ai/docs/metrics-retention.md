@@ -28,6 +28,10 @@ AIError(
 )
 ```
 
+Python callers constructing an `AIError` must pass the keyword-only
+`safe_details` mapping. Use `safe_details={}` when there are no safe fields to
+share. This does not change the error response format.
+
 Only a **single-item call with the original namespace, ID and payload** can use
 that exact reason as a source-confirmed deletion proof. `get_observation() is
 None`, generic conflicts, non-retryable failures and a whole-batch pruned error

@@ -232,7 +232,7 @@ async def test_subagent_downstream_prompt_error_is_not_reclassified() -> None:
         invocation_id: str,
     ) -> "dict[str, object]":
         del ref, task, files, invocation_id
-        raise AIError(ErrorCode.PROMPT_TOO_LARGE)
+        raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
 
     capability = SubagentCapability(
         (SubagentRef("agent", "child"),),

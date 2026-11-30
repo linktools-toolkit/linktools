@@ -156,13 +156,13 @@ def _inspect_file(
     validator: Callable[[BinaryIO], None] | None = None,
 ) -> dict[str, JsonValue]:
     if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if not stat.S_ISREG(path.stat().st_mode):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     with path.open("rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         state = _state(logical, info)
         _validate_read(stream, validator)
         sample = stream.read(min(max_bytes or _MAGIC_BYTES, _MAGIC_BYTES))
@@ -314,15 +314,15 @@ def _read_text_range(
     validator: Callable[[BinaryIO], None] | None = None,
 ) -> dict[str, JsonValue]:
     if offset is not None and (type(offset) is not int or offset < 0):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if limit is not None and (type(limit) is not int or limit < 1):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if type(full_metadata) is not bool or (cursor is not None and offset is not None):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 4):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if max_read_bytes is not None and (type(max_read_bytes) is not int or max_read_bytes < 4):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     maximum = min(max_bytes or _MAX_PREVIEW_BYTES, _MAX_PREVIEW_BYTES)
     requested_limit = limit or 200
     selected_limit = min(requested_limit, 2000)
@@ -330,11 +330,11 @@ def _read_text_range(
     position = line = column = 0
     deadline = time.monotonic() + _MAX_SCAN_SECONDS
     if not stat.S_ISREG(path.stat().st_mode):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     with path.open("rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         state = _state(logical, info)
         _validate_read(stream, validator)
         scan_ceiling = _MAX_SCAN_BYTES + (_MAX_METADATA_BYTES if full_metadata else 0)

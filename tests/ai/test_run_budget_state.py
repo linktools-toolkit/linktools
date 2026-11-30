@@ -207,7 +207,7 @@ async def test_failed_settlement_leaves_same_runtime_reservation_fail_closed(bud
     async def abort_settlement(callback):
         async def abort(transaction):
             await callback(transaction)
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
         return await original_mutate(abort)
 
     with monkeypatch.context() as patch:

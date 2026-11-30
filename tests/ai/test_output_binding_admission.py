@@ -16,7 +16,7 @@ def test_invalid_output_is_rejected_before_loading_model(invalid_output: str) ->
 
     def load() -> ModelBinding:
         loaded.append(True)
-        raise AIError(ErrorCode.MODEL_CONFIG_INVALID)
+        raise AIError(ErrorCode.MODEL_CONFIG_INVALID, safe_details={})
 
     spec = AgentSpec("default", output_schema={"type": "string"} if invalid_output == "default" else None)
     compiler = AgentCompiler(models={"default": load}, candidates=(), agents={spec.id: spec})

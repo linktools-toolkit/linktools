@@ -77,7 +77,7 @@ async def test_session_and_execution_entry_points_return_bound_entities() -> Non
 @pytest.mark.parametrize("unknown", (False, True))
 async def test_admission_returns_handle_without_a_second_read(operation: str, unknown: bool) -> None:
     actor = Principal("controller", "tenant", "service")
-    failure = AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+    failure = AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
     admitted = AsyncMock(side_effect=failure if unknown else None, return_value=ExecutionHandle("accepted"))
     service = SimpleNamespace(**{operation: admitted})
     observe = AsyncMock(side_effect=AssertionError("admission must not start another observation"))
@@ -187,7 +187,7 @@ async def test_task_execution_handle_keeps_graph_cancellation(agent_node: bool) 
 @pytest.mark.parametrize("unknown", (False, True))
 async def test_session_mutation_binds_the_admitted_view_without_another_read(operation: str, unknown: bool) -> None:
     actor = Principal("controller", "tenant", "service")
-    failure = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+    failure = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
     view = SimpleNamespace(agent_id="default", session_id="accepted")
     service = SimpleNamespace(**{operation: AsyncMock(side_effect=failure if unknown else None, return_value=view)})
     observe = AsyncMock(side_effect=AssertionError("mutation must not start another observation"))

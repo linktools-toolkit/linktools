@@ -108,9 +108,9 @@ def decode_stream_record(payload: bytes) -> dict[str, JsonValue]:
     try:
         value = json.loads(payload)
     except (ValueError, UnicodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     if not isinstance(value, dict) or value.get("kind") not in ("delta", "event", "seal", "gap"):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return value
 
 

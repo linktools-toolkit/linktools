@@ -117,7 +117,7 @@ class PlanStateStore:
                     next_record,
                     expected_storage_revision=current.storage_revision,
                 ):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 _logger.debug(
                     "runtime plan replaced: owner_kind=%s owner_id=%s revision=%s items=%s",
                     self._owner_kind,
@@ -172,50 +172,50 @@ def _decode_payload(record: StoredRecord | None) -> tuple[list[PlanItem], int]:
         or not isinstance(record.storage_revision, int)
         or record.storage_revision < 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     data = record.data
     if not isinstance(data, Mapping) or set(data) != {"version", "items"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     version = data["version"]
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if version != _VERSION:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
+        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
     raw_items = data["items"]
     if not isinstance(raw_items, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     try:
         decoded_items: list[PlanItem] = []
         for item in raw_items:
             if not isinstance(item, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if set(item) != {"content", "status"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             decoded_items.append(PlanItem(item["content"], item["status"]))
         items = _validated_items(decoded_items)
     except (KeyError, TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     return items, record.storage_revision
 
 
 def _validated_items(items: list[PlanItem]) -> list[PlanItem]:
     if not isinstance(items, list):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     values: list[PlanItem] = []
     for item in items:
         if not isinstance(item, PlanItem):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(item.content, str) or not isinstance(item.status, str):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if item.status not in {
             "pending",
             "in_progress",
             "completed",
             "cancelled",
         }:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not item.content.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         values.append(PlanItem(item.content, item.status))
     return values
 

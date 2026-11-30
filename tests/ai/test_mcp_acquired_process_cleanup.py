@@ -62,7 +62,7 @@ class _Process:
         self.close_started.set()
         if self.close_failures or not self.allow_close:
             self.close_failures = max(0, self.close_failures - 1)
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
         if self.close_release is not None:
             await self.close_release.wait()
         self.closed = True
@@ -99,7 +99,7 @@ async def test_mcp_acquired_process_closes_on_session_setup_failure(
 ) -> None:
     process = _Process()
     transport = _transport(process)
-    failure = AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+    failure = AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
 
     def fail_construct(*args: object, **kwargs: object) -> ClientSession:
         raise failure

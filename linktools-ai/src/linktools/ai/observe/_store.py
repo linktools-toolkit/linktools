@@ -33,25 +33,25 @@ def _scan_cursor(occurred_at: datetime, observation_id: str) -> str:
     try:
         validate_resource_id(observation_id)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     if occurred_at.tzinfo is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return f"{occurred_at.astimezone(timezone.utc).isoformat()}|{observation_id}"
 
 
 def _parse_scan_cursor(cursor: str) -> tuple[datetime, str]:
     if not isinstance(cursor, str) or not cursor:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     occurred_raw, separator, observation_id = cursor.partition("|")
     if not separator:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         validate_resource_id(observation_id)
         occurred_at = datetime.fromisoformat(occurred_raw)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if occurred_at.tzinfo is None:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return occurred_at.astimezone(timezone.utc), observation_id
 
 

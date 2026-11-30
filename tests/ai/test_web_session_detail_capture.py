@@ -132,7 +132,7 @@ async def test_web_session_detail_still_authorizes_and_retains_metadata_only_fal
             if action is AuthorizationAction.SESSION_READ and resource.id == "session":
                 checks.append(resource.id)
                 if deny:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             return await super().authorize(principal, action, resource)
 
     async def model(_messages, _info):
@@ -162,7 +162,7 @@ async def test_web_session_detail_still_authorizes_and_retains_metadata_only_fal
             deny = False
 
             async def unavailable(*args, **kwargs):
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
 
             monkeypatch.setattr(SqlSessionTurnReader, "turn_page", unavailable)
             unavailable_page = await http.get(path)

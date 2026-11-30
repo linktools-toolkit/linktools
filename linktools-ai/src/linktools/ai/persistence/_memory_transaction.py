@@ -143,7 +143,7 @@ class _MemoryTransaction:
             validate_record_identity(record)
             self._validate_record(record)
             if record.key in self.records:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         for record in ordered:
             self.records[record.key] = record
             self.guarded_record_keys.add(record.key)
@@ -164,7 +164,7 @@ class _MemoryTransaction:
                     replace(current, data={}) != replace(record, data={})
                     or canonical_json_bytes(dict(current.data)) != canonical_json_bytes(dict(record.data))
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for record in values:
                 if record.key not in payload_keys or record.key not in self.records:
                     self.records[record.key] = record
@@ -231,7 +231,7 @@ class _MemoryTransaction:
             for replacement in ordered:
                 current = self.records.get(replacement.record.key)
                 if current is None or current.storage_revision != replacement.expected_storage_revision:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 validate_record_replacement(current, replacement.record)
                 candidates.append(replacement.record)
         except (AIError, ValueError) as error:
@@ -334,7 +334,7 @@ class _MemoryTransaction:
         records = await self.get_records(tuple(dict.fromkeys(keys)))
         for key, record in records.items():
             if await self.guard_record(key, expected_storage_revision=record.storage_revision) is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._delete_record_owners(frozenset(records))
 
     def _delete_record_owners(self, keys: frozenset[bytes]) -> None:
@@ -426,7 +426,7 @@ class _MemoryTransaction:
         assert self.run_counters is not None
         value = self.run_counters.get(owner, (None, None, None))[index]
         if value is not None and (type(value) is not int or value < 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return value
 
     def _set_run_counter(self, owner: bytes, index: int, value: int | None) -> None:
@@ -487,7 +487,7 @@ class _MemoryTransaction:
             for key in sorted(requests):
                 address = self._run_counter(key)
                 if address is not None and address[0] not in self.records:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 addresses[key] = address
                 values[key] = await self.get_sequence(key) + requests[key]
         except BaseException as error:
@@ -509,7 +509,7 @@ class _MemoryTransaction:
         address = self._run_counter(key)
         current = self.sequences.get(key, 0) if address is None else self._run_counter_value(*address)
         if current != expected:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return await self.next_sequence(key)
 
     async def delete_sequence(self, key: bytes) -> None:
@@ -526,7 +526,7 @@ class _MemoryTransaction:
     async def insert_fact(self, fact: StoredFact) -> None:
         key = (fact.stream_key, fact.sequence)
         if key in self.facts:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if fact.owner_key not in self.guarded_record_keys:
             raise RuntimeError("fact owner must be guarded in the current transaction")
         self.facts[key] = fact
@@ -609,9 +609,9 @@ class _MemoryTransaction:
 
     async def insert_operation(self, value: StoredOperation) -> None:
         if value.key in self.operations:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if self._operation_key(value.stream_key, value.sequence) is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self.operations[value.key] = value
         self._set_operation_key(value.stream_key, value.sequence, value.key)
 
@@ -736,13 +736,13 @@ async def _validate_transaction_integrity(
     facts = await transaction.scan_facts()
     for fact in facts:
         if fact.owner_key not in records:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     fact_sequences: dict[bytes, list[int]] = {}
     for fact in facts:
         fact_sequences.setdefault(fact.stream_key, []).append(fact.sequence)
     for sequences in fact_sequences.values():
         if sorted(sequences) != list(range(1, max(sequences) + 1)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 __all__ = ["_MemoryTransaction", "_validate_transaction_integrity"]

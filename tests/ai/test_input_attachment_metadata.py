@@ -34,7 +34,7 @@ class _Files:
         self.reads.append(path)
         value = self.values[path]
         if max_bytes is not None and len(value) > max_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return value
 
     async def close(self) -> None:

@@ -438,7 +438,7 @@ async def test_recovery_validation_fails_before_graph_state_transition() -> None
         class RejectingPreflight(_RecoveryPreflight):
             def validate_recovery(self, state: object) -> None:
                 super().validate_recovery(state)
-                raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
+                raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
 
         preflight = RejectingPreflight()
         service = DefaultTaskGraphService(
@@ -626,7 +626,7 @@ async def test_recover_settles_cancel_receipt_after_graph_is_terminal(
             nonlocal interrupted
             if operation.operation_kind is OperationKind.TASK_CANCEL and not interrupted:
                 interrupted = True
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await original_record_success(
                 operation,
                 tenant_id,
@@ -721,7 +721,7 @@ async def test_recover_settles_cancel_receipt_when_business_success_wins(
             nonlocal interrupted
             if operation.operation_kind is OperationKind.TASK_CANCEL and not interrupted:
                 interrupted = True
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await original_record_success(
                 operation,
                 tenant_id,
@@ -900,7 +900,7 @@ async def test_running_cancel_replay_reapplies_durable_graph_projection(
             nonlocal calls
             calls += 1
             if calls == 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await original_cancel_graph(graph_id, tenant_id=tenant_id)
 
         monkeypatch.setattr(
@@ -1131,7 +1131,7 @@ async def test_successful_effect_resolution_replay_completes_missing_arm() -> No
             nonlocal arm_calls
             arm_calls += 1
             if arm_calls == 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             await original_arm(launch)
 
         service._arm_graph = fail_first_arm  # type: ignore[method-assign]
@@ -1231,7 +1231,7 @@ async def test_successful_input_resume_replay_completes_missing_arm() -> None:
             nonlocal arm_calls
             arm_calls += 1
             if arm_calls == 1:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             await original_arm(launch)
 
         service._arm_graph = fail_first_arm  # type: ignore[method-assign]

@@ -65,15 +65,15 @@ async def test_projection_outage_recovers_original_graph_after_restart(
         leases.append(context._invocation.task_lease)
         result = await context.result("a")
         if not available and failure_source != "declared_result":
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, "private diagnostic")
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, "private diagnostic", safe_details={})
         return str(result)
 
     reader = AgentTaskInputContext.result
 
     async def read(context: AgentTaskInputContext, name: str) -> object:
         if not available and failure_source == "declared_result":
-            cause = AIError(ErrorCode.STORAGE_UNAVAILABLE)
-            raise AgentTaskContextError(cause.code) from cause
+            cause = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+            raise AgentTaskContextError(cause.code, safe_details=cause.safe_details) from cause
         return await reader(context, name)
 
     monkeypatch.setattr(AgentTaskInputContext, "result", read)
@@ -87,7 +87,7 @@ async def test_projection_outage_recovers_original_graph_after_restart(
 
             async def commit_then_unknown(*args: object, **kwargs: object) -> object:
                 await mutate(*args, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
             async def mark_with_unknown(*args: object, **kwargs: object) -> object:
                 with monkeypatch.context() as fault:
@@ -169,7 +169,7 @@ async def test_permanent_projection_failures_remain_terminal(
     tmp_path: Path, code: ErrorCode, retryable: bool | None,
 ) -> None:
     async def build(context: AgentTaskInputContext) -> str:
-        raise AIError(code, retryable=retryable)
+        raise AIError(code, retryable=retryable, safe_details={})
 
     async with _environment(tmp_path / "state.sqlite", build) as (_, runtime, engine, a, b):
         run = await engine.start(TaskGraph("permanent", (TaskNode("b", task=b),)),
@@ -204,7 +204,7 @@ async def test_projection_replays_only_before_prepared_publication(
                 interrupted = True
                 if published:
                     await publish(*args, **kwargs)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return await publish(*args, **kwargs)
 
         monkeypatch.setattr(engine._task_node_runtime, "publish_prepared_agent_input", publish_then_interrupt)
@@ -233,7 +233,7 @@ async def test_cancelled_projection_recovery_does_not_start_consumer(tmp_path: P
     async def build(context: AgentTaskInputContext) -> str:
         nonlocal builds
         builds += 1
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     async with _environment(tmp_path / "state.sqlite", build) as (_, runtime, engine, a, b):
         run = await engine.start(TaskGraph("cancel", (TaskNode("b", task=b),)),
@@ -271,7 +271,7 @@ async def test_uncertain_consumer_start_reuses_prepared_prompt(
             execution = await start(*args, **kwargs)
             if accepted is None:
                 accepted = execution.execution_id
-                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+                raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
             return execution
 
         monkeypatch.setattr(type(b.agent_execution), "start", start_then_unknown)
@@ -326,7 +326,7 @@ async def test_terminal_hold_cleanup_only_skips_an_already_settled_missing_produ
             return record
 
         monkeypatch.setattr(tasks, "load_source_execution", load_source)
-        failure = AIError(ErrorCode.BINDING_NOT_REGISTERED)
+        failure = AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
 
         async def broken_release(*args, **kwargs) -> None:
             raise failure

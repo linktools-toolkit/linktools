@@ -132,7 +132,7 @@ async def test_promoted_capture_still_applies_both_canonical_authorization_actio
             async def authorize(self, principal, requested, header):
                 checked.append(requested)
                 if requested is action:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         async def prepare(execution_id, principal):
             await state.execution.executions.create_execution(record)

@@ -84,7 +84,7 @@ async def test_small_asset_object_failure_does_not_publish_metadata(tmp_path: Pa
         async def put(
             self, key: str, chunks: AsyncIterator[bytes], *, expected_size: int, expected_digest: str,
         ) -> ObjectStat:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'assets.db'}")
     backend = SqlAssetBackend(engine, namespace="unavailable", object_store=UnavailableObjects())

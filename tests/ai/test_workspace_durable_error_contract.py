@@ -84,13 +84,13 @@ class _PartialWriteSession(FileToolsStub):
     async def write_file(self, path: str, content: str, *, old_text=None, expected_hash=None) -> str:
         del path
         (self._root / "partial").write_text(content)
-        raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
 
 
 class _MissingReadSession(FileToolsStub):
     async def inspect_file(self, path: str, *, max_bytes=None) -> dict:
         del path, max_bytes
-        raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
 
 
 @pytest.mark.asyncio

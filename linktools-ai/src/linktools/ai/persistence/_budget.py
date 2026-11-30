@@ -23,7 +23,7 @@ AdmissionT = TypeVar("AdmissionT")
 
 class _UnresolvedLocalReservation(AIError):
     def __init__(self, scope_id: str, storage_revision: int, *, inconsistent: bool = False) -> None:
-        super().__init__(ErrorCode.STORAGE_CONFLICT)
+        super().__init__(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self.scope_id = scope_id
         self.storage_revision = storage_revision
         self.inconsistent = inconsistent
@@ -80,13 +80,13 @@ class BudgetRepositoryImpl(RepositoryBase):
                 )
                 if row.storage_revision == error.storage_revision:
                     if error.inconsistent:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                     self._reject(error.scope_id, "total_tokens", "unresolved_in_flight")
             except AIError as error:
                 if error.code is not ErrorCode.STORAGE_CONFLICT or error.safe_details or attempt == 15:
                     raise
             await asyncio.sleep(min(0.001 * (2 ** attempt), 0.02))
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def _commit(
         self,
@@ -138,7 +138,7 @@ class BudgetRepositoryImpl(RepositoryBase):
             return result.value
         if result.error is not None:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
     async def _scope_record(
         self, transaction: StateTransaction, scope_id: str,
@@ -154,7 +154,7 @@ class BudgetRepositoryImpl(RepositoryBase):
                           safe_details={"reason": "missing_budget_scope", "scope_id": scope_id})
         value = await self._decode(row, BudgetUsage)
         if value.scope_id != scope_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return row, value
 
     async def _replace_usage(
@@ -186,7 +186,7 @@ class BudgetRepositoryImpl(RepositoryBase):
         if row is not None:
             value = await self._decode(row, BudgetUsage)
             if value.scope_id != scope_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if value.limits != limits:
                 raise AIError(ErrorCode.STORAGE_CONFLICT,
                               safe_details={"reason": "budget_limits_changed"})
@@ -248,7 +248,7 @@ class BudgetRepositoryImpl(RepositoryBase):
             for row in rows:
                 reservation = await self._decode(row, BudgetModelReservation)
                 if reservation.scope_id != usage.scope_id or reservation.status != "in_flight":
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if reservation.owner_id != self._owner_id:
                     self._reject(usage.scope_id, "total_tokens", "unresolved_in_flight")
                 if (
@@ -265,7 +265,7 @@ class BudgetRepositoryImpl(RepositoryBase):
         turn_store, guard = authority
         group = self._store.storage_group
         if turn_store.storage_group is not group:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
 
         async def guarded(transaction) -> BudgetUsage:
             try:
@@ -347,10 +347,10 @@ class BudgetRepositoryImpl(RepositoryBase):
             scope_row, usage = await self._decode_scope_record(scope_id, records.get(scope_key))
             row = records.get(reservation_key)
             if row is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             reservation = await self._decode(row, BudgetModelReservation)
             if (reservation.scope_id, reservation.request_id) != (scope_id, request_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if reservation.status != "in_flight":
                 if reservation.status != status or reservation.total_tokens != total_tokens:
                     raise AIError(ErrorCode.STORAGE_CONFLICT,
@@ -407,7 +407,7 @@ class BudgetRepositoryImpl(RepositoryBase):
         if existing is not None:
             value = await self._decode(existing, BudgetToolReservation)
             if (value.scope_id, value.call_id) != (scope_id, call_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if value.admission_id != admission_id:
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={
                     "scope_id": scope_id, "dimension": "tool_calls", "reason": "duplicate_dispatch",
@@ -429,7 +429,7 @@ class BudgetRepositoryImpl(RepositoryBase):
                 return None
             value = await self._decode(row, BudgetToolReservation)
             if (value.scope_id, value.call_id) != (scope_id, call_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if value.admission_id != admission_id:
                 return None
             return (await self._scope_record(transaction, scope_id))[1]

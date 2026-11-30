@@ -50,7 +50,7 @@ def _runtime_feature_policy(
     tool_responses: ToolResponseFixture | None = None
     def require_runtime_feature_scope(capability: AbstractCapability[object]) -> None:
         if isinstance(capability, CapabilityPersistence):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Persistent capabilities require runtime scope")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Persistent capabilities require runtime scope", safe_details={})
         if isinstance(capability, (
             StepPersistence,
             TraceCapability,
@@ -58,7 +58,7 @@ def _runtime_feature_policy(
             SessionCapability,
             MemoryCapability,
         )):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Runtime feature capabilities require Runtime scope")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Runtime feature capabilities require Runtime scope", safe_details={})
 
     for candidate in candidates:
         if candidate.kind == "capability" and candidate.scope != "runtime":
@@ -72,24 +72,24 @@ def _runtime_feature_policy(
             if leaf.id is None:
                 continue
             if leaf.id in declared_ids:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             declared_ids.add(leaf.id)
 
     def consume_runtime_declaration(capability: AbstractCapability[AgentContext[object]]) -> AbstractCapability[AgentContext[object]] | None:
         nonlocal tool_responses, session_capability, session_declared, memory_scope
         if isinstance(capability, MemoryCapability):
             if memory_scope is not None:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             memory_scope = capability.scope
             return None
         if isinstance(capability, SessionCapability):
             if session_declared:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             session_capability, session_declared = capability, True
             return None
         if isinstance(capability, ToolResponsesCapability):
             if tool_responses is not None:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             if not isinstance(capability.fixture, ToolResponseFixture):
                 raise TypeError("fixture must be ToolResponseFixture")
             tool_responses = capability.fixture
@@ -128,11 +128,11 @@ def _runtime_feature_policy(
             identity = selected.id
             if identity is None:
                 if capability is not candidate.value:
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Persistent capability leaves require a registered identity")
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Persistent capability leaves require a registered identity", safe_details={})
                 identity = candidate.id
             identity, = capability_persistence_ids(((identity, selected),))
             if identity in capability_revisions:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             capability_revisions[identity] = candidate.revision
             bound = copy(selected)
             bound.id = identity
@@ -147,7 +147,7 @@ def _runtime_feature_policy(
     def register_runtime_id(capability: AbstractCapability[AgentContext[object]]) -> None:
         if capability.id is not None:
             if capability.id in runtime_ids:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             runtime_ids.add(capability.id)
 
     for capability in runtime_capabilities:

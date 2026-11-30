@@ -55,9 +55,9 @@ class SqlObjectStore:
 
         _validate_store_id(store_id)
         if not isinstance(engine, AsyncEngine):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         if context is not None and context.engine is not engine:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         dialect_for_name(engine.dialect.name)
         self._store_id = store_id
         self._context = context or create_sql_storage_context(engine)
@@ -119,13 +119,13 @@ class SqlObjectStore:
         try:
             size, digest = await _spool_file(chunks, temporary, expected_size)
             if size != expected_size or digest != expected_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             try:
                 await self._insert(key, temporary, size, digest)
             except IntegrityError:
                 existing = await self.stat(key)
                 if existing is None or existing.digest != digest or existing.size != size:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return ObjectStat(key, digest, size)
         finally:
             await asyncio.to_thread(shutil.rmtree, temporary_root, ignore_errors=True)
@@ -192,7 +192,7 @@ class SqlObjectStore:
         if row is None:
             return None
         if bytes(row["object_key"]) != key.encode("utf-8"):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return ObjectStat(key, str(row["content_digest"]), int(row["size"]))
 
     async def validate_integrity(self) -> None:
@@ -219,7 +219,7 @@ class SqlObjectStore:
             with self._context.observe_failure("storage.object.validate", "close"):
                 await session.close()
         if orphan is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         cursor = 0
         while True:
@@ -256,9 +256,9 @@ class SqlObjectStore:
                     object_key = bytes(header["object_key"]).decode("utf-8")
                     _validate_key(object_key)
                     if header["object_locator"] != _object_locator(object_key):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 except (UnicodeDecodeError, TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                 stream = self._stream_open(object_key)
                 try:
                     async for _chunk in stream:
@@ -294,7 +294,7 @@ class SqlObjectStore:
             for row in rows:
                 key = bytes(row["object_key"]).decode("utf-8")
                 if row["object_locator"] != _object_locator(key):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 yield ObjectStat(key, str(row["content_digest"]), int(row["size"]))
             if len(rows) < 128:
                 return
@@ -328,9 +328,9 @@ class SqlObjectStore:
             if current is None:
                 return False
             if bytes(current.object_key) != key.encode("utf-8"):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if str(current.content_digest) != expected_digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             await self._context.run_statement(session.execute(
                 delete(self._metadata.tables["ai_object_chunks"]).where(
                     self._metadata.tables["ai_object_chunks"].c.object_id
@@ -412,10 +412,10 @@ class SqlObjectStore:
                 except StopAsyncIteration:
                     break
                 if row["chunk_index"] is not None and int(row["chunk_index"]) != expected_index:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if header is None:
                     if bytes(row["object_key"]) != key.encode("utf-8"):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT)
+                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                     header = ObjectStat(key, str(row["content_digest"]), int(row["size"]))
                 if row["chunk_index"] is None:
                     continue
@@ -425,12 +425,12 @@ class SqlObjectStore:
                 size += len(value)
                 yield value
             if header is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             if (
                 size != header.size
                 or digest.hexdigest() != header.digest
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         finally:
             try:
                 if result is not None:

@@ -63,12 +63,12 @@ class CapabilityContribution(Generic[AppT]):
                     or Capability.get_toolset(self.value).tools
                     or any(not isinstance(ref, CapabilityRef) or ref.kind != "tool" for ref in refs)
                     or len({ref.id for ref in refs}) != len(refs)):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             object.__setattr__(self, "tool_members", refs)
         if self.scope not in ("agent", "runtime") or (
             self.scope == "runtime" and self.kind != "capability"
         ):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind not in {
             "tool",
             "agent",
@@ -76,38 +76,38 @@ class CapabilityContribution(Generic[AppT]):
             "mcp",
             "capability",
         } or not isinstance(self.id, str) or not self.id.strip():
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "tool" and not isinstance(self.value, Tool):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "agent" and not isinstance(self.value, AgentSpec):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "skill" and not isinstance(self.value, SkillDefinition):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "mcp" and not isinstance(self.value, MCPServerSpec):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "capability" and not isinstance(self.value, AbstractCapability):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "tool" and self.value.name != self.id:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "agent" and self.value.id != self.id:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "skill" and self.value.id != self.id:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "mcp" and self.value.id != self.id:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if self.kind == "capability":
             capability = self.value
             if not isinstance(capability.defer_loading, bool):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             if capability.id is not None and capability.id != self.id:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             if capability.id is None and capability.defer_loading:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             _validate_external_capability_id(self.id)
             try:
                 validate_capability_revision(self.contract.get("revision", 1))
             except AIError as error:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
             if self.scope == "runtime":
                 _validate_runtime_capability(capability)
                 capability.apply(_validate_runtime_capability)
@@ -120,7 +120,7 @@ class CapabilityContribution(Generic[AppT]):
     def validate_revision(cls, value: int) -> None:
         """Validate the explicit revision of a named contribution."""
         if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
 
     @classmethod
     def from_opaque(
@@ -135,7 +135,7 @@ class CapabilityContribution(Generic[AppT]):
         tool_members: tuple[CapabilityRef, ...] | None = None,
     ) -> "CapabilityContribution[AppT]":
         if kind not in {"tool", "capability"}:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         cls.validate_revision(revision)
         return _ContractContribution(
             kind,
@@ -163,7 +163,7 @@ class CapabilityContribution(Generic[AppT]):
         elif isinstance(value, MCPServerSpec):
             kind = "mcp"
         else:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         return _ContractContribution(
             kind,
             value.id,
@@ -178,7 +178,7 @@ class CapabilityContribution(Generic[AppT]):
         value: MCPServerSpec,
     ) -> "CapabilityContribution[object]":
         if not isinstance(contract, Mapping) or not isinstance(value, MCPServerSpec):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         MCPServerSpecCodec().decode_binding_payload(contract, declaration=value)
         return _ContractContribution("mcp", value.id, value, contract)
 
@@ -191,7 +191,7 @@ class CapabilityContribution(Generic[AppT]):
         from ._run_callbacks import materialize_native_capability
 
         if self.kind != "capability" or self.scope != "agent":
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         return materialize_native_capability(
             cast("AbstractCapability[AgentContext[AppT]]", self.value),
             CapabilityRef(self.kind, self.id, self.revision),
@@ -213,7 +213,7 @@ class _ContractContribution(CapabilityContribution[AppT]):
         try:
             contract = ImmutableJsonMapping(self._contract)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
         object.__setattr__(self, "_contract", contract)
         CapabilityContribution.__post_init__(self)
         if self.kind == "tool":
@@ -227,7 +227,7 @@ class _ContractContribution(CapabilityContribution[AppT]):
 
     def materialize_tool(self) -> "Tool[AgentContext[AppT]]":
         if self._tool_materializer is None:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         return self._tool_materializer(self.id, self.contract)
 
 
@@ -300,12 +300,12 @@ def _freeze_contribution(
 
 def _validate_runtime_capability(capability: AbstractCapability[object]) -> None:
     if isinstance(capability, ToolResultsCapability):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "ToolResultsCapability requires Agent scope")
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "ToolResultsCapability requires Agent scope", safe_details={})
     if not isinstance(capability.defer_loading, bool) or capability.defer_loading:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     if capability.id is not None:
         if not isinstance(capability.id, str) or not capability.id.strip():
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         _validate_external_capability_id(capability.id)
 
 
@@ -318,7 +318,7 @@ def _contribution_contract(
     config: "Mapping[str, JsonValue] | None" = None,
 ) -> "dict[str, JsonValue]":
     if config is not None and kind != "capability":
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     if kind == "tool" and isinstance(value, Tool):
         definition = value.tool_def
         validate_tool_metadata(
@@ -365,18 +365,18 @@ def _contribution_contract(
             try:
                 contract["config"] = dict(ImmutableJsonMapping(config))
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
         return contract
-    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
 
 
 def _validate_external_capability_id(value: str) -> None:
     try:
         validate_capability_id(value)
     except AIError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
     if value.startswith("linktools."):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
 
 
 

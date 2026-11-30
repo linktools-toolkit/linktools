@@ -46,7 +46,7 @@ class RepositoryInstructionDocument:
                 or self.asset.key.kind != "rule"
                 or self.asset.key.id != f"{self.source.removeprefix('rule:')}.md"
                 or not self.source.startswith("rule:")):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +58,10 @@ class RepositoryInstructions:
             not isinstance(document, RepositoryInstructionDocument)
             for document in self.documents
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         sources = tuple(document.source for document in self.documents)
         if len(sources) != len(set(sources)):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         object.__setattr__(self, "documents", _ordered_documents(self.documents))
 
     def to_payload(self) -> dict[str, JsonValue]:
@@ -82,7 +82,7 @@ class RepositoryInstructions:
     @classmethod
     def from_payload(cls, value: object) -> "RepositoryInstructions":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         version = value.get("version")
         raw_documents = value.get("documents")
         if (
@@ -90,13 +90,13 @@ class RepositoryInstructions:
             or not isinstance(version, int)
             or not isinstance(raw_documents, list)
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         if version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
         documents: list[RepositoryInstructionDocument] = []
         for raw in raw_documents:
             if not isinstance(raw, Mapping):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
             source = raw.get("source")
             scope = raw.get("scope")
             content = raw.get("content")
@@ -105,15 +105,15 @@ class RepositoryInstructions:
                 or not isinstance(scope, str)
                 or not isinstance(content, str)
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
             try:
                 asset = None if raw.get("asset") is None else AssetVersionRef.from_payload(raw["asset"])
                 documents.append(RepositoryInstructionDocument(source, scope, content, raw.get("asset_source_id"), asset))
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         wire = tuple(documents)
         if wire != _ordered_documents(wire):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         return cls(wire)
 
     def for_path(
@@ -149,9 +149,9 @@ class RepositoryInstructions:
         ):
             raise ValueError("repository instruction limits must be positive integers")
         if len(self.documents) > max_documents:
-            raise AIError(ErrorCode.PROMPT_TOO_LARGE)
+            raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
         if len(self.render().encode("utf-8")) > max_bytes:
-            raise AIError(ErrorCode.PROMPT_TOO_LARGE)
+            raise AIError(ErrorCode.PROMPT_TOO_LARGE, safe_details={})
 
     def fit_additions(
         self,
@@ -246,35 +246,35 @@ def _validate_document(document: RepositoryInstructionDocument) -> None:
         or not isinstance(document.scope, str)
         or not isinstance(document.content, str)
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     if any(
         character in _METADATA_FORBIDDEN
         for character in document.source + document.scope
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     try:
         document.content.encode("utf-8")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
     _validate_scope(document.scope)
     if document.source.startswith("agents:"):
         _validate_agents_source(document.source, document.scope)
     elif document.source.startswith("rule:"):
         _validate_rule_id(document.source.removeprefix("rule:"))
     else:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
 
 
 def _validate_agents_source(source: str, scope: str) -> None:
     suffix = source.removeprefix("agents:")
     if not source.startswith("agents:") or not suffix:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     path = _validate_relative_posix_path(suffix)
     if path.split("/")[-1] != "AGENTS.md":
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     expected_scope = "." if path == "AGENTS.md" else path.rsplit("/", 1)[0]
     if scope != expected_scope:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
 
 
 def _validate_rule_id(value: str) -> str:
@@ -287,10 +287,10 @@ def _validate_rule_id(value: str) -> str:
         or value.endswith(".md")
         or any(character in _METADATA_FORBIDDEN for character in value)
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     parts = value.split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     return value
 
 
@@ -304,10 +304,10 @@ def _validate_relative_posix_path(value: str) -> str:
         or value.endswith("/")
         or any(character in _METADATA_FORBIDDEN for character in value)
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     parts = value.split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     return value
 
 
@@ -319,14 +319,14 @@ def _validate_scope(value: str) -> str:
         or "\x00" in value
         or any(character in _METADATA_FORBIDDEN for character in value)
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     if value == ".":
         return value
     if value.startswith("/") or value.endswith("/"):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     parts = value.split("/")
     if any(part in {"", ".", ".."} for part in parts):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     return value
 
 
@@ -334,21 +334,21 @@ def _validate_exclude_sources(value: frozenset[str]) -> None:
     if not isinstance(value, frozenset) or any(
         not isinstance(item, str) for item in value
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     for source in value:
         if not source or any(
             character in _METADATA_FORBIDDEN for character in source
         ):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         if source.startswith("agents:"):
             suffix = source.removeprefix("agents:")
             path = _validate_relative_posix_path(suffix)
             if path.split("/")[-1] != "AGENTS.md":
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         elif source.startswith("rule:"):
             _validate_rule_id(source.removeprefix("rule:"))
         else:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
 
 
 def _ordered_documents(
@@ -382,9 +382,9 @@ def _normalize_rule_target(value: str | Path) -> str:
     try:
         raw = os.fspath(value)
     except TypeError as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
     if not isinstance(raw, str) or not raw or "\x00" in raw:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     # Targets are paths, not rendered instruction metadata. Legal filenames may
     # contain characters such as brackets that source/scope headers cannot use.
     if raw == ".":
@@ -392,7 +392,7 @@ def _normalize_rule_target(value: str | Path) -> str:
     if "\\" in raw or raw.startswith("/") or any(
         part in {"", ".", ".."} for part in raw.split("/")
     ):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     return raw
 
 

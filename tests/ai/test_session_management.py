@@ -136,7 +136,7 @@ async def test_session_authorization_uses_one_record_and_rechecks_each_operation
                 decisions.append(resource.owner_principal_id)
                 await super().authorize(principal, action, resource)
                 if not allowed:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         monkeypatch.setattr(state.conversation.sessions, "get", get)
         monkeypatch.setattr(state.conversation.sessions, "get_header", no_header)
@@ -274,7 +274,7 @@ async def test_native_fork_replay_keeps_original_revision_and_configuration(tmp_
         async def authorize(self, principal, action, resource):
             await super().authorize(principal, action, resource)
             if principal.principal_id == "denied" and action is AuthorizationAction.SESSION_CREATE:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async with (
         Persistence.open("session-owner", storage=PersistenceStorage.sqlite(tmp_path / "state.db"),
@@ -322,7 +322,7 @@ async def test_management_authorization_uses_one_sql_select(tmp_path, resource) 
             async def authorize(self, principal, action, resource):
                 await super().authorize(principal, action, resource)
                 if principal != _PRINCIPAL or resource.id != "session":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         selects = []
 
         def capture(_connection, _cursor, statement, *_args):

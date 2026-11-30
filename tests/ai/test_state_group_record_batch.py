@@ -148,7 +148,7 @@ async def test_group_prefetch_does_not_replace_physical_cas_or_partial_rollback(
                 table.c.key == existing.key,
             ).values(storage_revision=1))
             assert await transaction.guard_record(existing.key, expected_storage_revision=0) is None
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         with pytest.raises(AIError) as error:
             await first.storage_group.mutate((first, second), fail)
@@ -361,7 +361,7 @@ async def test_physical_partition_unknown_mutation_invalidates_each_handle_cache
 
         context = first.context
         original = type(context).run_mutation
-        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        uncertain = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         async def unknown(
             owner: SqlStorageContext, callback: Callable[[AsyncSession], Awaitable[object]],

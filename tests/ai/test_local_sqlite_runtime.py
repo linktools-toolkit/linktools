@@ -244,7 +244,7 @@ async def test_local_sqlite_unknown_terminal_keeps_owner_until_same_commit_is_co
                     writes.append(1)
                     if len(writes) == 1:
                         committed.set()
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                 return result
 
             async def fail_confirmation(owner, stores, callback):

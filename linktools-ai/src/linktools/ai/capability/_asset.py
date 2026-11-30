@@ -49,7 +49,7 @@ class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
         """Reserve this declaration for one Runtime before initialization."""
         if self._store_claimed:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                          "Asset declaration already belongs to an active Runtime")
+                          "Asset declaration already belongs to an active Runtime", safe_details={})
         self._store_claimed = True
         return self._store
 
@@ -66,12 +66,12 @@ class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
     def loader(self, kind: str, loader: CapabilityLoader[AppT]) -> CapabilityLoader[AppT]:
         """Register the sole loader for one Asset kind, replacing its slot."""
         if not isinstance(kind, str) or not kind.strip():
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if not callable(getattr(loader, "load", None)):
             raise TypeError("loader must implement load")
         source_kind = getattr(loader, "source_kind", None)
         if source_kind is not None and source_kind != kind:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         self._loaders[kind] = loader
         return loader
 
@@ -97,13 +97,13 @@ class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
                                     reject_bootstrap(child)
                             elif isinstance(capability, AssetCapability):
                                 raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
-                                              "Asset loaders cannot introduce AssetCapability")
+                                              "Asset loaders cannot introduce AssetCapability", safe_details={})
 
                         reject_bootstrap(value.value)
                         value.value.apply(reject_bootstrap)
                     entries.append(value)
                 else:
-                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         return context, tuple(entries)
 
 
@@ -124,17 +124,17 @@ def _validate_skill_source(
     if source_ref is None:
         return
     if source_ref.source_id != context.group_id:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     resources = (*source_ref.resources, *((source_ref.declaration,) if source_ref.declaration is not None else ()))
     versions = tuple(item.asset for item in resources)
     try:
         captured = context.bind_versions(tuple(ref.key for ref in versions))
     except AIError as error:
         if error.code is ErrorCode.SNAPSHOT_CONFLICT:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
         raise
     if versions != captured:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
 
 
 __all__ = ["AssetCapability"]

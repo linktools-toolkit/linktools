@@ -43,13 +43,13 @@ def decode_cursor(
     try:
         payload = signer.decode(token)
     except AIError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         payload.tenant_id != tenant_id
         or payload.resource_kind != resource_kind
         or payload.filter_digest != filter_digest
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return payload
 
 

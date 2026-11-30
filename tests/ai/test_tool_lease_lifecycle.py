@@ -215,7 +215,7 @@ async def test_delayed_terminal_commit_and_uncertain_response_preserve_outcome(
             result = await settle(*args, **kwargs)
             if after_commit:
                 await clock.advance(20)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         monkeypatch.setattr(state.checkpoint.tools, method, delayed_response)
@@ -274,7 +274,7 @@ async def test_budget_admission_failure_defers_without_external_effect(
                 await asyncio.sleep(0)
                 for seconds in (20, 20, 21):
                     await clock.advance(seconds)
-                raise AIError(ErrorCode.STORAGE_CLOSED)
+                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
 
         monkeypatch.setattr(budgets, "admit_tool", failed_admission)
         calls = []

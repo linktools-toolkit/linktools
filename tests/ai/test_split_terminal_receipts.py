@@ -81,7 +81,7 @@ async def test_split_handoff_unknown_requires_source_confirmation(
             assert kwargs["source"].phase == "sealed" and kwargs["state"] == "succeeded"
             if outcome == "lost-ack":
                 assert await original_commit(key, **kwargs)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         async def observe(key):
             observed = await original_observe(key)
@@ -208,7 +208,7 @@ async def test_split_cold_stop_requires_exact_source_owner(tmp_path: Path, monke
                     value = await original_write(callback)
                     if not claim_committed:
                         claim_committed = True
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                     return value
 
                 monkeypatch.setattr(SqlSplitStepSource, "cancel_unregistered", claim)

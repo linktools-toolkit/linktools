@@ -153,7 +153,7 @@ async def compose_platform_capabilities(
 
     async def flush_trace() -> None:
         if not isinstance(run_store, RuntimeAgentRunStore) or execution_id is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         await run_store.require_active_producer(agent_run_id)
         await run_store.flush_execution_projection(
             agent_run_id, execution_id=execution_id, producer_generation=producer_generation,
@@ -197,7 +197,7 @@ async def compose_platform_capabilities(
             return rebound
         if isinstance(capability, CapabilityPersistence):
             if not isinstance(run_store, RuntimeAgentRunStore) or run_store.capability_writes is None or execution_id is None or capability.id is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             bound = run_store.capability_writes.bind(
                 capability.id, agent_run_id, execution_id, capability,
                 revision=(run_store.capability_revisions if capability_revisions is None else capability_revisions)[capability.id],
@@ -287,7 +287,7 @@ async def compose_platform_capabilities(
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
         if memory_store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         memory_capability = MemoryCapability(scope=memory_scope)
         if tool_effects != "live":
             for tool in memory_capability.tool_definitions():
@@ -298,14 +298,14 @@ async def compose_platform_capabilities(
         capabilities.append(memory_capability.bind(selected_memory, store=memory_store))
     if planning:
         if plan_store_resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         def resolve_plan_store(
             ctx: PydanticRunContext[None],
         ) -> PlanningStore:
             store = plan_store_resolver(ctx)
             if store is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             return store
 
         planning_capability = HarnessPlanning.bind(resolve_plan_store)

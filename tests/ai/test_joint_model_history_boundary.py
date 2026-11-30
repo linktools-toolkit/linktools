@@ -224,7 +224,7 @@ async def test_joint_boundary_settles_preparation_rollback_and_lost_ack(tmp_path
                         ready.set()
                         await release.wait()
                     else:
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                 return value
 
             monkeypatch.setattr(group, "mutate", lose_ack)

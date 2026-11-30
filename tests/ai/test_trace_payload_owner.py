@@ -432,7 +432,7 @@ async def test_known_rejected_tail_can_seal_only_confirmed_source_prefix(tmp_pat
             await _observe(store, 2)
         assert not await store.settle_trace_buffer_failure(
             "run", execution_id="execution", producer_generation=1,
-            error=AIError(ErrorCode.STORAGE_UNAVAILABLE),
+            error=AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
         )
         assert await store.settle_trace_buffer_failure(
             "run", execution_id="execution", producer_generation=1, error=rejected.value,
@@ -579,7 +579,7 @@ async def test_rejected_tail_does_not_override_unknown_source_prefix(tmp_path, m
 
         async def readback_failed(*args, **kwargs):
             if attempted:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
             return await original_head(*args, **kwargs)
 
         monkeypatch.setattr(archive, "sync_prepared_projection", write_failed)

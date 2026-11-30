@@ -438,7 +438,7 @@ class CompactionCapability(AbstractCapability[None]):
             or isinstance(target_tokens, bool)
             or target_tokens <= 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(limits, PromptLimits):
             raise TypeError("limits must be PromptLimits")
         self._target_tokens = target_tokens
@@ -621,7 +621,7 @@ class CompactionCapability(AbstractCapability[None]):
             value != _UNIFIED_READ_POLICY
             for value in context_dedupe_by_tool.values()
         ):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         if (
             keep_result_tools == self._keep_result_tools
             and context_dedupe_by_tool == self._context_dedupe_by_tool

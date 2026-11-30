@@ -138,7 +138,7 @@ async def test_children_read_rejects_unauthorized_parent_before_child_query(
         class Authorization:
             async def authorize(self, principal, action, resource):
                 authorizations.append(resource.id)
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         async def forbidden(*args, **kwargs):
             raise AssertionError("Unauthorized child metadata must not be read")

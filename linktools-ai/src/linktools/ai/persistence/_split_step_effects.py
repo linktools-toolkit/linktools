@@ -26,7 +26,7 @@ class SqlSplitStepEffects:
         tools: ToolRepositoryImpl, tenant_id: str,
     ) -> None:
         if tools.state_store.storage_group is not source_store.storage_group:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
         self._source, self._context, self._store = source, context, source_store
         self._tools, self._tenant_id = tools, tenant_id
 
@@ -41,33 +41,33 @@ class SqlSplitStepEffects:
         A replay-safe declaration does not resolve an ambiguous external effect.
         """
         if observation.phase != "sealed":
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
         async def settle(group) -> bool:
             source_tx = group.transaction(self._store)
             tool_tx = group.transaction(self._tools.state_store)
             if not isinstance(source_tx, SqlStateTransaction):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
             await source_tx.run_sql(self._context, lambda db: self._source.guard_sealed(db, observation))
 
             records = await self._tools.list_by_execution(observation.turn_id, tenant_id=self._tenant_id)
             operations = {record.tool_operation_id: record for record in records}
             if len(operations) != len(records):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for identity, call_id in expected_calls.items():
                 operation = operations.get(identity)
                 if operation is None or operation.tool_call_id != call_id:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
             blocked = False
             for record in records:
                 generation = record.producer_generation
                 if (record.execution_id != observation.turn_id or record.agent_run_id != observation.turn_id
                         or generation is None or generation > observation.generation):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 if record.status is ToolOperationStatus.CLAIMED:
                     if generation == observation.generation and record.owner != claim_id:
-                        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                     await self._tools.reconcile_turn_claim_in_transaction(
                         tool_tx, record.tool_operation_id, execution_id=observation.turn_id,
                         producer_generation=observation.generation, producer_claim_id=claim_id, turn_stopping=True,
@@ -84,4 +84,4 @@ class SqlSplitStepEffects:
         blocked = await self._store.storage_group.mutate(members, settle)
         if blocked:
             # Keep the unknown result durable; do not raise within its write.
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})

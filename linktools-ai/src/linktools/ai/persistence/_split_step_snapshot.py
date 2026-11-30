@@ -43,7 +43,7 @@ async def require_no_unpaired_split_pins(
         or_(*(columns[name].is_not(None) for name in SPLIT_SOURCE_COLUMNS)),
     ).limit(1))
     if rows:
-        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step source requires a paired snapshot")
+        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step source requires a paired snapshot", safe_details={})
 
 
 async def capture_split_source_pins(
@@ -67,15 +67,15 @@ async def capture_split_source_pins(
         ).order_by(columns.id).limit(128))
         for row in rows:
             if row["turn_source_phase"] in ("waiting", "ready", "resuming", "resume_hold"):
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Deferred split Step source requires a nonterminal snapshot")
+                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Deferred split Step source requires a nonterminal snapshot", safe_details={})
             if row["turn_source_phase"] not in ("sealed", "published", "discarded"):
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Live or unresolved split Step source cannot be exported")
+                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Live or unresolved split Step source cannot be exported", safe_details={})
             try:
                 pin = SplitStepPin.from_json(row["turn_source_receipt"], row["turn_source_pin"])
                 if pin.terminal_state is None:
                     raise ValueError("non-terminal source pin")
             except (ValueError, KeyError, TypeError, AttributeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             captured = {
                 "turn_id": row["run_id"], "session_id": row["conversation_id"],
                 "generation": row["turn_source_generation"], "phase": row["turn_source_phase"],
@@ -195,7 +195,7 @@ class PairedSplitTerminalRestore:
                     if root.group_id == source and target["turn_id"].decode("utf-8") not in matched:
                         raise ValueError("remote transcript is missing its exact target receipt")
         except (ValueError, KeyError, TypeError, AttributeError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid paired split Step snapshot") from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid paired split Step snapshot", safe_details={}) from error
         return cls(source, backup.store_key, tuple(pairs))
 
     @property
@@ -229,6 +229,6 @@ class PairedSplitTerminalRestore:
                 turn_source_pin=replace(row.pin, transcript=root).to_json(),
             ))
             if changed.rowcount != 1:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if root is not None and not row.detached:
                 stage_owner(session, table.name, self.store_key, (row.turn_id,), root)

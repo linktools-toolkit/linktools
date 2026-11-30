@@ -255,7 +255,7 @@ async def test_state_turn_commit_unknown_is_confirmed_by_original_receipt(tmp_pa
         first = None if operation == "claim" else await _claim(authority)
         mutation = store.mutate
         attempted = 0
-        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         async def lose_response(callback):
             nonlocal attempted
             attempted += 1
@@ -287,7 +287,7 @@ async def test_state_turn_unknown_without_matching_receipt_stays_unknown(tmp_pat
         first = await _claim(authority)
         before = await _authority_records(store)
         mutation = store.mutate
-        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         attempted = 0
         async def uncertain(callback):
             nonlocal attempted
@@ -511,7 +511,7 @@ async def test_state_turn_failed_dual_retirement_rolls_back_every_old_edge(tmp_p
         before = await _authority_records(store)
         retire = authority._retire
         attempted = 0
-        unavailable = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        unavailable = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
         async def failed(tx, graph, **changes):
             nonlocal attempted
             attempted += 1
@@ -554,7 +554,7 @@ async def test_state_turn_sql_observation_clock_expiry_and_failure_preserve_sour
             patch.setattr(store.context.dialect, "read_snapshot_time_expression",
                           lambda: literal(session.lease_expires_at.isoformat()))
             assert await authority.read_turn_by_session(_SCOPE, "s") is None
-        unavailable = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        unavailable = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
         execute = AsyncSession.execute
         async def failed(connection, statement, *args, **kwargs):
             if "observed_at" in str(statement):

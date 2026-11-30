@@ -141,7 +141,7 @@ async def test_watch_routes_preserve_authorization_cursor_readiness_and_close(ro
     async def inspect(execution_id, *, principal):
         calls.append(("authorize", execution_id, principal))
         if not permitted:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         return SimpleNamespace(binding_kind="task" if route == "task" else "agent", root_execution_id="root")
 
     def watch(owner):

@@ -126,7 +126,7 @@ async def test_task_artifact_publication_resolves_only_metadata_commit_uncertain
     import asyncio
     async with Persistence.open("artifact-unknown", storage=PersistenceStorage.in_memory()) as state:
         put = state.artifact.records.put_metadata
-        error = asyncio.CancelledError() if fault == "cancel" else AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        error = asyncio.CancelledError() if fault == "cancel" else AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         async def uncertain(record):
             if fault in {"after", "readback"}:
                 await put(record)
@@ -136,7 +136,7 @@ async def test_task_artifact_publication_resolves_only_metadata_commit_uncertain
         async def unavailable_object(*args, **kwargs):
             raise error
         async def unavailable_metadata(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
         if fault == "object":
             monkeypatch.setattr(state.object_store(PersistenceDomain.ARTIFACT), "put", unavailable_object)
         else:

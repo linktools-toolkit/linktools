@@ -35,7 +35,7 @@ async def put_runtime_object(
 
 async def read_runtime_object(store: ObjectStore, reference: ObjectRef) -> bytes:
     if reference.store_id != RUNTIME_OBJECT_STORE_ID:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
     return await read_object(
         store,
         reference.key,

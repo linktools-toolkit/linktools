@@ -167,7 +167,7 @@ async def test_lookup_does_not_bypass_execution_read_policy(tmp_path, monkeypatc
         original = runtime._execution_service._authorization.authorize
         async def deny_execution(principal, action, resource):
             if resource.kind is ResourceKind.EXECUTION:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             return await original(principal, action, resource)
         with monkeypatch.context() as patch:
             patch.setattr(runtime._execution_service._authorization, "authorize", deny_execution)
@@ -207,7 +207,7 @@ async def test_unavailable_native_admission_read_does_not_settle_or_report_absen
         await asyncio.wait_for(entered.wait(), 5)
 
         async def unavailable(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         async def no_write(*args, **kwargs):
             pytest.fail("admission lookup must not settle or recover")
@@ -393,7 +393,7 @@ async def test_same_source_lookup_authorizes_before_checking_receipt(tmp_path, m
         await runtime.agents.get().create_session("conversation")
 
         async def corrupt(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         monkeypatch.setattr(state.execution.idempotency, "get", corrupt)
         with pytest.raises(AIError) as error:

@@ -104,7 +104,7 @@ async def test_missing_or_nonterminal_receipts_require_source_facts(
 
         async def lose_receipt(request):
             await admit(request)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         monkeypatch.setattr(state.checkpoint.tools, "admit", lose_receipt)
         with pytest.raises(AIError) as failure:

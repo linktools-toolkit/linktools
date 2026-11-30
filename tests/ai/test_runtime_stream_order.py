@@ -823,7 +823,7 @@ async def test_cancel_terminal_race_is_conflict_not_integrity() -> None:
             pending_events: tuple[ExecutionEventAppend, ...] = (),
         ) -> ExecutionRecord:
             del commit, pending_events
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         async def get(self, execution_id: str, *, tenant_id: str) -> ExecutionRecord:
             del execution_id, tenant_id
@@ -1309,7 +1309,7 @@ async def test_concurrent_cancel_winner_is_conflict_not_integrity() -> None:
             pending_events: tuple[ExecutionEventAppend, ...] = (),
         ) -> ExecutionRecord:
             del commit, pending_events
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         async def get(self, execution_id: str, *, tenant_id: str) -> ExecutionRecord:
             del execution_id, tenant_id
@@ -1376,7 +1376,7 @@ async def test_revision_only_cancel_race_is_conflict_not_integrity() -> None:
             pending_events: tuple[ExecutionEventAppend, ...] = (),
         ) -> ExecutionRecord:
             del commit, pending_events
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         async def get(self, execution_id: str, *, tenant_id: str) -> ExecutionRecord:
             del execution_id, tenant_id
@@ -1433,7 +1433,7 @@ async def test_cancel_readback_accepts_own_suffix_after_revision_only_advance() 
             pending_events: tuple[ExecutionEventAppend, ...] = (),
         ) -> ExecutionRecord:
             del commit, pending_events
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         async def get(self, execution_id: str, *, tenant_id: str) -> ExecutionRecord:
             del execution_id, tenant_id

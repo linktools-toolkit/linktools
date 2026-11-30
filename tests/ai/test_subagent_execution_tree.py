@@ -721,7 +721,7 @@ async def test_tree_broker_wraps_only_untyped_optional_failures(
 ) -> None:
     from linktools.ai.observe.stream import ExecutionStreamFailure
 
-    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE) if typed else OSError("broker failed")
+    cause = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) if typed else OSError("broker failed")
 
     class Subscription:
         async def wait(self):
@@ -754,7 +754,7 @@ async def test_tree_broker_wraps_only_untyped_optional_failures(
 
 @pytest.mark.asyncio
 async def test_tree_stream_durable_error_wins_over_same_round_broker_failure() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     class BrokenEvents:
         def stream(self, *args, **kwargs):
@@ -783,7 +783,7 @@ async def test_tree_stream_durable_error_wins_over_same_round_broker_failure() -
 
 @pytest.mark.asyncio
 async def test_tree_stream_preserves_authoritative_failure_during_cleanup() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     started = asyncio.Event()
 
     class BrokenEvents:
@@ -820,7 +820,7 @@ async def test_tree_stream_preserves_authoritative_failure_during_cleanup() -> N
 async def test_tree_close_keeps_child_live_cleanup_authoritative_failure():
     from linktools.ai.core import ExecutionDeltaType
     from linktools.ai.execution.events import DefaultEventService, ExecutionDelta, LiveExecutionEventBroker
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     class Subscription:
         def __init__(self, key):
             self.key = key
@@ -918,7 +918,7 @@ async def test_tree_prepare_validates_cursor_ancestor_chain_before_ready() -> No
             return await super().inspect(execution_id, principal=principal)
 
     ready = asyncio.Event()
-    denied = AIError(ErrorCode.AUTHORIZATION_DENIED)
+    denied = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
     reader = Reader()
     reader.visible = {"root"}
     stream = ExecutionTreeStreamer(reader, _EventStreamer(), ExecutionTreeBroker()).stream(
@@ -1157,7 +1157,7 @@ async def test_existing_tree_events_continue_during_child_discovery(
     ready = asyncio.Event()
     events = asyncio.Queue()
     broker = ExecutionTreeBroker()
-    failure = AIError(ErrorCode.AUTHORIZATION_DENIED)
+    failure = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     class Reader(_RootOnlyExecutionReader):
         async def blocked(self):

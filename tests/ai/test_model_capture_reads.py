@@ -351,7 +351,7 @@ async def test_capture_rejects_failed_authority_before_reading_model_metadata(
             async def authorize(self, principal, action, resource):
                 nonlocal authorized
                 if failure == "denied":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 authorized = True
                 if failure == "disappeared":
                     await repository.state_store.mutate(lambda tx: tx.delete_record(repository.execution_record_key("execution")))
@@ -786,7 +786,7 @@ async def test_metadata_preserves_authority_validation_and_missing_record_order(
             async def authorize(self, principal, action, resource):
                 nonlocal authorized
                 if phase == "denied":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 authorized = True
                 if phase == "postauth_missing":
                     await repository.state_store.mutate(lambda tx: tx.delete_record(repository.execution_record_key("execution")))

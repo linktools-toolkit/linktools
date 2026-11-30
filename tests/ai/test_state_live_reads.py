@@ -57,7 +57,7 @@ async def test_sequence_cas_reads_own_writes_and_rolls_back(
             assert await tx.get_sequence(key) == 3
             assert await tx.advance_sequence(key, 3) == 4
             assert await tx.get_sequence(key) == 4
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         with pytest.raises(AIError) as caught:
             await store.mutate(abort)

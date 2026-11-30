@@ -197,7 +197,7 @@ async def test_failed_reservation_rolls_back_budget_scope(
             async def write(transaction):
                 value = await callback(transaction)
                 if isinstance(value, ExecutionStartReservationResult) and value.created:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return value
             return await mutate(write)
 

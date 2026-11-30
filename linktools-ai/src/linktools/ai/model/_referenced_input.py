@@ -118,13 +118,13 @@ class ReferencedInputModel(WrapperModel):
                           safe_details={"reason": "referenced_input_batch_cardinality"})
         for reference, data in zip(references, values, strict=True):
             if not isinstance(data, bytes):
-                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False)
+                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False, safe_details={})
             try:
                 reference.verify_content(data)
             except AIError as error:
                 if error.code is not ErrorCode.STORAGE_INTEGRITY_ERROR:
                     raise
-                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False) from error
+                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, retryable=False, safe_details={}) from error
         return tuple(values)
 
     async def _provider_messages(self, messages: list[ModelMessage]) -> list[ModelMessage]:

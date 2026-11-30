@@ -74,15 +74,15 @@ class _PartitionMarker:
             if outcome.state is DurableCommitState.NOT_COMMITTED:
                 if outcome.error is not None:
                     raise outcome.error
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from outcome.error
 
 
 class _BufferRejection(AIError):
     def __init__(self, scope: "_WriteScope") -> None:
-        super().__init__(ErrorCode.STORAGE_CONFLICT, "capability write buffer rejected append")
+        super().__init__(ErrorCode.STORAGE_CONFLICT, "capability write buffer rejected append", safe_details={})
         self.scope = scope
 
 
@@ -118,16 +118,16 @@ class _WriteScope:
         cancelled = False
         async with self.lock:
             if not self.accepting:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "capability write scope is sealed")
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "capability write scope is sealed", safe_details={})
             known = self.receipts.get(write.receipt_key)
             if known is not None:
                 if known != write.digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 return
             previous = next((item for item in self.pending if item.receipt_key == write.receipt_key and item.store is write.store), None)
             if previous is not None:
                 if previous.digest != write.digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             else:
                 self.pending.append(write)
                 if write.buffered:
@@ -198,9 +198,9 @@ class _WriteScope:
                         or any(expected.get(identity) != (key, content) for identity, key, content in queued)
                         or returned != tuple(write.id for write in retained if write.id in returned)
                         or any(write.queued and write.id not in returned for write in buffered)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "capability buffer prefix changed")
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "capability buffer prefix changed", safe_details={})
                 if any(write.id not in returned for write in buffered):
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "capability buffer admission is unresolved")
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "capability buffer admission is unresolved", safe_details={})
                 contents = {identity: content for identity, _key, content in queued}
                 for write in buffered:
                     content = contents[write.id]
@@ -233,10 +233,10 @@ class _WriteScope:
             if outcome.state is DurableCommitState.NOT_COMMITTED:
                 if outcome.error is not None:
                     raise outcome.error
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from outcome.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from outcome.error
         except BaseException as error:
             self.failure = error
             raise
@@ -309,7 +309,7 @@ class PreparedCapabilityWrites:
         if combined.scope is not None and any(
             scope.group is not combined.scope.group for scope, _writes in combined._prefixes
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "capability prefixes require one storage group")
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "capability prefixes require one storage group", safe_details={})
         for value in prepared:
             value._released = True
         return combined
@@ -337,9 +337,9 @@ class PreparedCapabilityWrites:
                 or receipt.sequence != 0 or receipt.state != "committed" or receipt.compactable
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(character not in "0123456789abcdef" for character in digest)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if digest != write.digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
 
     async def readback(self) -> bool:
         if not self.writes:
@@ -356,7 +356,7 @@ class PreparedCapabilityWrites:
             if complete:
                 for marker in self._markers:
                     if not await has_capability_partition_marker(group.transaction(marker.store)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "capability writes lack their durable partition marker")
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "capability writes lack their durable partition marker", safe_details={})
             return complete
         return await self.scope.group.read_many(self.stores, read)
 
@@ -412,7 +412,7 @@ class _BoundWriter(CapabilityWriter):
     async def submit(self, *, key: str, payload: Mapping[str, JsonValue]) -> None:
         validate_capability_write_key(key)
         if self.persist is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         content = canonical_json_bytes(dict(payload))
         copied = ImmutableJsonMapping(json.loads(content))
         receipt_key = capability_receipt_key(
@@ -454,10 +454,10 @@ class RuntimeCapabilityWrites:
         """Add a current declaration's partition without replacing active writers."""
         validate_capability_id(capability_id)
         if self._closing:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         previous = self.stores.get(capability_id)
         if previous is not None and previous is not store:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self.stores[capability_id] = store
         if durable:
             self._durable_capability_ids = self._durable_capability_ids | {capability_id}
@@ -472,7 +472,7 @@ class RuntimeCapabilityWrites:
         validate_resource_id(run_id)
         self._require_active_run(run_id, execution_id)
         if self._closing or execution_id in self._sealed:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         if not isinstance(capability.commit, CommitPolicy):
             raise TypeError("capability commit must be a CommitPolicy")
         store = self.stores[capability_id]

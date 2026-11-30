@@ -52,7 +52,7 @@ class TaskEvent:
         ):
             raise ValueError("task event version is invalid")
         if self.version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
         if not isinstance(self.graph_id, str) or not self.graph_id.strip():
             raise ValueError("task event graph id is required")
         if (

@@ -410,7 +410,7 @@ class SqlStepStore:
             from sqlalchemy.exc import NoResultFound
             raise NoResultFound()
         if _RUN_ADAPTER.validate_python(self._record_data(row)) != record:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return _RunFields.from_row(row, engine=self._context.engine)
 
     async def import_run(self, record: RunRecord) -> None:
@@ -579,7 +579,7 @@ class SqlStepStore:
                     expected = {(row["run_id"], row["idempotency_key"]) for row in batch}
                     if ({(row.run_id, row.idempotency_key) for row in found} != expected
                             or any(row.store_key != self._store_key for row in found)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def _write_lifecycle_event(
         self, session: "AsyncSession", event: NativeLifecycleEvent, *, source: _RunFields | None,
@@ -618,7 +618,7 @@ class SqlStepStore:
         async def append(session: "AsyncSession") -> None:
             row = (await session.execute(statement)).mappings().one_or_none()
             if row is None:
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
             try:
                 started = self.decode_started_source(
                     {name: row["source_" + name] for name in _EVENT_SOURCE_COLUMNS}, run=row,
@@ -629,7 +629,7 @@ class SqlStepStore:
                         or row["managed_start_key"] != encode_native_replay_key(started.idempotency_key)):
                     raise ValueError("native managed start has another owner")
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             last_event, last_checkpoint = (await session.execute(select(
                 select(func.max(events.c.step_index)).where(*self._run_predicates(events, run_id)).scalar_subquery(),
                 select(func.max(checkpoints.c.step_index)).where(*self._run_predicates(checkpoints, run_id)).scalar_subquery(),
@@ -673,13 +673,13 @@ class SqlStepStore:
                 try:
                     event = self.decode_started_row(row, expected_store_key=self._store_key, run=run)
                 except (ValueError, TypeError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                 key = event.run_id, event.idempotency_key
                 if key not in batch or key in result:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 result[key] = event
         if len(result) != len(keys):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return result
 
     async def list_events(
@@ -1207,7 +1207,7 @@ class SqlStepStore:
             existing = existing_runs.get(row["run_id"])
             if existing is not None:
                 if any(existing[name] is not None for name in SPLIT_SOURCE_COLUMNS):
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Native restore cannot replace a split Step handoff")
+                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Native restore cannot replace a split Step handoff", safe_details={})
                 if _RUN_ADAPTER.validate_python(self._record_data(existing)) != _RUN_ADAPTER.validate_python(
                     self._record_data(row)
                 ):
@@ -1525,7 +1525,7 @@ class SqlStepStore:
             active = active_state_transaction(self._message_archive.store)
             if active is not None:
                 if not isinstance(active, SqlStateRowReader):
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
                 transaction = active
         rows = None
         if transaction is not None:
@@ -1557,7 +1557,7 @@ class SqlStepStore:
                     continue
                 size = row.get("raw_size")
                 if type(size) is not int or size < 0:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 sizes[row["message_sha256"]] = size
             reserve(sum(sizes.values()))
 
@@ -1568,7 +1568,7 @@ class SqlStepStore:
                                              else self._message_archive.read_payload_object),
                 )
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             for result in readbacks:
                 raw = combine_model_message_payloads(result.payloads)
                 self._remember_message_proof(self._message_content.adopt_read(result),
@@ -1816,7 +1816,7 @@ class SqlStepStore:
                     table.c.run_id == values["run_id"], table.c.idempotency_key == values["idempotency_key"],
                 ))).scalar_one()
                 if raw != self._store_key:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 # A conflicting owner key proves no candidate content, even if
                 # another owner has already committed that candidate sequence.
                 return StepWriteReceipt((), ())
@@ -1858,7 +1858,7 @@ class SqlStepStore:
         try:
             sequence = self.snapshot_message_sequence(row)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         return row, sequence
 
     async def _require_same_native_message_occurrences(
@@ -1868,7 +1868,7 @@ class SqlStepStore:
         self._message_content.validate_root(left)
         self._message_content.validate_root(right)
         if left.count != right.count or (left.group_id, left.store_key) != (right.group_id, right.store_key):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if left == right:
             return
         roots = (left, right)
@@ -1879,9 +1879,9 @@ class SqlStepStore:
             rows = await transaction.read_sql_rows(self._context, query.statement)
             expected, actual = await self._message_content.hydrate_ranges(roots, rows, _identities_only=True)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if expected != actual:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
     async def _capture_complete_turn_checkpoint_root(
         self, session: "AsyncSession", *, run_id: str, conversation_id: str, replay_key: str,
@@ -1891,10 +1891,10 @@ class SqlStepStore:
             session, run_id=run_id, conversation_id=conversation_id, replay_key=replay_key,
         )
         if selected is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         row, sequence = selected
         if row["state"] != "complete" or not sequence.count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return self.message_root(sequence)
 
     async def capture_turn_checkpoint(
@@ -1920,7 +1920,7 @@ class SqlStepStore:
                 )
                 snapshot, raw = self._decode_snapshot(row, readback.payloads)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             integrity = hashlib.sha256(raw).hexdigest(), len(raw)
             self._remember_message_proof(self._message_content.adopt_read(readback), integrity=integrity)
             self._seed_snapshot_baseline(run_id, readback.root, integrity)
@@ -2221,7 +2221,7 @@ class SqlStepStore:
                     raise ValueError("native store locator differs from raw identity")
         except (AIError, TypeError, ValueError) as error:
             # Persisted identities are integrity evidence, not caller input.
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
     @classmethod
     def _record_data(cls, row: "Mapping[str, object] | RowMapping") -> dict[str, object]:

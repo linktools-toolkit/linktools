@@ -92,7 +92,7 @@ async def test_session_close_completion_checks_racing_receipt_digest(
             candidate = kwargs["next_record"]
             if candidate.status is OperationStatus.SUCCEEDED:
                 await original(operation_id, **{**kwargs, "next_record": replace(candidate, result_digest="a" * 64)})
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return await original(operation_id, **kwargs)
 
         monkeypatch.setattr(state.conversation.operations, "compare_and_swap", conflicting_completion)
@@ -104,7 +104,7 @@ class _SessionAuthority(TenantAuthorizationPolicy):
     async def authorize(self, principal, action, resource):
         await super().authorize(principal, action, resource)
         if principal.principal_id != "owner":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 async def test_native_close_authorizes_before_cas_and_cannot_cross_a_revision(tmp_path, monkeypatch):

@@ -214,7 +214,7 @@ async def test_pending_turn_promotion_last_stage_failure_rolls_back_all_domains(
                 result = await callback(transaction)
                 if outer:
                     staged.append(result)
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return result
             return await original(self, stores, guarded)
 
@@ -248,7 +248,7 @@ async def test_pending_turn_promotion_lost_ack_requires_committed_readback_for_a
             result = await mutate(self, stores, callback)
             if outer:
                 committed.append(result)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         async def unavailable_read(self, stores, callback):

@@ -68,14 +68,14 @@ async def test_run_only_actor_recovers_native_captured_agent_graph(
         ) -> None:
             self.calls.append((principal, action))
             if action is AuthorizationAction.EXECUTION_RECOVER:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if principal == actor:
                 if resource.id == "native-recovery" and (
                     action is AuthorizationAction.TASK_RUN
                     or self.allow_actor_read and action is AuthorizationAction.TASK_READ
                 ):
                     return
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await self.default.authorize(principal, action, resource)
 
     authorization = Authorization()
@@ -128,7 +128,7 @@ async def test_run_only_actor_recovers_native_captured_agent_graph(
             ) -> ExecutionRecord:
                 if execution.execution_id == execution_id:
                     return await backend._commit_recovery_required(
-                        execution, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN), (),
+                        execution, AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={}), (),
                         producer_generation=producer_generation,
                     )
                 return await commit_failure(

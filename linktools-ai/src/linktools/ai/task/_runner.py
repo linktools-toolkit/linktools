@@ -63,7 +63,7 @@ class TaskNodeRunError(AIError):
             or terminal_status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
         ):
             raise ValueError("task node failure terminal status is invalid")
-        super().__init__(code, safe_details=safe_details)
+        super().__init__(code, safe_details={} if safe_details is None else safe_details)
         self.execution_id = execution_id
         self.error_origin = error_origin
         # Evidence from a confirmed execution result, never inferred from its error code.

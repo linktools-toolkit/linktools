@@ -185,7 +185,7 @@ async def test_public_client_reads_are_independent_authorized_and_cursor_bound(
 
         class DeniedPolicy:
             async def authorize(self, principal, action, resource):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         denied = DefaultExecutionHistoryService(storage.execution.executions, DeniedPolicy(), _reader(storage))
         with pytest.raises(AIError) as caught:

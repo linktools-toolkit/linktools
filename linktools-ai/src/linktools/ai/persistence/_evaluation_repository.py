@@ -69,7 +69,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
             return result.value
         if result.error is not None:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
     async def _put(
         self, transaction: StateTransaction, kind: str, identity: tuple[str, ...],
@@ -98,20 +98,20 @@ class EvaluationRepositoryImpl(RepositoryBase):
             inserts = []
             for key, tombstone, (kind, identity, value) in zip(keys, tombstones, batch):
                 if tombstone is not None and current.get(tombstone) is not None:
-                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
                 row = current.get(key)
                 if row is not None:
                     existing = await self._decode(row, type(value))
                     if isinstance(existing, (EvaluationDatasetRecord, EvaluationCaseRecord)):
                         if existing.owner_principal_id != value.owner_principal_id:
-                            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                         if existing.contract != value.contract or (
                             isinstance(existing, EvaluationDatasetRecord)
                             and existing.content_expires_at != value.content_expires_at
                         ):
-                            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     elif existing != value:
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     result.append(existing)
                 else:
                     row = self._stored(kind, identity, value, state=record_state(value))
@@ -146,7 +146,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
         record = records.get(key)
         if record is None:
             if tombstone is not None and records.get(tombstone) is not None:
-                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
             return None
         return await self._decode(record, target)
 
@@ -161,7 +161,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
             if existing is not None:
                 receipt = await self._decode(existing, IdempotencyRecord)
                 if receipt.request_digest != idempotency.request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             else:
                 await self._put(transaction, "idempotency", identity, idempotency)
             await self._put_many(transaction, (
@@ -183,7 +183,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
     async def get_dataset(self, ref: DatasetRef) -> DatasetContract | None:
         record = await self._get("evaluation_dataset", (ref.id, str(ref.revision)), EvaluationDatasetRecord)
         if record is not None and record.content_expires_at is not None and record.content_expires_at <= datetime.now(timezone.utc):
-            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
         return None if record is None else record.contract
 
     async def _content_owner(self, kind: str, identity: tuple[str, ...], target: type[ValueT]) -> str | None:
@@ -206,7 +206,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
         async def read(transaction: StateTransaction) -> datetime | None:
             row = await transaction.get_record(self._key("evaluation_dataset", (ref.id, str(ref.revision))))
             if row is None:
-                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
             dataset = await self._decode(row, EvaluationDatasetRecord)
             deadlines = [] if dataset.content_expires_at is None else [dataset.content_expires_at]
             references = dataset.contract.ordered_case_refs
@@ -217,7 +217,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
                 for key in keys:
                     row = records.get(key)
                     if row is None:
-                        raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                        raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
                     case = await self._decode(row, EvaluationCaseRecord)
                     if case.content_expires_at is not None:
                         deadlines.append(case.content_expires_at)
@@ -227,7 +227,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
     async def get_case(self, ref: CaseRef) -> CaseContract | None:
         record = await self._get("evaluation_case", (ref.dataset_id, ref.case_id, str(ref.revision)), EvaluationCaseRecord)
         if record is not None and record.content_expires_at is not None and record.content_expires_at <= datetime.now(timezone.utc):
-            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
         return None if record is None else record.contract
 
     async def get_cases(self, refs: tuple[CaseRef, ...]) -> tuple[CaseContract, ...]:
@@ -243,10 +243,10 @@ class EvaluationRepositoryImpl(RepositoryBase):
                 row = records.get(key)
                 if row is None:
                     raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE if records.get(tombstone) is not None
-                                  else ErrorCode.STORAGE_NOT_FOUND)
+                                  else ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                 case = await self._decode(row, EvaluationCaseRecord)
                 if case.content_expires_at is not None and case.content_expires_at <= datetime.now(timezone.utc):
-                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
                 result.append(case.contract)
         return tuple(result)
 
@@ -258,12 +258,12 @@ class EvaluationRepositoryImpl(RepositoryBase):
             if existing is not None:
                 reservation = await self._decode(existing, IdempotencyRecord)
                 if reservation.request_digest != record.request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 stored = await transaction.get_record(self._key("evaluation", (reservation.resource_id,)))
                 if stored is None:
                     if await transaction.get_record(self._key("evaluation_tombstone", (reservation.resource_id,))) is not None:
-                        raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 existing_record = await self._decode(stored, EvaluationRecord)
                 self._require_content(existing_record, datetime.now(timezone.utc))
                 return existing_record
@@ -294,7 +294,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
             if stored is None:
                 self._last_evaluation_read = None
                 if await self._record(self._key("evaluation_tombstone", (experiment_id,))) is not None:
-                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                    raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
                 return None
             if type(stored.data) is not ImmutableJsonMapping:
                 self._last_evaluation_read = None
@@ -321,7 +321,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
         async def write(transaction: StateTransaction) -> EvaluationRecord:
             current = await transaction.get_record(self._key("evaluation", (experiment_id,)))
             if current is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             value = await self._decode(current, EvaluationRecord)
             changed = change(value)
             if changed == value:
@@ -331,7 +331,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
                     changed.idempotency_key != value.idempotency_key or
                     changed.manifest_digest != value.manifest_digest or
                     changed.owned_input_captures != value.owned_input_captures):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             changed = replace(changed, revision=value.revision + 1,
                               updated_at=datetime.now(timezone.utc))
             await replace_checked(transaction, projected_record(self, current, changed),
@@ -355,7 +355,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
                 if (current.submission != intent.submission or
                         current.trial != intent.trial or
                         current.scorer_slot_id != intent.scorer_slot_id):
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 return record
             if any(item.slot_id == intent.slot_id and item.disposition.terminal for item in record.dispositions):
                 return record
@@ -424,7 +424,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
         if (record.content_deleted_at is not None or
                 record.content_expires_at is not None and record.content_expires_at <= now or
                 record.metadata_expires_at is not None and record.metadata_expires_at <= now):
-            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
 
     async def list_expired(
         self, *, now: datetime, limit: int, owner_principal_id: str | None = None,
@@ -453,7 +453,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
         seen = {record.experiment_id}
         while source_id is not None:
             if source_id in seen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             seen.add(source_id)
             row = await transaction.get_record(self._key("evaluation", (source_id,)))
             if row is None:
@@ -535,7 +535,7 @@ class EvaluationRepositoryImpl(RepositoryBase):
             if not (metadata_due or content_due):
                 return () if cleanup is None else cleanup.objects
             if record.gate == "open" or any(not item.released for item in record.intents):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             owner = record.manifest.principal.principal_id
             objects = set((*additional_objects, *(() if cleanup is None else cleanup.objects)))
             objects.update(iter_runtime_object_refs(encode_domain(record), default_domain=PersistenceDomain.EVALUATION))

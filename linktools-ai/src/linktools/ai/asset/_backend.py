@@ -73,14 +73,14 @@ class InMemoryAssetBackend:
         async with self._lock:
             for key, history in self._versions.items():
                 if not history or self._entries.get(key, (None,))[0] != history[-1][0]:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if [info.revision.value for info, _ in history] != list(range(1, len(history) + 1)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 for info, value in history:
                     if info.status is StorageEntryStatus.NORMAL and (
                         info.digest != _digest(value) or info.size != len(value)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def head_revision(self) -> StorageRevision:
         async with self._lock:
@@ -213,12 +213,12 @@ class InMemoryAssetBackend:
                 previous_receipt = self._batch_receipts.get(idempotency_key)
                 if previous_receipt is not None:
                     if previous_receipt.request_digest != request_digest:
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     return previous_receipt
             if expected_revision is not None and expected_revision != self._store_revision():
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if len({change.key for change in changes}) != len(changes):
-                raise AIError(ErrorCode.STORAGE_BATCH_DUPLICATE_KEY)
+                raise AIError(ErrorCode.STORAGE_BATCH_DUPLICATE_KEY, safe_details={})
             previous = {change.key: self._entries.get(change.key) for change in changes}
             for change in changes:
                 self._check_revision(previous[change.key], change.expected_revision)
@@ -318,12 +318,12 @@ class InMemoryAssetBackend:
 
     def import_state(self, raw: object) -> None:
         if not isinstance(raw, dict):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         revision = raw.get("store_revision")
         current = raw.get("entries")
         versions = raw.get("versions")
         if not isinstance(revision, int) or revision < 0 or not isinstance(versions, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         histories: dict[AssetKey, list[tuple[AssetInfo, bytes]]] = {}
         for item in versions:
             info, value = _decode_entry(item, self._root)
@@ -336,7 +336,7 @@ class InMemoryAssetBackend:
                 info, value = _decode_entry(item, self._root)
                 entries[info.key] = (info, value)
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         self._revision = revision
         self._entries = entries
         self._versions = histories
@@ -378,7 +378,7 @@ class InMemoryAssetBackend:
 
     def _require_writable(self) -> None:
         if not self._writable:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY)
+            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
 
     @staticmethod
     def _check_revision(
@@ -386,7 +386,7 @@ class InMemoryAssetBackend:
         expected: "StorageEntryRevision | None",
     ) -> None:
         if expected is not None and (previous is None or previous[0].revision != expected):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
 
 def _change_mutates(
@@ -418,7 +418,7 @@ def _encode_entry(info: AssetInfo, value: bytes) -> "dict[str, object]":
 
 def _decode_entry(raw: object, root: AssetRoot) -> "tuple[AssetInfo, bytes]":
     if not isinstance(raw, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     try:
         value = base64.b64decode(str(raw["content"]), validate=True)
         info = AssetInfo(
@@ -432,9 +432,9 @@ def _decode_entry(raw: object, root: AssetRoot) -> "tuple[AssetInfo, bytes]":
             normalize_storage_metadata(raw.get("metadata")),
         )
     except (KeyError, TypeError, ValueError, binascii.Error) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     if len(value) != info.size or _digest(value) != info.digest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return info, value
 
 

@@ -512,7 +512,7 @@ async def test_local_committed_turn_capture_matches_canonical_and_never_claims_o
                     value = await mutate(stores, callback)
                     if not lost and isinstance(value, ExecutionTerminalPublication):
                         lost = True
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                     return value
 
                 monkeypatch.setattr(group, "mutate", lose_terminal_ack)
@@ -559,7 +559,7 @@ async def test_local_committed_turn_capture_matches_canonical_and_never_claims_o
                 async def authorize(self, principal, action, resource):
                     from linktools.ai.core import AuthorizationAction
                     assert action is AuthorizationAction.SESSION_READ and resource.id == "session"
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
             with monkeypatch.context() as scoped:
                 scoped.setattr(owner.sessions._service, "_runtime_authorization", RevokedSessionRead())

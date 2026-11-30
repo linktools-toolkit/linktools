@@ -45,7 +45,7 @@ class StructuredRedactor:
         except AIError:
             raise
         except Exception as error:
-            raise AIError(ErrorCode.REDACTION_FAILED) from error
+            raise AIError(ErrorCode.REDACTION_FAILED, safe_details={}) from error
 
     def safe_error(self, error: BaseException, *, operation_id: str) -> SafeError:
         if isinstance(error, AIError):
@@ -64,7 +64,7 @@ def _redact_nested(value: JsonValue, seen: set[int]) -> JsonValue:
     if isinstance(value, dict):
         marker = id(value)
         if marker in seen:
-            raise AIError(ErrorCode.REDACTION_FAILED)
+            raise AIError(ErrorCode.REDACTION_FAILED, safe_details={})
         seen.add(marker)
         result = {str(key): _redact_nested(item, seen) for key, item in value.items()}
         seen.remove(marker)
@@ -72,7 +72,7 @@ def _redact_nested(value: JsonValue, seen: set[int]) -> JsonValue:
     if isinstance(value, list):
         marker = id(value)
         if marker in seen:
-            raise AIError(ErrorCode.REDACTION_FAILED)
+            raise AIError(ErrorCode.REDACTION_FAILED, safe_details={})
         seen.add(marker)
         result = [_redact_nested(item, seen) for item in value]
         seen.remove(marker)

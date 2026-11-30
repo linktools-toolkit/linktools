@@ -69,7 +69,7 @@ async def test_stale_unadmitted_cache_cannot_prove_publication(tmp_path, monkeyp
             del transaction
             # An authoritative terminal read must be required even if the old
             # cache says admission never happened. This source is admitted.
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
         async def no_session(*args, **kwargs):
             return None
@@ -180,7 +180,7 @@ async def test_unknown_close_preserves_only_durable_publication_proof(tmp_path, 
                 return await original(callback)
             if committed:
                 await original(callback)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(repository.state_store, "mutate", unknown)

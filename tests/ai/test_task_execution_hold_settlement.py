@@ -137,7 +137,7 @@ async def test_cancelled_bound_observer_keeps_waiting_execution_hold() -> None:
 
 @pytest.mark.asyncio
 async def test_hold_conflict_does_not_consume_or_reexecute_a_bound_result() -> None:
-    error = AIError(ErrorCode.STORAGE_CONFLICT)
+    error = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def acquire(*args, **kwargs) -> None:
         raise error
@@ -165,7 +165,7 @@ async def test_terminal_graph_own_hold_cleanup_is_idempotent_without_hiding_othe
             async def release(execution_id: str, *, tenant_id: str, hold_id: str) -> None:
                 calls.append((execution_id, tenant_id, hold_id))
                 if failure is not None:
-                    raise AIError(failure)
+                    raise AIError(failure, safe_details={})
 
             monkeypatch.setattr(executor._execution_reads, "release_settled_dependency_hold", release)
             state = _state(TaskStatus.SUCCEEDED)

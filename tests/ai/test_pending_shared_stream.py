@@ -112,7 +112,7 @@ class _Authorization:
     ) -> None:
         self.actions.append((action, resource))
         if not self.allow:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 class _Streams(InMemoryStreamBackend):
@@ -376,7 +376,7 @@ async def test_pending_coordination_errors_propagate_without_becoming_a_miss() -
     service = _service(store, backend)
 
     async def unavailable(*args: object, **kwargs: object) -> None:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     service._pending_stream = unavailable
     with shared_stream_positions({}):

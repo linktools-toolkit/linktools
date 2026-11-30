@@ -63,7 +63,7 @@ class _Coordinator(PendingTurnCoordination):
                 ) as coordination:
                     self.claims.append(coordination)
                     if coordination is None:
-                        raise AIError(ErrorCode.SESSION_BUSY)
+                        raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
                     result = await admit(coordination)
                     if service._runtime_bridge.pending_turns.get(
                         execution.execution_id, tenant_id=principal.tenant_id,
@@ -232,7 +232,7 @@ async def test_ineligible_pending_writer_keeps_claim_through_legacy_launch_then_
 async def test_admission_errors_release_only_the_acquired_lease(monkeypatch, path, code) -> None:
     async with _writers() as (state, pending, legacy):
         async def fail(*args):
-            raise AIError(code)
+            raise AIError(code, safe_details={})
 
         service = pending if path == "pending" else legacy
         if path == "pending":
@@ -293,7 +293,7 @@ async def test_duplicate_admission_reports_unknown_if_owner_fails_before_publica
         async def fail(request, reservation, session, coordination):
             entered.set()
             await release.wait()
-            raise AIError(ErrorCode.SESSION_BUSY)
+            raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
 
         pending._runtime_bridge.pending_start = fail
         first = asyncio.create_task(_start(pending))
@@ -347,7 +347,7 @@ async def test_release_failure_preserves_successful_source_admission(monkeypatch
 async def test_release_failure_preserves_original_admission_error(monkeypatch) -> None:
     async with _writers() as (state, _pending, legacy):
         coordinator = legacy._runtime_bridge.pending_turns.coordination
-        original = AIError(ErrorCode.SESSION_BUSY)
+        original = AIError(ErrorCode.SESSION_BUSY, safe_details={})
 
         async def reject(reservation):
             raise original

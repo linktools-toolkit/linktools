@@ -71,7 +71,7 @@ class PendingTurnCoordination:
         bound = cls(cache, backend, namespace=namespace, tenant_id=tenant_id)
         bound._state_authority = backend
         if _split_session_execution_receipts and (backend._coowned or backend._sql_source(bound._scope.scope) is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         bound._split_session_execution_receipts = _split_session_execution_receipts
         return bound
 
@@ -116,7 +116,7 @@ class PendingTurnCoordination:
         lease = coordinated.lease
         identity = source._lease_identity(lease)
         if identity is None or identity[:2] != (self._scope.scope, coordinated.execution_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         from ._execution_authority import ExecutionAuthority
 
         return ExecutionAuthority(self._scope, coordinated.execution_id, identity[2],
@@ -140,7 +140,7 @@ class PendingTurnCoordination:
             return None
         source = self._state_authority._sql_source(self._scope.scope)
         if source is not target:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return SourceTurnWriteFence(source, authority)
 
     def can_group_start(
@@ -184,9 +184,9 @@ class PendingTurnCoordination:
         Readers confirm authority after reading these generation-scoped bytes.
         """
         if coordination.lease is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if record.execution_id != coordination.execution_id or not self._is_pending(record):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if self._cache is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
@@ -247,7 +247,7 @@ class PendingTurnCoordination:
             return None
         current = await self._read_execution(owner.execution_id, owner_id=owner.owner_id)
         if current is None:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
         return current
 
     async def _read_state_admission(
@@ -270,7 +270,7 @@ class PendingTurnCoordination:
         if receipt is not None:
             return receipt, None
         if pending is None or not self._same_generation(confirmed, owner):
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
         return None, pending
 
     async def read_session_owner(
@@ -282,7 +282,7 @@ class PendingTurnCoordination:
         absence. Observation never claims, renews or releases a turn.
         """
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if not isinstance(self._backend, TurnSessionReader):
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,

@@ -245,7 +245,7 @@ class BatchWriteScope:
                 if not self._accepting:
                     if wait:
                         self._raise_backend_failure()
-                        raise AIError(ErrorCode.STORAGE_CLOSED)
+                        raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
                     self._reject("write cache closed", "CACHE_CLOSED")
                     return None
                 id = uuid4().hex
@@ -276,7 +276,7 @@ class BatchWriteScope:
                     except asyncio.CancelledError:
                         if cancelled:
                             raise
-                        raise AIError(ErrorCode.STORAGE_CLOSED) from None
+                        raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={}) from None
                     except BaseException as error:
                         self._unknown_ids.add(id)
                         self._backend_failed(error)
@@ -350,7 +350,7 @@ class BatchWriteScope:
 
     def _raise_backend_failure(self) -> None:
         if self._backend_failure is not None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from self._backend_failure
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from self._backend_failure
 
     def _request_flush(self, target: int, *, notify: bool = True) -> None:
         self._flush_target = max(self._flush_target, target)
@@ -374,7 +374,7 @@ class BatchWriteScope:
             or not isinstance(timeout_seconds, (int, float))
             or not math.isfinite(timeout_seconds) or timeout_seconds < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self._resolved >= self._accepted:
             self._raise_backend_failure()
             return BatchWriteFlushResult(True, self.status())
@@ -649,7 +649,7 @@ class StorageReadCache:
         if not isinstance(key, str):
             raise TypeError("read cache keys must be strings")
         if self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         generation = self._generations.pop(key, None)
         if generation is None or replace:
             generation = _ReadGeneration(uuid4().bytes, time() if replace else None)
@@ -841,7 +841,7 @@ class StorageBuffer(Generic[_Key, _Info]):
         hash(change.key)
         self._raise_failure()
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         if self._scope is None:
             self._direct_active += 1
             self._direct_done.clear()
@@ -868,7 +868,7 @@ class StorageBuffer(Generic[_Key, _Info]):
         """Read the fixed view; failed buffers always use the authoritative source."""
         hash(key)
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         state = self._keys.setdefault(key, _BufferKey())
         state.readers += 1
         self._reads_done.clear()
@@ -885,7 +885,7 @@ class StorageBuffer(Generic[_Key, _Info]):
     async def _get_owned(self, key: _Key, state: _BufferKey[_Key]) -> bytes | None:
         while True:
             if self._scope is not None and self._scope._backend_failure is not None:
-                self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+                self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}))
             if self._failure is None and self._read_pending and state.pending is not None:
                 return state.pending.value
             mutation = state.mutation
@@ -987,7 +987,7 @@ class StorageBuffer(Generic[_Key, _Info]):
             self._raise_failure()
             result = await self._store.apply_batch(changes)
             if len(result.results) != len(changes):
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         except BaseException as error:
             self._fail(error)
             raise
@@ -1018,7 +1018,7 @@ class StorageBuffer(Generic[_Key, _Info]):
     def _check_settlement(self) -> None:
         status = None if self._scope is None else self._scope.status()
         if status is not None and status.unconfirmed and self._failure is None:
-            self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+            self._fail(AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}))
         self._raise_failure()
 
     def _raise_failure(self) -> None:
@@ -1028,7 +1028,7 @@ class StorageBuffer(Generic[_Key, _Info]):
             # rejected caller through an ever-growing exception traceback.
             raise error.with_traceback(None)
         if error is not None:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from error
 
 
 __all__ = [

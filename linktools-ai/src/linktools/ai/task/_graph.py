@@ -690,7 +690,7 @@ class TaskGraph:
 
     def validate_limits(self, limits: TaskGraphLimits) -> None:
         if len(self.nodes) > limits.max_nodes:
-            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds node limit")
+            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds node limit", safe_details={})
         nodes = {node.node_id: node for node in self.nodes}
         depths: dict[str, int] = {}
         for node_id in self.topological_order():
@@ -700,9 +700,9 @@ class TaskGraph:
                 default=0,
             )
         if max(depths.values(), default=0) > limits.max_depth:
-            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds depth limit")
+            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds depth limit", safe_details={})
         if sum(node.budget_cost for node in self.nodes) > limits.max_budget:
-            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds budget limit")
+            raise AIError(ErrorCode.TASK_DAG_INVALID, "task graph exceeds budget limit", safe_details={})
 
 
 class TaskGraphValidationError(AIError, ValueError):
@@ -713,7 +713,7 @@ class TaskGraphValidationError(AIError, ValueError):
         *,
         safe_details: "Mapping[str, JsonValue] | None" = None,
     ) -> None:
-        AIError.__init__(self, code, message, safe_details=safe_details)
+        AIError.__init__(self, code, message, safe_details={} if safe_details is None else safe_details)
         ValueError.__init__(self, message)
 
 
@@ -755,7 +755,7 @@ class TaskGraphRequest:
     def __post_init__(self) -> None:
         normalize_tool_effects(self.tool_effects)
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         validate_idempotency_key(self.idempotency_key)
         self.graph.validate_limits(self.limits)
         object.__setattr__(self, "correlation", normalize_correlation(self.correlation))
@@ -798,7 +798,7 @@ class TaskGraphLaunch:
     def __post_init__(self) -> None:
         _validate_graph_id(self.graph_id)
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "correlation", normalize_correlation(self.correlation))
 
 
@@ -819,7 +819,7 @@ class TaskGraphAdmission:
         _validate_graph_id(self.graph_id)
         normalize_tool_effects(self.tool_effects)
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             not isinstance(self.version, int)
             or isinstance(self.version, bool)
@@ -855,7 +855,7 @@ class TaskGraphAdmission:
 
     def launch(self) -> TaskGraphLaunch:
         if self.version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
         return TaskGraphLaunch(
             self.graph_id,
             self.principal,
@@ -866,7 +866,7 @@ class TaskGraphAdmission:
 
     def validate_graph(self, graph: TaskGraph) -> None:
         if graph.graph_id != self.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         graph.validate_limits(self.limits)
         if (
             _task_graph_request_digest(
@@ -874,7 +874,7 @@ class TaskGraphAdmission:
             )
             != self.initial_request_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)

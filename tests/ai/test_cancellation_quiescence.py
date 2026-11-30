@@ -98,7 +98,7 @@ async def test_worker_completion_cleanup_is_owned_until_close(fail: bool) -> Non
     backend = _local_backend(SimpleNamespace(status=ExecutionStatus.CANCELLED))
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
-    failure = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+    failure = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
     async def completed(execution_id: str) -> None:
         assert execution_id == "execution"
@@ -140,7 +140,7 @@ async def test_failed_pending_cleanup_finishes_before_close_reports_worker_failu
     cleanup_finished = asyncio.Event()
     close_started = asyncio.Event()
     turn = SimpleNamespace(uncertain=False)
-    failure = AIError(ErrorCode.STORAGE_CONFLICT)
+    failure = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def cleanup(pending: object, *, forget: bool = False) -> None:
         assert pending is turn

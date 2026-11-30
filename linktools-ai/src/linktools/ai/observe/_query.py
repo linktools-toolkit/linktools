@@ -92,7 +92,7 @@ def _validated_sample(
     try:
         return validate_metric_value(definition.metric_type, sample)
     except AIError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _empty_value(aggregation: MetricAggregation) -> int | float | None:
@@ -199,15 +199,15 @@ async def execute_query(
 
     aggregation = query.aggregation or definition.default_aggregation
     if aggregation not in _ALLOWED_AGGREGATIONS[definition.metric_type]:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if aggregation is MetricAggregation.PERCENTILE and query.percentile is None:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if aggregation is not MetricAggregation.PERCENTILE and query.percentile is not None:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     for field_name in (*query.filters.keys(), *query.group_by):
         if not _query_field_allowed(definition, field_name):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     start, end = query.window.resolve()
     window_delta = end - start
@@ -215,7 +215,7 @@ async def execute_query(
     if query.bucket is not None:
         bucket_count = math.ceil(window_delta / query.bucket)
         if bucket_count > _MAX_BUCKETS:
-            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+            raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
     pushdown = await _try_pushdown(
         store,
@@ -256,19 +256,19 @@ async def execute_query(
             limit=_SCAN_PAGE_SIZE,
         )
         if len(page.items) > _SCAN_PAGE_SIZE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if not page.items and page.next_cursor is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         for observation in page.items:
             scanned_count += 1
             if scanned_count > _MAX_SCANNED_OBSERVATIONS:
-                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
             scanned_bytes += len(
                 canonical_json_bytes(observation_envelope(namespace, observation))
             )
             if scanned_bytes > _MAX_SCANNED_CANONICAL_BYTES:
-                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
             if any(
                 _facet(observation, key) != value
@@ -285,13 +285,13 @@ async def execute_query(
                 continue
             extracted_count += 1
             if extracted_count > _MAX_EXTRACTED_SAMPLES:
-                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+                raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
             group = tuple(_facet(observation, field) for field in query.group_by)
             if query.group_by:
                 actual_groups.add(group)
                 if len(actual_groups) > _MAX_GROUPS:
-                    raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+                    raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
             observation_id = (
                 observation.observation_id
@@ -326,7 +326,7 @@ async def execute_query(
         if next_cursor is None:
             break
         if next_cursor == cursor:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         cursor = next_cursor
 
     result_unit = _result_unit(definition, aggregation)
@@ -340,7 +340,7 @@ async def execute_query(
     else:
         expected_points = len(result_groups)
     if expected_points > _MAX_RESULT_POINTS:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
     if query.bucket is None:
         for group in result_groups:
@@ -450,7 +450,7 @@ def _pushdown_result(
     for row in result.rows:
         key = (row.group, row.bucket_index)
         if key in by_partition:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         by_partition[key] = row
         if query.group_by:
             actual_groups.add(row.group)
@@ -460,7 +460,7 @@ def _pushdown_result(
     )
     expected_points = len(result_groups) * bucket_count
     if expected_points > _MAX_RESULT_POINTS:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED, safe_details={})
 
     points: list[MetricPoint] = []
     if query.bucket is None:
@@ -524,17 +524,17 @@ def _pushdown_value(
         MetricAggregation.PERCENTILE,
     }:
         if row.selected_value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return row.selected_value
     if row.sample_sum is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if aggregation is MetricAggregation.SUM:
         return row.sample_sum
     if aggregation is MetricAggregation.MEAN:
         return row.sample_sum / row.sample_count
     if aggregation is MetricAggregation.RATE:
         return row.sample_sum / seconds
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _result_unit(

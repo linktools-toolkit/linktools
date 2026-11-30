@@ -53,7 +53,7 @@ class RunCallbacks:
     def bind_input(self, source: CapabilityRef, proxy: AbstractCapability[Any],
                    loader: ReferencedInputsCapability[Any]) -> None:
         if source in self._inputs:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
         self._inputs[source] = proxy, loader
 
     def replace_inputs(
@@ -62,7 +62,7 @@ class RunCallbacks:
         inputs = {}
         for source, proxy, loader in bindings:
             if source in inputs:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             inputs[source] = proxy, loader
         self._inputs = inputs
 
@@ -239,7 +239,7 @@ class _NativeExecutionScope(RunCallbackScope):
     def callbacks_for(cls, ctx: RunContext[Any]) -> RunCallbacks:
         scope = ctx.capabilities.get(cls.id)
         if not isinstance(scope, cls):
-            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={})
         return scope.callbacks
 
     def get_wrapper_toolset(self, toolset: AbstractToolset[Any]) -> AbstractToolset[Any]:
@@ -321,7 +321,7 @@ class _NativeInputGuard(AbstractCapability[Any]):
     ) -> ModelRequestContext:
         scope = ctx.capabilities.get(_NativeExecutionScope.id)
         if not isinstance(scope, _NativeExecutionScope):
-            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={})
         return scope.prepare_model(ctx, request_context)
 
     async def wrap_model_request(

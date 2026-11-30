@@ -37,7 +37,7 @@ class _HostAuthorization(TenantAuthorizationPolicy):
     async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
         await super().authorize(principal, action, resource)
         if action is AuthorizationAction.SESSION_READ and resource.id == self.denied_session:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 @asynccontextmanager

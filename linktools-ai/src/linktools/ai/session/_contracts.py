@@ -44,7 +44,7 @@ SessionContext = Literal["all", "current_turn"]
 
 def normalize_session_context(value: str) -> SessionContext:
     if value not in ("all", "current_turn"):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return cast(SessionContext, value)
 
 
@@ -52,7 +52,7 @@ def _request_correlation(value: Mapping[str, object] | None) -> CorrelationData:
     try:
         return normalize_correlation(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -290,7 +290,7 @@ class ResumeSessionRequest:
         normalize_tool_effects(self.tool_effects)
         normalize_session_context(self.session_context)
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "user_prompt", validate_user_input(self.user_prompt))
         files = normalize_input_files(self.files)
         validate_idempotency_key(self.idempotency_key)
@@ -299,7 +299,7 @@ class ResumeSessionRequest:
         mode = normalize_execution_mode(self.mode)
         thinking = normalize_thinking(self.thinking)
         if not isinstance(self.planning, bool) or mode == "plan" and not self.planning:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "mode", mode)
         object.__setattr__(self, "thinking", thinking)
         object.__setattr__(self, "correlation", _request_correlation(self.correlation))
@@ -340,7 +340,7 @@ class CloseSessionRequest:
     def __post_init__(self) -> None:
         validate_idempotency_key(self.idempotency_key)
         if not 1 <= self.wait_timeout_seconds <= 300:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)

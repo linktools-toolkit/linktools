@@ -174,7 +174,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             None,
         )
         if writer is not None and self._writer_index is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         self._initialize_lock = asyncio.Lock()
         self._initialized = False
         self._close_started = False
@@ -213,7 +213,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
     async def initialize(self) -> None:
         async with self._initialize_lock:
             if self._closed or self._close_started:
-                raise AIError(ErrorCode.STORAGE_CLOSED)
+                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
             if self._initialized:
                 return
             seen: set[int] = set()
@@ -310,7 +310,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
     @contextmanager
     def _operation(self) -> Iterator[None]:
         if self._close_started or self._closed:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         completed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._operations.add(completed)
         try:
@@ -747,7 +747,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             self._require_writer()
             capture = await self._capture_metadata()
             if capture.writer_state is None or self._writer_index is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             result: dict[KeyT, StorageWriteState[InfoT]] = {}
             for key in dict.fromkeys(keys):
                 layer_index = capture.effective.layer_indexes.get(key)
@@ -820,7 +820,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
 
     def _require_writer(self) -> 'StorageWriter[KeyT, ValueT, InfoT]':
         if self.writer is None:
-            raise AIError(ErrorCode.STORAGE_READ_ONLY)
+            raise AIError(ErrorCode.STORAGE_READ_ONLY, safe_details={})
         return self.writer
 
     async def put(
@@ -948,7 +948,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
                 receipt = await writer.batch_result(idempotency_key)
                 if receipt is not None:
                     if receipt.request_digest != request_digest:
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     self._validate_writer_batch_result(changes, receipt)
                     self._invalidate_writer_view()
                     return receipt
@@ -956,9 +956,9 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             if expected_revision is not None:
                 capture = await self._capture_metadata()
                 if capture.effective.revision != expected_revision:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 if capture.writer_state is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 writer_expected_revision = capture.writer_state.revision
             result = await writer.apply_batch(
                 changes,
@@ -989,11 +989,11 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
                 await self._notify_revision(result.store_revision)
             return result
         if idempotency_key is not None:
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
         if expected_revision is not None:
             current = await self._current_revision()
             if current != expected_revision:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         results: list[StoragePutResult[InfoT] | StorageDeleteResult[KeyT] | StorageResetResult[KeyT]] = []
         revision = expected_revision
         for index, change in enumerate(changes):
@@ -1045,7 +1045,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
         with self._operation():
             writer = self._require_writer()
             if not isinstance(writer, BatchStorageWriter):
-                raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
+                raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED, safe_details={})
             return await writer.batch_result(idempotency_key)
 
     def _validate_writer_batch_result(
@@ -1054,20 +1054,20 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
         result: 'StorageBatchResult[InfoT, KeyT]',
     ) -> None:
         if len(result.results) != len(changes):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch result count mismatch")
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch result count mismatch", safe_details={})
         for change, item in zip(changes, result.results):
             if change.operation is StorageOperation.PUT:
                 if not isinstance(item, StoragePutResult):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch put result mismatch")
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch put result mismatch", safe_details={})
                 self._validate_value(change.key, cast(ValueT, change.value), item.info)
             elif change.operation is StorageOperation.DELETE and (
                 not isinstance(item, StorageDeleteResult) or item.key != change.key
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch delete result mismatch")
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch delete result mismatch", safe_details={})
             elif change.operation is StorageOperation.RESET and (
                 not isinstance(item, StorageResetResult) or item.key != change.key
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch reset result mismatch")
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "storage batch reset result mismatch", safe_details={})
 
     def _validate_batch(self, changes: 'Sequence[StorageChange[KeyT, ValueT]]') -> None:
         seen: set[KeyT] = set()
@@ -1075,7 +1075,7 @@ class StorageOverlay(Generic[KeyT, ValueT, InfoT]):
             if change.operation not in {StorageOperation.PUT, StorageOperation.DELETE, StorageOperation.RESET}:
                 raise ValueError(f"unsupported storage operation: {change.operation}")
             if change.key in seen:
-                raise AIError(ErrorCode.STORAGE_BATCH_DUPLICATE_KEY)
+                raise AIError(ErrorCode.STORAGE_BATCH_DUPLICATE_KEY, safe_details={})
             seen.add(change.key)
             if change.operation is StorageOperation.PUT and change.value is None:
                 raise ValueError("PUT changes require a value")

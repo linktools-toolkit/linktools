@@ -140,7 +140,7 @@ async def test_native_cleanup_failure_never_deletes_objects_and_expires_write_pr
             result = await original(context, callback, **kwargs)
             if kwargs.get("domain") == "steps.content_cleanup":
                 if outcome == "unknown":
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                 raise asyncio.CancelledError()
             return result
 

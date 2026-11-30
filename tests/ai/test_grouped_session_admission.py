@@ -60,7 +60,7 @@ async def test_native_admission_reads_exact_receipt_after_unknown_ack(tmp_path, 
         turns = state.session_turns
         original = turns.accept
         attempted = []
-        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        unknown = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         async def lose_ack(key, **kwargs):
             attempted.append(key)
@@ -204,7 +204,7 @@ async def test_failed_native_insert_rolls_back_early_session_claim(tmp_path, pri
         before = await turns.get_session("session")
         calls_before = model_calls
         attempts = []
-        blocked = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        blocked = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         engine = turns._context.engine.sync_engine
 
         def reject_insert(_connection, _cursor, statement, *_args):

@@ -404,7 +404,7 @@ async def test_runtime_close_coordinator_does_not_close_lower_resources_after_pr
     async def preflight() -> None:
         calls.append("preflight")
         if blocked:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
     async def lower() -> None:
         calls.append("lower")
@@ -538,7 +538,7 @@ async def test_execution_wait_rechecks_after_local_worker_quiescence(after_wait:
             self, principal: Principal, action: AuthorizationAction, resource: ResourceRef,
         ) -> None:
             if self.denied:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await super().authorize(principal, action, resource)
 
     state = PersistenceStorage.in_memory()
@@ -888,7 +888,7 @@ async def test_task_wait_returns_current_terminal_graph_state_without_local_wait
 
 @pytest.mark.asyncio
 async def test_task_wait_prefers_persisted_terminal_state_without_local_wait() -> None:
-    waiter = _TerminalTaskWaiter(AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED))
+    waiter = _TerminalTaskWaiter(AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}))
     repository = _TransitionTaskRepository()
     service = _terminal_task_service(waiter, tasks=repository)
 
@@ -962,7 +962,7 @@ async def test_standalone_task_graph_service_preflights_before_launcher_shutdown
             return None
 
         async def preflight_close(self) -> None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
     import linktools.ai.task._api as api_module
 

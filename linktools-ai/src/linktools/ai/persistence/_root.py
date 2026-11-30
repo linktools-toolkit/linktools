@@ -158,6 +158,7 @@ def _reject_filesystem_state_root(root: Path) -> None:
             raise AIError(
                 ErrorCode.STORAGE_RECOVERY_REQUIRED,
                 "Filesystem Runtime state requires explicit migration into a new SQLite root",
+                safe_details={},
             )
 
 

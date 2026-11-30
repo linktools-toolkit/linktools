@@ -60,7 +60,7 @@ class SharedDatasetAuthorization:
     ) -> None:
         self.calls.append((principal, action, resource))
         if action in self.denied:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if (
             principal == OPERATOR
             and resource.tenant_id == TENANT

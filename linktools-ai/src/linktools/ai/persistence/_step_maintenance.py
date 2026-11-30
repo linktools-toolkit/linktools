@@ -66,12 +66,12 @@ async def inspect_native_message_tables(
         async with context.sessions() as session:
             await context.dialect.begin_consistent_read(session)
             if await native_message_partitions(context, session, table):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return ()
     if (not required.issubset(actual)
             or bool(actual.intersection(content)) != content.issubset(actual)
             or "ai_step_snapshots" in actual and not content.issubset(actual)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return tuple(name for name in names if name in actual)
 
 
@@ -94,10 +94,10 @@ async def native_message_partitions(
         except (TypeError, ValueError):
             payload_store_parts(store_key)
             if locator != payload_store_locator(store_key):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         else:
             if locator != native_store_locator(store_key):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             partitions.append(store_key)
     return tuple(partitions)
 
@@ -109,7 +109,7 @@ async def scan_native_message_roots(group: "StateStorageGroup") -> tuple[NativeM
     roots: list[NativeMessageRoot] = []
     for store in await group.scan_stores():
         if await store.read(has_capability_partition_marker):
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
         cursor = None
         while True:
             page = await store.read(lambda tx: tx.scan_records_page(after=cursor, limit=1000))
@@ -190,7 +190,7 @@ async def _require_paused_checkpoints(
         if not rows:
             return
         if snapshots is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         expected = []
         for row in rows:
             key = SessionTurnKey(row["session_key"].decode("utf-8"), row["turn_id"].decode("utf-8"))
@@ -204,7 +204,7 @@ async def _require_paused_checkpoints(
             snapshots.c.pruned == false(), snapshot_keys.in_(expected),
         ))).all()
         if set(observed) != set(expected):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if len(rows) < 128:
             return
         after = rows[-1]["id"]
@@ -229,7 +229,7 @@ async def purge_step_content(
 
     if group is not None and (not isinstance(group, SqlStateStorageGroup)
                               or group.context.engine is not context.engine):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if group is None:
         # An unbound adapter must not mistake a shared Runtime database for a
         # standalone StepStore and omit its durable cross-owner references.
@@ -240,13 +240,13 @@ async def purge_step_content(
             ))
         if has_state:
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING,
-                          "Shared native content cleanup requires its bound state group")
+                          "Shared native content cleanup requires its bound state group", safe_details={})
     group_id = None
     owner_roots = () if group is None else await scan_native_message_roots(group)
     if group is not None:
         opened = await group.open_archive()
         if opened is None or any(root.group_id != opened[0] for root in owner_roots):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         group_id = opened[0]
 
     tables = await inspect_native_message_tables(
@@ -263,7 +263,7 @@ async def purge_step_content(
         from ._session_transcript import scan_ordinary_message_roots
         async for root in scan_ordinary_message_roots(group):
             if root.group_id != group_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             if root.store_key == store_key:
                 ordinary_ranges.append(root.slices)
 
@@ -305,12 +305,12 @@ async def purge_step_content(
                     checkpoint_keys.append((pin["run_id"], pin["conversation_id"],
                                             encode_native_replay_key(data["checkpoint_id"])))
             except (ValueError, KeyError, TypeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if checkpoint_keys:
             from sqlalchemy import tuple_
 
             if snapshots is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             identity = (snapshots.c.run_id, snapshots.c.conversation_id, snapshots.c.idempotency_key)
             for offset in range(0, len(checkpoint_keys), 128):
                 batch = checkpoint_keys[offset:offset + 128]
@@ -319,7 +319,7 @@ async def purge_step_content(
                     snapshots.c.pruned.is_(False), tuple_(*identity).in_(batch),
                 ))).all()
                 if set(retained) != set(batch):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         for root in owner_roots:
             if root.store_key == store_key:
                 closure.mark(store_key, root.slices)
@@ -331,7 +331,7 @@ async def purge_step_content(
         retained_nodes = {identity for _, identity in closure.retained_sequences}
         retained_messages = {identity for _, identity in closure.retained_messages}
         if not retained_messages.issubset(body_ids):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         retained_ids = sorted(retained_messages)
         for offset in range(0, len(retained_ids), 128):
             batch = retained_ids[offset:offset + 128]
@@ -342,15 +342,15 @@ async def purge_step_content(
                 messages.c.store_locator == locator, messages.c.store_key == store_key, messages.c.sha256.in_(batch),
             ))).mappings().all()
             if {row["sha256"] for row in body_rows} != set(batch):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for row in body_rows:
                 content = validate_native_message_content(row, group_id=group_id)
                 if content.payload is not None:
                     if read_object is None:
-                        raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+                        raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
                     encoded = await read_attachment_payload(content.payload, read_object=read_object)
                     if len(encoded) != content.payload.size or hashlib.sha256(encoded).hexdigest() != content.payload.digest:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     decode_payload_bytes(encoded, codec=content.compression,
                                          raw_digest=content.raw_digest, raw_size=content.raw_size)
         unused_nodes = sorted({row["sha256"] for row in rows}.difference(retained_nodes))
@@ -362,7 +362,7 @@ async def purge_step_content(
                     table.c.store_locator == locator, table.c.store_key == store_key, table.c.sha256.in_(batch),
                 ))
                 if removed.rowcount != len(batch):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return StepContentCleanupResult(
             len(unused_nodes), len(unused_messages), len(retained_nodes), len(retained_messages),
         )

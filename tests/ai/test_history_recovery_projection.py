@@ -446,7 +446,8 @@ async def test_trace_publication_is_atomic_and_does_not_invent_snapshot_associat
                 result = await callback(transaction)
                 if fail[0]:
                     raise AIError(
-                        ErrorCode.STORAGE_CONFLICT, "controlled pre-commit failure"
+                        ErrorCode.STORAGE_CONFLICT, "controlled pre-commit failure",
+                        safe_details={},
                     )
                 return result
 

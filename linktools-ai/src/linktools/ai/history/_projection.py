@@ -179,7 +179,7 @@ async def _read_projected_page(
         projected = tuple(project(message))
         item_offset = start_item_offset if first else 0
         if first and item_offset > len(projected):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         first = False
         for item_index in range(item_offset, len(projected)):
             if len(selected) == limit:
@@ -187,7 +187,7 @@ async def _read_projected_page(
             selected.append((message_index, item_index, projected[item_index]))
         message_index += 1
     if first and start_item_offset:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return selected, None
 
 
@@ -354,19 +354,19 @@ class StepExecutionHistoryReader:
         """
         if (not isinstance(identities, tuple) or len(identities) > 200
                 or not isinstance(include_content, bool) or not isinstance(include_client_requests, bool)):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for identity in identities:
             if (not isinstance(identity, tuple) or len(identity) != 2
                     or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
                            for value in identity)):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         keys = tuple(dict.fromkeys(identities))
 
         # Pending execution lookup can reconcile durable state; keep it outside
         # the metadata-only owner scope used for the selected archive records.
         record = await self._read_execution_metadata(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         store = self._store_for(record)
         content_loaders: dict[int, Callable[[], Awaitable[list[object]]]] = {}
 
@@ -374,14 +374,14 @@ class StepExecutionHistoryReader:
             selected: dict[tuple[int, int], ModelInteractionRecord | StagedModelInteraction] = {}
             for run_seq in sorted({run for run, _ in keys}):
                 if run_seq > record.agent_run_seq:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                 run_id = make_agent_run_id(
                     namespace=self._namespace, tenant_id=tenant_id,
                     execution_id=execution_id, agent_run_seq=run_seq,
                 )
                 run = await store.get_agent_run(agent_run_id=run_id)
                 if run is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                 _validate_agent_run(run, run_id, make_agent_conversation_id(
                     namespace=self._namespace, tenant_id=tenant_id, execution_id=execution_id,
                 ), run_seq)
@@ -401,11 +401,11 @@ class StepExecutionHistoryReader:
                                 or value.agent_run_id != run_id
                                 or value.model_request_seq < first
                                 or (run_seq, value.model_request_seq) in selected):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         if value.model_request_seq <= last:
                             selected[(run_seq, value.model_request_seq)] = value
                     if any((run_seq, sequence) not in selected for sequence in range(first, last + 1)):
-                        raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                        raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             if type(store) is ModelInteractionStateStepArchive and (include_content or include_client_requests):
                 for run_seq in dict.fromkeys(run for run, _ in keys):
                     content_loaders[run_seq] = await store.capture_model_interactions(
@@ -428,7 +428,7 @@ class StepExecutionHistoryReader:
                               include_client_requests=include_client_requests,
                           ))
                 if len(values) != len(run_keys):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 resolved.update(zip(run_keys, values))
         return tuple(self._project_model_interaction(
             selected[key], execution_id, key[0], 0, resolved.get(key),
@@ -450,7 +450,7 @@ class StepExecutionHistoryReader:
         }
         record = await self._read_execution(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         limit = validate_page_limit(limit)
         entries = await self._history_tree(record, tenant_id)
         return await self._trace_page(
@@ -474,26 +474,26 @@ class StepExecutionHistoryReader:
         else:
             coordinate, cutoffs = state
         if any((execution, sequence) not in by_identity for execution, sequence, _ in cutoffs):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         captured_counts = {(execution, sequence): count for execution, sequence, count in cutoffs}
         cursor_key: tuple[object, ...] | None = None
         cursor_timestamp: datetime | None = None
         if coordinate is not None:
             source = by_identity.get(coordinate[:2])
             if source is None or coordinate[2] > captured_counts.get(coordinate[:2], 0):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             run_id = make_agent_run_id(namespace=self._namespace, tenant_id=tenant_id,
                                       execution_id=coordinate[0], agent_run_seq=coordinate[1])
             event, = await self._store_for(source.record).list_event_range(agent_run_id=run_id, start=coordinate[2] - 1, end=coordinate[2])
             mapped = _trace_item(source.record, source.agent_run_seq, source.depth, coordinate[2] - 1, event)
             if mapped is None or any(value is not None and mapped.payload.get(name) != value for name, value in filters.items()):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             cursor_timestamp = _event_timestamp(event)
             cursor_key = (cursor_timestamp, source.depth, coordinate[0], coordinate[1], coordinate[2], mapped.payload.get("kind", ""))
 
         async def occurrences(source: _HistorySource, high_water: int) -> AsyncGenerator[_TraceOccurrence, None]:
             if high_water > source.capture.event_count:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             if high_water == 0:
                 return
             run_id = make_agent_run_id(namespace=self._namespace, tenant_id=tenant_id,
@@ -519,7 +519,7 @@ class StepExecutionHistoryReader:
                     return
                 for sequence, event in batch:
                     if source.capture.run is None or event.agent_conversation_id not in {None, source.capture.run.agent_conversation_id}:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     after_timestamp, after_sequence = _event_timestamp(event), sequence
                     mapped = _trace_item(source.record, source.agent_run_seq, source.depth, sequence - 1, event)
                     if mapped is None or any(value is not None and mapped.payload.get(name) != value for name, value in filters.items()):
@@ -589,22 +589,22 @@ class StepExecutionHistoryReader:
                        await self._pending_execution(execution_id, tenant_id=tenant_id))
             if pending is not None:
                 if await authorized_executions.get_header(execution_id, tenant_id=tenant_id) is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 record = pending
             else:
                 # Authorization has completed; this owner read also checks continued existence.
                 value = await authorized_executions.get_view(execution_id, tenant_id=tenant_id)
                 record = None if value is None else value[1]
                 if record is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         else:
             if (authorized_executions is not None
                     and await authorized_executions.get_header(execution_id, tenant_id=tenant_id) is None):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             record = (await self._read_execution_metadata(execution_id, tenant_id=tenant_id)
                       if metadata_only else await self._read_execution(execution_id, tenant_id=tenant_id))
             if record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         entries = await self._history_tree(record, tenant_id, metadata_only=metadata_only)
         current_sources = await self._capture_sources(entries, tenant_id, agent_run_seq, include_pending=True)
         source_by_identity = {
@@ -642,9 +642,9 @@ class StepExecutionHistoryReader:
             ) in fixed_cutoffs
         }
         if len(cutoff_by_identity) != len(fixed_cutoffs):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         if any(identity not in source_by_identity for identity in cutoff_by_identity):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         sources = tuple(
             source
             for source in current_sources
@@ -659,7 +659,7 @@ class StepExecutionHistoryReader:
                 if (source.record.status is ExecutionStatus.SUCCEEDED
                         and source.agent_run_seq == source.record.agent_run_seq
                         and source.record.execution_id not in populated_executions):
-                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
         page = await self._history_page(
             sources,
             cursor_coordinate=cursor_coordinate,
@@ -732,7 +732,7 @@ class StepExecutionHistoryReader:
     ) -> tuple[ExecutionRecord | ExecutionView | ExecutionObservationRecord, ModelInteractionReadBoundary]:
         record = await self._read_execution_observation(execution_id, tenant_id=tenant_id, executions=executions)
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if executions is not self._executions or type(executions) is not ExecutionRepositoryImpl:
             boundary = await self.capture_model_interaction_cutoffs(execution_id, tenant_id=tenant_id)
         else:
@@ -769,14 +769,14 @@ class StepExecutionHistoryReader:
         """Capture committed identities and declared run coverage without tree discovery."""
         record = await self._read_execution_observation(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return await self._capture_model_interaction_cutoffs(execution_id, record, tenant_id=tenant_id)
 
     async def _capture_model_interaction_cutoffs(
         self, execution_id: str, record: ExecutionRecord | ExecutionView | ExecutionObservationRecord, *, tenant_id: str,
     ) -> ModelInteractionReadBoundary:
         if record.agent_run_seq < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         run_ids = tuple(make_agent_run_id(
             namespace=self._namespace, tenant_id=tenant_id,
             execution_id=execution_id, agent_run_seq=sequence,
@@ -790,7 +790,7 @@ class StepExecutionHistoryReader:
         for sequence, run_id in enumerate(run_ids, 1):
             value = captured.get(run_id)
             if value is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if value.run is None:
                 available = False
                 continue
@@ -814,7 +814,7 @@ class StepExecutionHistoryReader:
         async def read() -> tuple[ModelInteractionItem, ...]:
             record = await self._read_execution_observation(execution_id, tenant_id=tenant_id, executions=executions)
             if record is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if executions is not self._executions or type(executions) is not ExecutionRepositoryImpl:
                 return await self.read_model_interaction_metadata(
                     execution_id, tenant_id=tenant_id, agent_run_seq=agent_run_seq,
@@ -842,7 +842,7 @@ class StepExecutionHistoryReader:
         )
         record = await self._read_execution_observation(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return await self._read_model_interaction_metadata(
             execution_id, record, tenant_id=tenant_id, agent_run_seq=agent_run_seq,
             after_model_request_seq=after_model_request_seq,
@@ -854,7 +854,7 @@ class StepExecutionHistoryReader:
         after_model_request_seq: int, through_model_request_seq: int, limit: int,
     ) -> tuple[ModelInteractionItem, ...]:
         if agent_run_seq > record.agent_run_seq:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         count = min(limit, through_model_request_seq - after_model_request_seq)
         if count == 0:
             return ()
@@ -870,7 +870,7 @@ class StepExecutionHistoryReader:
         else:
             run = await store.get_agent_run(agent_run_id=run_id)
         if run is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         _validate_agent_run(run, run_id, make_agent_conversation_id(
             namespace=self._namespace, tenant_id=tenant_id, execution_id=execution_id,
         ), agent_run_seq)
@@ -883,13 +883,13 @@ class StepExecutionHistoryReader:
             if (not isinstance(interaction, (ModelInteractionRecord, StagedModelInteraction)) or interaction.agent_run_id != run_id
                     or interaction.model_request_seq in selected
                     or not after_model_request_seq < interaction.model_request_seq <= after_model_request_seq + count):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             selected[interaction.model_request_seq] = self._project_model_interaction(
                 interaction, execution_id, agent_run_seq, 0, None, include_content=False,
             )
         expected = tuple(range(after_model_request_seq + 1, after_model_request_seq + count + 1))
         if tuple(sorted(selected)) != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return tuple(selected[sequence] for sequence in expected)
 
     async def subscribe_authorized_model_interactions(
@@ -897,7 +897,7 @@ class StepExecutionHistoryReader:
     ) -> ModelInteractionSubscription | None:
         """Keep the post-authorization read without repeating the same owner lookup."""
         if await self._read_execution_observation(execution_id, tenant_id=tenant_id, executions=executions) is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if executions is not self._executions or type(executions) is not ExecutionRepositoryImpl:
             return await self.subscribe_model_interactions(execution_id, tenant_id=tenant_id)
         return self._subscribe_model_interactions(execution_id, tenant_id=tenant_id)
@@ -906,7 +906,7 @@ class StepExecutionHistoryReader:
         self, execution_id: str, *, tenant_id: str,
     ) -> ModelInteractionSubscription | None:
         if await self._read_execution_observation(execution_id, tenant_id=tenant_id) is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return self._subscribe_model_interactions(execution_id, tenant_id=tenant_id)
 
     def _subscribe_model_interactions(
@@ -942,7 +942,7 @@ class StepExecutionHistoryReader:
         limit = validate_page_limit(limit)
         record = await self._read_execution_metadata(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         entries = await self._recursive_history_tree(
             record, tenant_id, include_children=agent_run_seq is None, metadata_only=True,
         )
@@ -966,7 +966,7 @@ class StepExecutionHistoryReader:
                 explicit_cutoffs is not None
                 and explicit_cutoffs != cursor_cutoffs
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             fixed_cutoffs = cursor_cutoffs
         else:
             cursor_coordinate = None
@@ -982,9 +982,9 @@ class StepExecutionHistoryReader:
             for value in fixed_cutoffs
         }
         if len(cutoff_by_identity) != len(fixed_cutoffs):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         if any(identity not in source_by_identity for identity in cutoff_by_identity):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         sources = tuple(
             source
             for source in current_sources
@@ -998,7 +998,7 @@ class StepExecutionHistoryReader:
                 or cursor_coordinate[:2] not in cutoff_by_identity
                 or cursor_coordinate[2] > cutoff_by_identity[cursor_coordinate[:2]]
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cursor_prefix = None if cursor_source is None else cursor_source.merge_prefix
 
         page: list[_InteractionOccurrence] = []
@@ -1049,12 +1049,12 @@ class StepExecutionHistoryReader:
                     agent_run_id=agent_run_id, after_model_request_seq=after_model_request_seq, limit=fetch_limit,
                 )
             if len(interactions) != fetch_limit:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for expected_sequence, interaction in enumerate(interactions, after_model_request_seq + 1):
                 if (not isinstance(interaction, (ModelInteractionRecord, StagedModelInteraction))
                         or interaction.agent_run_id != agent_run_id
                         or interaction.model_request_seq != expected_sequence):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 page.append(
                     _InteractionOccurrence(
                         (*source.merge_prefix, interaction.model_request_seq),
@@ -1078,7 +1078,7 @@ class StepExecutionHistoryReader:
                         include_client_requests=include_client_requests, include_content=include_content,
                     ))
                 if len(resolved_values) != len(occurrence_group):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             else:
                 resolved_values = (None,) * len(occurrence_group)
             for occurrence, resolved_context in zip(
@@ -1132,7 +1132,7 @@ class StepExecutionHistoryReader:
         limit = validate_page_limit(limit)
         record = await self._read_execution(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
 
         cursor_state = _decode_attachment_fact_cursor(
             cursor,
@@ -1150,11 +1150,11 @@ class StepExecutionHistoryReader:
         if view is not None:
             raw_attachments = view.get("attachments", [])
             if not isinstance(raw_attachments, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for occurrence in _attachment_occurrences(record.execution_id, raw_attachments):
                 fact = occurrence.item
                 if fact.fact != "accepted":
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 accepted_ids.add(fact.attachment_id)
                 if after_key is None or occurrence.key > after_key:
                     facts.append(occurrence)
@@ -1165,12 +1165,12 @@ class StepExecutionHistoryReader:
             current = {value.agent_run_seq: value.model_request_seq for value in boundary.cutoffs}
             sequences = tuple(current) if fixed_cutoffs is None else tuple(sorted(fixed_cutoffs))
             if any(sequence not in current for sequence in sequences):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             agent_run_high_waters: list[tuple[int, str, int]] = []
             for agent_run_seq in sequences:
                 high_water = current[agent_run_seq] if fixed_cutoffs is None else fixed_cutoffs[agent_run_seq]
                 if high_water > current[agent_run_seq]:
-                    raise AIError(ErrorCode.CURSOR_INVALID)
+                    raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
                 cutoffs.append((agent_run_seq, high_water))
                 agent_run_high_waters.append((agent_run_seq, make_agent_run_id(
                     namespace=self._namespace, tenant_id=tenant_id, execution_id=execution_id,
@@ -1185,7 +1185,7 @@ class StepExecutionHistoryReader:
                         agent_run_id=agent_run_id, after_model_request_seq=after_sequence, limit=batch_limit,
                     )
                     if len(values) != batch_limit:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     for value in values:
                         if (
                             not isinstance(
@@ -1194,7 +1194,7 @@ class StepExecutionHistoryReader:
                             or value.agent_run_id != agent_run_id
                             or value.model_request_seq != after_sequence + 1
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         after_sequence = value.model_request_seq
                         for occurrence in _attachment_occurrences(
                             record.execution_id,
@@ -1243,7 +1243,7 @@ class StepExecutionHistoryReader:
             tenant_id=tenant_id,
         )
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         if record.binding_kind == "task":
             return UsageSummary()
 
@@ -1254,10 +1254,10 @@ class StepExecutionHistoryReader:
             fixed_cutoffs = list(boundary.cutoffs)
         else:
             if any(value.execution_id != record.execution_id for value in explicit_cutoffs):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             fixed_cutoffs = list(explicit_cutoffs)
         if any(value.agent_run_seq not in current_cutoffs for value in fixed_cutoffs):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
 
         logical_requests = 0
         succeeded_requests = 0
@@ -1282,7 +1282,7 @@ class StepExecutionHistoryReader:
                 agent_run_seq=cutoff.agent_run_seq,
             )
             if cutoff.model_request_seq > current_cutoffs[cutoff.agent_run_seq]:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             after_sequence = 0
             while after_sequence < cutoff.model_request_seq:
                 batch_limit = min(500, cutoff.model_request_seq - after_sequence)
@@ -1292,16 +1292,16 @@ class StepExecutionHistoryReader:
                     limit=batch_limit,
                 )
                 if len(values) != batch_limit:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 for raw in values:
                     if not isinstance(raw, (ModelInteractionRecord, StagedModelInteraction)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     expected = after_sequence + 1
                     if (
                         raw.agent_run_id != agent_run_id
                         or raw.model_request_seq != expected
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     after_sequence = raw.model_request_seq
                     logical_requests += 1
                     if raw.duration_ns is None:
@@ -1319,7 +1319,7 @@ class StepExecutionHistoryReader:
                     elif raw.status == "INTERRUPTED":
                         interrupted_requests += 1
                     else:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     if raw.output_retry_index is not None:
                         output_correction_retries += 1
                     request_usage = raw.usage
@@ -1368,23 +1368,23 @@ class StepExecutionHistoryReader:
         stream_responses = None
         if include_content or include_client_requests:
             if not isinstance(resolved, tuple) or len(resolved) != 5:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             request_messages, response_messages, envelope_raw, resolved_client_requests, stream_responses = resolved
             if include_client_requests:
                 client_requests = resolved_client_requests
             if include_content and request_messages is None and interaction.request_context is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if include_content and interaction.request_context is not None:
             if not isinstance(request_messages, tuple) or not isinstance(
                 envelope_raw, bytes
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             try:
                 envelope = json.loads(envelope_raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             if not isinstance(envelope, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             request = {
                 "messages": project_public_messages(request_messages),
                 **dict(envelope),
@@ -1401,7 +1401,7 @@ class StepExecutionHistoryReader:
             if isinstance(current, ModelRequest) and isinstance(current.metadata, Mapping) and PRELOAD_SKILL_READS_METADATA_KEY in current.metadata:
                 raw_receipts = current.metadata[PRELOAD_SKILL_READS_METADATA_KEY]
                 if not isinstance(raw_receipts, list):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 request["preload_skill_reads"] = [SkillReadReceipt.from_payload(item).to_payload() for item in raw_receipts]
         if include_content and response_messages is not None:
             projected = project_public_messages(response_messages)
@@ -1409,7 +1409,7 @@ class StepExecutionHistoryReader:
         stream_attempts = None
         if interaction.stream_attempts is not None:
             if include_content and (stream_responses is None or len(stream_responses) != len(interaction.stream_attempts)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             stream_attempts = []
             for index, attempt in enumerate(interaction.stream_attempts):
                 partial = None
@@ -1470,16 +1470,16 @@ class StepExecutionHistoryReader:
                 continue
             call_id = event.tool_call_id
             if call_id is None or not call_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             event_request_seq = _event_model_request_seq(event)
             if event_request_seq is not None:
                 if call_id in requests and requests[call_id] != event_request_seq:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 requests[call_id] = event_request_seq
             timestamp = _event_timestamp(event)
             raw_duration = event.metadata.get(DURATION_NS_METADATA_KEY)
             if raw_duration is not None and not raw_duration.isdigit():
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if (event.event_type == "TOOL_CALL_FAILED"
                     and event.metadata.get(TOOL_ERROR_CODE_METADATA_KEY) == ErrorCode.TOOL_EFFECT_UNKNOWN.value):
                 continue
@@ -1488,11 +1488,11 @@ class StepExecutionHistoryReader:
                 value[4] = event_request_seq
             if event.event_type == "TOOL_CALL_STARTED":
                 if value[0] is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 value[0] = timestamp
                 continue
             if value[1] is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             value[1] = timestamp
             if raw_duration is not None:
                 value[2] = int(raw_duration)
@@ -1531,7 +1531,7 @@ class StepExecutionHistoryReader:
         if cursor_coordinate is not None:
             cursor_source = source_by_identity.get(cursor_coordinate[:2])
             if cursor_source is None:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
 
         cursor_prefix = None if cursor_source is None else cursor_source.merge_prefix
         page: list[_HistoryOccurrence] = []
@@ -1545,10 +1545,10 @@ class StepExecutionHistoryReader:
             identity = (source.record.execution_id, source.agent_run_seq)
             high_waters_for_source = high_waters.get(identity)
             if high_waters_for_source is None:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             message_high_water, event_high_water, tail_keys = high_waters_for_source
             if start_message_index > message_high_water:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             iterator = self._iter_history_source(
                 source, tenant_id=tenant_id, start_message_index=start_message_index,
                 end_message_index=message_high_water, event_high_water=event_high_water,
@@ -1612,7 +1612,7 @@ class StepExecutionHistoryReader:
             store=self._store_for(source.record),
         )
         if event_high_water > source.capture.event_count:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         inline_events = source.capture.inline_events
         if inline_events is not None:
             inline_events = inline_events[:event_high_water]
@@ -1633,7 +1633,7 @@ class StepExecutionHistoryReader:
                         or any(index >= len(message.parts) or not isinstance(message.parts[index], ToolCallPart)
                                for index in replayed_indices)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 projected = _history_parts(
                     message,
                     staged_keys=(
@@ -1644,7 +1644,7 @@ class StepExecutionHistoryReader:
                 )
                 item_offset = start_item_offset if first else 0
                 if first and item_offset > len(projected):
-                    raise AIError(ErrorCode.CURSOR_INVALID)
+                    raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
                 first = False
                 if tool_call_id is None and part_index is None and item_offset == len(projected):
                     yield message_index, message, item_offset, None
@@ -1691,7 +1691,7 @@ class StepExecutionHistoryReader:
                         or any(index >= len(message.parts) or not isinstance(message.parts[index], ToolCallPart)
                                for index in replayed_indices)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     if value is None or value.part_index in replayed_indices:
                         continue
                     metadata = (
@@ -1709,7 +1709,7 @@ class StepExecutionHistoryReader:
                         original_sequences = tuple(sequence for sequence, request in responses.items()
                                                    if request == tool_request and sequence < message_index + 1)
                         if len(original_sequences) > 1:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         if original_sequences:
                             original_sequence = original_sequences[0]
                             original_response = original_responses.get(original_sequence)
@@ -1718,17 +1718,17 @@ class StepExecutionHistoryReader:
                                     agent_run_id=agent_run_id, start=original_sequence - 1, end=original_sequence,
                                 )]
                                 if len(original_messages) != 1 or not isinstance(original_messages[0], ModelResponse):
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                                 original_response = original_messages[0]
                                 original_responses[original_sequence] = original_response
                             original_calls = [part for part in original_response.parts
                                               if isinstance(part, ToolCallPart) and part.tool_call_id == value.tool_call_id]
                             if (len(original_calls) != 1 or original_calls[0].tool_name != value.tool_name
                                     or original_calls[0].args_as_dict() != value.content):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                             continue
                     if origin_request is not None and tool_request is not None and origin_request != tool_request:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     if origin_request is None:
                         origin_request = tool_request
                     origin_step = None if origin_request is None else request_steps.get(origin_request)
@@ -1784,7 +1784,7 @@ class StepExecutionHistoryReader:
                         if (operation.execution_id != source.record.execution_id
                                 or operation.tool_call_id in operations
                                 or requested.get(operation.tool_call_id) != operation.tool_operation_id):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         operations[operation.tool_call_id] = operation
                 for occurrence in selected:
                     operation = operations.get(occurrence.item.tool_call_id)
@@ -1804,7 +1804,7 @@ class StepExecutionHistoryReader:
             await candidate_items.aclose()
             await messages.aclose()
         if from_cursor and not saw_message:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         if (
             not saw_message
             and source.record.status is ExecutionStatus.SUCCEEDED
@@ -1819,14 +1819,14 @@ class StepExecutionHistoryReader:
                           agent_run_id=agent_run_id, start=0, end=event_high_water,
                       ))
             if tuple(event.event_type for event in events) != ("AGENT_RUN_STARTED", "AGENT_RUN_SUCCEEDED"):
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
 
     async def _message_range(
         self, agent_run_id: str, *, store: _ExecutionHistoryStore, start: int, end: int,
         from_cursor: bool, capture: AgentRunHistoryCapture, batch_size: int,
     ) -> AsyncIterator[object]:
         if start < 0 or end < start or end > capture.message_count or from_cursor and start == end:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         complete_end = min(end, capture.transcript_message_count)
         # The caller stops after enough projected items; do not materialize the
         # remaining transcript before its first page can be returned.
@@ -1838,7 +1838,7 @@ class StepExecutionHistoryReader:
         if end > capture.transcript_message_count:
             pending = await store.read_pending_message(capture)
             if pending is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             yield pending
 
     async def transcript(
@@ -1847,10 +1847,10 @@ class StepExecutionHistoryReader:
         limit = validate_page_limit(limit)
         record = await self._read_execution(execution_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         if record.agent_run_seq == 0:
             if record.status is ExecutionStatus.SUCCEEDED:
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
             return Page((), None)
         await self._history_tree(record, tenant_id)
         cursor_state = _decode_transcript_cursor(
@@ -1888,24 +1888,24 @@ class StepExecutionHistoryReader:
                     agent_run_seq=agent_run_seq,
                 )
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
 
         captured = await self._store_for(record).capture_history((agent_run_id,), include_pending=True)
         capture = captured.get(agent_run_id)
         if capture is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         run = capture.run
         if run is None:
             if cursor is not None:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             if record.status is ExecutionStatus.SUCCEEDED:
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
             return Page((), None)
         if cursor_state is None:
             high_water = capture.message_count
             tail_keys = capture.pending_keys
         elif (capture.message_count) < high_water:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         _validate_agent_run(
             run,
             agent_run_id,
@@ -1953,7 +1953,7 @@ class StepExecutionHistoryReader:
         )
         if not projected:
             if record.status is ExecutionStatus.SUCCEEDED:
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
             return Page((), None)
         selected = tuple(
             TranscriptItem(execution_id, source_message_index + 1, value)
@@ -1999,11 +1999,11 @@ class StepExecutionHistoryReader:
         for record, depth, sequence, run_id in candidates:
             capture = captured.get(run_id)
             if capture is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             run = capture.run
             if run is None:
                 if record.status is ExecutionStatus.SUCCEEDED and sequence == record.agent_run_seq:
-                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
                 continue
             _validate_agent_run(run, run_id, make_agent_conversation_id(
                 namespace=self._namespace, tenant_id=tenant_id, execution_id=record.execution_id,
@@ -2015,9 +2015,9 @@ class StepExecutionHistoryReader:
             ))
         for record, _depth in entries:
             if record.agent_run_seq < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if record.agent_run_seq == 0 and record.status is ExecutionStatus.SUCCEEDED:
-                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
         sources.sort(key=lambda value: value.merge_prefix)
         return sources
 
@@ -2029,14 +2029,14 @@ class StepExecutionHistoryReader:
                 selected.parent_execution_id is None
                 or selected.root_execution_id == selected.execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return [(selected, 1)]
         if (
             selected.parent_execution_id is not None
             or selected.lineage_kind.value
             not in {"RUN", "RETRY", "FORK", "SESSION_RESUME"}
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         result: list[tuple[ExecutionRecord | ExecutionView, int]] = [(selected, 0)]
         visited = {selected.execution_id}
@@ -2050,7 +2050,7 @@ class StepExecutionHistoryReader:
                 or child.parent_execution_id != selected.execution_id
                 or child.root_execution_id != selected.root_execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             visited.add(child.execution_id)
             result.append((child, 1))
         return result
@@ -2065,14 +2065,14 @@ class StepExecutionHistoryReader:
                 selected.parent_execution_id is None
                 or selected.root_execution_id == selected.execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return [(selected, 1)]
         if (
             selected.parent_execution_id is not None
             or selected.lineage_kind.value
             not in {"RUN", "RETRY", "FORK", "SESSION_RESUME"}
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         result: list[tuple[ExecutionRecord | ExecutionView, int]] = [(selected, 0)]
         if not include_children:
@@ -2091,7 +2091,7 @@ class StepExecutionHistoryReader:
                     or child.parent_execution_id != parent.execution_id
                     or child.root_execution_id != selected.root_execution_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 visited.add(child.execution_id)
                 result.append((child, depth + 1))
                 pending.append((child, depth + 1))
@@ -2127,13 +2127,13 @@ class StepSessionHistoryReader:
         limit = validate_page_limit(limit)
         if continuation_agent_run_id is None:
             if cursor is not None:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             return Page((), None)
         continuation_message_count: int | None = None
         if self._sessions is not None:
             session = await self._sessions.get(session_id, tenant_id=tenant_id)
             if session is None or session.continuation is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             current = session.continuation
             current_history_id = current.history_id or session.history_id
             if (
@@ -2141,7 +2141,7 @@ class StepSessionHistoryReader:
                 or continuation_history_id is not None
                 and current_history_id != continuation_history_id
             ):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             continuation_message_count = current.message_count
         cursor_values = None if cursor is None else _decode_session_history_cursor(
             cursor,
@@ -2161,14 +2161,14 @@ class StepSessionHistoryReader:
             else continuation_agent_run_id
         )
         if cursor_values is not None and cursor_values[0] != requested_history_id:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cursor_high_water = None if cursor_values is None else cursor_values[1]
         message_index = 0 if cursor_values is None else cursor_values[2]
         item_offset = 0 if cursor_values is None else cursor_values[3]
         if history_store is not None:
             history_id = continuation_history_id
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             physical_total = await history_store.session_message_count(
                 history_id,
                 tenant_id=tenant_id,
@@ -2189,23 +2189,23 @@ class StepSessionHistoryReader:
                     or checkpoint.agent_run_id != continuation_agent_run_id
                     or checkpoint.state != "complete"
                 ):
-                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
                 if (
                     isinstance(continuation_message_count, bool)
                     or not isinstance(continuation_message_count, int)
                     or continuation_message_count < 0
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if continuation_message_count > physical_total:
-                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                    raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
                 total_messages = continuation_message_count
             if cursor_high_water is None:
                 if cursor_values is not None and continuation_message_count is not None:
-                    raise AIError(ErrorCode.CURSOR_INVALID)
+                    raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             elif cursor_high_water != total_messages:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             if message_index > total_messages:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             messages = history_store.iter_session_message_range(
                 history_id,
                 tenant_id=tenant_id,
@@ -2216,27 +2216,27 @@ class StepSessionHistoryReader:
             history_id = continuation_agent_run_id
             run = await self._store.get_agent_run(agent_run_id=continuation_agent_run_id)
             if run is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             if run.agent_run_id != continuation_agent_run_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             checkpoint = await self._store.latest_checkpoint(
                 agent_run_id=continuation_agent_run_id,
                 include_interrupted=True,
             )
             if checkpoint is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             if (
                 checkpoint.agent_run_id != continuation_agent_run_id
                 or checkpoint.agent_conversation_id != run.agent_conversation_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if checkpoint.state != "complete":
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             total_messages = len(checkpoint.messages)
             if cursor_high_water is not None and cursor_high_water != total_messages:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             if message_index > total_messages:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             messages = _iter_sequence(checkpoint.messages, start=message_index)
         projected, next_coordinate = await _read_projected_page(
             messages,
@@ -2328,12 +2328,12 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     duration_ns = event.metadata.get(DURATION_NS_METADATA_KEY)
     if duration_ns is not None:
         if not duration_ns.isdigit():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         payload["duration_ns"] = int(duration_ns)
     message_seq = event.metadata.get(MESSAGE_SEQ_METADATA_KEY)
     if message_seq is not None:
         if event.event_type != "MODEL_REQUEST_SUCCEEDED" or not message_seq.isdigit() or int(message_seq) < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         payload["message_seq"] = int(message_seq)
     model_request_seq = _event_model_request_seq(event)
     request_purpose = event.metadata.get(REQUEST_PURPOSE_METADATA_KEY)
@@ -2344,7 +2344,7 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     retry_value = event.metadata.get(OUTPUT_RETRY_INDEX_METADATA_KEY)
     if retry_value is not None:
         if not retry_value.isdigit() or int(retry_value) < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         payload["output_retry_index"] = int(retry_value)
     if kind == "MODEL_RESPONSE":
         payload["token_usage"] = (
@@ -2374,33 +2374,33 @@ def _request_associations(
             event.event_type != "MODEL_REQUEST_SUCCEEDED" or request is None
             or MESSAGE_SEQ_METADATA_KEY not in event.metadata
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if request is None:
             continue
         if request in steps and steps[request] != event.step_index:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         steps[request] = event.step_index
         raw = event.metadata.get(MESSAGE_SEQ_METADATA_KEY)
         if raw is None:
             continue
         if event.event_type != "MODEL_REQUEST_SUCCEEDED" or not raw.isdigit() or int(raw) < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         message = int(raw)
         if message in responses and responses[message] != request:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         responses[message] = request
         if raw_replays is not None:
             try:
                 indices = json.loads(raw_replays)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             if (not isinstance(indices, list)
                     or any(isinstance(index, bool) or not isinstance(index, int) or index < 0 for index in indices)
                     or indices != sorted(set(indices))):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             frozen = tuple(indices)
             if message in replayed_parts and replayed_parts[message] != frozen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             replayed_parts[message] = frozen
     return responses, steps, replayed_parts
 
@@ -2410,7 +2410,7 @@ def _event_model_request_seq(event: StepEvent) -> "int | None":
     if raw is None:
         return None
     if not raw.isdigit() or int(raw) < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return int(raw)
 
 
@@ -2438,7 +2438,7 @@ def _metadata_token(
     if raw is None:
         return None
     if not raw.isdigit():
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return int(raw)
 
 
@@ -2450,7 +2450,7 @@ def _validate_agent_run(
         or run.agent_conversation_id != agent_conversation_id
         or run.metadata.get("agent_run_seq") != str(sequence)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _event_timestamp(event: StepEvent) -> datetime:
@@ -2492,13 +2492,13 @@ def _decode_attachment_fact_cursor(
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         payload.revision != 0
         or not isinstance(value, dict)
         or set(value) != {"after", "cutoffs"}
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     after = value.get("after")
     raw_cutoffs = value.get("cutoffs")
     if (
@@ -2515,7 +2515,7 @@ def _decode_attachment_fact_cursor(
         or after[0] == 0 and after[2] != "accepted"
         or not isinstance(raw_cutoffs, list)
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     cutoffs: list[tuple[int, int]] = []
     previous = 0
     for raw in raw_cutoffs:
@@ -2530,11 +2530,11 @@ def _decode_attachment_fact_cursor(
             or not isinstance(raw[1], int)
             or raw[1] < 0
         ):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cutoffs.append((raw[0], raw[1]))
         previous = raw[0]
     if after[0] and after[1] > dict(cutoffs).get(after[0], 0):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return (after[0], after[1], after[2], after[3], after[4]), tuple(cutoffs)
 
 
@@ -2574,7 +2574,7 @@ def _attachment_occurrences(
     counts: dict[tuple[str, str], int] = {}
     for raw in attachments:
         if not isinstance(raw, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         fact = _project_attachment_fact(
             execution_id, raw, agent_run_seq=agent_run_seq,
             model_request_seq=model_request_seq, step_index=step_index,
@@ -2620,7 +2620,7 @@ def _project_attachment_fact(
             ),
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _model_interaction_filter_digest(
@@ -2651,13 +2651,13 @@ def _normalize_usage_cutoffs(
             )
         )
     except (AttributeError, TypeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         any(not isinstance(item, UsageReadCutoff) for item in normalized)
         or len({(item.execution_id, item.agent_run_seq) for item in normalized})
         != len(normalized)
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return normalized
 
 
@@ -2681,13 +2681,13 @@ def _decode_model_interaction_cursor(
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         payload.revision != 0
         or not isinstance(value, Mapping)
         or set(value) != {"position", "cutoffs"}
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     coordinate = value["position"]
     raw_cutoffs = value["cutoffs"]
     if (
@@ -2703,7 +2703,7 @@ def _decode_model_interaction_cursor(
         or coordinate[2] < 1
         or not isinstance(raw_cutoffs, list)
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     cutoffs: list[UsageReadCutoff] = []
     for raw in raw_cutoffs:
         if (
@@ -2718,11 +2718,11 @@ def _decode_model_interaction_cursor(
             or not isinstance(raw[2], int)
             or raw[2] < 0
         ):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cutoffs.append(UsageReadCutoff(raw[0], raw[1], raw[2]))
     normalized = _normalize_usage_cutoffs(tuple(cutoffs))
     if normalized is None:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return (coordinate[0], coordinate[1], coordinate[2]), normalized
 
 
@@ -2736,7 +2736,7 @@ def _model_interaction_cursor(
 ) -> str:
     normalized = _normalize_usage_cutoffs(cutoffs)
     if normalized is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -2769,9 +2769,9 @@ def _decode_position(position: str, size: int) -> list[object]:
     try:
         value = json.loads(position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if not isinstance(value, list) or len(value) != size:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return value
 
 
@@ -2797,13 +2797,13 @@ def _decode_history_cursor(
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         payload.revision != 0
         or not isinstance(value, Mapping)
         or set(value) != {"position", "cutoffs"}
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     coordinate = value["position"]
     raw_cutoffs = value["cutoffs"]
     if (
@@ -2822,7 +2822,7 @@ def _decode_history_cursor(
         or coordinate[3] < 0
         or not isinstance(raw_cutoffs, list)
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     cutoffs: list[tuple[str, int, int, int, tuple[str, ...]]] = []
     for raw in raw_cutoffs:
         if (
@@ -2843,11 +2843,11 @@ def _decode_history_cursor(
             or any(not isinstance(key, str) or not key for key in raw[4])
             or len(set(raw[4])) != len(raw[4])
         ):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cutoffs.append((raw[0], raw[1], raw[2], raw[3], tuple(raw[4])))
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return (
         (coordinate[0], coordinate[1], coordinate[2], coordinate[3]),
         normalized,
@@ -2864,7 +2864,7 @@ def _history_cursor(
 ) -> str:
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -2911,13 +2911,13 @@ def _decode_trace_cursor(
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (
         payload.revision != 0
         or not isinstance(value, Mapping)
         or set(value) != {"position", "cutoffs"}
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     coordinate = value["position"]
     raw_cutoffs = value["cutoffs"]
     if (
@@ -2933,7 +2933,7 @@ def _decode_trace_cursor(
         or coordinate[2] < 1
         or not isinstance(raw_cutoffs, list)
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     cutoffs: list[tuple[str, int, int]] = []
     for raw in raw_cutoffs:
         if (
@@ -2948,11 +2948,11 @@ def _decode_trace_cursor(
             or not isinstance(raw[2], int)
             or raw[2] < 0
         ):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         cutoffs.append((raw[0], raw[1], raw[2]))
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return (coordinate[0], coordinate[1], coordinate[2]), normalized
 
 
@@ -2966,7 +2966,7 @@ def _trace_cursor(
 ) -> str:
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -3030,7 +3030,7 @@ def _decode_transcript_cursor(
         or any(not isinstance(key, str) or not key for key in coordinate[5])
         or len(set(coordinate[5])) != len(coordinate[5])
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return (
         coordinate[0],
         coordinate[1],
@@ -3060,7 +3060,7 @@ def _transcript_cursor(
         or message_index > high_water
         or item_offset < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -3108,9 +3108,9 @@ def _decode_session_history_cursor(
     try:
         coordinate = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if not isinstance(coordinate, list) or len(coordinate) not in {3, 4}:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     if len(coordinate) == 3:
         history_id, message_index, item_offset = coordinate
         high_water = None
@@ -3133,7 +3133,7 @@ def _decode_session_history_cursor(
         or not isinstance(item_offset, int)
         or item_offset < 0
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return history_id, high_water, message_index, item_offset
 
 
@@ -3168,7 +3168,7 @@ def _select_message_parts(
     message: object, staged_keys: tuple[str, ...], selected_keys: tuple[str, ...]
 ) -> object:
     if not isinstance(message, (ModelRequest, ModelResponse)):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     keys = staged_keys or tuple(
         f"tool_result:{part.tool_call_id}"
         if isinstance(part, ToolReturnPart)
@@ -3179,7 +3179,7 @@ def _select_message_parts(
     try:
         return replace(message, parts=[by_key[key] for key in selected_keys])
     except KeyError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
 
 
 def _history_parts(
@@ -3209,7 +3209,7 @@ def _history_parts(
     try:
         return tuple(by_key[key] for key in selected_keys)
     except KeyError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
 
 
 def _project_message(message: object) -> tuple[_ProjectedHistoryItem, ...]:

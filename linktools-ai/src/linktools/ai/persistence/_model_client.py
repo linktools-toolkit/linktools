@@ -82,9 +82,9 @@ async def capture_client_requests(
     load_ranges = None
     if roots:
         if history is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
         if runtime_domain is not PersistenceDomain.TRACE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         archive = await history.content_archive()
         load_ranges = await archive.capture_ranges(roots, codec="model-client-body")
 
@@ -101,17 +101,17 @@ async def capture_client_requests(
                 encoded = archived[body.content]
             else:
                 if body.content.source_domain not in {None, runtime_domain}:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 payload = body.content.payload
                 if history is None:
                     if payload.kind != "inline":
-                        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                        raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
                     try:
                         encoded = payload.decode()
                     except (TypeError, ValueError) as error:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                     if not isinstance(encoded, bytes):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 else:
                     encoded = await history.read_payload(payload)
             return decode_payload_bytes(

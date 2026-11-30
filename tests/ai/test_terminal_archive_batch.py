@@ -245,7 +245,7 @@ async def test_terminal_archive_batch_preserves_tool_history_and_caller_proofs(
             result = await mutate(stores, callback)
             if lost_ack and not lost and isinstance(result, ExecutionTerminalCommitResult):
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         monkeypatch.setattr(group, "mutate", lose_response)
@@ -409,7 +409,7 @@ async def test_terminal_archive_batch_keeps_distinct_content_scopes_independent(
                 archive_baselines.append(await content.store.read(lambda tx: tx.scan_records()))
 
             async def reject_owner(*args, **kwargs):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
             monkeypatch.setattr(conversation, "materialize_checkpoint_in_transaction", reject_owner)
             with pytest.raises(AIError) as raised:

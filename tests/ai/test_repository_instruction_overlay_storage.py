@@ -115,7 +115,7 @@ async def test_overlay_commit_uses_durable_readback_without_replacing_a_newer_fr
                 execution_id: str, *, tenant_id: str, expected_revision: int, next_record: ExecutionRecord,
             ) -> ExecutionRecord:
                 await original(execution_id, tenant_id=tenant_id, expected_revision=expected_revision, next_record=next_record)
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
             monkeypatch.setattr(repository, "compare_and_swap", committed_then_lost)
             committed = await port.commit_repository_instruction_overlay(execution, first)

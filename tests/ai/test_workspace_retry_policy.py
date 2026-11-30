@@ -89,7 +89,7 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
     tool = capability.get_toolset().tools[name]
 
     for code, message in _RETRY_MESSAGES.items():
-        error = error_type(code)
+        error = error_type(code, safe_details={})
         if code in rejected_codes and (
             not effectful or isinstance(error, WorkspaceOperationRejected)
         ):
@@ -117,7 +117,7 @@ async def test_workspace_conflict_retry_is_scoped_to_each_guarded_write(
     arguments: dict[str, object],
     error_type: type[AIError],
 ) -> None:
-    error = error_type(ErrorCode.STORAGE_CONFLICT)
+    error = error_type(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def reject(*args: object, **kwargs: object) -> str:
         raise error

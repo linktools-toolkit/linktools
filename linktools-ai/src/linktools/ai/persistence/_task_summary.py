@@ -29,7 +29,7 @@ class _TaskSummary:
             counts[node.status] += 1
             if node.status in {TaskStatus.FAILED, TaskStatus.BLOCKED}:
                 if node.node_id not in policies:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if policies[node.node_id] == "propagate":
                     failed += node.status is TaskStatus.FAILED
                     blocked += node.status is TaskStatus.BLOCKED
@@ -41,16 +41,16 @@ class _TaskSummary:
             return None
         raw = record.data["task_summary"]
         if not isinstance(raw, Mapping) or not {"counts", "propagated_failed", "propagated_blocked"}.issubset(raw):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         counts = raw["counts"]
         if not isinstance(counts, Mapping) or not set(counts).issubset({status.value for status in TaskStatus}):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         values = (*counts.values(), raw["propagated_failed"], raw["propagated_blocked"])
         if any(type(value) is not int or value < 0 for value in values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         result = cls({status: counts.get(status.value, 0) for status in TaskStatus}, raw["propagated_failed"], raw["propagated_blocked"])
         if result.propagated_failed > result.counts[TaskStatus.FAILED] or result.propagated_blocked > result.counts[TaskStatus.BLOCKED]:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return result
 
     def attach(self, record: StoredRecord) -> StoredRecord:
@@ -63,7 +63,7 @@ class _TaskSummary:
     def transition(self, before: TaskNodeView, after: TaskNodeView, definition: TaskNode) -> "_TaskSummary":
         counts = dict(self.counts)
         if counts[before.status] < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         counts[before.status] -= 1
         counts[after.status] += 1
         propagate = definition.failure_policy == "propagate"
@@ -89,4 +89,4 @@ class _TaskSummary:
 
     def validate(self, states: tuple[TaskNodeView, ...], definitions: tuple[TaskNode, ...]) -> None:
         if self != self.build(states, definitions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})

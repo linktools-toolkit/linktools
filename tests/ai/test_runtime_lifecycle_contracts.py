@@ -84,6 +84,7 @@ async def _compose(**_kwargs: object) -> _Components:
         raise AIError(
             ErrorCode.STORAGE_RECOVERY_REQUIRED,
             "cleanup secret should not replace body",
+            safe_details={},
         )
 
     _kwargs["lifecycle"].close = close

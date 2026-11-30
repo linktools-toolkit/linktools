@@ -73,7 +73,7 @@ async def test_cancellation_during_final_cleanup_finishes_every_owned_resource(
 
 @pytest.mark.asyncio
 async def test_cleanup_keeps_sandbox_failure_and_closes_remaining_connections() -> None:
-    failure = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+    failure = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
     closed: list[str] = []
 
     class Failed:
@@ -97,7 +97,7 @@ async def test_cleanup_keeps_sandbox_failure_and_closes_remaining_connections() 
 @pytest.mark.parametrize("failure", (
     RuntimeError("internal state invariant"),
     ValueError("implementation bug"),
-    AIError(ErrorCode.CAPABILITY_CONFLICT),
+    AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={}),
     asyncio.CancelledError(),
 ))
 async def test_connection_boundary_preserves_internal_typed_and_cancelled_errors(
@@ -143,8 +143,8 @@ async def test_sdk_untyped_negotiation_failures_are_safe_connection_errors(
     ErrorCode.MCP_CLEANUP_FAILED, ErrorCode.SANDBOX_CLEANUP_FAILED,
 ))
 def test_execution_keeps_primary_error_and_secondary_cleanup_code(code: ErrorCode) -> None:
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
-    primary.__cause__ = AIError(code)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+    primary.__cause__ = AIError(code, safe_details={})
     result = _with_cleanup_diagnostic(primary, primary)
     assert result.code is ErrorCode.TOOL_EFFECT_UNKNOWN
     assert result.safe_details == {"secondary_error_code": code.value}
@@ -166,7 +166,7 @@ async def test_wrapper_exit_cleanup_does_not_replace_primary_failure(
     toolset = _discovery()
     close = AsyncMock()
     monkeypatch.setattr(toolset.client, "close", close)
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
     with pytest.raises(AIError) as raised:
         try:
             raise primary
@@ -210,7 +210,7 @@ async def test_asset_projection_cleanup_follows_proven_process_shutdown(
         async def close(self) -> None:
             closed.append("session")
             if session_failure:
-                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
 
     class Materializer:
         async def close(self) -> None:
@@ -234,8 +234,8 @@ async def test_unconfirmed_host_process_cleanup_retains_asset_projection() -> No
         async def close(self) -> None:
             pytest.fail("resources may still be in use")
 
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
-    primary.__cause__ = AIError(ErrorCode.MCP_CLEANUP_FAILED)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
+    primary.__cause__ = AIError(ErrorCode.MCP_CLEANUP_FAILED, safe_details={})
     cancellation = asyncio.CancelledError()
     cancellation.__context__ = primary
     await _cleanup_agent_run_resources(None, cancellation, materializer=Materializer())
@@ -253,7 +253,7 @@ async def test_asset_cleanup_fault_survives_safe_primary_error_serialization() -
         async def close(self) -> None:
             raise cleanup
 
-    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+    primary = AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
     with pytest.raises(AIError) as raised:
         await _cleanup_agent_run_resources(None, primary, materializer=Materializer())
     assert raised.value is primary

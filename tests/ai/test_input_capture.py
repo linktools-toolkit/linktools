@@ -172,7 +172,7 @@ async def test_graph_capture_keeps_frozen_results_across_restart(tmp_path: Path)
 @pytest.mark.asyncio
 async def test_capture_preserves_failed_dependency_states(tmp_path: Path) -> None:
     async def fail(context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     async def collect(context: TaskNodeContext[None]) -> JsonValue:
         with pytest.raises(AIError) as raised:

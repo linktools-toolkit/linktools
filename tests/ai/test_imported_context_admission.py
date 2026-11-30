@@ -54,7 +54,7 @@ async def test_imported_context_admission_commits_or_rolls_back_one_owner(
 
         async def fail_after_content(transaction, prepared):
             await original_publish(transaction, prepared)
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         if abort:
             monkeypatch.setattr(write.archive, 'publish', fail_after_content)

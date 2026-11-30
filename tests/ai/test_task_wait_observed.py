@@ -173,7 +173,7 @@ async def test_wait_observed_eof_still_waits_for_authority():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("error", [AIError(ErrorCode.STORAGE_UNAVAILABLE), ValueError("decode")])
+@pytest.mark.parametrize("error", [AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}), ValueError("decode")])
 async def test_wait_observed_preserves_authoritative_stream_errors(error):
     graph = Graph()
     graph.stream_error = error
@@ -226,7 +226,7 @@ async def test_wait_observed_authority_failure_wins_callback_failure():
     graph = Graph()
     graph.emit = True
     graph.release.clear()
-    graph.error = AIError(ErrorCode.AUTHORIZATION_DENIED)
+    graph.error = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
     runtime, run = await make_run(graph)
     async def callback(event):
         graph.release.set()
@@ -435,7 +435,7 @@ async def test_wait_observed_callback_cleanup_keeps_authority_and_caller_cancel_
     graph.emit = True
     graph.release.clear()
     entered = asyncio.Event()
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     async def stream_events(*args, **kwargs):
         try:
             yield TaskEvent(1, "graph", 1, TaskEventType.GRAPH_CHANGED,
@@ -591,7 +591,7 @@ async def test_observer_failure_starts_bounded_cleanup_before_stream_closes(auth
     graph = Graph()
     graph.release.clear()
     if authority == "failure":
-        graph.error = AIError(ErrorCode.AUTHORIZATION_DENIED)
+        graph.error = AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
     close_release = asyncio.Event()
     failed = asyncio.Event()
     close_started = asyncio.Event()
@@ -763,7 +763,7 @@ async def test_nested_stream_failure_is_reported_before_sibling_cleanup_finishes
     stream_started = asyncio.Event()
     close_started = asyncio.Event()
     close_release = asyncio.Event()
-    cause = (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) if kind == "authority" else
+    cause = (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) if kind == "authority" else
              asyncio.CancelledError("nested cancellation") if kind == "cancellation" else
              ExecutionStreamFailure(RuntimeError("optional stream")))
     async def events(*args, **kwargs):
@@ -826,7 +826,7 @@ async def test_completed_stream_cleanup_error_does_not_wait_for_resistant_siblin
     release = asyncio.Event()
     execution_started = asyncio.Event()
     graph_started = asyncio.Event()
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     class GraphStream:
         first = True
         def __aiter__(self):

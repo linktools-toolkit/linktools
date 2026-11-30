@@ -83,7 +83,7 @@ async def test_retained_terminal_replay_confirms_canonical_receipt(
                     value = await mutate(callback, *args, **options)
                     if callback.__name__ == "release_conversation" and not lost_acknowledgements:
                         lost_acknowledgements += 1
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                     return value
 
                 with monkeypatch.context() as patch:

@@ -168,7 +168,7 @@ class HmacCursorSigner:
             binascii.Error,
             json.JSONDecodeError,
         ) as error:
-            raise AIError(ErrorCode.CURSOR_INVALID) from error
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
 
 
 def _b64(value: bytes) -> str:

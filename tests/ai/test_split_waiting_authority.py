@@ -73,7 +73,7 @@ async def test_split_waiting_adopts_only_its_settled_source_once(
                 async def lost_ack(context, callback, **options):
                     result = await run_mutation(context, callback, **options)
                     if options["domain"] == "session.ready":
-                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                     return result
 
                 @asynccontextmanager

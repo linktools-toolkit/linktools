@@ -110,7 +110,7 @@ async def test_invocation_capture_preserves_optional_owner_and_failure(capture: 
     invocation = TaskNodeInvocation(
         TaskNode("node", input=AgentTaskInput("prompt")), "graph", principal, {}, {},
     )
-    error = asyncio.CancelledError() if capture == "cancelled" else AIError(ErrorCode.STORAGE_UNAVAILABLE)
+    error = asyncio.CancelledError() if capture == "cancelled" else AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
     captures = None if capture == "disabled" else SimpleNamespace(record_invocation=AsyncMock(side_effect=error))
     port = AgentExecutionPort(
         persistence=None, compiled=None, _binding_contract=None, _compiler=None,
@@ -134,7 +134,7 @@ def test_producer_binding_checks_identity_before_open_state(same_owner: bool, cl
             raise AssertionError("producer binding requires identity, not equality")
 
     owner = Owner()
-    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
     ensure_open = Mock(side_effect=failure if closed else None)
     port = AgentExecutionPort(
         persistence=owner, compiled=None, _binding_contract=None, _compiler=None,

@@ -32,18 +32,18 @@ class RuleInstructionAdapter:
         try:
             content = data.decode("utf-8")
         except UnicodeDecodeError as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         scope = "."
         if content.startswith("---\n"):
             metadata, separator, content = content[4:].partition("\n---\n")
             if not separator:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
             declared_scope: str | None = None
             for item in metadata.splitlines():
                 if not item.startswith("scope:"):
                     continue
                 if declared_scope is not None or not item.startswith("scope: "):
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
                 declared_scope = item[len("scope: "):]
             if declared_scope is not None:
                 scope = declared_scope
@@ -61,7 +61,7 @@ class AgentSpecAdapter:
         try:
             text = data.decode("utf-8", errors="strict")
         except UnicodeDecodeError as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         lines = _split_lines(text)
         if not lines or _without_line_ending(lines[0]) != "---":
             return {"system_prompt": text}
@@ -74,7 +74,7 @@ class AgentSpecAdapter:
             None,
         )
         if closing is None:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         frontmatter = decode_author_yaml_mapping(
             "".join(lines[1:closing]).encode("utf-8")
         )
@@ -91,19 +91,19 @@ class AgentSpecAdapter:
     ) -> AgentSpec:
         validate_logical_id(logical_id)
         if not isinstance(payload, Mapping):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         canonical_payload = _canonicalize_agent_fields(payload)
         if "id" in canonical_payload:
             declared_id = canonical_payload["id"]
             try:
                 validate_logical_id(declared_id)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
             if declared_id != logical_id:
-                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH)
+                raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, safe_details={})
         system_prompt = canonical_payload.get("system_prompt", "")
         if not isinstance(system_prompt, str):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         merged = _validated_agent_defaults(defaults, logical_id)
         merged.update(canonical_payload)
         merged["id"] = logical_id
@@ -134,7 +134,7 @@ class SkillSpecAdapter:
         logical_id: "str | None" = None,
     ) -> SkillSpec:
         if not isinstance(raw, Mapping):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         payload: dict[str, object] = {
             "version": raw.get("version", 1),
             "id": raw.get("id"),
@@ -180,7 +180,7 @@ class SkillSpecAdapter:
         except AIError:
             raise
         except Exception as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         return value if logical_id is None else _logical_skill(logical_id, value)
 
     def encode_markdown(
@@ -195,7 +195,7 @@ class SkillSpecAdapter:
         except Exception as error:
             if isinstance(error, AIError):
                 raise
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
         metadata = dict(frontmatter.get("metadata", {}))
         revision = _skill_revision(metadata.pop("linktools-revision", 1))
         if (
@@ -204,11 +204,11 @@ class SkillSpecAdapter:
             or metadata != dict(local.metadata)
             or revision != local.revision
         ):
-            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH)
+            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, safe_details={})
         try:
             return local.content.encode("utf-8")
         except UnicodeEncodeError as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
 
 
 class MCPServerSpecAdapter:
@@ -245,11 +245,11 @@ class MCPServerSpecAdapter:
         revision: int = 1,
     ) -> "tuple[MCPServerSpec, ...]":
         if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         raw = decode_author_json_mapping(data)
         servers = raw.get("mcpServers")
         if not isinstance(servers, Mapping):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         result: list[MCPServerSpec] = []
         for identity in sorted(servers):
             value = servers[identity]
@@ -258,7 +258,7 @@ class MCPServerSpecAdapter:
                 or not identity.strip()
                 or not isinstance(value, Mapping)
             ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
             result.append(
                 self._decode(
                     value,
@@ -284,12 +284,12 @@ class MCPServerSpecAdapter:
                 safe_details={"field": "version"},
             )
         if logical_id is not None and "id" in raw and raw["id"] != logical_id:
-            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH)
+            raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, safe_details={})
         identity = raw.get("id", logical_id)
         if not isinstance(identity, str) or not identity.strip():
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         if "type" in raw and "transport" in raw:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         transport_key = "type" if "type" in raw else "transport"
         if transport_key in raw:
             transport = raw[transport_key]
@@ -297,10 +297,10 @@ class MCPServerSpecAdapter:
             has_command = "command" in raw
             has_url = "url" in raw
             if has_command == has_url:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
             transport = "stdio" if has_command else "streamable-http"
         if not isinstance(transport, str):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         if transport == "http":
             transport = "streamable-http"
 
@@ -396,17 +396,17 @@ def _validated_agent_defaults(
     if defaults is None:
         return {}
     if not isinstance(defaults, Mapping):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     try:
         normalized = _canonicalize_agent_fields(defaults)
     except AIError:
         raise
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     if {"id", "version", "system_prompt"}.intersection(normalized):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     _decode_agent_mapping(
         {
             **normalized,
@@ -420,7 +420,7 @@ def _validated_agent_defaults(
 def _logical_skill(logical_id: str, value: SkillSpec) -> SkillSpec:
     validate_logical_id(logical_id)
     if value.id != logical_id.rsplit("/", 1)[-1]:
-        raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH)
+        raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, safe_details={})
     return SkillSpec(
         logical_id,
         value.content,
@@ -433,7 +433,7 @@ def _logical_skill(logical_id: str, value: SkillSpec) -> SkillSpec:
 def _storage_skill(logical_id: str, value: SkillSpec) -> SkillSpec:
     validate_logical_id(logical_id)
     if value.id != logical_id:
-        raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH)
+        raise AIError(ErrorCode.ASSET_CONTENT_MISMATCH, safe_details={})
     return SkillSpec(
         logical_id.rsplit("/", 1)[-1],
         value.content,
@@ -455,10 +455,10 @@ def _canonicalize_agent_fields(
     result: dict[str, object] = {}
     for key, value in payload.items():
         if not isinstance(key, str):
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         canonical = aliases.get(key, key)
         if canonical in result:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         result[canonical] = value
     return result
 

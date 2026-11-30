@@ -50,13 +50,13 @@ class WorkspaceFileInput:
 def normalize_execution_mode(value: JsonValue) -> ExecutionMode:
     if value in {"run", "plan"}:
         return value  # type: ignore[return-value]
-    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "execution mode is invalid")
+    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "execution mode is invalid", safe_details={})
 
 
 def normalize_tool_effects(value: object) -> ToolEffects:
     if isinstance(value, str) and value in {"deny", "read_only", "live"}:
         return value  # type: ignore[return-value]
-    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "tool effects restriction is invalid")
+    raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "tool effects restriction is invalid", safe_details={})
 
 
 def normalize_thinking(value: JsonValue) -> ThinkingValue:
@@ -71,15 +71,15 @@ def normalize_thinking(value: JsonValue) -> ThinkingValue:
 def canonical_string_tuple(value: Sequence[str], *, field: str) -> "tuple[str, ...]":
     """Validate, deduplicate, and sort one string selector sequence."""
     if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} must be an array of strings")
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} must be an array of strings", safe_details={})
     selectors: list[str] = []
     for selector in value:
         if not isinstance(selector, str) or not selector or selector != selector.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} contains an invalid selector")
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} contains an invalid selector", safe_details={})
         selectors.append(selector)
     normalized = tuple(sorted(set(selectors)))
     if "*" in normalized and normalized != ("*",):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} cannot mix '*' with other selectors")
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, f"{field} cannot mix '*' with other selectors", safe_details={})
     return normalized
 
 

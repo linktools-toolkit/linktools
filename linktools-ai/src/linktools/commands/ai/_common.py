@@ -143,7 +143,7 @@ class _ModelOptions:
         api = (arguments.get("model_api") or environ.config.get(MODEL_API)
                or workspace.config.get("model_api") or os.getenv("MODEL_API") or "openai")
         if api not in MODEL_APIS:
-            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "model_api must be one of: " + ", ".join(MODEL_APIS))
+            raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "model_api must be one of: " + ", ".join(MODEL_APIS), safe_details={})
         prefix = "ANTHROPIC" if api == "anthropic" else "OPENAI"
         options: dict[str, str | None] = {}
         for name in ("model", "base_url", "api_key"):
@@ -182,7 +182,7 @@ class _ModelOptions:
         from linktools.ai.model import create_model_binding
 
         if not self.model:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "model is required")
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "model is required", safe_details={})
         try:
             return create_model_binding(
                 api=self.api, model=self.model, input_types=self.input_types,
@@ -270,7 +270,7 @@ async def _open_local_runtime(
                 and resource.owner_principal_id is None
                 and principal.kind != PrincipalKind.LOCAL_TRUSTED.value
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await super().authorize(principal, action, resource)
 
     features = RuntimeFeatures("workspace", defaults={"execution": {"retain_history": True, "checkpoints": True}})

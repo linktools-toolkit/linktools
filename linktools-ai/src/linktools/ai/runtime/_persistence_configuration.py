@@ -36,7 +36,7 @@ def validate_persistence_capabilities(
         else:
             return
         if domain in selected:
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT, "one persistence feature is allowed per module")
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, "one persistence feature is allowed per module", safe_details={})
         selected.add(domain)
 
     for capability in capabilities:
@@ -70,9 +70,9 @@ def capability_persistence_ids(
             try:
                 validate_capability_id(identity)
             except AIError as error:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
             if identity in identities:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
             identities[identity] = None
 
     for identity, capability in capabilities:

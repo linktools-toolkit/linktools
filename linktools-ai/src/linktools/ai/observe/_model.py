@@ -118,7 +118,7 @@ def _identifier(value: object, *, name: str) -> str:
 
 def _utc(value: datetime) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return value.astimezone(timezone.utc)
 
 
@@ -154,9 +154,9 @@ def _string_tuple(
 def validate_metric_value(metric_type: MetricType, value: object) -> int | float:
     normalized = _finite_number(value, name="metric value")
     if metric_type is MetricType.COUNTER and normalized < 0:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if metric_type is MetricType.RATIO and not 0 <= normalized <= 1:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return normalized
 
 
@@ -170,7 +170,7 @@ class MetricSource:
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, MetricSourceKind):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.kind is MetricSourceKind.OBSERVATION_COUNT:
             if (
                 self.measurement_name is not None
@@ -178,7 +178,7 @@ class MetricSource:
                 or self.indicator_field is not None
                 or self.indicator_values
             ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             return
         if self.kind is MetricSourceKind.MEASUREMENT:
             _identifier(self.measurement_name, name="measurement_name")
@@ -187,14 +187,14 @@ class MetricSource:
                 or not isinstance(self.measurement_revision, int)
                 or self.measurement_revision < 1
             ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             if self.indicator_field is not None or self.indicator_values:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             return
         if self.measurement_name is not None or self.measurement_revision is not None:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.indicator_field not in {"status", "error_code"}:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         values = _string_tuple(
             self.indicator_values,
             name="indicator value",
@@ -202,7 +202,7 @@ class MetricSource:
         )
         normalized = tuple(sorted(set(values)))
         if not normalized or len(normalized) > _INDICATOR_VALUES_MAX:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "indicator_values", normalized)
 
     @classmethod
@@ -239,7 +239,7 @@ class MetricMeasurement:
             or not isinstance(self.revision, int)
             or self.revision < 1
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(
             self, "value", _finite_number(self.value, name="measurement value")
         )
@@ -261,9 +261,9 @@ class Observation:
 
     def __post_init__(self) -> None:
         if isinstance(self.version, bool) or not isinstance(self.version, int):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.version != 1:
-            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
+            raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
         validate_resource_id(self.observation_id)
         _identifier(self.kind, name="kind")
         object.__setattr__(self, "occurred_at", _utc(self.occurred_at))
@@ -277,40 +277,40 @@ class Observation:
                 _required_text(value, name=name, maximum=_CANONICAL_FIELD_MAX)
 
         if not isinstance(self.correlation, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         correlation = dict(self.correlation)
         if len(correlation) > _CORRELATIONS_MAX:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for key, value in correlation.items():
             _identifier(key, name="correlation key")
             if key in _CANONICAL_QUERY_FIELDS:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             if isinstance(value, str):
                 _required_text(value, name="correlation value", maximum=_VALUE_MAX)
             else:
                 _int64(value, name="correlation value")
 
         if not isinstance(self.dimensions, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         dimensions = dict(self.dimensions)
         if len(dimensions) > _DIMENSIONS_MAX:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for key, value in dimensions.items():
             _identifier(key, name="dimension key")
             if key in _CANONICAL_QUERY_FIELDS:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             _required_text(value, name="dimension value", maximum=_VALUE_MAX)
 
         if not isinstance(self.measurements, tuple):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         measurements = self.measurements
         if len(measurements) > _MEASUREMENTS_MAX or any(
             not isinstance(item, MetricMeasurement) for item in measurements
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         identities = [(item.name, item.revision) for item in measurements]
         if len(set(identities)) != len(identities):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
         object.__setattr__(self, "correlation", MappingProxyType(correlation))
         object.__setattr__(self, "dimensions", MappingProxyType(dimensions))
@@ -335,17 +335,17 @@ class MetricDefinition:
             or not isinstance(self.revision, int)
             or self.revision < 1
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         _identifier(self.observation_kind, name="observation_kind")
         if not isinstance(self.source, MetricSource):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(self.metric_type, MetricType):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         _required_text(self.unit, name="unit", maximum=_UNIT_MAX)
         if not isinstance(self.default_aggregation, MetricAggregation):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.default_aggregation not in _ALLOWED_AGGREGATIONS[self.metric_type]:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.description is not None and not isinstance(self.description, str):
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
@@ -358,7 +358,7 @@ class MetricDefinition:
             maximum=_IDENTIFIER_MAX,
         )
         if len(fields) > _QUERY_FIELDS_MAX or len(fields) != len(set(fields)):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for field_name in fields:
             _identifier(field_name, name="query field")
 
@@ -366,12 +366,12 @@ class MetricDefinition:
             self.source.kind is MetricSourceKind.OBSERVATION_COUNT
             and self.metric_type is not MetricType.COUNTER
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             self.source.kind is MetricSourceKind.INDICATOR
             and self.metric_type not in {MetricType.COUNTER, MetricType.RATIO}
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "query_fields", fields)
 
 
@@ -385,11 +385,11 @@ class MetricWindow:
         explicit = self.start is not None or self.end is not None
         if explicit:
             if self.start is None or self.end is None or self.recent_delta is not None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             start = _utc(self.start)
             end = _utc(self.end)
             if start >= end:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             object.__setattr__(self, "start", start)
             object.__setattr__(self, "end", end)
             return
@@ -397,7 +397,7 @@ class MetricWindow:
             not isinstance(self.recent_delta, timedelta)
             or self.recent_delta <= timedelta(0)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     @classmethod
     def recent(
@@ -409,7 +409,7 @@ class MetricWindow:
     ) -> MetricWindow:
         for value in (minutes, hours, days):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return cls(recent_delta=timedelta(minutes=minutes, hours=hours, days=days))
 
     @classmethod
@@ -444,47 +444,47 @@ class MetricQuery:
             or not isinstance(self.revision, int)
             or self.revision < 1
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(self.window, MetricWindow):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.aggregation is not None and not isinstance(
             self.aggregation, MetricAggregation
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.percentile is not None and (
             isinstance(self.percentile, bool)
             or not isinstance(self.percentile, (int, float))
             or not 0 < self.percentile <= 1
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             self.aggregation is MetricAggregation.PERCENTILE
             and self.percentile is None
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             self.aggregation is not None
             and self.aggregation is not MetricAggregation.PERCENTILE
             and self.percentile is not None
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
         if not isinstance(self.filters, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         filters = dict(self.filters)
         for key, value in filters.items():
             _identifier(key, name="filter key")
             _required_text(value, name="filter value", maximum=_VALUE_MAX)
 
         if not isinstance(self.correlation_filters, Mapping):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         correlation_filters = dict(self.correlation_filters)
         if len(correlation_filters) > _CORRELATION_FILTERS_MAX:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for key, value in correlation_filters.items():
             _identifier(key, name="correlation filter key")
             if key in _CANONICAL_QUERY_FIELDS:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             if isinstance(value, str):
                 _required_text(
                     value,
@@ -500,14 +500,14 @@ class MetricQuery:
             maximum=_IDENTIFIER_MAX,
         )
         if len(groups) != len(set(groups)):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for field_name in groups:
             _identifier(field_name, name="group field")
 
         if self.bucket is not None and (
             not isinstance(self.bucket, timedelta) or self.bucket <= timedelta(0)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "filters", MappingProxyType(filters))
         object.__setattr__(
             self,
@@ -533,25 +533,25 @@ class MetricPoint:
             or (item[1] is not None and not isinstance(item[1], str))
             for item in self.dimensions
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             isinstance(self.sample_count, bool)
             or not isinstance(self.sample_count, int)
             or self.sample_count < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.bucket_start is not None:
             object.__setattr__(self, "bucket_start", _utc(self.bucket_start))
         if self.bucket_end is not None:
             object.__setattr__(self, "bucket_end", _utc(self.bucket_end))
         if (self.bucket_start is None) != (self.bucket_end is None):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if (
             self.bucket_start is not None
             and self.bucket_end is not None
             and self.bucket_start >= self.bucket_end
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)

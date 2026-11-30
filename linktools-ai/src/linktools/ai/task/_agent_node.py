@@ -25,7 +25,7 @@ class AgentTaskNode(TaskNode):
             or body["version"] != 1
             or not isinstance(prompt, Mapping)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if prompt.get("kind") == "stored-user-content-v1":
             intent_digest = prompt.get("source_intent_digest")
             if (
@@ -34,14 +34,14 @@ class AgentTaskNode(TaskNode):
                 or not isinstance(intent_digest, str)
                 or re.fullmatch(r"[0-9a-f]{64}", intent_digest) is None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return intent_digest
         return canonical_sha256(dict(prompt))
 
     def to_mapping(self) -> dict[str, JsonValue]:
         value = super().to_mapping()
         if self.task is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if self.input_capture is None:
             value["input"] = {
                 **self.input,

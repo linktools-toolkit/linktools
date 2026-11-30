@@ -153,7 +153,7 @@ async def test_evaluation_read_reuse_rejects_changed_or_failed_storage(tmp_path,
             fields["manifest"]["fields"]["policy"]["fields"]["max_trials"] = True
         elif change == "corrupt":
             del fields["manifest"]
-        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         async def read(key):
             if change == "error":

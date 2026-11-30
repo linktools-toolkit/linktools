@@ -19,13 +19,13 @@ async def test_artifact_confirmation_failure_settles_task_without_replaying_body
             result = await original(record)
             if pending:
                 pending = False
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         get = state.artifact.records.get_metadata
         async def unavailable_once(*args, **kwargs):
             if not pending:
                 monkeypatch.setattr(state.artifact.records, "get_metadata", get)
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
             return await get(*args, **kwargs)
         monkeypatch.setattr(state.artifact.records, "put_metadata", uncertain)
         monkeypatch.setattr(state.artifact.records, "get_metadata", unavailable_once)
@@ -58,7 +58,7 @@ async def test_confirmed_callable_failure_retains_error_without_recovery_loop(co
     async def body(ctx):
         nonlocal calls
         calls += 1
-        raise AIError(code)
+        raise AIError(code, safe_details={})
     task = Task("failure", body, effect_policy="none")
     async with Persistence.open("terminal-errors", storage=PersistenceStorage.in_memory()) as state, TaskEngine.open(task, persistence=state) as engine:
         run = await engine.start(TaskGraph("graph", (TaskNode("node", task=task),)), idempotency_key="start")
@@ -74,7 +74,7 @@ async def _persistent_terminal_failure(path: Path, stage: str) -> None:
     async def body(ctx):
         nonlocal calls
         calls += 1
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
     task = Task("persistent-failure", body, effect_policy="none")
     async with Persistence.open("persistent-terminal", storage=PersistenceStorage.sqlite(path)) as state, TaskEngine.open(task, persistence=state) as engine:
         original = TaskNodeRunError.__init__
@@ -118,7 +118,7 @@ async def test_non_replay_safe_unknown_requires_recovery_without_body_replay() -
     async def body(ctx):
         nonlocal calls
         calls += 1
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
     task = Task("external", body, effect_policy="non_replay_safe")
     async with Persistence.open("external-unknown", storage=PersistenceStorage.in_memory()) as state, TaskEngine.open(task, persistence=state) as engine:
         run = await engine.start(TaskGraph("graph", (TaskNode("node", task=task),)), idempotency_key="start")

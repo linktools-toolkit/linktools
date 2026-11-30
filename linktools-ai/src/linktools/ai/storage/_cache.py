@@ -321,10 +321,10 @@ class InMemoryCacheBackend:
             if previous_key is not None:
                 previous = self._turns[previous_key]
                 if previous.session_key != session_key or previous.request_digest != request_digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 return previous.coordination()
             if (scope, execution_id) in self._turn_executions:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, "execution ID already owns a live turn")
+                raise AIError(ErrorCode.STORAGE_CONFLICT, "execution ID already owns a live turn", safe_details={})
             key = json.dumps(("turn", *scope.as_tuple(), session_key), separators=(",", ":"))
             if key in self._turns:
                 return None

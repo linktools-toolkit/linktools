@@ -450,7 +450,7 @@ async def test_closed_terminal_lost_ack_uses_complete_readback_without_reapplyin
             if isinstance(result, ExecutionTerminalCommitResult):
                 commits.append(result)
                 if len(commits) == 1:
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         with monkeypatch.context() as patch:

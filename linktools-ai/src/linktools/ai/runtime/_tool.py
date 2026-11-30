@@ -79,13 +79,13 @@ async def settle_canonical_deferred_leaf(
 ) -> ToolOperationRecord:
     """Publish a resolved leaf in the already-held waiting-turn receipt boundary."""
     if resolution.execution_id != turn_id:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
     if isinstance(resolution, ApprovalRecord):
         identity = deferred_resource_id("approval-v1", tenant_id, turn_id, turn_id, pending.tool_call_id)
         if (resolution.approval_id != identity
                 or resolution.status not in {ApprovalStatus.DENIED, ApprovalStatus.CANCELLED}):
-            raise AIError(ErrorCode.APPROVAL_CONFLICT)
+            raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
         kind = "failed"
         value = resolution.decision_message or "The tool call was denied."
     else:
@@ -93,19 +93,19 @@ async def settle_canonical_deferred_leaf(
         if (resolution.call_id != identity or resolution.status is not ExternalCallStatus.SUPPLIED
                 or resolution.result_payload is None or resolution.supplied_at is None
                 or resolution.resolution_kind not in {"succeeded", "retry", "failed"}):
-            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
+            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
         kind = resolution.resolution_kind
         value = external_value
 
     current = await repository.get_operation(pending.operation_id, tenant_id=tenant_id)
     if current is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if (
         current.execution_id != turn_id or current.agent_run_id != turn_id
         or current.tool_call_id != pending.tool_call_id or current.tool_name != pending.tool_name
         or current.producer_generation != generation or current.owner is not None
     ):
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
     result = error_code = error_payload = None
     if kind == "succeeded":
@@ -124,7 +124,7 @@ async def settle_canonical_deferred_leaf(
             result = StoredPayload.inline_bytes(encoded)
     else:
         if not isinstance(value, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         error_code, error_payload = _encode_tool_failure(
             ToolCallRetry(value) if kind == "retry" else ToolCallFailed(value),
         )
@@ -403,9 +403,9 @@ class RuntimeToolOperationBridge:
         self._canonical_budget = None
         self._pending_tools = pending_tools
         if pending_tools is not None and (budget_scope_id is not None or recovery_agent_run_id is not None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if budget_scope_id is not None and (terminal_commands is None or producer_generation is None):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         self._producer_generation = producer_generation
         self._before_effect = before_effect
         self._require_active = require_active
@@ -424,7 +424,7 @@ class RuntimeToolOperationBridge:
         self._canonical_event_writer: Callable[[StepEvent], Awaitable[None]] | None = None
         self._prepared_boundaries: tuple[ToolAdmissionBoundary, ToolTerminalBoundary, ToolUnknownBoundary | None] | None = None
         if producer_generation is not None and terminal_commands is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         self._effect_receipts: dict[str, Observed[ToolOperationRecord]] = {}
         self._reported_interruptions: dict[str, ToolOperationRecord] = {}
         self._missing_interruptions: dict[str, str] = {}
@@ -438,20 +438,20 @@ class RuntimeToolOperationBridge:
     def confirm_native_run(self, record: RunRecord) -> None:
         """Retain the confirmed native lineage for this run's leaf events."""
         if record.run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         self._native_run = replace(record, metadata=dict(record.metadata))
 
     def prepare_boundaries(self, *, admission: ToolAdmissionBoundary, terminal: ToolTerminalBoundary,
                            unknown: ToolUnknownBoundary | None = None) -> None:
         """Offer same-group callbacks until the actual native capability is bound."""
         if self.boundary_bound or self._prepared_boundaries is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._prepared_boundaries = admission, terminal, unknown
 
     def bind_native_step_store(self, store: StepStore) -> None:
         """Bind native event publication; separate stores use explicit split writes."""
         if self._native_step_store is not None and self._native_step_store is not store:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._native_step_store = store
         if not self.boundary_bound:
             admission, terminal, unknown = self._prepared_boundaries or (self._split_admission, self._split_terminal, None)
@@ -469,7 +469,7 @@ class RuntimeToolOperationBridge:
         if tool_def.kind != "unapproved" or self._split_approval_ref is None:
             return
         if tool_capability_ref(tool_def) != self._split_approval_ref or call.tool_name != tool_def.name:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         policy = tool_effect_policy_from_metadata(tool_def.metadata, require=True)
         self._split_approval_args = call.tool_call_id, call.tool_name, policy == "replay_safe", _portable_arguments(args)
 
@@ -477,12 +477,12 @@ class RuntimeToolOperationBridge:
         captured, ref = self._split_approval_args, self._split_approval_ref
         if (captured is None or ref is None or self._producer_generation != 1
                 or (call.tool_call_id, call.tool_name) != captured[:2]):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         return await self._pending_tool_record(call, captured[3], replay_safe=captured[2], capability_ref=ref)
 
     def configure_canonical_budget(self, scope_id: str, repository) -> None:
         if self._canonical_event_writer is None or self._budget_scope_id is not None or self._decisions:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         self._canonical_budget = repository
         self._budget_scope_id = scope_id
 
@@ -501,12 +501,12 @@ class RuntimeToolOperationBridge:
                 or self._execution_id != key.turn_id or self._pending_tools is not None
                 or self._terminal_commands is not None or self._producer_generation is not None
                 or self._decisions or self._native_step_store is not None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         members = tuple(dict.fromkeys((state_store, repository.state_store)))
 
         async def publish_event(event: StepEvent) -> None:
             if event.run_id != self._agent_run_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             prepared = await native.prepare_step(events=(prepare_event(event),))
             async def write(transaction):
                 return await native.write_prepared_step(transaction.transaction(state_store), prepared, turn_guard=guard)
@@ -516,7 +516,7 @@ class RuntimeToolOperationBridge:
         async def admit(request, *, observed, event, known_new):
             if (request.execution_id != key.turn_id or request.producer_generation != generation
                     or request.agent_run_id != self._agent_run_id or event.run_id != self._agent_run_id):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             prepared = await native.prepare_step(events=(prepare_event(event),))
 
             budget = self._canonical_budget
@@ -527,12 +527,12 @@ class RuntimeToolOperationBridge:
             if approved is not None:
                 approval_store, _ = approved
                 if budget is not None or approval_store.storage_group is not group:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 participants = tuple(dict.fromkeys((*participants, approval_store)))
                 await self.require_active()
             if budget is not None:
                 if budget.state_store.storage_group is not group or admitted_scope is None:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 participants = tuple(dict.fromkeys((*members, budget.state_store)))
 
             async def write(transaction):
@@ -548,7 +548,7 @@ class RuntimeToolOperationBridge:
                     # approved leaf, including duplicate/unknown claims.
                     effect = await approved[1](transaction, request)
                 if effect.value.status is ToolOperationStatus.CLAIMED and effect.value.producer_generation != generation:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 if budget is not None and effect.value.status is ToolOperationStatus.CLAIMED:
                     call_identity = canonical_sha256({
                         "execution_id": effect.value.execution_id, "tool_operation_id": effect.value.tool_operation_id,
@@ -573,7 +573,7 @@ class RuntimeToolOperationBridge:
             if (value is None or tenant_id != self._tenant_id or owner != self._owner
                     or (value.tool_operation_id, value.execution_id, value.agent_run_id, value.producer_generation,
                         value.owner, value.fence) != (operation_id, key.turn_id, self._agent_run_id, generation, owner, fence)):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
 
         async def terminal(operation_id, *, tenant_id, owner, fence, observed, event, result_payload=None,
                            error_code=None, error_payload=None):
@@ -582,12 +582,12 @@ class RuntimeToolOperationBridge:
                 observed = await repository.observe_operation(operation_id, tenant_id=tenant_id)
             require_admitted(observed, operation_id=operation_id, tenant_id=tenant_id, owner=owner, fence=fence)
             if event.run_id != self._agent_run_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             prepared = await native.prepare_step(events=(prepare_event(event),))
             if (result_payload is None and (error_code is None or error_payload is None)) or (
                 result_payload is not None and (error_code is not None or error_payload is not None)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
             async def write(transaction):
                 # Stop/expiry does not erase a known leaf outcome. Its retained
@@ -618,7 +618,7 @@ class RuntimeToolOperationBridge:
                 observed = await repository.observe_operation(operation_id, tenant_id=tenant_id)
             require_admitted(observed, operation_id=operation_id, tenant_id=tenant_id, owner=owner, fence=fence)
             if event.run_id != self._agent_run_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             prepared = await native.prepare_step(events=(prepare_event(event),))
             receipt = None
 
@@ -657,7 +657,7 @@ class RuntimeToolOperationBridge:
                 )
                 if (stored.status is not ToolOperationStatus.PENDING or stored.owner is not None
                         or stored.producer_generation != generation):
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
 
             await group.mutate(members, write)
 
@@ -685,7 +685,7 @@ class RuntimeToolOperationBridge:
             if receipt is None or receipt.value.status is not ToolOperationStatus.EFFECT_UNKNOWN:
                 raise
         if receipt is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         await self._publish_native_event(event)
         return receipt
 
@@ -708,10 +708,10 @@ class RuntimeToolOperationBridge:
                 await self._repository.fail_payload(tool_operation_id, tenant_id=tenant_id,
                     owner=owner, fence=fence, error_code=error_code, error_payload=error_payload)
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             receipt = await self._repository.observe_operation(tool_operation_id, tenant_id=tenant_id)
             if receipt is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             cancelled = False
         await self._publish_native_event(event, fixed_error_source=error_payload is not None)
         native = self._native_step_store
@@ -721,7 +721,7 @@ class RuntimeToolOperationBridge:
                 source=NativeToolErrorReference(source.group_id, source.store_key, event.run_id, event.idempotency_key))
             current = await self._repository.observe_operation(tool_operation_id, tenant_id=tenant_id)
             if current is None or current.value != receipt.value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             receipt = current
         return receipt, cancelled
 
@@ -738,7 +738,7 @@ class RuntimeToolOperationBridge:
             return
         if self._canonical_event_writer is not None:
             if readback:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             await self._canonical_event_writer(event)
         elif fixed_error_source and isinstance(store, SqlStepStore):
             await store.append_event(event, fixed_error_source=True)
@@ -751,7 +751,7 @@ class RuntimeToolOperationBridge:
     ) -> None:
         """Bind this turn's sole admission/result writer before any leaf runs."""
         if self._decisions or self._admission_boundary is not None or self._terminal_boundary is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._admission_boundary = admission
         self._terminal_boundary = terminal
         self._unknown_boundary = unknown
@@ -761,7 +761,7 @@ class RuntimeToolOperationBridge:
     ) -> StepEvent:
         started = self._tool_events.get(decision.operation_id)
         if started is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         kind = "tool_call_failed" if failed else "tool_call_completed"
         return replace(
             started, kind=kind, timestamp=datetime.now(UTC), error=error,
@@ -771,7 +771,7 @@ class RuntimeToolOperationBridge:
     def _unknown_event(self, operation_id: str, fence: int) -> StepEvent:
         started = self._tool_events.get(operation_id)
         if started is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return replace(started, kind="tool_call_failed", timestamp=datetime.now(UTC),
             error=ErrorCode.TOOL_EFFECT_UNKNOWN.value,
             idempotency_key=deterministic_id("tool", operation_id, started.step_index, fence, "unknown"))
@@ -801,7 +801,7 @@ class RuntimeToolOperationBridge:
         operation_id = self._operation_id(self._agent_run_id, call_id)
         prior = self._operation_ids.get(call_id)
         if prior is not None and prior != operation_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         await self._canonical_pause(await self._pending_tool_record(
             call, _portable_arguments(args), replay_safe=replay_safe, capability_ref=capability_ref,
         ))
@@ -838,7 +838,7 @@ class RuntimeToolOperationBridge:
     ) -> "ToolOperationDecision | None":
         if (not isinstance(replay_safe, bool)
                 or capability_ref is not None and not isinstance(capability_ref, CapabilityRef)):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self._before_effect is not None and self._pending_tools is None:
             await self._before_effect()
         key = (self._run_id(ctx), call.tool_call_id)
@@ -860,7 +860,7 @@ class RuntimeToolOperationBridge:
         prior = self._decisions.get(key)
         if prior is not None:
             if self._decision_fingerprints.get(key) != fingerprint:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             observed = self._effect_receipts.get(call.tool_call_id)
             receipt = None if observed is None else observed.value
             settled = (prior.has_cached_result or prior.cached_error is not None
@@ -870,10 +870,10 @@ class RuntimeToolOperationBridge:
             original = prior.capability_ref
             requested = capability_ref
             if not settled and not prior.staged and (prior.replay_safe is not replay_safe or original != requested):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             if receipt is not None and receipt.status is ToolOperationStatus.CLAIMED:
                 if self._canonical_event_writer is not None:
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                 if self._budget_scope_id is not None:
                     raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={
                         "scope_id": self._budget_scope_id,
@@ -895,7 +895,7 @@ class RuntimeToolOperationBridge:
             receipt = None if observed is None else observed.value
             if receipt is not None:
                 if receipt.execution_id != self._execution_id or receipt.tool_call_id != call.tool_call_id:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 replay_agent_run_id = receipt.agent_run_id
                 self._effect_receipts[call.tool_call_id] = observed
         operation_id = (receipt.tool_operation_id if receipt is not None else operation_id
@@ -970,9 +970,9 @@ class RuntimeToolOperationBridge:
             existing = await self._repository.admit(admission)
             confirmed = await self._repository.observe_operation(existing.tool_operation_id, tenant_id=self._tenant_id)
             if confirmed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if existing.tool_call_id != call.tool_call_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         self._effect_receipts[existing.tool_call_id] = confirmed
         if self._operation_observer is not None:
             self._operation_observer(existing.tool_call_id, existing.tool_operation_id)
@@ -1012,7 +1012,7 @@ class RuntimeToolOperationBridge:
 
     def _effect_source_run(self, run_id: str) -> str:
         if run_id not in {self._agent_run_id, self._recovery_agent_run_id}:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return self._recovery_agent_run_id or run_id
 
     async def record_tool_effect(self, record: ToolEffectRecord) -> None:
@@ -1026,7 +1026,7 @@ class RuntimeToolOperationBridge:
             ToolOperationStatus.CLAIMED, ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
         }:
             if receipt.tool_name != record.tool_name:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             if (
                 receipt.effect_started_at is not None
                 and record.idempotency_key in {None, receipt.effect_idempotency_key}
@@ -1068,7 +1068,7 @@ class RuntimeToolOperationBridge:
             identity = self._operation_id(run_id, tool_call_id)
         receipt = await self._repository.get_operation(identity, tenant_id=self._tenant_id)
         if receipt is not None and (receipt.execution_id != self._execution_id or receipt.tool_call_id != tool_call_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if receipt is not None and run_id != self._agent_run_id and receipt.agent_run_id != run_id:
             return None
         return None if receipt is None else receipt.to_tool_effect(run_id)
@@ -1082,7 +1082,7 @@ class RuntimeToolOperationBridge:
                     and (effect := value.to_tool_effect(run_id)).status == "started"]
         values = await self._repository.get_operations(tuple(self._operation_ids.values()), tenant_id=self._tenant_id)
         if any(value.execution_id != self._execution_id for value in values):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return [effect for value in values
                 if (run_id == self._agent_run_id or value.agent_run_id == run_id)
                 and (effect := value.to_tool_effect(run_id)).status == "started"]
@@ -1102,7 +1102,7 @@ class RuntimeToolOperationBridge:
                            for call_id in missing)
         values = await self._repository.get_operations(identities, tenant_id=self._tenant_id)
         if any(value.execution_id != self._execution_id for value in values):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         known |= frozenset(value.tool_call_id for value in values)
         return known
 
@@ -1137,7 +1137,7 @@ class RuntimeToolOperationBridge:
             return confirmed
         values = await self._repository.get_operations(tuple(self._operation_ids.values()), tenant_id=self._tenant_id)
         if any(value.execution_id != self._execution_id for value in values):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return values
 
     async def resume_canonical_approval(self, pending: "PendingDeferredCall", *, generation: int) -> None:
@@ -1145,7 +1145,7 @@ class RuntimeToolOperationBridge:
         operation_id = self._operation_id(self._agent_run_id, pending.tool_call_id)
         if (self._canonical_event_writer is None or self._producer_generation != generation + 1
                 or pending.operation_id != operation_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         observed = await self._repository.observe_operation(operation_id, tenant_id=self._tenant_id)
         value = None if observed is None else observed.value
         if (value is None or value.status is not ToolOperationStatus.PENDING or value.owner is not None
@@ -1221,7 +1221,7 @@ class RuntimeToolOperationBridge:
         from pydantic_ai.tools import DeferredToolResults
 
         if self._canonical_event_writer is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         values = await self._repository.list_by_agent_run(
             self._agent_run_id, tenant_id=self._tenant_id, execution_id=self._execution_id,
         )
@@ -1349,7 +1349,7 @@ class RuntimeToolOperationBridge:
             code, payload = _encode_tool_failure(ToolCallFailed(result))
             return None, code, payload
         if child.completed_at is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         message = ModelRequest(parts=[
             ToolReturnPart("runtime", result, tool_call_id=original.tool_operation_id, timestamp=child.completed_at),
         ], timestamp=child.completed_at)
@@ -1357,11 +1357,11 @@ class RuntimeToolOperationBridge:
 
     async def _canonical_effect_result(self, value: ToolOperationRecord):
         if value.execution_id != self._execution_id or value.agent_run_id != self._agent_run_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if value.status is ToolOperationStatus.COMPLETED:
             return await self._decode_result(value)
         if value.status is not ToolOperationStatus.FAILED:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
         error = await self._decode_error(value)
         if isinstance(error, ToolCallRetry):
             return PydanticToolControlCapability.build_model_retry(error.message)
@@ -1376,11 +1376,11 @@ class RuntimeToolOperationBridge:
                 or existing.replay_safe is not replay_safe and existing.status not in {
                     ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
                 }):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         replay_safe = existing.replay_safe
         if existing.status is ToolOperationStatus.COMPLETED:
             if existing.result_payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return ToolOperationDecision(
                 existing.tool_operation_id,
                 self._owner,
@@ -1400,9 +1400,9 @@ class RuntimeToolOperationBridge:
                 capability_ref=existing.capability_ref,
             )
         if existing.status is ToolOperationStatus.EFFECT_UNKNOWN:
-            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+            raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
         if existing.status is not ToolOperationStatus.CLAIMED or existing.owner != self._owner:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         return ToolOperationDecision(
             existing.tool_operation_id, self._owner, existing.fence, replay_safe,
             budget_admitted=self._budget_scope_id is not None,
@@ -1417,7 +1417,7 @@ class RuntimeToolOperationBridge:
         if error is not None:
             raise error
         if settled is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return settled or cancelled
 
     async def _complete_result(
@@ -1474,7 +1474,7 @@ class RuntimeToolOperationBridge:
             )
             observed = await self._repository.observe_operation(decision.operation_id, tenant_id=self._tenant_id)
             if observed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return observed
 
         return await self._finish_with_readback(
@@ -1531,7 +1531,7 @@ class RuntimeToolOperationBridge:
             )
             observed = await self._repository.observe_operation(decision.operation_id, tenant_id=self._tenant_id)
             if observed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return observed
 
         cancelled = await self._finish_with_readback(
@@ -1601,7 +1601,7 @@ class RuntimeToolOperationBridge:
             if observed.execution_id != self._execution_id:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}),
                 )
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 if (
@@ -1611,7 +1611,7 @@ class RuntimeToolOperationBridge:
                 ):
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                        error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
                     )
                 if event is not None:
                     store = self._native_step_store
@@ -1639,11 +1639,11 @@ class RuntimeToolOperationBridge:
                     return CommitObservation(DurableCommitState.NOT_COMMITTED)
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
-                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
             )
 
         result = await run_durable_commit(
@@ -1682,13 +1682,13 @@ class RuntimeToolOperationBridge:
                 },
             ) from error
         if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from result.error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from result.error
         if (
             isinstance(result.error, AIError)
             and result.error.code is ErrorCode.TOOL_OPERATION_CONFLICT
         ):
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from result.error
 
     async def defer(self, decision: "ToolOperationDecision") -> bool:
         if (decision.staged and self._pending_tools is not None
@@ -1726,7 +1726,7 @@ class RuntimeToolOperationBridge:
             if observed.execution_id != self._execution_id:
                 return CommitObservation(
                     DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}),
                 )
             if observed.status is ToolOperationStatus.PENDING:
                 if (
@@ -1735,7 +1735,7 @@ class RuntimeToolOperationBridge:
                 ):
                     return CommitObservation(
                         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                        error=AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}),
                     )
                 return CommitObservation(
                     DurableCommitState.COMMITTED,
@@ -1749,11 +1749,11 @@ class RuntimeToolOperationBridge:
                     return CommitObservation(DurableCommitState.NOT_COMMITTED)
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
-                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
             )
 
         result = await run_durable_commit(
@@ -1773,13 +1773,14 @@ class RuntimeToolOperationBridge:
         if result.state is DurableCommitState.NOT_COMMITTED:
             if result.error is not None:
                 raise result.error
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "tool deferred commit left partial durable state",
+                safe_details={},
             ) from result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from result.error
 
     async def _result_payload(
         self,
@@ -1797,20 +1798,20 @@ class RuntimeToolOperationBridge:
     async def _decode_result(self, record: ToolOperationRecord) -> Any:
         payload = record.result_payload
         if payload is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         messages = decode_model_messages(await self._payload_bytes(payload))
         if (
             len(messages) != 1
             or not isinstance(messages[0], ModelRequest)
             or len(messages[0].parts) != 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         part = messages[0].parts[0]
         if (
             not isinstance(part, ToolReturnPart)
             or part.tool_call_id != record.tool_operation_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return part.content
 
     async def _decode_error(
@@ -1852,7 +1853,7 @@ class RuntimeToolOperationBridge:
                 if observed.owner != decision.owner or observed.fence != decision.fence:
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                        error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
                     )
                 try:
                     self._verify_terminal_payload(
@@ -1884,16 +1885,16 @@ class RuntimeToolOperationBridge:
                     return CommitObservation(DurableCommitState.NOT_COMMITTED)
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
                 )
             if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN),
+                    error=AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={}),
                 )
             return CommitObservation(
                 DurableCommitState.NOT_COMMITTED,
-                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={}),
             )
 
         result = await run_durable_commit(
@@ -1908,11 +1909,12 @@ class RuntimeToolOperationBridge:
         if result.state is DurableCommitState.NOT_COMMITTED:
             if result.error is not None:
                 raise result.error
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 "tool terminal commit left partial durable state",
+                safe_details={},
             ) from result.error
         if isinstance(result.error, AIError) and result.error.code in {
             ErrorCode.TOOL_OPERATION_CONFLICT,
@@ -1920,7 +1922,7 @@ class RuntimeToolOperationBridge:
             ErrorCode.TOOL_EFFECT_UNKNOWN,
         }:
             raise result.error
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from result.error
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from result.error
 
     @staticmethod
     def _verify_terminal_payload(
@@ -1934,12 +1936,12 @@ class RuntimeToolOperationBridge:
             expected_status is ToolOperationStatus.COMPLETED
             and record.result_payload != expected_payload
         ):
-            raise AIError(ErrorCode.TOOL_RESULT_CONFLICT)
+            raise AIError(ErrorCode.TOOL_RESULT_CONFLICT, safe_details={})
         if expected_status is ToolOperationStatus.FAILED and (
             record.error_payload != expected_payload
             or record.error_code != expected_error
         ):
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
 
     async def _payload(self, data: bytes) -> StoredPayload:
         payload = await store_attachment_payload(
@@ -1961,10 +1963,10 @@ class RuntimeToolOperationBridge:
         if payload.kind == "inline":
             value = payload.decode()
             if not isinstance(value, bytes):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return value
         if payload.ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return await read_runtime_object(self._checkpoint_objects, payload.ref)
 
     def _run_id(self, ctx: PydanticRunContext[None]) -> str:
@@ -1977,9 +1979,9 @@ def _portable_arguments(args: dict[str, Any]) -> dict[str, Any]:
         value = _portable_value(args)
         normalized = normalize_json_value(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return normalized
 
 

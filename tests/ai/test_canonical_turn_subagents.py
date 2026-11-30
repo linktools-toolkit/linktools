@@ -109,7 +109,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         async def wrapped_unknown(bridge, decision, error):
             await unknown(bridge, decision, error)
             if bridge._canonical_event_writer is not None and isinstance(error, asyncio.CancelledError):
-                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN) from error
+                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={}) from error
 
         monkeypatch.setattr(RuntimeToolOperationBridge, "unknown", wrapped_unknown)
 

@@ -106,7 +106,7 @@ class RuntimeFeatures(_RuntimeFeatures[AppT]):
         revision = getattr(expander, "revision", None)
         callback = getattr(expander, "expand", None)
         if not isinstance(expander_id, str) or not isinstance(revision, int) or not callable(callback):
-            raise AIError(ErrorCode.BINDING_CONFLICT)
+            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
         value = TaskExpander(expander_id, callback, revision=revision)
         _EXPANDERS[(value.id, value.revision)] = value
         return value
@@ -151,7 +151,7 @@ def task_engine(runtime: Runtime[object]):
             continue
         agent_id = config.get("agent_id")
         if not isinstance(agent_id, str) or task.agent_execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         build_input = task.build_input
         tasks.append(
             Task.from_agent(

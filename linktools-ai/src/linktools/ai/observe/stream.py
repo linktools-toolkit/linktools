@@ -135,7 +135,7 @@ def validate_timeout(value: float | None, *, positive: bool = False) -> None:
         or not math.isfinite(value)
         or (value <= 0 if positive else value < 0)
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
 
 class ObservationSession:
@@ -417,7 +417,7 @@ def validate_wait(
             or on_event is not None and not callable(on_event)
             or cursor is not None and (not isinstance(cursor, str) or not cursor)
             or on_event is None and cursor is not None):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
 
 async def call_observer(

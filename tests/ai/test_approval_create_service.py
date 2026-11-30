@@ -49,7 +49,7 @@ class _RecordingAuthorization:
     async def authorize(self, principal, action, resource) -> None:
         self.calls.append((principal, action, resource))
         if not self.allowed:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 @pytest.mark.asyncio

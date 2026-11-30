@@ -217,7 +217,7 @@ async def test_recovered_sql_turn_that_executes_model_retains_new_summary(tmp_pa
 
         async def stop_before_model(self, turn, **kwargs):
             stopped.set()
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
 
         with monkeypatch.context() as fault:
             fault.setattr(_RegenerableTurnRunner, "settle", stop_before_model)

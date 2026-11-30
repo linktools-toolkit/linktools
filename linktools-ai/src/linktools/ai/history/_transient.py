@@ -39,7 +39,7 @@ class TransientExecutionHistoryStore:
             transcript = self._source.staged_transcript(run_id)
             interactions = self._source.capture_interactions_local(run_id)
             if run is None and (events or transcript is not None or interactions):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             result[run_id] = AgentRunHistoryCapture(
                 run, len(events), 0 if transcript is None else len(transcript.messages),
                 0 if not interactions else interactions[-1].model_request_seq,
@@ -55,14 +55,14 @@ class TransientExecutionHistoryStore:
     async def iter_message_range(self, *, agent_run_id: str, start: int, end: int) -> AsyncIterator[object]:
         transcript = self._source.staged_transcript(agent_run_id)
         if transcript is None or start < 0 or end < start or end > len(transcript.messages):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         for message in transcript.messages[start:end]:
             yield message
 
     async def list_event_range(self, *, agent_run_id: str, start: int, end: int) -> list[StepEvent]:
         events = self._source.list_events_local(agent_run_id)
         if start < 0 or end < start or end > len(events):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         return events[start:end]
 
     async def read_history_associations(
@@ -85,7 +85,7 @@ class TransientExecutionHistoryStore:
                 continue
             request = event.metadata.get("linktools.ai.model_request_seq")
             if request is not None and (not request.isdigit() or int(request) < 1):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if (after_timestamp is not None and (event.timestamp, sequence) <= (after_timestamp, after_sequence)
                     or model_request_seq is not None and (request is None or int(request) != model_request_seq)
                     or step_index is not None and event.step_index != step_index

@@ -504,7 +504,7 @@ async def test_task_heartbeat_loss_waits_for_cancellation_resistant_runner(
     async def lost_heartbeat(self, lease_state, *, tenant_id, stop):
         del self, lease_state, tenant_id, stop
         await runner.started.wait()
-        raise AIError(ErrorCode.TASK_FENCE_STALE)
+        raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
 
     monkeypatch.setattr(LocalTaskGraphLauncher, "_heartbeat", lost_heartbeat)
     launcher = object.__new__(LocalTaskGraphLauncher)

@@ -59,7 +59,7 @@ def snapshot_object_ref_from_payload(value: object) -> ObjectRef:
     """Strictly decode the Runtime snapshot object-reference wire shape."""
     required = {"store_id", "key", "digest", "size"}
     if not isinstance(value, Mapping) or set(value) != required:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     store_id = value["store_id"]
     key = value["key"]
     digest = value["digest"]
@@ -75,11 +75,11 @@ def snapshot_object_ref_from_payload(value: object) -> ObjectRef:
         or not isinstance(size, int)
         or size < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     try:
         return ObjectRef(store_id, key, digest, size)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 _NATIVE_MESSAGE_FIELDS = frozenset({"store_key", "sha256", "message", "compression", "raw_size", "payload_json"})
@@ -92,7 +92,7 @@ def encode_native_message_row(row: Mapping[str, object]) -> dict[str, JsonValue]
     body = result["message"]
     if body is not None:
         if type(body) is not bytes:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         result["message"] = base64.b64encode(body).decode("ascii")
     return result
 
@@ -100,20 +100,20 @@ def encode_native_message_row(row: Mapping[str, object]) -> dict[str, JsonValue]
 def decode_native_message_row(row: Mapping[str, JsonValue]) -> dict[str, object]:
     """Restore a portable native row to the database's binary representation."""
     if not isinstance(row, Mapping) or set(row) != _NATIVE_MESSAGE_FIELDS:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     result = dict(row)
     try:
         result["store_key"] = decode_native_store_key(result["store_key"])
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     body = result["message"]
     if body is not None:
         if not isinstance(body, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         try:
             result["message"] = base64.b64decode(body, validate=True)
         except (ValueError, binascii.Error) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     return result
 
 
@@ -127,7 +127,7 @@ def decode_native_sequence_row(row: Mapping[str, JsonValue]) -> dict[str, object
     try:
         return dict(row, store_key=decode_native_store_key(row["store_key"]))
     except (AIError, TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def validate_snapshot_native_rows(sequences: object, messages: object) -> None:
@@ -135,26 +135,26 @@ def validate_snapshot_native_rows(sequences: object, messages: object) -> None:
     sequence_fields = {"store_key", "sha256", "message_sha256", "tree_count",
                        "left_sha256", "right_sha256", "next_sha256"}
     if not isinstance(sequences, list) or not isinstance(messages, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     for rows, fields in ((sequences, sequence_fields), (messages, _NATIVE_MESSAGE_FIELDS)):
         seen = set()
         for row in rows:
             if not isinstance(row, dict) or set(row) != fields:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for name in fields - {"store_key", "tree_count", "message", "compression", "raw_size", "payload_json"}:
                 value = row[name]
                 if value is None and name in {"left_sha256", "right_sha256", "next_sha256"}:
                     continue
                 if (not isinstance(value, str) or len(value) != 64
                         or any(c not in "0123456789abcdef" for c in value)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             decoded = decode_native_sequence_row(row)
             identity = decoded["store_key"], row["sha256"]
             if identity in seen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             seen.add(identity)
             if "tree_count" in row and (type(row["tree_count"]) is not int or not 1 <= row["tree_count"] < 2 ** 63):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if "message" in row:
                 from ._archive import ContentRecord
                 ContentRecord.from_native_row(decode_native_message_row(row))

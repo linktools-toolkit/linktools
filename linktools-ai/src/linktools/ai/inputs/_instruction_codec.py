@@ -25,7 +25,7 @@ class RepositoryInstructionCodec:
         for raw, document in zip(value["documents"], instructions.documents, strict=True):
             stored = dict(raw)
             if "content_digest" in stored:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             reader = self._asset_sources.get(document.asset_source_id)
             if document.asset is not None and isinstance(reader, RetainedAssetReader):
                 try:
@@ -39,7 +39,7 @@ class RepositoryInstructionCodec:
                         data, asset_source_id=document.asset_source_id, asset=document.asset,
                     )
                     if parsed != document:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     stored.pop("content")
                     stored["content_digest"] = hashlib.sha256(document.content.encode("utf-8")).hexdigest()
             documents.append(stored)
@@ -49,20 +49,20 @@ class RepositoryInstructionCodec:
         """Restore original Rule bytes; never resolve a mutable Asset head."""
         try:
             if not isinstance(value, Mapping) or not isinstance(value.get("documents"), list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             documents = []
             sources: dict[str, list[tuple[int, AssetVersionRef]]] = {}
             for raw in value["documents"]:
                 if not isinstance(raw, Mapping):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 document = dict(raw)
                 if "content_digest" in document:
                     if "content" in document:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     asset = AssetVersionRef.from_payload(document["asset"])
                     source_id = document["asset_source_id"]
                     if not isinstance(source_id, str) or not source_id.strip():
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     reader = self._asset_sources.get(source_id)
                     if not isinstance(reader, RetainedAssetReader):
                         raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, safe_details={
@@ -77,7 +77,7 @@ class RepositoryInstructionCodec:
                     document = documents[index]
                     parsed = self._adapter.decode_markdown(data, asset_source_id=source_id, asset=asset)
                     if parsed.source != document["source"] or parsed.scope != document["scope"]:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     # The fixed Asset version owns the bytes. The stored digest
                     # remains an admission-comparison key, not a second read check.
                     document.pop("content_digest")
@@ -87,10 +87,10 @@ class RepositoryInstructionCodec:
             return result
         except AIError as error:
             if error.code is ErrorCode.OUTPUT_CONTRACT_INVALID:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             raise
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 __all__ = ["RepositoryInstructionCodec"]

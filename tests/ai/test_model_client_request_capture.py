@@ -414,7 +414,7 @@ class _LifecycleModel(TestModel):
         self.failure = failure
         self.entries = 0
         self.exits: list[BaseException | None] = []
-        self.primary = AIError(ErrorCode.MODEL_CONFIG_INVALID)
+        self.primary = AIError(ErrorCode.MODEL_CONFIG_INVALID, safe_details={})
 
     async def __aenter__(self) -> "_LifecycleModel":
         self.entries += 1
@@ -428,7 +428,7 @@ class _LifecycleModel(TestModel):
     ) -> None:
         self.exits.append(exc_value)
         if self.failure in {"exit", "request_and_exit"}:
-            raise AIError(ErrorCode.INTERNAL_ERROR)
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
 
     @asynccontextmanager
     async def request_stream(

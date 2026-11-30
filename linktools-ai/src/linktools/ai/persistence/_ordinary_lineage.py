@@ -29,13 +29,13 @@ def decode_session_lineage(raw: object) -> tuple[SessionTurnSegment, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, dict) or set(raw) != {"source", "request_id", "source_revision", "segments"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     segments = raw["segments"]
     revision = raw["source_revision"]
     if type(revision) is not int or revision < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if not isinstance(segments, list) or len(segments) > _MAX_SEGMENTS:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     try:
         validate_session_id(raw["source"])
         validate_idempotency_key(raw["request_id"])
@@ -52,7 +52,7 @@ def decode_session_lineage(raw: object) -> tuple[SessionTurnSegment, ...]:
             positions = through
             owners.add(session_id)
     except (TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     return tuple(result)
 
 
@@ -61,11 +61,11 @@ def fork_segments(
 ) -> tuple[SessionTurnSegment, ...]:
     after = lineage[-1].through if lineage else 0
     if through < after:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if through == after:
         return lineage
     if len(lineage) >= _MAX_SEGMENTS:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Too many inherited session segments")
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Too many inherited session segments", safe_details={})
     return (*lineage, SessionTurnSegment(source_id, after, through))
 
 

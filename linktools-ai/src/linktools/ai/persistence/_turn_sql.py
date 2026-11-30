@@ -75,10 +75,10 @@ class SqlTurnProof:
         try:
             turn_hex(token.decode("ascii"), 32)
         except (UnicodeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if (not self.active or self.receipt_kind == "claim" and self.receipt_id.encode("utf-8") != token
                 or self.receipt_kind == "cancel" and not self.cancel_requested):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     def coordination(self, scope: TurnScopeIdentity, *, token: str | None = None) -> TurnCoordination:
         lease = None if token is None else Lease(canonical_json_bytes([
@@ -98,7 +98,7 @@ class SqlTurnNotOwned(AIError):
     """Roll back conditional writes when the exact live ownership cannot be proven."""
 
     def __init__(self) -> None:
-        super().__init__(ErrorCode.STORAGE_CONFLICT)
+        super().__init__(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
 
 class SqlTurnRows:
@@ -145,7 +145,7 @@ class SqlTurnRows:
         from sqlalchemy import select
 
         if not self.coowned:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         control = self._control
         if route == "execution":
             exact = self._execution_address(control, identity)
@@ -201,7 +201,7 @@ class SqlTurnRows:
                 proof, revision, decode_time(row["turn_expiry"]) <= decode_time(row["observed_at"]),
             )
         except (KeyError, AttributeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
     def standalone_control_claim_values(self, proof: SqlTurnProof, *, expiry: datetime) -> dict[str, object]:
         """Supply the single authority/receipt to an Execution or hidden-shell INSERT."""
@@ -209,7 +209,7 @@ class SqlTurnRows:
         if (not self.coowned or turn_session_address(proof.session_key) != (STANDALONE, request)
                 or not proof.active or proof.receipt_kind != "claim" or proof.cancel_requested
                 or type(proof.fence) is not int or proof.fence < 1 or expiry.tzinfo is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         token = turn_hex(proof.receipt_id, 32)
         turn_hex(proof.owner_id, 32)
         turn_hex(proof.request_digest, 64)
@@ -258,7 +258,7 @@ class SqlTurnRows:
         request = turn_hex(proof.request_key, TURN_REQUEST_MAX_BYTES)
         if (not self.coowned or not proof.active or kind not in ("release", "expire")
                 or turn_session_address(proof.session_key) != (STANDALONE, request)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         token_key = turn_hex(token, 32)
         proof.validate_live_token(token_key)
         turn_hex(receipt, 32)
@@ -284,7 +284,7 @@ class SqlTurnRows:
         request = turn_hex(proof.request_key, TURN_REQUEST_MAX_BYTES)
         if (not self.coowned or proof.active or proof.receipt_kind not in ("release", "expire")
                 or turn_session_address(proof.session_key) != (STANDALONE, request)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         control = self._control
         return update(control).where(
             self._execution_address(control, proof.execution_id), control.c.turn_slot_kind == STANDALONE,

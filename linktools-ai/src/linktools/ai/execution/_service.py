@@ -43,7 +43,7 @@ def overlay_execution_correlation(
     try:
         return overlay_correlation(base, overlay)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 def consumed_terminal_query(method: "Callable[..., object]") -> "Callable[..., object]":
@@ -115,7 +115,7 @@ def _require_task_attempt(
         or attempt.task_deadline_at != execution.task_deadline_at
         or attempt.task_next_attempt_at != execution.task_next_attempt_at
     ):
-        raise AIError(ErrorCode.TASK_FENCE_STALE)
+        raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
 
 
 def _validate_task_binding_output(
@@ -126,11 +126,11 @@ def _validate_task_binding_output(
     if contract == {"kind": "json"}:
         return
     if set(contract) != {"mode", "schema"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     try:
         restored = restore_output(contract["mode"], contract["schema"])
     except AIError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     try:
         restored.validate_payload(output)
     except AIError as error:
@@ -138,6 +138,7 @@ def _validate_task_binding_output(
             raise AIError(
                 ErrorCode.OUTPUT_CONTRACT_INVALID,
                 retryable=False,
+                safe_details={},
             ) from error
         raise
 
@@ -203,7 +204,7 @@ class TaskExecutionService:
         self, execution_id: str, *, principal: Principal, timeout_seconds: float | None = None,
     ) -> ExecutionResult:
         if timeout_seconds is not None and timeout_seconds < 0:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
         async def wait_once() -> ExecutionResult:
             backoff = 1.0
@@ -221,7 +222,7 @@ class TaskExecutionService:
         try:
             return await asyncio.wait_for(wait_once(), timeout_seconds)
         except asyncio.TimeoutError as error:
-            raise AIError(ErrorCode.EXECUTION_WAIT_TIMEOUT) from error
+            raise AIError(ErrorCode.EXECUTION_WAIT_TIMEOUT, safe_details={}) from error
 
     async def acquire_dependency_hold(
         self,
@@ -364,16 +365,16 @@ class TaskExecutionService:
         budget_scope_id: str | None = None,
     ) -> ExecutionHandle:
         if not isinstance(requires_task_invocation_capture, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(binding, TaskBindingContract):
             raise TypeError("binding must be TaskBindingContract")
         if budget_scope_id is not None and (
             not isinstance(budget_scope_id, str) or not budget_scope_id.strip()
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         normalized_input = normalize_json_value(dict(input))
         if not isinstance(normalized_input, dict):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         normalized_correlation = overlay_execution_correlation({}, correlation)
         execution_id = self._new_operation_id()
         await self._policy.authorize(
@@ -463,9 +464,9 @@ class TaskExecutionService:
             or current.principal_id != principal.principal_id
             or current.principal_kind != principal.kind
         ):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
         if reservation.idempotency.request_digest != request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
         if current.status is ExecutionStatus.PENDING_START:
             current = await self._repositories.executions.claim_start(
                 ExecutionStartClaim(
@@ -479,7 +480,7 @@ class TaskExecutionService:
                 )
             )
         elif current.status is ExecutionStatus.START_UNKNOWN:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
         elif current.status not in {
             ExecutionStatus.STARTED,
             ExecutionStatus.WAITING_RETRY,
@@ -489,7 +490,7 @@ class TaskExecutionService:
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
         }:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return ExecutionHandle(current.execution_id)
 
     @contextmanager
@@ -521,7 +522,7 @@ class TaskExecutionService:
             AuthorizationAction.EXECUTION_RUN,
         )
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         if current.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -532,11 +533,11 @@ class TaskExecutionService:
         now = datetime.now(timezone.utc)
         if current.status is ExecutionStatus.WAITING_RETRY:
             if current.task_next_attempt_at is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if current.task_next_attempt_at > now:
                 return project_execution_view(current)
         elif current.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if current.task_deadline_at is not None and current.task_deadline_at <= now:
             await self.fail_task(
                 execution_id,
@@ -609,7 +610,7 @@ class TaskExecutionService:
             not isinstance(current.binding, TaskBindingContract)
             or current.status is not ExecutionStatus.STARTED
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         _require_task_attempt(current, attempt)
         if current.task_attempt >= current.binding.max_attempts:
             await self.fail_task(
@@ -669,12 +670,12 @@ class TaskExecutionService:
             AuthorizationAction.EXECUTION_RUN,
         )
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         _require_task_attempt(current, attempt)
         if current.status is ExecutionStatus.RECOVERY_REQUIRED:
             return project_execution_view(current)
         if current.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         now = datetime.now(timezone.utc)
         updated = await self._repositories.executions.transition_task_execution(
             execution_id,
@@ -711,11 +712,11 @@ class TaskExecutionService:
             or not isinstance(wait_id, str)
             or not wait_id.strip()
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if current.status is ExecutionStatus.WAITING_DEFERRED:
             return project_execution_view(current)
         if current.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         now = datetime.now(timezone.utc)
         updated = await self._repositories.executions.transition_task_execution(
             execution_id,
@@ -748,7 +749,7 @@ class TaskExecutionService:
             AuthorizationAction.EXECUTION_RUN,
         )
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         normalized = normalize_json_value(value)
         try:
             _validate_task_binding_output(current.binding, normalized)
@@ -758,16 +759,17 @@ class TaskExecutionService:
             raise AIError(
                 ErrorCode.OUTPUT_CONTRACT_INVALID,
                 retryable=False,
+                safe_details={},
             ) from error
         value_digest = canonical_sha256(normalized)
         if current.status is ExecutionStatus.SUCCEEDED:
             with self._confirm_task_terminal(execution_id):
                 result = await self.result(execution_id, principal=principal)
             if canonical_sha256(result.output) != value_digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return project_execution_view(current)
         if current.status is not ExecutionStatus.WAITING_DEFERRED:
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
         try:
             await self._complete_task_output(
                 current,
@@ -808,7 +810,7 @@ class TaskExecutionService:
             not isinstance(current.binding, TaskBindingContract)
             or current.status is not ExecutionStatus.RECOVERY_REQUIRED
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         now = datetime.now(timezone.utc)
         if (
             current.task_deadline_at is not None
@@ -878,7 +880,7 @@ class TaskExecutionService:
             not isinstance(binding, TaskBindingContract)
             or binding.effect_policy != "non_replay_safe"
         ):
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
         applied_output = (
             None
@@ -893,21 +895,21 @@ class TaskExecutionService:
 
         if current.status is ExecutionStatus.WAITING_RETRY:
             if resolution.kind != "not_applied":
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return project_execution_view(current)
         if current.status is ExecutionStatus.SUCCEEDED:
             if resolution.kind != "applied" or applied_digest is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             with self._confirm_task_terminal(execution_id):
                 result = await self.result(execution_id, principal=principal)
             if canonical_sha256(result.output) != applied_digest:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return project_execution_view(current)
         if current.status is ExecutionStatus.FAILED:
             if resolution.kind == "failed":
                 if (current.error_code != resolution.error_code.value
                         or dict(current.safe_error_details) != dict(resolution.safe_details)):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return project_execution_view(current)
             if (
                 resolution.kind != "applied"
@@ -917,12 +919,12 @@ class TaskExecutionService:
                 or current.safe_error_details.get("task_effect_value_digest")
                 != applied_digest
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return project_execution_view(current)
         if current.status is ExecutionStatus.CANCELLED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if current.status is not ExecutionStatus.RECOVERY_REQUIRED:
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
         if resolution.kind == "unknown":
             return project_execution_view(current)
 
@@ -978,7 +980,7 @@ class TaskExecutionService:
             )
 
         if applied_digest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         try:
             _validate_task_binding_output(binding, applied_output)
         except AIError as error:
@@ -1023,13 +1025,13 @@ class TaskExecutionService:
             AuthorizationAction.EXECUTION_RUN,
         )
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         if current.status is ExecutionStatus.CANCELLED:
             return CancelExecutionResult(execution_id, True)
         if current.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED}:
             return CancelExecutionResult(execution_id, False)
         if current.status is ExecutionStatus.RECOVERY_REQUIRED:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         if (
             current.binding.effect_policy == "non_replay_safe"
             and current.task_attempt > 0
@@ -1040,7 +1042,7 @@ class TaskExecutionService:
                 principal=principal,
                 error_code=ErrorCode.TASK_EFFECT_UNKNOWN.value,
             )
-            raise AIError(ErrorCode.TASK_EFFECT_UNKNOWN)
+            raise AIError(ErrorCode.TASK_EFFECT_UNKNOWN, safe_details={})
         now = datetime.now(timezone.utc)
         result = ResultRecord(
             None,
@@ -1106,26 +1108,26 @@ class TaskExecutionService:
         attempt: ExecutionView | None = None,
     ) -> ExecutionResult:
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         if attempt is not None and current.task_attempt != attempt.task_attempt:
-            raise AIError(ErrorCode.TASK_FENCE_STALE)
+            raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
         execution_id = current.execution_id
         if current.status is ExecutionStatus.SUCCEEDED:
             with self._confirm_task_terminal(execution_id):
                 result = await self.result(execution_id, principal=principal)
             if canonical_sha256(result.output) != canonical_sha256(output):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return result
         if attempt is not None:
             _require_task_attempt(current, attempt)
             if current.status is not ExecutionStatus.STARTED:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
+                raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
         if current.status not in {
             ExecutionStatus.STARTED,
             ExecutionStatus.WAITING_DEFERRED,
             ExecutionStatus.RECOVERY_REQUIRED,
         }:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         normalized = normalize_json_value(output)
         payload = await self._store_task_output(
             normalized,
@@ -1182,9 +1184,9 @@ class TaskExecutionService:
             AuthorizationAction.EXECUTION_RUN,
         )
         if not isinstance(current.binding, TaskBindingContract):
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         if attempt is not None and current.task_attempt != attempt.task_attempt:
-            raise AIError(ErrorCode.TASK_FENCE_STALE)
+            raise AIError(ErrorCode.TASK_FENCE_STALE, safe_details={})
         if current.status is ExecutionStatus.FAILED:
             with self._confirm_task_terminal(execution_id):
                 result = await self.result(execution_id, principal=principal)
@@ -1192,7 +1194,7 @@ class TaskExecutionService:
                 current.error_code != error.code.value
                 or dict(current.safe_error_details) != dict(error.safe_details)
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return result
         if attempt is not None:
             _require_task_attempt(current, attempt)
@@ -1202,7 +1204,7 @@ class TaskExecutionService:
             ExecutionStatus.WAITING_DEFERRED,
             ExecutionStatus.RECOVERY_REQUIRED,
         }:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         now = datetime.now(timezone.utc)
         details = dict(error.safe_details)
         result = ResultRecord(
@@ -1268,10 +1270,10 @@ class TaskExecutionService:
             tenant_id=self._repositories.executions.tenant_id,
         )
         if len(records) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         record = records[0]
         if record.status is not IdempotencyStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return IdempotencyTerminalUpdate(
             record.scope,
             record.idempotency_key,
@@ -1346,12 +1348,12 @@ class TaskExecutionService:
         if execution.status is ExecutionStatus.RECOVERY_REQUIRED:
             raise _execution_recovery_error(execution)
         if execution.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         repository = self._repositories.executions
         result = (execution.result if self._port.embedded_results else
                   await repository.get_result(execution_id, tenant_id=principal.tenant_id))
         if result is None or result.output is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         await self._require_retained_turn(execution)
         if self._port.embedded_results:
             await self.request_terminal_handoff(
@@ -1388,19 +1390,19 @@ class TaskExecutionService:
                 ),
             )
             if source.budget_scope_id != scope_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             await self._repositories.budgets.read(scope_id)
             return
         if scope_id.startswith("graph:"):
             admissions = self._task_admission_repository()
             if admissions is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             graph_id = scope_id[len("graph:"):]
             admission = await admissions.get(
                 graph_id, tenant_id=principal.tenant_id,
             )
             if admission is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await self._policy.authorize(
                 principal,
                 AuthorizationAction.TASK_RUN,
@@ -1412,12 +1414,12 @@ class TaskExecutionService:
                 ),
             )
             if admission.graph_id != graph_id or admission.budget_scope_id != scope_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             usage = await self._repositories.budgets.read(scope_id)
             if usage.limits != admission.budget:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async def load_source_execution(
         self, execution_id: str, *, tenant_id: str,

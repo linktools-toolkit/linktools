@@ -60,11 +60,11 @@ class _HostCoordination:
         if self.authority is not None:
             raise ValueError("authority is already bound")
         if not state.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         def require_ready():
             if not state.ready:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         self.authority = StateTurnCoordination(
             state.execution.executions.state_store,
@@ -74,7 +74,7 @@ class _HostCoordination:
 
     def _bound(self):
         if self.authority is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return self.authority
 
     async def get(self, key):

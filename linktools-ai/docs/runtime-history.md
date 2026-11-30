@@ -942,7 +942,7 @@ result, performs terminal handoff, reconciles admission, renews a lease or
 cancels an execution. `RECOVERY_REQUIRED`, `PENDING_START` and
 `WAITING_DEFERRED` remain busy, not successful inactivity observations.
 
-`timeout_seconds` bounds the overall wait and reports `AIError(WAIT_TIMEOUT)`.
+`timeout_seconds` bounds the overall wait and reports `WAIT_TIMEOUT`.
 The optional `observation_timeout_seconds` instead budgets each complete
 observation pass: source reads, authorization, live-admission lookup, stability
 confirmation and final view projection share one budget. It does not include

@@ -16,7 +16,7 @@ from linktools.ai.task import TaskGraph, TaskNode, TaskNodeRunError
 
 
 def test_model_config_invalid_is_non_retryable() -> None:
-    assert AIError(ErrorCode.MODEL_CONFIG_INVALID).retryable is False
+    assert AIError(ErrorCode.MODEL_CONFIG_INVALID, safe_details={}).retryable is False
 
 
 def test_execution_failure_preserves_task_execution_identity() -> None:

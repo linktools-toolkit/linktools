@@ -256,7 +256,7 @@ async def test_cancelled_claim_with_unknown_outcome_still_reports_storage_error(
             await super().claim_turn(*args, **kwargs)
             claimed.set()
             await finish.wait()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
     async def run():
         async with scope(Backend(max_bytes=1)):
             pytest.fail("unknown claim must not execute")
@@ -310,7 +310,7 @@ async def test_old_scope_exit_cannot_release_replacement_owner() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", [OSError("transport failed"), AIError(ErrorCode.STORAGE_UNAVAILABLE)])
+@pytest.mark.parametrize("failure", [OSError("transport failed"), AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})])
 async def test_renewal_failure_preserves_backend_error(failure: Exception) -> None:
     class Backend(InMemoryCacheBackend):
         async def renew_turn(self, lease, *, lease_seconds):

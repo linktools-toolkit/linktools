@@ -36,7 +36,7 @@ async def test_graph_owner_preserves_generic_queries_and_rollback(tmp_path: Path
                 assert await connection.scalar(text("SELECT count(*) FROM ai_state_records WHERE kind='task_graph'")) == 2
         async def rollback(tx):
             await tx.delete_records((key,))
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         with pytest.raises(AIError):
             await store.mutate(rollback)
         assert await store.read_record(key) == raw

@@ -96,7 +96,7 @@ async def test_rejected_trace_payload_finishes_source_control_without_replaying_
                 monkeypatch.setattr(backend, "_commit_success", refuse_final_payload)
             if source_rejection:
                 async def reject_terminal(*args, **kwargs):
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
                 monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", reject_terminal)
             agent = runtime.agents.get()
             execution = await agent.start("question", idempotency_key="request")
@@ -116,7 +116,7 @@ async def test_rejected_trace_payload_finishes_source_control_without_replaying_
                 assert runtime._run_store.trace_buffer_failure_settled(run_id,
                     execution_id=execution.execution_id, producer_generation=generation)
                 monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", commit_terminal)
-                committed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
+                committed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
                     agent_run_id=run_id, producer_generation=generation)
                 assert committed.execution_id == execution.execution_id
                 assert committed.status is ExecutionStatus.FAILED

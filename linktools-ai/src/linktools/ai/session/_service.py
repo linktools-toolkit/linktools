@@ -297,7 +297,8 @@ class SessionManager(Generic[HandleT]):
     async def require_available(self) -> None:
         if not self._enabled:
             raise AIError(
-                ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled"
+                ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled",
+                safe_details={},
             )
 
     async def create(self, agent_id: str, request: CreateSessionRequest) -> SessionView:
@@ -307,10 +308,10 @@ class SessionManager(Generic[HandleT]):
         except AIError:
             raise
         except TypeError as error:
-            raise AIError(ErrorCode.AGENT_ID_INVALID) from error
+            raise AIError(ErrorCode.AGENT_ID_INVALID, safe_details={}) from error
         metadata = dict(request.metadata)
         if any(key.startswith("linktools.ai.") for key in metadata):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         cwd = await self._canonicalize_cwd(request.cwd)
         resource = ResourceRef(
             ResourceKind.SESSION,
@@ -385,7 +386,7 @@ class SessionManager(Generic[HandleT]):
             or record.session_id != header.id
             or record.owner_principal_id != header.owner_principal_id
         ):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async def list(self, request: ListSessionRequest) -> Page[SessionView]:
         await self.require_available()
@@ -541,7 +542,7 @@ class SessionManager(Generic[HandleT]):
             )
         await self._authorize_resume_execution(session_id, request.principal)
         if record.agent_id != agent_id:
-            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
+            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
         return await (execution or self._execution).start_for_session(
             agent_id,
             binding_digest,
@@ -563,7 +564,7 @@ class SessionManager(Generic[HandleT]):
             )
             source = await self.reconcile_admission(source)
             if source.history_quality == "unavailable":
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             await self._authorization.authorize(
                 request.principal,
                 AuthorizationAction.SESSION_CREATE,
@@ -575,7 +576,7 @@ class SessionManager(Generic[HandleT]):
                 ),
             )
             if source.agent_id != agent_id:
-                raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
+                raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
             existing = await self._conversation.operations.get(
                 request.idempotency_key,
                 tenant_id=request.principal.tenant_id,
@@ -587,10 +588,10 @@ class SessionManager(Generic[HandleT]):
                     or existing.operation_kind is not OperationKind.SESSION_FORK
                     or existing.resource_id != request.new_session_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 contract = existing.request_digest_contract
                 if contract not in (None, _SESSION_FORK_REQUEST_CONTRACT):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             target_cwd = (
                 source.cwd
                 if request.cwd is None
@@ -638,7 +639,7 @@ class SessionManager(Generic[HandleT]):
                 request_digest_contract=contract,
             )
             if source.history_id is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             target, _ = await self._conversation.sessions.create_fork_with_operation(
                 session_id,
                 target,
@@ -663,10 +664,10 @@ class SessionManager(Generic[HandleT]):
             session_id, request.principal, AuthorizationAction.SESSION_UPDATE
         )
         if current.agent_id != agent_id:
-            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH)
+            raise AIError(ErrorCode.SESSION_BINDING_MISMATCH, safe_details={})
         metadata = dict(request.metadata)
         if any(key.startswith("linktools.ai.") for key in metadata):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         existing = await self._conversation.operations.get(
             request.idempotency_key,
             tenant_id=request.principal.tenant_id,
@@ -678,10 +679,10 @@ class SessionManager(Generic[HandleT]):
                 or existing.operation_kind is not OperationKind.SESSION_UPDATE
                 or existing.resource_id != session_id
             ):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             contract = existing.request_digest_contract
             if contract not in (None, _SESSION_UPDATE_REQUEST_CONTRACT):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         requested_cwd = (
             current.cwd
             if request.cwd is None
@@ -740,7 +741,7 @@ class SessionManager(Generic[HandleT]):
         except AIError:
             raise
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
     async def close(self, session_id: str, request: CloseSessionRequest) -> SessionView:
         async with self.consume_session(session_id, request.principal.tenant_id):
@@ -762,7 +763,7 @@ class SessionManager(Generic[HandleT]):
             )
             if pending is not None:
                 if not request.force:
-                    raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS)
+                    raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS, safe_details={})
                 await self._execution.cancel(
                     pending.execution_id,
                     principal=request.principal,
@@ -772,7 +773,7 @@ class SessionManager(Generic[HandleT]):
                     session_id, tenant_id=request.principal.tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 self._check_display_authority(current, authority)
         digest = canonical_sha256(
             {
@@ -795,7 +796,7 @@ class SessionManager(Generic[HandleT]):
                 session_id, tenant_id=request.principal.tenant_id
             )
             if closed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             self._check_display_authority(closed, authority)
             self._validate_close_replay(
                 operation,
@@ -829,7 +830,7 @@ class SessionManager(Generic[HandleT]):
             )
             return view
         if current.status is SessionStatus.CLEANUP_REQUIRED and not request.force:
-            raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED)
+            raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED, safe_details={})
 
         if not request.force:
             if current.status is SessionStatus.OPEN:
@@ -853,13 +854,13 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if latest is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     self._check_display_authority(latest, authority)
                     if (
                         latest.status is SessionStatus.OPEN
                         and latest.active_execution_id is not None
                     ):
-                        raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS)
+                        raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS, safe_details={})
                     if latest.status is SessionStatus.OPEN:
                         current = await self._conversation.sessions.transition_status(
                             session_id,
@@ -870,7 +871,7 @@ class SessionManager(Generic[HandleT]):
                             require_no_active=True,
                         )
                     elif latest.status is SessionStatus.CLEANUP_REQUIRED:
-                        raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED)
+                        raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED, safe_details={})
                     else:
                         current = latest
             if current.status is SessionStatus.CLOSING:
@@ -899,7 +900,7 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     self._check_display_authority(current, authority)
                     if current.status is SessionStatus.OPEN:
                         raise
@@ -908,7 +909,7 @@ class SessionManager(Generic[HandleT]):
                         SessionStatus.CLEANUP_REQUIRED,
                         SessionStatus.CLOSED,
                     }:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             while True:
                 current = await self.reconcile_admission(current)
                 self._check_display_authority(current, authority)
@@ -937,7 +938,7 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     self._check_display_authority(current, authority)
                     if current.status is SessionStatus.CLOSING:
                         await self._conversation.sessions.transition_status(
@@ -947,13 +948,13 @@ class SessionManager(Generic[HandleT]):
                             expected=frozenset({SessionStatus.CLOSING}),
                             next_status=SessionStatus.CLEANUP_REQUIRED,
                         )
-                    raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED) from error
+                    raise AIError(ErrorCode.SESSION_CLEANUP_REQUIRED, safe_details={}) from error
                 current = await self._read_session(
                     session_id,
                     tenant_id=request.principal.tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 self._check_display_authority(current, authority)
                 break
             if current.status in {
@@ -993,7 +994,7 @@ class SessionManager(Generic[HandleT]):
         current: SessionRecord,
     ) -> SessionRecord:
         if current.active_execution_id is not None:
-            raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS)
+            raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS, safe_details={})
         try:
             return await self._conversation.sessions.transition_status(
                 session_id,
@@ -1015,7 +1016,7 @@ class SessionManager(Generic[HandleT]):
                 tenant_id=tenant_id,
             )
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             self._check_display_authority(
                 latest, ResourceRef(ResourceKind.SESSION, session_id, tenant_id,
                                     current.owner_principal_id),
@@ -1023,7 +1024,7 @@ class SessionManager(Generic[HandleT]):
             if latest.status is SessionStatus.CLOSED:
                 return latest
             if latest.active_execution_id is not None:
-                raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS)
+                raise AIError(ErrorCode.SESSION_ACTIVE_EXECUTIONS, safe_details={})
             raise
 
     async def drain_display_reads(self) -> None:
@@ -1053,7 +1054,7 @@ class SessionManager(Generic[HandleT]):
         completed = None
         if display_read:
             if self._display_close_started:
-                raise AIError(ErrorCode.STORAGE_CLOSED)
+                raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
             completed = asyncio.get_running_loop().create_future()
             self._display_reads.add(completed)
         try:
@@ -1117,7 +1118,7 @@ class SessionManager(Generic[HandleT]):
     async def _wait_for_no_active(self, session_id: str, tenant_id: str) -> None:
         record = await self._read_session(session_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         execution = await self._active_admitted_execution(record)
         if execution is None:
             if record.active_execution_id is not None:
@@ -1133,7 +1134,7 @@ class SessionManager(Generic[HandleT]):
         )
         current = await self._read_session(session_id, tenant_id=tenant_id)
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         await self.reconcile_admission(current)
 
     async def read_authorized(
@@ -1144,7 +1145,7 @@ class SessionManager(Generic[HandleT]):
             session_id, tenant_id=principal.tenant_id
         )
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await self._authorization.authorize(
             principal,
             action,
@@ -1187,7 +1188,7 @@ class SessionManager(Generic[HandleT]):
             active_execution = await self._active_admitted_execution(record)
             active = None if active_execution is None else active_execution.execution_id
         if active is not None and not isinstance(active, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return SessionView(
             record.session_id,
             record.agent_id,
@@ -1218,7 +1219,7 @@ class SessionManager(Generic[HandleT]):
         execution_id = record.active_execution_id
         if execution_id is None:
             if execution is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return None
         if (
             execution is None
@@ -1226,7 +1227,7 @@ class SessionManager(Generic[HandleT]):
             or execution.session_id != record.session_id
             or execution.parent_execution_id is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if execution.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -1355,16 +1356,16 @@ class SessionManager(Generic[HandleT]):
             or existing.request_digest != request_digest
             or not existing.compactable
         ):
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
         if existing.request_digest_contract is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if existing.status is OperationStatus.PENDING:
             if (
                 existing.result_ref is not None
                 or existing.result_digest is not None
                 or existing.error_code is not None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return existing
         if existing.status is OperationStatus.SUCCEEDED:
             self._validate_succeeded_close_operation(
@@ -1375,7 +1376,7 @@ class SessionManager(Generic[HandleT]):
                 result_digest=existing.result_digest,
             )
             return existing
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def _complete_close_operation(
         self,
@@ -1416,7 +1417,7 @@ class SessionManager(Generic[HandleT]):
                 operation.operation_id, tenant_id=tenant_id
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             self._validate_close_operation_identity(
                 current,
                 operation,
@@ -1438,9 +1439,9 @@ class SessionManager(Generic[HandleT]):
                     or current.result_digest is not None
                     or current.error_code is not None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 raise
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     @staticmethod
     def _validate_close_operation_identity(
@@ -1474,7 +1475,7 @@ class SessionManager(Generic[HandleT]):
             or current.sequence != expected.sequence
             or current.created_at != expected.created_at
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     @staticmethod
     def _validate_succeeded_close_operation(
@@ -1502,7 +1503,7 @@ class SessionManager(Generic[HandleT]):
             or operation.error_code is not None
             or not operation.compactable
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     @staticmethod
     def _validate_close_replay(
@@ -1516,7 +1517,7 @@ class SessionManager(Generic[HandleT]):
             session.status is not SessionStatus.CLOSED
             or session.active_execution_id is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         SessionManager._validate_close_operation_identity(
             operation,
             operation,

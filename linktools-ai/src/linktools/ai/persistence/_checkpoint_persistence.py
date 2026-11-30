@@ -43,18 +43,18 @@ class CheckpointPersistence:
             if (run is not None and run.agent_run_id != agent_run_id
                     or checkpoint is not None and checkpoint.agent_run_id != agent_run_id
                     or require_complete and (run is None or checkpoint is None or checkpoint.state != "complete")):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return
         snapshot = await self.reader.latest_snapshot(run_id=agent_run_id, include_interrupted=True)
         run = await self.reader.get_run(run_id=agent_run_id)
         if snapshot is None:
             if require_complete:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return
         if run is None or snapshot.run_id != agent_run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if require_complete and snapshot.state != "complete":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if captured is not None:
             captured_run, checkpoint = captured
             if (captured_run.agent_run_id != agent_run_id
@@ -63,4 +63,4 @@ class CheckpointPersistence:
                         or checkpoint.idempotency_key != snapshot.idempotency_key
                         or checkpoint.state != snapshot.state
                     )):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})

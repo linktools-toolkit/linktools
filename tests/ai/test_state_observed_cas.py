@@ -87,7 +87,7 @@ async def test_revision_guard_validates_token_and_does_not_survive_rollback(
 
         async def abort(tx: StateTransaction) -> None:
             assert await tx.guard_record_revision(original.key, expected_storage_revision=0) == 1
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         with pytest.raises(AIError, match="STORAGE_CONFLICT"):
             await store.mutate(abort)

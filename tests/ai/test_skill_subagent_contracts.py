@@ -400,7 +400,7 @@ async def test_subagent_delegate_captures_worker_generation_without_changing_ide
         start_subagent=AsyncMock(
             return_value=handle,
             side_effect=(
-                AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 if admission == "conflict" else None
             ),
         ),

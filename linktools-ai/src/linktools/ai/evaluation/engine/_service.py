@@ -409,7 +409,7 @@ class Evaluations:
         if retryable or any(not scope.drained for scope in self._trial_scopes.values()):
             if not errors:
                 errors.append(AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                                      "Evaluation scope cleanup is still active"))
+                                      "Evaluation scope cleanup is still active", safe_details={}))
             raise_errors()
         try:
             if self._history_context is not None:
@@ -448,11 +448,11 @@ class Evaluations:
     def _ensure_accepting(self) -> None:
         self._ensure_open()
         if not self._accepting:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False, safe_details={})
 
     def _ensure_open(self) -> None:
         if self._closed:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False, safe_details={})
 
     async def _authorize(
         self, principal: Principal, action: AuthorizationAction, identity: str,
@@ -469,7 +469,7 @@ class Evaluations:
         await self._authorize(principal, action, experiment_id)
         record = await self._state.get(experiment_id, tenant_id=principal.tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         await self._check_record(record, principal, action, allow_expired=allow_expired)
         return record
 
@@ -487,7 +487,7 @@ class Evaluations:
         now = _now()
         while True:
             if record.experiment_id in seen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             seen.add(record.experiment_id)
             require_evaluation_content(record, now=now)
             source = record.manifest.source_experiment_id
@@ -500,7 +500,7 @@ class Evaluations:
         content_expires_at: datetime | None = None,
     ) -> DatasetRef:
         if content_expires_at is not None and (content_expires_at.tzinfo is None or content_expires_at <= _now()):
-            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+            raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
         validate_idempotency_key(idempotency_key)
         await self._authorize(principal, AuthorizationAction.EVALUATION_DATASET_PUBLISH, spec.ref.id,
                               owner=await self._state.dataset_owner(spec.ref))
@@ -518,7 +518,7 @@ class Evaluations:
             cases.append(case)
         kinds = {case.input_kind for case in cases}
         if len(kinds) != 1:
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "dataset input kinds differ")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "dataset input kinds differ", safe_details={})
         dataset = DatasetContract(spec.ref, tuple(case.ref for case in cases), kinds.pop(), spec.selection,
             tuple(case.expected for case in cases if isinstance(case.expected, AssetVersionRef)))
         digest = semantic_json_sha256({"principal": principal_identity_payload(principal),
@@ -537,7 +537,7 @@ class Evaluations:
         await self._authorize(principal, AuthorizationAction.EVALUATION_DATASET_READ, ref.id, owner=owner)
         value = await self._state.get_dataset(ref)
         if value is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return value
 
     async def get_case(self, ref: CaseRef, *, principal: Principal) -> CaseContract:
@@ -546,7 +546,7 @@ class Evaluations:
                               owner=await self._state.case_owner(ref))
         value = await self._state.get_case(ref)
         if value is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return value
 
     async def list_cases(
@@ -569,7 +569,7 @@ class Evaluations:
             retention = self._plan.route(domain).retention
             if retention is StorageRetentionMode.TRANSIENT or (
                     retention is StorageRetentionMode.VOLATILE and not policy.allow_volatile):
-                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "evaluation evidence requires retained storage")
+                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "evaluation evidence requires retained storage", safe_details={})
 
     async def start(
         self, request: StartEvaluationRequest, *,
@@ -618,7 +618,7 @@ class Evaluations:
         cases = await self._state.get_cases(dataset.ordered_case_refs)
         total = len(cases) * len(spec.candidates) * spec.repetitions
         if total > spec.policy.max_trials:
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial limit exceeded")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial limit exceeded", safe_details={})
         candidates = tuple([await self._compiler.candidate(candidate, engine=bound, principal=principal,
             policy=spec.policy) for candidate in spec.candidates])
         scorers = tuple(self._compiler.scorer(scorer, engine=bound, policy=spec.policy) for scorer in spec.scorers)
@@ -718,24 +718,24 @@ class Evaluations:
         for definition in declarations:
             ref = TaskRef(definition["id"], definition["revision"])
             if task_contract(engine, ref) != dict(definition):
-                raise AIError(ErrorCode.BINDING_CONFLICT)
+                raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
         for candidate in manifest.candidates if manifest.kind == "experiment" else ():
             if candidate.graph_template is None:
                 continue
             template = candidate.graph_template.template
             if template is None:
-                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
+                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
             if any(node.expander is not None for node in template.nodes):
                 definitions = tuple(task_contract(engine, task.ref) for task in engine.definitions)
                 expanders = tuple({"version": 1, "id": item.id, "revision": item.revision} for item in engine.expanders)
                 if definitions != candidate.definition_contracts or expanders != template.expander_contracts:
-                    raise AIError(ErrorCode.BINDING_CONFLICT)
+                    raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
 
     def _require_trial_scope(
         self, record: EvaluationRecord, trial_scope: EvaluationTrialScopeCallback | None,
     ) -> None:
         if record.manifest.trial_scope_required != (trial_scope is not None):
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope mode differs from the admitted evaluation")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope mode differs from the admitted evaluation", safe_details={})
 
     @asynccontextmanager
     async def _trial_engine(
@@ -767,17 +767,17 @@ class Evaluations:
             with entered.borrow_engine() as selected:
                 self._ensure_open()
                 if selected is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
                 persistence = selected.persistence
                 if (selected.shares_execution_owner(engine) or persistence.namespace != self._namespace
                         or persistence.tenant_id != self._tenant_id
                         or persistence.plan != self._plan):
-                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope requires an independent engine over shared storage")
+                    raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope requires an independent engine over shared storage", safe_details={})
                 for domain in (PersistenceDomain.EVALUATION, PersistenceDomain.TASK, PersistenceDomain.EXECUTION,
                                PersistenceDomain.CHECKPOINT, PersistenceDomain.ARTIFACT):
                     if (persistence.plan.route(domain).retention is not StorageRetentionMode.DURABLE
                             or persistence.object_store(domain).store_id != self._object_stores[domain].store_id):
-                        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope requires shared retained evidence stores")
+                        raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "trial scope requires shared retained evidence stores", safe_details={})
                 await self._validate_definitions(record.manifest, selected)
                 yield selected if intent.scorer_slot_id is None else selected.with_definitions(self._recorder)
         except BaseException:
@@ -877,11 +877,11 @@ class Evaluations:
         source_records: dict[str, EvaluationRecord] | None = None,
     ) -> EvidenceBundle:
         if evidence_ref.namespace != self._namespace or evidence_ref.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await self._authorize(principal, AuthorizationAction.EVALUATION_EVIDENCE_READ, evidence_ref.evidence_id)
         bundle = await self._state.read_evidence(evidence_ref)
         if bundle is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         source_id = bundle.trial.target_experiment_id
         source_record = None if source_records is None else source_records.get(source_id)
         if source_record is None:
@@ -893,19 +893,19 @@ class Evaluations:
             await self._check_record(source_record, principal, AuthorizationAction.EVALUATION_EVIDENCE_READ)
         require_evaluation_content(source_record, now=_now())
         if bundle.ref != evidence_ref or bundle.digest != evidence_ref.digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         for attachment in bundle.attachments:
             if isinstance(attachment, AssetVersionRef):
                 await self._asset(attachment)
             else:
                 reference = attachment.object_ref
                 if reference.key != self._object_keys.key(PersistenceDomain.EVALUATION, principal.tenant_id, reference.digest):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 stat = await self._objects.stat(reference.key)
                 if stat is None:
-                    raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "retained evidence attachment is unavailable")
+                    raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "retained evidence attachment is unavailable", safe_details={})
                 if stat.digest != reference.digest or stat.size != reference.size:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return bundle
 
     async def read_evidence_attachment(
@@ -915,7 +915,7 @@ class Evaluations:
         attachment = next((item for item in bundle.attachments if isinstance(item, EvidenceAttachmentRef)
                            and item.attachment_id == attachment_id), None)
         if attachment is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return await read_runtime_object(self._objects, attachment.object_ref)
 
     def _evidence_ids(self, evidence: EvidenceBundle) -> tuple[str, ...]:
@@ -929,7 +929,7 @@ class Evaluations:
             except AIError as error:
                 if error.code not in {ErrorCode.STORAGE_NOT_FOUND, ErrorCode.ASSET_VERSION_LAYER_UNKNOWN}:
                     raise
-        raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "evaluation Asset version unavailable")
+        raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "evaluation Asset version unavailable", safe_details={})
 
     async def _value(self, value: InlineValue | AssetVersionRef | None) -> JsonValue:
         if value is None:
@@ -1132,7 +1132,7 @@ class Evaluations:
         await self._authorize(principal, AuthorizationAction.EVALUATION_READ, report_id)
         report = await self._state.get_report(report_id)
         if report is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         ids = ((report.experiment_id,) if isinstance(report, EvaluationReport)
                else (report.baseline.experiment_id, report.candidate.experiment_id,
                      *(cutoff.experiment_id for cutoff in report.cutoff.scoring)))
@@ -1154,13 +1154,13 @@ class Evaluations:
                        (spec.cutoff.baseline, spec.cutoff.candidate, *spec.cutoff.scoring)}
             if (spec.cutoff.baseline.experiment_id == spec.cutoff.candidate.experiment_id and
                     spec.cutoff.baseline != spec.cutoff.candidate) or set(cutoffs) != set(ids):
-                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "cutoff does not identify selected experiments")
+                raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "cutoff does not identify selected experiments", safe_details={})
             snapshots = {}
             for identity in ids:
                 record = await self._record(identity, principal)
                 snapshot = await self._state.get_report_at(cutoffs[identity])
                 if snapshot is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, "selected report snapshot is unavailable")
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, "selected report snapshot is unavailable", safe_details={})
                 snapshots[identity] = record, snapshot
         for record, _report in snapshots.values():
             await self._require_content(record, principal)
@@ -1170,7 +1170,7 @@ class Evaluations:
                         if identity not in {left.experiment_id, right.experiment_id})
         cutoff = ComparisonReadCutoff(left_report.cutoff, right_report.cutoff, scoring)
         if spec.cutoff is not None and spec.cutoff != cutoff:
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "requested cutoff is no longer current")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "requested cutoff is no longer current", safe_details={})
         left_dataset = await self.get_dataset(left.manifest.dataset, principal=principal)
         right_dataset = await self.get_dataset(right.manifest.dataset, principal=principal)
         case_refs = tuple(dict.fromkeys((*left_dataset.ordered_case_refs, *right_dataset.ordered_case_refs)))
@@ -1212,7 +1212,7 @@ class Evaluations:
     def _cursor_position(self, token: str, kind: str, digest: str, principal: Principal) -> str:
         value = self._cursor_signer.decode(token)
         if value.tenant_id != principal.tenant_id or value.resource_kind != kind or value.filter_digest != digest:
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         return value.position
 
     async def current_trials(
@@ -1243,7 +1243,7 @@ class Evaluations:
             if index >= len(plans):
                 raise ValueError("plan position is out of range")
         except ValueError as error:
-            raise AIError(ErrorCode.CURSOR_INVALID) from error
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
         selected = plans[index:index + limit]
         values = await self._current_trial_views(record, principal, tuple(item.trial_id for item in selected))
         next_cursor = (self._cursor(kind, digest, str(index + len(selected)), principal)
@@ -1260,7 +1260,7 @@ class Evaluations:
                  else record.manifest.trials)
         if not any(item.trial_id == trial_id for item in plans):
             await self.get_dataset(record.manifest.dataset, principal=principal)
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         return (await self._current_trial_views(record, principal, (trial_id,)))[0]
 
     async def _current_trial_views(
@@ -1269,7 +1269,7 @@ class Evaluations:
         trials, _ = await self._trials(record, principal, trial_ids=trial_ids)
         by_id = {item.trial.trial_id: item for item in trials}
         if set(by_id) != set(trial_ids):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         values = tuple(by_id[trial_id] for trial_id in trial_ids)
         source_records = {record.experiment_id: record}
         evidence_sources: set[str] = set()
@@ -1278,7 +1278,7 @@ class Evaluations:
                 evidence = await self._read_evidence(trial.evidence_ref, principal=principal,
                                                      source_records=source_records)
                 if evidence.trial != trial.trial:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 evidence_sources.add(evidence.trial.target_experiment_id)
         await self.get_dataset(record.manifest.dataset, principal=principal)
         await self._recheck_content(record.experiment_id, principal, evidence_sources)
@@ -1301,7 +1301,7 @@ class Evaluations:
             report_id, raw_index = self._cursor_position(cursor, kind, digest, principal).rsplit(":", 1)
             report = await self.get_report(report_id, principal=principal)
             if not isinstance(report, EvaluationReport) or report.experiment_id != experiment_id:
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             index = int(raw_index)
         else:
             _, report = await self._build_snapshot(experiment_id, principal)
@@ -1603,7 +1603,7 @@ class Evaluations:
         # Custom readers keep their existing call contract and capture validation.
         body = await self._history.task_result(graph_id, node_id, principal=principal)
         if canonical_sha256(body) != expected_digest:
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
+            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, safe_details={})
         return body
 
     async def _capture_target_input(
@@ -1641,7 +1641,7 @@ class Evaluations:
                                     if status is TaskStatus.SUCCEEDED else None)
                         else:
                             if reference.namespace != self._namespace or reference.tenant_id != principal.tenant_id:
-                                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                             status, reason, digest = TaskStatus.SUCCEEDED, None, reference.result_digest
                             body = await self._capture_task_result(reference.graph_id, reference.node_id, principal=principal, expected_digest=digest)
                         dependencies[name] = {"status": status.value.lower(), "value": body, "reason": reason}
@@ -1700,7 +1700,7 @@ class Evaluations:
     async def _project_evidence(self, source: EvidenceBundle, scorer: ScorerContract) -> EvidenceBundle:
         policy = scorer.evidence_policy
         if any(required and not source.cutoff.get(name) for name, required in policy.to_mapping().items()):
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "required evidence was not captured")
+            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "required evidence was not captured", safe_details={})
         target = source.target
         if not policy.include_output:
             if isinstance(target, ExecutionTargetEvidence):
@@ -1741,7 +1741,7 @@ class Evaluations:
         record = await self._record(identity, context.principal, allow_expired=True)
         intent = next(item for item in record.intents if item.slot_id == slot)
         if intent.submission.graph.graph_id != context.graph_id or intent.scorer_slot_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         state = await self._read_graph(context.graph_id, principal=context.principal)
         await self._collect_score(record, intent, state)
         return {"recorded": True}
@@ -1764,7 +1764,7 @@ class Evaluations:
         scorer = next(item for item in record.manifest.scorers if item.slot_id == intent.scorer_slot_id)
         source = next((item for item in record.evidence if item.trial == intent.trial), None)
         if source is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         evidence = await self._project_evidence(await self.read_evidence(source.evidence_ref,
             principal=record.manifest.principal), scorer)
         score = None
@@ -1793,7 +1793,7 @@ class Evaluations:
             existing = next((item for item in value.scores if item.trial == result.trial and item.scorer_slot_id == result.scorer_slot_id), None)
             if existing is not None:
                 if existing != result:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 return value
             return replace(value, scores=(*value.scores, result))
         await self._state.update(record.experiment_id, append)
@@ -1869,16 +1869,16 @@ class Evaluations:
         self._ensure_open()
         source = await self._record(experiment_id, principal, AuthorizationAction.EVALUATION_RESCORE)
         if source.manifest.kind != "experiment":
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "rescore requires a target experiment")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "rescore requires a target experiment", safe_details={})
         await self._require_content(source, principal)
         bound = engine
         self._validate_storage(source.manifest.policy)
         trials, _ = await self._trials(source, principal)
         selected = tuple(item for item in trials if request.trial_ids is None or item.trial.trial_id in request.trial_ids)
         if request.trial_ids is not None and {item.trial.trial_id for item in selected} != set(request.trial_ids):
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         if not selected or any(item.evidence_ref is None for item in selected):
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "rescore requires fixed terminal evidence")
+            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "rescore requires fixed terminal evidence", safe_details={})
         scorers = tuple(self._compiler.scorer(spec, engine=bound, policy=source.manifest.policy) for spec in request.scorers)
         for trial in selected:
             evidence = await self.read_evidence(trial.evidence_ref, principal=principal)
@@ -1912,14 +1912,14 @@ class Evaluations:
         intent = next((item for item in record.intents if item.trial.trial_id == request.trial_id and
                        item.scorer_slot_id == request.scorer_slot_id), None)
         if intent is None:
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
         scorer = next(item for item in record.manifest.scorers if item.slot_id == request.scorer_slot_id)
         if scorer.task != TaskRef.deferred_input():
-            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "scorer is not a deferred human input")
+            raise AIError(ErrorCode.EVALUATION_INCOMPATIBLE, "scorer is not a deferred human input", safe_details={})
         source = next(item for item in record.evidence if item.trial == intent.trial)
         evidence = await self._project_evidence(await self.read_evidence(source.evidence_ref, principal=principal), scorer)
         if request.evidence_ref != evidence.ref:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
         request.score.validate_contract(scorer, evidence_ids=self._evidence_ids(evidence))
         digest = canonical_sha256({"actor": principal_identity_payload(principal), "slot": intent.slot_id,
             "evidence": evidence.ref.to_mapping(), "score": request.score.to_mapping()})
@@ -1936,13 +1936,13 @@ class Evaluations:
                              item.idempotency_key == decision.idempotency_key), None)
             if existing is not None:
                 if existing.request_digest != digest:
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 return value
             current = next(item for item in value.intents if item.slot_id == intent.slot_id)
             if (terminal or value.gate == "closed_cancel" or current.released or
                     current.deadline_at is not None and current.deadline_at <= _now() or
                     any(item.trial == intent.trial and item.scorer_slot_id == intent.scorer_slot_id for item in value.scores)):
-                raise AIError(ErrorCode.TASK_NOT_READY)
+                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
             return replace(value, human_decisions=(*value.human_decisions, decision))
         record = await self._state.update(experiment_id, reserve)
         state = await self._graph_state(intent, principal)
@@ -2024,7 +2024,7 @@ class EvaluationRun:
         self, cursor: str | None, include_content: bool, ready: asyncio.Event | None,
     ) -> AsyncIterator[TaskGraphRunEvent]:
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         cursors = {} if cursor is None else decode_evaluation_watch_cursor(
             self._evaluations._namespace, self._principal.tenant_id, self.experiment_id,
             cursor, include_content=include_content,
@@ -2102,7 +2102,7 @@ class EvaluationRun:
                     record = await owner._record(self.experiment_id, self._principal)
                     members = {intent.submission.graph.graph_id for intent in record.intents if intent.confirmed}
                     if set(cursors) - members:
-                        raise AIError(ErrorCode.CURSOR_INVALID)
+                        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
                     view = await self.inspect()
                     finite = view.completion in {"complete", "cancelled", "needs_attention"}
                     if finite:
@@ -2176,7 +2176,7 @@ class EvaluationRun:
                             )[0]
                         continue
                     if item.cursor is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     next_cursors = {**cursors, graph_id: item.cursor}
                     next_cursor = encode_evaluation_watch_cursor(
                         owner._namespace, self._principal.tenant_id, self.experiment_id,

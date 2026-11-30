@@ -101,7 +101,7 @@ async def test_execution_detail_requires_both_permissions_and_the_requested_bind
                 await super().authorize(principal, action, resource)
                 if (case == "session_denied" and action is AuthorizationAction.SESSION_READ
                         or case == "execution_denied" and action is AuthorizationAction.EXECUTION_READ):
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         with pytest.raises(AIError) as error:
             await _reader(state, authorization=Authorization()).execution_detail(
@@ -337,7 +337,7 @@ class _SqlTurnAuthorization(TenantAuthorizationPolicy):
         self.actions.append(action)
         await super().authorize(principal, action, resource)
         if self.deny_execution and action is AuthorizationAction.EXECUTION_READ:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 @pytest.mark.parametrize("outcome", ("active", "producer-stopped", "success", "failure", "cancel"))
@@ -357,7 +357,7 @@ async def test_sqlite_turn_detail_reads_authoritative_session_result(tmp_path: P
         entered.set()
         await release.wait()
         if outcome == "failure":
-            raise AIError(ErrorCode.MODEL_UNAVAILABLE)
+            raise AIError(ErrorCode.MODEL_UNAVAILABLE, safe_details={})
         return ModelResponse(parts=[TextPart("done")])
 
     features = RuntimeFeatures("detail")

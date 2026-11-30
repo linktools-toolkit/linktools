@@ -164,7 +164,7 @@ def input_attachment_views(
                 try:
                     raw = next(workspace_files)
                 except StopIteration as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                 descriptor = _workspace_descriptor(raw)
                 result.append(
                     _accepted_occurrence(
@@ -201,7 +201,7 @@ def input_attachment_views(
             or size < 0
             or not _is_digest(digest)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         descriptor: dict[str, JsonValue] = {
             "source": "workspace",
             "media_type": media_type,
@@ -222,7 +222,7 @@ def input_attachment_views(
         next(workspace_files)
     except StopIteration:
         return tuple(result)
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def bind_tool_return_attachments(
@@ -245,10 +245,10 @@ def bind_tool_return_attachments(
             or isinstance(item, ReferencedContent) and item.identifier is not None
             for item in content
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return result
     if content is None or isinstance(content, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     values = tuple(content)
     occurrence_index = 0
     bound: list[UserContent] = []
@@ -260,14 +260,14 @@ def bind_tool_return_attachments(
         descriptor = _content_descriptor(item)
         occurrence = occurrences[occurrence_index] if occurrence_index < len(occurrences) else None
         if occurrence is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         occurrence_index += 1
         if descriptor is None or not _same_attachment(occurrence, descriptor):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         identifier = _require_string(occurrence.get("attachment_id"))
         if isinstance(item, ReferencedContent):
             if item.identifier != identifier:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             bound.append(item)
             continue
         bound.append(
@@ -281,7 +281,7 @@ def bind_tool_return_attachments(
             )
         )
     if occurrence_index != len(occurrences):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if tool_name == "read_file":
         value = dict(cast(Mapping[str, JsonValue], value))
         files = cast(list[Mapping[str, JsonValue]], value["files"])
@@ -329,7 +329,7 @@ def request_attachment_facts(
                     )
                     previous = tool_occurrences.get(attachment_id)
                     if previous is not None and previous != occurrence:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     tool_occurrences[attachment_id] = occurrence
                     if attachment_id in accepted_attachment_ids:
                         continue
@@ -360,7 +360,7 @@ def request_attachment_facts(
                 )
                 if (isinstance(part, BaseToolReturnPart) and occurrence is not None
                     and occurrence.get("call_id") != part.tool_call_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if occurrence is not None and _same_attachment(
                     occurrence,
                     descriptor,
@@ -413,22 +413,22 @@ def _tool_file_occurrences(
     raw_files = value.get("files")
     if not isinstance(raw_files, list):
         if source == "read_file" and "files" in value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return ()
     result: list[dict[str, JsonValue]] = []
     previous_input_index = -1
     for position, raw in enumerate(raw_files):
         if not isinstance(raw, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if source == "read_file":
             input_index = _require_non_negative_int(raw.get("input_index"))
             if input_index <= previous_input_index:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             previous_input_index = input_index
         media_type = raw.get("media_type")
         if "mime_type" in raw:
             if "media_type" in raw and media_type != raw["mime_type"]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             media_type = raw["mime_type"]
         size = raw.get("size")
         digest = raw.get("sha256")
@@ -440,7 +440,7 @@ def _tool_file_occurrences(
             or size < 0
             or not _is_digest(digest)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         content_key = cast(str, digest)
         result.append(
             {
@@ -506,9 +506,9 @@ def _request_fact(
     try:
         normalized = normalize_json_value(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return normalized
 
 
@@ -627,7 +627,7 @@ def _workspace_descriptor(
         or size < 0
         or not _is_digest(digest)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return {
         "source": "workspace",
         "media_type": media_type,
@@ -658,13 +658,13 @@ def _attachment_id(
 
 def _require_string(value: object) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return value
 
 
 def _require_non_negative_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return value
 
 

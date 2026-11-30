@@ -33,7 +33,7 @@ EXECUTION_PAYLOAD_CODEC = "execution-payload"
 
 
 def _integrity() -> AIError:
-    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _digest(value: object) -> str:

@@ -74,7 +74,7 @@ async def test_planning_tool_rejects_duplicate_ids_before_store() -> None:
 
 
 async def test_runtime_plan_request_error_is_model_correctable() -> None:
-    store = _Store(AIError(ErrorCode.REQUEST_FIELD_INVALID))
+    store = _Store(AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}))
     adapter = _adapter(store)
 
     with pytest.raises(AIError) as raised:
@@ -85,7 +85,7 @@ async def test_runtime_plan_request_error_is_model_correctable() -> None:
 
 
 async def test_runtime_plan_infrastructure_error_is_not_downgraded() -> None:
-    store = _Store(AIError(ErrorCode.STORAGE_UNAVAILABLE))
+    store = _Store(AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}))
     adapter = _adapter(store)
 
     with pytest.raises(AIError) as raised:

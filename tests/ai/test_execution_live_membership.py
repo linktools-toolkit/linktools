@@ -82,7 +82,7 @@ async def test_composed_idle_sample_enforces_latest_delivered_cursor(monkeypatch
 
     async def inspect(execution_id, **kwargs):
         if deleted and execution_id == "child":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         return await original_inspect(execution_id, **kwargs)
 
     async def children(execution_id, **kwargs):

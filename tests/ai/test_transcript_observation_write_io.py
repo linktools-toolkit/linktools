@@ -107,7 +107,7 @@ async def test_observation_append_rollback_keeps_original_head_and_retry(
                         return False
                     patch.setattr(tx, "replace_record", reject)
                 await repository.commit_observation(tx, prepared)
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "abort")
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "abort", safe_details={})
         with pytest.raises(AIError) as aborted:
             await store.mutate(abort)
         assert aborted.value.code is (ErrorCode.STORAGE_CONFLICT if failure == "cas" else ErrorCode.STORAGE_INTEGRITY_ERROR)

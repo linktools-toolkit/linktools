@@ -136,7 +136,7 @@ async def test_payload_publication_rolls_back_and_complete_reads_require_present
 
         async def abort(transaction):
             await repository.create_execution_in_transaction(transaction, value)
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         with pytest.raises(AIError) as aborted:
             await repository.state_store.mutate(abort)

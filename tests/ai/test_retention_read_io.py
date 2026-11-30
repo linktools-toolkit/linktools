@@ -93,12 +93,12 @@ async def test_retention_failure_does_not_start_cleanup(
             async def fail(*args, **kwargs):
                 if failure == "cancel":
                     raise asyncio.CancelledError()
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             monkeypatch.setattr(repository, "get_retention_in_transaction", fail)
         elif failure == "cas":
             from linktools.ai.persistence._sql import _SqlTransaction
             async def fail(*args, **kwargs):
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             monkeypatch.setattr(_SqlTransaction, "replace_record", fail)
         with pytest.raises(asyncio.CancelledError if failure == "cancel" else AIError):
             await controller.release_execution_handoff(
@@ -164,7 +164,7 @@ async def test_retention_unknown_commit_does_not_clean_until_retry(
             if outer:
                 if failure == "cancel_after_commit":
                     raise asyncio.CancelledError()
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         calls = []
         controller = _controller(repository, calls)
@@ -301,7 +301,7 @@ async def test_runtime_releases_only_producer_staging_after_durable_handoff(
                 if outer:
                     if condition == "cancel_after_commit":
                         raise asyncio.CancelledError()
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                 return result
 
             release_terminal = runtime._execution_service._release_terminal

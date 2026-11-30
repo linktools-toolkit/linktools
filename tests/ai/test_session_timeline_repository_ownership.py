@@ -337,7 +337,7 @@ class SessionOnlyReaderPolicy(SharedSessionPolicy):
         self, principal: Principal, action: AuthorizationAction, resource: ResourceRef,
     ) -> None:
         if principal.principal_id == "peer" and action is AuthorizationAction.EXECUTION_READ:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await super().authorize(principal, action, resource)
 
 

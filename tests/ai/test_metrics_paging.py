@@ -39,7 +39,7 @@ class _CommitUnknownOnceStore(InMemoryMetricStore):
         if not self._failed:
             self._failed = True
             await super().put_observations(namespace, observations)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         await super().put_observations(namespace, observations)
 
 

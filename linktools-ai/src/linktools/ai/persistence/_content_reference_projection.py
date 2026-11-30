@@ -91,10 +91,10 @@ def _execution_field_map(value: Mapping) -> Mapping | None:
         return None
     payload = envelope.get("payload")
     if not isinstance(payload, Mapping) or payload.get("$dataclass") != "execution_record":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     fields = payload.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return fields
 
 
@@ -132,7 +132,7 @@ def pack_execution_references(value: Mapping) -> tuple[Mapping, dict[str, str | 
         columns[slot.column] = digest
         cell_path = path if slot.codec is not None else (*path, "slices", 0, "first")
         if _slot_value(fields, cell_path) is _ROW_REFERENCE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if digest is not None:
             updated = _replace_slot(updated, (*_PREFIX, *cell_path), _ROW_REFERENCE)
     return updated, columns
@@ -146,20 +146,20 @@ def unpack_execution_references(value: Mapping, row: Mapping) -> Mapping:
         digest = row.get(slot.column)
         if fields is None:
             if digest is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             continue
         cell_path = path if slot.codec is not None else (*path, "slices", 0, "first")
         source = _slot_value(fields, cell_path)
         if digest is None:
             if source is _ROW_REFERENCE or _project_digest(_slot_value(fields, path), slot.codec) is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             continue
         if source is not _ROW_REFERENCE or not isinstance(digest, str) or not _SHA256.fullmatch(digest):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         restored = digest if slot.codec is None else slot.codec + ":" + digest
         updated = _replace_slot(updated, (*_PREFIX, *cell_path), restored)
         if _project_digest(_slot_value(updated, (*_PREFIX, *path)), slot.codec) != digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return updated
 
 

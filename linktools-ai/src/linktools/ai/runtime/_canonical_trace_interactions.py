@@ -39,7 +39,7 @@ class _CapturedTurnInteractions:
             return None
         run = staging.get_agent_run_local(turn_id)
         if run is None or run.agent_run_id != turn_id or run.agent_conversation_id != session_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         transcript = staging.staged_transcript(turn_id)
         dependencies = {digest for item in interactions for digest, _ in item.payload_dependencies()}
         return cls(
@@ -52,7 +52,7 @@ class _CapturedTurnInteractions:
         prepared = PreparedArchive()
         content = await archive.transcript_repository.content_archive(create=True, best_effort=True)
         if content.store.storage_group is not archive.state_store.storage_group:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         values = await archive.prepare_interactions(
             self.run, self.interactions, self.payloads.__getitem__,
             local_message_count=len(self.local_messages), local_messages=self.local_messages, prepared=prepared,

@@ -24,7 +24,7 @@ class TaskHistory:
             return None
         port = self._ports.get(execution_id) or self._ports.get(view.root_execution_id)
         if port is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
         return port
 
     async def capture_model_interaction_cutoffs(self, execution_id: str, *, principal: Principal) -> ModelInteractionReadBoundary:

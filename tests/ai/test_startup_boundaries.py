@@ -135,12 +135,12 @@ async def test_startup_unknown_commit_never_repeats_provider(
                 value = await callback(transaction)
                 if outer and phase == 'before' and not faults and matches(value):
                     faults.append(True)
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
                 return value
             result = await original(group, stores, guarded)
             if outer and phase == 'after' and not faults and matches(result):
                 faults.append(True)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         with monkeypatch.context() as patch:
             patch.setattr(group_type, 'mutate', mutate)
@@ -336,7 +336,7 @@ async def test_preparation_failure_stays_unclaimed_and_can_be_explicitly_cancell
             observed.append(True)
             if fault == 'timeout':
                 raise TimeoutError('preparation deadline')
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE if fault == 'archive' else ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE if fault == 'archive' else ErrorCode.EXECUTION_HISTORY_UNAVAILABLE, safe_details={})
         with monkeypatch.context() as patch:
             if fault == 'archive':
                 from linktools.ai.persistence._archive import ContentArchive
@@ -519,7 +519,7 @@ async def test_admission_readback_rejects_real_session_partial(
                         record = await transaction.get_record(key)
                         assert await transaction.delete_record(key, expected_storage_revision=record.storage_revision)
                     await repository.state_store.mutate(remove)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         with monkeypatch.context() as patch:
             patch.setattr(type(group), 'mutate', mutate)
@@ -655,7 +655,7 @@ async def test_native_admission_rollback_does_not_dispatch_or_hold_session(
         async def rollback_after_write(store, transaction, prepared):
             assert await original(store, transaction, prepared)
             rejected.append(prepared.key)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(SqlSessionTurns, "_accept_in_group", rollback_after_write)

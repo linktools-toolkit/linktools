@@ -17,7 +17,7 @@ GENERIC_TURN_SNAPSHOT_KINDS = frozenset({"turn_session", "turn_request", "turn_e
 
 
 def _integrity() -> AIError:
-    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _bytes(value: object, limit: int) -> bytes:

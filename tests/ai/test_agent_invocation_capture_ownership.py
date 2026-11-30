@@ -71,7 +71,7 @@ async def test_invocation_capture_failure_cancels_the_bound_execution(
         async def fail_invocation(store: StateStore, *, key: str, **kwargs: object) -> StoredRecord:
             if store is capture_state and key.startswith("v1/input-capture/invocation/"):
                 await models.entered.wait()
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
             return await original_publish(store, key=key, **kwargs)
 
         monkeypatch.setattr(capture_module, "publish_capture_record", fail_invocation)
@@ -136,14 +136,14 @@ async def test_terminal_capture_failure_quiescence_finishes_dependency_hold_rele
                 async def fail_invocation(store: StateStore, *, key: str, **kwargs: object) -> StoredRecord:
                     if store is capture_state and key.startswith("v1/input-capture/invocation/"):
                         await models.entered.wait()
-                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
                     return await original_publish(store, key=key, **kwargs)
 
                 async def pause_release(*args: object, **kwargs: object) -> None:
                     release_entered.set()
                     await release_allowed.wait()
                     if release_fails:
-                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
                     await original_release(*args, **kwargs)
 
                 async def pause_quiesce(*args: object, **kwargs: object) -> None:
@@ -226,7 +226,7 @@ async def test_dependency_hold_release_preserves_failure_and_repeated_cancellati
     from linktools.ai.task._local import LocalTaskGraphLauncher
 
     entered, allowed, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     async def release(execution_id: str, *, tenant_id: str, hold_id: str) -> None:
         assert (execution_id, tenant_id, hold_id) == ("execution", "tenant", "hold")
@@ -287,11 +287,11 @@ async def test_capture_cleanup_failure_recovers_the_same_execution_and_capture(
         async def fail_invocation(store: StateStore, *, key: str, **kwargs: object) -> StoredRecord:
             if store is capture_state and key.startswith("v1/input-capture/invocation/"):
                 await models.entered.wait()
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
             return await original_publish(store, key=key, **kwargs)
 
         async def fail_cancel(*args: object, **kwargs: object) -> object:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         monkeypatch.setattr(capture_module, "publish_capture_record", fail_invocation)
         monkeypatch.setattr(runtime._execution_service, "cancel", fail_cancel)
@@ -429,7 +429,7 @@ async def test_graph_cancel_waits_for_capture_failure_cleanup(
                 failed = True
                 capture_owner = asyncio.current_task()
                 await models.entered.wait()
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
             return await original_publish(store, key=key, **kwargs)
 
         async def pause_cancel(*args: object, **kwargs: object) -> object:

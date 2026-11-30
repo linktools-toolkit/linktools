@@ -23,7 +23,7 @@ async def test_invocation_joins_owned_heartbeat_on_every_deferred_exit(
     started, stopped = asyncio.Event(), asyncio.Event()
     heartbeat_tasks = []
     released = []
-    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+    failure = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     class Runner:
         async def run(self, invocation: TaskNodeInvocation, *, control: TaskNodeRunControl) -> TaskNodeRunResult:

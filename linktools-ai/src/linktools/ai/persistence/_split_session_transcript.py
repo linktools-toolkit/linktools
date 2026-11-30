@@ -50,15 +50,15 @@ class SplitSessionTranscriptReader:
         expected = {}
         for ref in references:
             if ref.root.group_id != self._group_id or ref.root.store_key != self._store_key:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             key = ref.turn_id, ref.session_id, ref.generation, ref.receipt_id
             value = ref.root, ref.terminal_text_bytes
             if expected.setdefault(key, value) != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
         async def capture(reader):
             if not isinstance(reader, SqlStateRowReader):
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
             cols = self._runs.c
             identity = cols.run_id, cols.conversation_id, cols.turn_source_generation, cols.turn_source_receipt
             keys = tuple(expected)
@@ -82,13 +82,13 @@ class SplitSessionTranscriptReader:
                                 != expected[receipt]):
                             raise ValueError("source pin differs from the committed transcript")
                     except (KeyError, TypeError, ValueError, AIError) as error:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                     observed.add(receipt)
                 if observed != set(batch):
                     # Conversation read and source read are distinct SQL
                     # snapshots. Deletion racing the former may retire a pin
                     # before this snapshot; never substitute another root.
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await self._capture(tuple(ref.root for ref in references), transaction=reader)
 
         load = await self._store.read(capture)

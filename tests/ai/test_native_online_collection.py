@@ -299,7 +299,7 @@ async def test_unknown_business_commit_never_cold_retries_or_collects_as_rollbac
             result = await original(context, callback, **kwargs)
             if kwargs.get("domain") == "steps.snapshot":
                 writes += 1
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         monkeypatch.setattr(type(store.storage_context), "run_mutation", lose_ack)
         current = _snapshot("run", 2, "current")
@@ -369,7 +369,7 @@ async def test_owner_and_native_content_publication_roll_back_together(tmp_path:
         async def publish(tx):
             await tx.insert_record(record)
             await native.publish_archived_messages(tx, prepared)
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         with pytest.raises(AIError):
             await state.mutate(publish)
@@ -489,7 +489,7 @@ async def test_state_owner_consumes_only_live_matching_publication_handoff(
                 await transaction.insert_record(record)
                 await native.publish_archived_messages(transaction, prepared)
                 if abort:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
             if boundary == "outer_rollback":
                 with pytest.raises(AIError) as failed:

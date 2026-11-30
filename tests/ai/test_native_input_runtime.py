@@ -152,7 +152,7 @@ async def test_native_input_owner_failure_rolls_back_publication(tmp_path: Path,
                 if native_user_input_reference(wrapper) is not None:
                     assert replaced and await transaction.get_record(record.key) == record
                     failed += 1
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return replaced
         with monkeypatch.context() as patch:
             patch.setattr(target, "replace_record", fail_after_owner)

@@ -275,7 +275,7 @@ class TaskNodeContext(Generic[AppT]):
             raise KeyError(name)
         state = self.dependency_states.get(name)
         if state is not None and state.status is not TaskStatus.SUCCEEDED:
-            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED)
+            raise AIError(ErrorCode.TASK_DEPENDENCY_FAILED, safe_details={})
         try:
             dependency = self.dependencies[name]
         except KeyError as error:
@@ -283,7 +283,7 @@ class TaskNodeContext(Generic[AppT]):
         value = await self._dependency_reader(dependency)
         normalized = normalize_json_value(value)
         if canonical_sha256(normalized) != dependency.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return normalized
 
 

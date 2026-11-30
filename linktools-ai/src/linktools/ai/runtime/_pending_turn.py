@@ -50,7 +50,7 @@ class _PendingExecutionTurn:
     async def materialize_tool_operations(self) -> None:
         if not self.promoted:
             if self.promote_tools is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             await self.promote_tools()
 
     async def stage_tool_operation(self, request: ToolOperationAdmission) -> ToolOperationRecord | None:
@@ -61,18 +61,18 @@ class _PendingExecutionTurn:
             if self.promoted:
                 return None
             if self.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             self.require_active(request.producer_generation or 0, allow_cancelling=False)
             if (request.execution_id != self.execution.execution_id
                     or request.agent_run_id != self.execution.recovery.agent_run_id
                     or request.binding_digest != self.execution.binding_digest
                     or request.owner != self.execution.producer_claim_id
                     or request.recovery_agent_run_id is not None):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             current = self.tool_operations.get(request.tool_operation_id)
             if current is not None:
                 if not current.matches_admission(request):
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 if current.status is not ToolOperationStatus.PENDING:
                     return current
                 current = replace(current, status=ToolOperationStatus.CLAIMED, owner=request.owner,
@@ -99,20 +99,20 @@ class _PendingExecutionTurn:
             if self.promoted:
                 return False
             if self.committing or self.committed is not None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             current = self.tool_operations.get(operation_id)
             if current is None or current.owner != owner or current.fence != fence:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if current.status in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}:
                 if (current.status is not status or current.result_payload != result_payload
                         or current.error_code != error_code or current.error_payload != error_payload):
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                 return True
             if current.status not in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
                               ToolOperationStatus.EFFECT_UNKNOWN, ToolOperationStatus.PENDING}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             self.tool_operations[operation_id] = replace(
                 current, status=status, owner=None if status is ToolOperationStatus.PENDING else owner,
                 result_payload=result_payload, error_code=error_code, error_payload=error_payload,
@@ -124,12 +124,12 @@ class _PendingExecutionTurn:
         self, agent_run_id: str, context: RuntimePayloadRef, *, now: datetime,
     ) -> ExecutionRecord:
         if self.committing or self.execution.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.EXECUTION_CANCELLED)
+            raise AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={})
         if (self.execution.recovery is None
                 or self.execution.recovery_state is not ExecutionRecoveryState.ADMITTED):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if self.coordination is None or self.coordination.execution_id != self.execution.execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         # These are semantic revisions, not storage CAS revisions. Promotion
         # or terminal commit acquires durable authority for the captured turn.
         self.execution = replace(
@@ -146,27 +146,27 @@ class _PendingExecutionTurn:
             raise self.failure
         if (generation < 1 or generation != self.execution.producer_generation
                 or self.committing or self.committed is not None):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if (self.coordination is None
                 or self.coordination.execution_id != self.execution.execution_id
                 or self.execution.producer_claim_id != self.coordination.owner_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if self.execution.status is ExecutionStatus.CANCELLING:
             if not allow_cancelling:
-                raise AIError(ErrorCode.EXECUTION_CANCELLED)
+                raise AIError(ErrorCode.EXECUTION_CANCELLED, safe_details={})
         elif self.execution.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     def begin_commit(self) -> None:
         if self.execution.status not in {ExecutionStatus.STARTED, ExecutionStatus.CANCELLING} or self.committing:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self.committing = True
 
     def confirm(self, committed: ExecutionTerminalCommitResult) -> None:
         if not self.committing or self.committed is not None:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if committed.execution.status not in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         self.committed = committed
         self.execution = committed.execution
 
@@ -219,7 +219,7 @@ class _PendingExecutionTurns:
             if (existing.reservation.idempotency.request_digest != identity.request_digest
                     or existing.reservation.execution.principal_id != execution.principal_id
                     or existing.reservation.execution.principal_kind != execution.principal_kind):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             return existing, False
         if (execution.session_id != (None if session is None else session.session_id)
                 or identity.resource_id != execution.execution_id
@@ -227,16 +227,16 @@ class _PendingExecutionTurns:
                 or execution.status is not ExecutionStatus.PENDING_START
                 or execution.revision != 0 or execution.event_seq != 0
                 or execution.agent_run_seq != 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         session_key = None if session is None else (tenant_id, session.session_id)
         if session is not None:
             if session.status is not SessionStatus.OPEN:
-                raise AIError(ErrorCode.SESSION_CONFLICT)
+                raise AIError(ErrorCode.SESSION_CONFLICT, safe_details={})
             if session.active_execution_id is not None or session_key in self._sessions:
-                raise AIError(ErrorCode.SESSION_BUSY)
+                raise AIError(ErrorCode.SESSION_BUSY, safe_details={})
         execution_key = (tenant_id, execution.execution_id)
         if execution_key in self._executions:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         reservation, session = deepcopy((reservation, session))
         started = replace(
             reservation.execution, status=ExecutionStatus.STARTED, revision=1,
@@ -269,7 +269,7 @@ class _PendingExecutionTurns:
             if turn.failure is not None:
                 raise turn.failure
             if turn.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         return (None if turn is None else turn.execution), self._session_membership_epoch
 
     def get(self, execution_id: str, *, tenant_id: str) -> _PendingExecutionTurn | None:
@@ -327,7 +327,7 @@ class _PendingExecutionTurns:
     ) -> _PendingExecutionTurn | None:
         turn = self._requests.get((tenant_id, scope, idempotency_key))
         if turn is not None and turn.reservation.idempotency.request_digest != request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
         if turn is not None:
             await self.settle(turn)
         return self._requests.get((tenant_id, scope, idempotency_key))

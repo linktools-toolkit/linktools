@@ -46,7 +46,7 @@ class RunRegistrationStore:
     def __init__(self, store: StateStore, *, namespace: str, tenant_id: str,
                  native: "SqlStepStore | None" = None) -> None:
         if native is not None and native.store_key != native.scope_key(namespace=namespace, tenant_id=tenant_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         self._store = store
         self._namespace = namespace
         self._tenant_id = tenant_id
@@ -75,13 +75,13 @@ class RunRegistrationStore:
             if stored is None:
                 continue
             if stored.kind != "step_run":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             try:
                 run = _RUN.validate_python(decode_envelope(stored.data).value)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
             if run.run_id != keys[key]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             result[run.run_id] = run
         return result
 
@@ -144,15 +144,15 @@ class RunRegistrationStore:
                     else:
                         record = rows[key]
                         if record.kind != "step_run":
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         try:
                             run = _RUN.validate_python(decode_envelope(record.data).value)
                         except ValueError as error:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
                         if run.run_id != identity:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                         if not await transaction.delete_record(key, expected_storage_revision=record.storage_revision):
-                            raise AIError(ErrorCode.STORAGE_CONFLICT)
+                            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                         deleted.append(identity)
                 return RunRegistrationCleanupResult(tuple(deleted), tuple(missing), tuple(retained), tuple(blocked))
 
@@ -174,7 +174,7 @@ class RunRegistrationStore:
         current = await transaction.get_record(key)
         if current is not None:
             if current.kind != "step_run" or current.data != data:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return
         await transaction.insert_record(StoredRecord(
             key=key, scope_key=None, parent_key=None, kind="step_run",
@@ -190,18 +190,18 @@ class RunRegistrationStore:
             return await self._native.get_run_in_transaction(transaction, run_id=run_id)
         owner = active_state_transaction(self._store, writable=True)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
         stored = await owner.get_record(key)
         if stored is None:
             return None
         if stored.kind != "step_run":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         try:
             run = _RUN.validate_python(decode_envelope(stored.data).value)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if run.run_id != run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return run
 
     async def publish_in_transaction(self, transaction: StateTransaction, run: RunRecord) -> None:
@@ -211,7 +211,7 @@ class RunRegistrationStore:
         else:
             owner = active_state_transaction(self._store, writable=True)
             if owner is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
             await self._write(owner, run)
 
     async def publish(self, run: RunRecord) -> None:
@@ -237,7 +237,7 @@ class RunRegistrationReference:
     @classmethod
     def capture(cls, source: RunRecord, projection: AgentRunRecord) -> "RunRegistrationReference":
         if source.run_id != projection.agent_run_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         original = OfficialStepReader.project_run(source)
         changes = {
             name: getattr(projection, name)
@@ -265,7 +265,7 @@ class RunRegistrationReference:
         if (set(value) != {"type", "payload"} or value["type"] != "run_reference"
                 or not isinstance(payload, Mapping)
                 or set(payload) != {"run_id", "registration_id", "fields", "metadata", "removed_metadata"}):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         validate_native_step_ids(run_id=payload["run_id"])
         registration, fields, metadata, removed = (payload[name] for name in
             ("registration_id", "fields", "metadata", "removed_metadata"))
@@ -278,16 +278,16 @@ class RunRegistrationReference:
                 or not isinstance(removed, (list, tuple))
                 or any(not isinstance(key, str) for key in removed)
                 or list(removed) != sorted(set(removed)) or set(removed).intersection(metadata)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return cls(payload["run_id"], registration, dict(fields), dict(metadata), tuple(removed))
 
     def project(self, source: RunRecord) -> AgentRunRecord:
         if (source.run_id != self.run_id or source.registration_id != self.registration_id):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         original = OfficialStepReader.project_run(source)
         changes = dict(self.fields)
         if set(changes) - {"agent_conversation_id", "parent_agent_run_id", "agent_id", "started_at"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if "started_at" in changes:
             try:
                 timestamp = datetime.fromisoformat(changes["started_at"])
@@ -295,7 +295,7 @@ class RunRegistrationReference:
                     raise ValueError("run timestamp requires a timezone")
                 changes["started_at"] = timestamp
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         metadata = {key: value for key, value in original.metadata.items() if key not in self.removed_metadata}
         metadata.update(self.metadata)
         return replace(original, metadata=metadata, **changes)

@@ -44,7 +44,7 @@ class StepPayloadSql:
             for row in rows:
                 record = payload_record_from_row(row)
                 if record.key not in batch:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 result[record.key] = record
         return result
 

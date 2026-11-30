@@ -171,7 +171,7 @@ async def test_live_coordination_without_display_record_stays_busy(tmp_path: Pat
 @pytest.mark.parametrize("source", ("local", "coordination"))
 async def test_unknown_admission_is_not_reported_as_inactive(tmp_path: Path, source: str) -> None:
     async with _state(tmp_path) as state:
-        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         def observe(session_id, *, tenant_id):
             raise failure
@@ -251,7 +251,7 @@ async def test_current_execution_permission_is_required(tmp_path: Path) -> None:
             async def authorize(self, principal, action, resource):
                 await super().authorize(principal, action, resource)
                 if action is AuthorizationAction.EXECUTION_READ:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         with pytest.raises(AIError) as error:
             await _service(state, authorization=DenyExecution()).wait_inactive(
@@ -267,7 +267,7 @@ async def test_absent_admission_aba_retries_before_reporting_inactive(
     async with _state(tmp_path) as state:
         epoch = 0
         observed_change = False
-        retry_reached = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        retry_reached = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         initial = await state.conversation.sessions.get("session", tenant_id="tenant")
 
         def observe(session_id, *, tenant_id):
@@ -708,7 +708,7 @@ async def test_native_wait_rechecks_authorization_after_active_turn_and_does_not
             await super().authorize(actor, action, resource)
             if actor == principal and action is AuthorizationAction.SESSION_READ:
                 if denied:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 observing.set()
 
     async def model(_messages, _info):

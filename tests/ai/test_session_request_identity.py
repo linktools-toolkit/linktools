@@ -153,7 +153,7 @@ async def test_session_request_identity_retry_after_committed_response_fault(sto
                 raised = True
                 if fault == "cancel":
                     raise asyncio.CancelledError()
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         monkeypatch.setattr(store, "mutate", commit_then_fault)
@@ -286,7 +286,7 @@ async def test_native_fork_replays_committed_request_after_source_and_child_chan
             assert result
             if fault == "cancel":
                 raise asyncio.CancelledError()
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(type(context), "run_mutation", commit_then_fault)

@@ -66,7 +66,7 @@ async def test_projection_precommit_failure_releases_flight_without_losing_stagi
         captured = await store.capture_execution_projection("run")
         assert captured is not None
         projection, flight = captured
-        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "precommit read failed")
+        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "precommit read failed", safe_details={})
         attempted = False
 
         async def fail(*args: object, **kwargs: object) -> "NoReturn":
@@ -107,7 +107,7 @@ async def test_cancelled_precommit_read_settles_flight_before_retry(
     try:
         store = state.run_store
         archive = store.read_store(PersistenceDomain.TRACE)
-        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "precommit read failed")
+        marker = AIError(ErrorCode.STORAGE_UNAVAILABLE, "precommit read failed", safe_details={})
         attempted = False
 
         async def held_head(*args: str, **kwargs: str) -> "NoReturn":
@@ -173,8 +173,8 @@ async def test_projection_precommit_cleanup_failure_keeps_existing_error_precede
         captured = await store.capture_execution_projection("run")
         assert captured is not None
         projection, flight = captured
-        preparation_error = AIError(ErrorCode.STORAGE_UNAVAILABLE)
-        cleanup_error = AIError(ErrorCode.STORAGE_CONFLICT)
+        preparation_error = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
+        cleanup_error = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         async def fail_prepare(*args: object, **kwargs: object) -> "NoReturn":
             raise preparation_error
@@ -221,7 +221,7 @@ async def test_submitted_projection_readback_failure_keeps_flight_fenced(
 
         async def failed_readback(*args: str, **kwargs: str) -> "ExecutionRunSealHead":
             if attempted:
-                raise AIError(readback_code)
+                raise AIError(readback_code, safe_details={})
             return await original_head(*args, **kwargs)
 
         with monkeypatch.context() as patch:

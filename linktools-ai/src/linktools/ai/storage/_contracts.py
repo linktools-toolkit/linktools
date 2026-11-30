@@ -140,7 +140,7 @@ class StorageBatchPartialError(
         failure: 'StorageBatchFailure[InfoT, KeyT]',
     ) -> None:
         self.failure = failure
-        super().__init__(ErrorCode.STORAGE_BATCH_PARTIAL_FAILURE)
+        super().__init__(ErrorCode.STORAGE_BATCH_PARTIAL_FAILURE, safe_details={})
 
 
 @dataclass(frozen=True, slots=True)

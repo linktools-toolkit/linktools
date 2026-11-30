@@ -85,7 +85,7 @@ async def test_pending_terminal_batches_tool_receipt_inserts(
 
                     async def fail(transaction):
                         await callback(transaction)
-                        raise AIError(ErrorCode.STORAGE_CONFLICT)
+                        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
                     return await original(owner, stores, fail)
 

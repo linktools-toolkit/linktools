@@ -25,7 +25,7 @@ async def test_tool_mutation_retries_conflict_and_persists_result(monkeypatch: p
             nonlocal injected
             if not injected:
                 injected = True
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return await mutate(operation)
 
         monkeypatch.setattr(repository.state_store, "mutate", conflict_once)
@@ -56,7 +56,7 @@ async def test_tool_reserve_rejects_malformed_failure_payload() -> None:
 @pytest.mark.asyncio
 async def test_tool_mutation_preserves_semantic_conflict_without_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     async with Persistence.open("tool-retry", tenant_id="tenant", storage=PersistenceStorage.in_memory()) as state:
-        conflict = AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+        conflict = AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         rejected = False
 
         async def reject(operation):

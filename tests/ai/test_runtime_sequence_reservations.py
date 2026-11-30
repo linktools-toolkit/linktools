@@ -39,7 +39,7 @@ async def _assert_reservations(store: StateStore) -> None:
 
     async def rollback(transaction: StateTransaction) -> None:
         assert await transaction.reserve_sequence(first, 4) == 14
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     with pytest.raises(AIError, match="STORAGE_CONFLICT"):
         await store.mutate(rollback)

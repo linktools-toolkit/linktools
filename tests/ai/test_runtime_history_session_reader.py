@@ -24,7 +24,7 @@ from .test_session_timeline import _session
 class _Authorization:
     async def authorize(self, principal, action, resource):
         if principal.tenant_id != "tenant":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 class _Sessions:

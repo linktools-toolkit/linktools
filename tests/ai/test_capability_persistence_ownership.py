@@ -297,10 +297,10 @@ async def test_trace_and_execution_fence_share_rollback_and_unknown_commit(
             async def operation(transaction):
                 result = await callback(transaction)
                 if not committed:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return result
             await mutate(stores, operation)
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(group, "mutate", fail)
@@ -388,7 +388,7 @@ async def test_materialized_trace_partition_is_atomic_with_core_state(
         async def rollback(stores, callback):
             async def fail(transaction):
                 await callback(transaction)
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return await mutate(stores, fail)
 
         with monkeypatch.context() as patch:

@@ -64,7 +64,7 @@ async def test_session_events_expose_only_authorized_occupancy() -> None:
     async def watch(session_id: str, *, principal: Principal) -> AsyncIterator[SimpleNamespace]:
         assert principal.principal_id == "runtime"
         if session_id != "chosen":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         for revision, execution_id in enumerate((None, "running", None)):
             yield SimpleNamespace(status=SessionStatus.OPEN, active_execution_id=execution_id, revision=revision,
                                   metadata={"title": "private"})
@@ -434,7 +434,7 @@ async def test_session_creation_does_not_require_session_read_authority() -> Non
     class CreateOnlyAuthorization(TenantAuthorizationPolicy):
         async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
             if action is not AuthorizationAction.SESSION_CREATE:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await super().authorize(principal, action, resource)
 
     features = model_features(RuntimeUsageModels(), RuntimeFeatures("web-create-only"))
@@ -540,7 +540,7 @@ async def test_reopened_console_preserves_history_and_hides_unavailable_resource
             await super().authorize(principal, action, resource)
             if (action is AuthorizationAction.SESSION_READ and resource.kind is ResourceKind.SESSION
                     and resource.id == "private" and principal.principal_id != "other-owner"):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     storage = PersistenceStorage.from_root(tmp_path)
 
@@ -1028,7 +1028,7 @@ def test_web_cli_owns_one_runtime_and_closes_it_after_server_failure(monkeypatch
                 response = await http.get("/api/config")
                 assert response.status_code == 200
                 assert response.json()["read_only"] is False
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     monkeypatch.setattr(Runtime, "open", tracked_open)
     monkeypatch.setattr(common_command, "_local_runtime_assets", create_assets)
@@ -1447,7 +1447,7 @@ async def test_web_exact_session_turn_keeps_pending_and_recovery_distinct_withou
 
         async def session_turn(self, identity, execution_id, **kwargs):
             assert (identity, execution_id) == ("session", "requested")
-            raise AIError(self.failure)
+            raise AIError(self.failure, safe_details={})
 
     history = ExactHistory()
     async with client(create_app(history=history)) as http:
@@ -1733,7 +1733,7 @@ async def test_passive_session_tool_notice_requires_event_authorization(allowed:
         feed.deliver("external", process)
         asyncio.get_running_loop().call_later(0.05, end.set)
         if not allowed:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     runtime = SimpleNamespace(
         history=None, default_principal=Principal("runtime", "default"),

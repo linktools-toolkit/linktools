@@ -39,10 +39,10 @@ class InMemoryObjectStore:
         _validate_put(key, expected_size, expected_digest)
         data, digest = await _spool_memory(chunks, expected_size)
         if len(data) != expected_size or digest != expected_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         current = self._objects.get(key)
         if current is not None and current != data:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._objects[key] = data
         return ObjectStat(key, digest, len(data))
 
@@ -71,7 +71,7 @@ class InMemoryObjectStore:
         if value is None:
             return False
         if _digest(value) != expected_digest:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         del self._objects[key]
         return True
 
@@ -79,7 +79,7 @@ class InMemoryObjectStore:
         _validate_key(key)
         value = self._objects.get(key)
         if value is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         for offset in range(0, len(value), _CHUNK_SIZE):
             yield value[offset : offset + _CHUNK_SIZE]
 
@@ -181,7 +181,7 @@ async def _spool_memory(
         data.extend(chunk)
         digest.update(chunk)
         if len(data) > expected_size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return bytes(data), digest.hexdigest()
 
 

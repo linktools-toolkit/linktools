@@ -138,7 +138,7 @@ class AgentTaskRunner(Generic[AppT]):
             if isinstance(task.runner, AgentTaskRunner):
                 task.runner.validate_binding(persistence, task)
             elif task.contract.get("type") == "agent":
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             return task
         port.validate_persistence(persistence)
         runner = cls(
@@ -162,7 +162,7 @@ class AgentTaskRunner(Generic[AppT]):
             },
         }
         if dict(task.contract) != contract:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return Task.from_runner(
             task.id,
             runner,
@@ -202,10 +202,10 @@ class AgentTaskRunner(Generic[AppT]):
             admission = await self._read_admission(invocation)
         if admission.budget_scope_id is not None:
             if self._budgets is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             usage = await self._budgets.read(admission.budget_scope_id)
             if usage.limits != admission.budget:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         execution = await self.execution_port.start(
             prompt,
             files=files,
@@ -231,12 +231,12 @@ class AgentTaskRunner(Generic[AppT]):
     async def _read_admission(self, invocation: TaskNodeInvocation) -> TaskGraphAdmission:
         admissions = self._task_admissions
         if admissions is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         admission = await admissions.get(
             invocation.graph_id, tenant_id=invocation.principal.tenant_id,
         )
         if admission is None or admission.graph_id != invocation.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         return admission
 
     async def _get_execution(
@@ -275,16 +275,16 @@ class AgentTaskRunner(Generic[AppT]):
     ) -> AgentBindingContract:
         """Restore the Agent binding projected from the admitted Task declaration."""
         if self.execution_port is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         config = declaration.get("config")
         if not isinstance(config, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         binding = AgentBindingContract.from_payload(config.get("binding_contract"))
         if node.output_contract is not None:
             try:
                 output = restore_output(node.output_contract["mode"], node.output_contract["schema"])
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
+                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) from error
             binding = replace(binding, output_mode=output.mode, output_schema=output.schema_definition)
         return await self.execution_port.resolve_contract(binding)
 
@@ -354,7 +354,7 @@ class AgentTaskRunner(Generic[AppT]):
 
     def validate_binding(self, persistence_owner: object, task: Task[AppT]) -> None:
         if persistence_owner is not self._persistence_owner:
-            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
+            raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH, safe_details={})
         expected_contract: dict[str, JsonValue] = {
             "version": 1,
             "type": "agent",
@@ -374,7 +374,7 @@ class AgentTaskRunner(Generic[AppT]):
             or task.revision != self.revision
             or dict(task.contract) != expected_contract
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     def normalize(self, value: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
         task_input = AgentTaskInput.from_authoring(value)
@@ -413,9 +413,9 @@ class AgentTaskRunner(Generic[AppT]):
         """Freeze Agent input through its producer before graph execution starts."""
         port = self.execution_port
         if port is None:
-            raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
+            raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
         if not isinstance(node, AgentTaskNode):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         task_input = AgentTaskInput.from_mapping(node.input)
         config = contract.get("config")
         input_mode = config.get("input_mode") if isinstance(config, Mapping) else None
@@ -425,14 +425,14 @@ class AgentTaskRunner(Generic[AppT]):
             if not task_input.files:
                 return node
             if materializer is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             body = dict(task_input)
             body["files"] = list(await port.canonicalize_files(task_input.files))
         else:
             if not task_input.files and isinstance(task_input.prompt, str):
                 return node
             if materializer is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             content = await port.materialize_input(task_input.prompt, task_input.files)
             stored = await materializer.store(content, tenant_id=tenant_id)
             body = dict(task_input)
@@ -476,19 +476,19 @@ class AgentTaskRunner(Generic[AppT]):
         admission = None
         if self.input_mode == "literal" or invocation.node.input.get("capture_fixed_input") is True:
             if task_input.parameters:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
             if task_input.stored_prompt is None:
                 prompt = task_input.prompt
             else:
                 if not isinstance(task_input.stored_prompt, StoredUserInput):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 prompt = await self._node_executor().restore_prepared_agent_prompt(task_input.stored_prompt)
                 files = ()
             prompt = _append_captured_files(prompt, task_input)
         else:
             callback = self._build_input
             if callback is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             input_identity = _agent_task_input_identity(
                 invocation,
                 task_input,
@@ -499,9 +499,9 @@ class AgentTaskRunner(Generic[AppT]):
             admission = await self._read_admission(invocation)
             prepared = await self._node_executor().get_prepared_agent_input(invocation, admission=admission)
             if prepared is not None and prepared.input_identity != input_identity:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if invocation.execution_id is not None and prepared is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if prepared is not None:
                 prompt = await self._node_executor().restore_prepared_agent_prompt(
                     prepared.stored_user_input
@@ -525,7 +525,7 @@ class AgentTaskRunner(Generic[AppT]):
                     expected_digest != prepared.final_input_digest
                     or expected_identity != prepared.request_identity
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             else:
                 context = AgentTaskInputContext(
                     invocation,
@@ -587,7 +587,7 @@ class AgentTaskRunner(Generic[AppT]):
                     or prepared.final_input_digest != final_input_digest
                     or prepared.request_identity != request_identity
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 prompt = await self._node_executor().restore_prepared_agent_prompt(
                     prepared.stored_user_input
                 )
@@ -624,9 +624,9 @@ class AgentTaskRunner(Generic[AppT]):
                     }
                 )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
         if request_identity is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         execution, execution_id = await self._start_and_handoff(
             invocation,
             control,
@@ -676,13 +676,13 @@ class AgentTaskRunner(Generic[AppT]):
                     lease.recovery_operation_id, tenant_id=lease.tenant_id,
                 )
                 if operation is None or lease.recovery_actor is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 capture_confirmed = await self.execution_port.recover_bound_graph_turn(
                     invocation.execution_id, task_invocation=invocation,
                     recovery_operation=operation, principal=lease.recovery_actor,
                 )
                 if not capture_confirmed:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             elif session_id is not None and lease is not None:
                 disposition = await self.execution_port.resume_bound_graph_turn(
                     invocation.execution_id, task_invocation=invocation,
@@ -696,7 +696,7 @@ class AgentTaskRunner(Generic[AppT]):
                 )
         execution_id = getattr(execution, "execution_id", None)
         if not isinstance(execution_id, str) or not execution_id:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN)
+            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
         if invocation.execution_id is not None:
             await self._acquire_execution_hold(
                 execution_id,
@@ -707,7 +707,7 @@ class AgentTaskRunner(Generic[AppT]):
         if current is None:
             await control.bind_execution(execution_id)
         elif current != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         await control.handoff_execution(execution_id)
         capture_confirmed = capture_confirmed or (
             isinstance(execution, Execution) and execution.task_invocation_captured
@@ -826,7 +826,7 @@ class AgentTaskRunner(Generic[AppT]):
                 if view.status not in {
                     ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
                 } or view.terminal_at is None:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             except Exception as error:
                 raise TaskNodeRunError(
                     ErrorCode.STORAGE_RECOVERY_REQUIRED, execution_id,
@@ -865,7 +865,7 @@ class AgentTaskRunner(Generic[AppT]):
         value: JsonValue,
     ) -> TaskNodeRunResult:
         del invocation, execution_id, value
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def resolve_effect(
         self,
@@ -874,7 +874,7 @@ class AgentTaskRunner(Generic[AppT]):
         resolution: object,
     ) -> TaskNodeRunResult | None:
         del invocation, execution_id, resolution
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def settle_bound_graph_cancel(
         self, invocation: TaskNodeInvocation, execution_id: str,
@@ -911,10 +911,10 @@ def _append_captured_files(prompt: CanonicalUserInput, task_input: AgentTaskInpu
     if payload is None:
         return prompt
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     files = decode_task_prompt_draft(payload)
     if isinstance(files, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return merge_captured_input_files(prompt, files)
 
 
@@ -946,7 +946,7 @@ def _agent_task_input_identity(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _prepared_agent_input_digest(
@@ -961,7 +961,7 @@ def _prepared_agent_input_digest(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _agent_task_request_identity(
@@ -995,7 +995,7 @@ def _agent_task_request_identity(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _agent_task_result(result: object, execution_id: str) -> TaskNodeRunResult:
@@ -1015,5 +1015,5 @@ def _agent_task_result(result: object, execution_id: str) -> TaskNodeRunResult:
     try:
         output = normalize_json_value(output)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
     return TaskNodeRunResult(canonical_sha256(output), execution_id)

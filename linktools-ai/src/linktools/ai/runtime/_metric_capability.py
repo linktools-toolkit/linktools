@@ -643,7 +643,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 return model
             fact = self._journal.latest_for_step(ctx.run_step)
             if fact is None or fact.status is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             request_sequence = fact.model_request_seq
             if fact.model_request_seq in self._prepared_models:
                 self._prepared_models[fact.model_request_seq] = prepared_model
@@ -672,7 +672,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
 
         def provider_failed(error: Exception) -> None:
             if request_sequence is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             recorder = self._client_recorders.get(request_sequence)
             # SDK streaming failures surface in the consumer, bypassing its
             # non-stream error-recovery ledger. Consume only this native group
@@ -1094,10 +1094,10 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 ) from error
             return
         if phase not in {"completed", "failed", "cancelled"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if phase == "completed":
             if response is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             status = "SUCCEEDED"
             error_code = None
             usage = model_response_usage(response)
@@ -1187,7 +1187,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             event_type = ExecutionEventType.MODEL_REQUEST_FINISHED
             status = fact.status
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         payload: dict[str, JsonValue] = {
             "execution_id": self._execution_id,
             "agent_run_seq": self._agent_run_seq,
@@ -1312,7 +1312,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             model = request_context.model
             model_id = request_context.model_id
         if messages is None or parameters is None or model is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         stage = (
             recorder.prepare_model_interaction
             if prepared else recorder.begin_model_interaction

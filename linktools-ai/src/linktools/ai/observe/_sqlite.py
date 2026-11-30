@@ -25,7 +25,7 @@ class SQLiteMetricStore:
             or not str(path).strip()
             or str(path) == ":memory:"
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         self._path = Path(path).expanduser().resolve(strict=False)
 
     @asynccontextmanager
@@ -40,7 +40,7 @@ class SQLiteMetricStore:
                 poolclass=NullPool,
             )
         except (ImportError, ModuleNotFoundError) as error:
-            raise AIError(ErrorCode.OPTIONAL_DEPENDENCY_MISSING) from error
+            raise AIError(ErrorCode.OPTIONAL_DEPENDENCY_MISSING, safe_details={}) from error
         try:
             yield SqlMetricStore(engine)
         finally:

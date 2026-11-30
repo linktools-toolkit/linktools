@@ -132,7 +132,7 @@ class _ExternalCalls:
             or tenant_id != self.tenant_id
             or self.record.status is not expected_status
         ):
-            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
+            raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
         self.record = replace(
             self.record,
             status=ExternalCallStatus.SUPPLIED,
@@ -203,7 +203,7 @@ class _Approvals:
             or tenant_id != self.tenant_id
             or self.record.status is not expected_status
         ):
-            raise AIError(ErrorCode.APPROVAL_CONFLICT)
+            raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
         self.record = replace(
             self.record,
             status=(
@@ -394,7 +394,7 @@ async def test_deferred_list_respects_custom_authorization(approvals: bool) -> N
         async def authorize(self, principal: Principal, action: object, resource: ResourceRef) -> None:
             assert principal.tenant_id == resource.tenant_id
             assert resource.owner_principal_id is None
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     pending = PendingDeferredCall("call", "tool", StoredPayload.inline_json({}), operation_id="test-operation")
     executions = _Executions(pending, approvals=approvals)
@@ -505,7 +505,7 @@ async def test_external_concurrent_legacy_winner_selects_retry_projection(inline
 
     async def concurrent_supply(*args, **kwargs):
         calls.record = winner
-        raise AIError(conflict)
+        raise AIError(conflict, safe_details={})
 
     calls.supply = concurrent_supply
     assert (await service.supply('execution', request)).accepted
@@ -517,7 +517,7 @@ async def test_external_concurrent_legacy_winner_selects_retry_projection(inline
 async def test_external_supply_reads_durable_outcome_after_uncertain_commit(committed: bool) -> None:
     service, calls, objects, factory, request = _structured_external_service()
     supply = calls.supply
-    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+    failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
     async def interrupted_supply(*args, **kwargs):
         if committed:
@@ -569,7 +569,7 @@ async def test_external_supply_preserves_cancellation_after_durable_readback(com
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('failure', [
-    RuntimeError('programming failure'), AIError(ErrorCode.AUTHORIZATION_DENIED), AIError(ErrorCode.STORAGE_UNAVAILABLE),
+    RuntimeError('programming failure'), AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}), AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}),
 ])
 async def test_external_supply_does_not_hide_unclassified_failures_after_commit(failure: Exception) -> None:
     service, calls, objects, factory, request = _structured_external_service()

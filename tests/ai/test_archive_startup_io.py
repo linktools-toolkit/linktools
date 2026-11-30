@@ -61,7 +61,7 @@ async def test_archive_startup_does_not_publish_rolled_back_identity(
             scope, existing = await initialize(session, clock)
             assert not existing
             attempted.append(scope)
-            raise AIError(ErrorCode.INTERNAL_ERROR, "rollback archive initialization")
+            raise AIError(ErrorCode.INTERNAL_ERROR, "rollback archive initialization", safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(group, "_initialize_archive_scope", fail_after_insert)

@@ -261,7 +261,7 @@ async def test_coordinator_does_not_retry_unexpired_read_failures(
         async def unavailable(*args, **kwargs):
             nonlocal attempts
             attempts += 1
-            raise AIError(code, "private diagnostic context") if code is not None else RuntimeError("private diagnostic context")
+            raise AIError(code, "private diagnostic context", safe_details={}) if code is not None else RuntimeError("private diagnostic context")
 
         monkeypatch.setattr(evaluations, "_tick", unavailable)
         run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(

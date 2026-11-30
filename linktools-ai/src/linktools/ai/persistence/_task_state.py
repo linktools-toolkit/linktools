@@ -20,7 +20,7 @@ def _is_sha256(value: object) -> bool:
 
 def _require_canonical_graph_status(status: TaskStatus) -> None:
     if status in {TaskStatus.READY, TaskStatus.WAITING}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
 
 def _isolated_graph_status(
@@ -29,7 +29,7 @@ def _isolated_graph_status(
 ) -> TaskStatus:
     failure_policies = {node.node_id: node.failure_policy for node in definitions}
     if set(failure_policies) != {node.node_id for node in nodes}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return _aggregate_graph_status(nodes, failure_policies)
 
 
@@ -66,5 +66,5 @@ def _effective_graph_status(
             and any(node.status is TaskStatus.CANCELLED for node in nodes)
         ):
             return TaskStatus.CANCELLED
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     return isolated

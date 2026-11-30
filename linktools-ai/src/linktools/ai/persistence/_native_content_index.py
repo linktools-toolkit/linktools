@@ -94,7 +94,7 @@ async def run_native_mutation(
             # root on the next attempt. Unknown commits never enter this branch.
             fresh = tuple(recover for recover in error.recoveries if recover not in recovered)
             if sqlite_nowait or not fresh:
-                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
             for recover in fresh:
                 recovered.add(recover)
                 await recover()
@@ -205,13 +205,13 @@ async def flush_owners(context: "SqlStorageContext", session: "AsyncSession", *,
         ))
         if wire is not None:
             if not isinstance(wire, dict) or not isinstance(wire.get("archive_scope_id"), str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             group_id = wire["archive_scope_id"]
     targets: dict[bytes, set[str]] = {}
     for roots in pending.values():
         for root in roots:
             if group_id is None or root.group_id != group_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             targets.setdefault(root.store_key, set()).update(span.first for span in root.slices)
     # All owner writes have finished. Reuse live publication evidence, then
     # check overlapping dependencies once per store in this write-free phase.

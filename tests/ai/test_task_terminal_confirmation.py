@@ -126,7 +126,7 @@ async def test_terminal_write_and_replay_preserve_result_and_original_failure(
                 return await service.complete_task(started.execution_id, principal=principal, output="other" if changed else "accepted")
             return await service.fail_task(
                 started.execution_id, principal=principal,
-                error=AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) if changed else failure,
+                error=AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={}) if changed else failure,
             )
 
         read = service.result
@@ -211,11 +211,11 @@ async def test_supply_conflict_readback_preserves_unknown_terminal_state(monkeyp
         )
         await service.defer_task_input(started.execution_id, principal=principal, wait_id="wait")
         complete = service._complete_task_output
-        fault = AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        fault = AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         async def concurrent_completion(*args, **kwargs):
             await complete(*args, **kwargs)
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
         async def unavailable(*args, **kwargs):
             raise fault

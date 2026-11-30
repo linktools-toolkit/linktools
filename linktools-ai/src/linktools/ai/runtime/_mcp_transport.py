@@ -60,10 +60,10 @@ def _create_mcp_transport(
             **options,
         )
     if server.transport != "stdio" or server.command is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     if workspace_backend is not None:
         if not isinstance(workspace_backend, SupportsStdio):
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
         return _WorkspaceMCPTransport(
             workspace_backend,
             server.command,
@@ -209,7 +209,7 @@ class _WorkspaceMCPTransport(ClientTransport):
                     if not chunk:
                         if pending:
                             raise _invalid_protocol()
-                        raise AIError(ErrorCode.SANDBOX_SESSION_LOST)
+                        raise AIError(ErrorCode.SANDBOX_SESSION_LOST, safe_details={})
                     pending.extend(chunk)
                     while True:
                         separator = pending.find(b"\n")

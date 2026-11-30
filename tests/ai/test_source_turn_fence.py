@@ -103,7 +103,7 @@ async def test_retry_after_rollback_must_present_original_generation(store):
 
     async def retryable_write():
         calls.append(True)
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     with pytest.raises(AIError) as rolled_back:
         await _guard(turns, mutation=retryable_write)

@@ -121,7 +121,7 @@ async def test_pending_unsuccessful_lost_ack_requires_source_confirmation(
             result = await mutate(self, stores, callback)
             if self is group and not committed:
                 committed.append(True)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         async def read(self, stores, callback):

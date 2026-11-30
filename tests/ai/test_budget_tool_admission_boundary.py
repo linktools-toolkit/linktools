@@ -115,7 +115,7 @@ async def test_lost_ack_confirms_same_budget_and_effect_without_second_charge(
         result = await mutate(stores, callback)
         if not lost:
             lost = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         return result
 
     monkeypatch.setattr(group, "mutate", lose_ack)
@@ -307,14 +307,14 @@ async def test_native_started_and_budget_share_the_exact_admission_commit(
             async def write(group):
                 await native.write_prepared_step(group.transaction(store), prepared)
                 if outcome == "rollback":
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
             async def readback():
                 return event in await native.list_events(run_id="run")
 
             async def lose_ack(stores, callback):
                 await mutate(stores, callback)
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
             if outcome == "lost_ack":
                 monkeypatch.setattr(store.storage_group, "mutate", lose_ack)

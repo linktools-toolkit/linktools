@@ -578,7 +578,7 @@ async def test_native_source_write_failure_prevents_provider_dispatch(tmp_path: 
     def reject(_connection, _cursor, statement, _parameters, _context, _many):
         if statement.startswith("INSERT INTO ai_step_events "):
             rejected.append(statement)
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "native source unavailable")
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "native source unavailable", safe_details={})
 
     features = RuntimeFeatures("rejected-source")
     features.capability(StepPersistence(store=native, capture_frontier=True), scope="runtime")
@@ -797,7 +797,7 @@ async def test_runtime_recovers_trace_start_commit_ack_loss_with_joined_readback
         result = await original_exit(transaction, error_type, error, traceback)
         if selected:
             lost.append("committed")
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "start transaction committed; acknowledgement lost")
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "start transaction committed; acknowledgement lost", safe_details={})
         return result
 
     async def observed_range(archive, *, agent_run_id, start, end, verify_native_source=False):
@@ -849,7 +849,7 @@ async def test_admitted_candidate_capture_uses_canonical_run_after_native_tail_i
     async with _shared_candidate_source(tmp_path) as (state, native, original, candidate_trace):
         store = state.run_store
         archive = store.read_store(PersistenceDomain.TRACE)
-        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "native tail acknowledgement unavailable")
+        failure = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "native tail acknowledgement unavailable", safe_details={})
 
         async def reject_tail(**_kwargs):
             raise failure
@@ -950,7 +950,7 @@ async def test_two_admitted_buffers_reproject_canonical_metadata_after_reader_in
         cache = InMemoryCacheBackend(max_bytes=4 * 1024 * 1024)
         owner = store.trace_persistence
         owner.configure("run", buffer=cache, terminal=True, batch_size=128, flush_interval=60)
-        marker = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        marker = AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
         async def fail_tail(**_kwargs):
             raise marker

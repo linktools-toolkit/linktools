@@ -37,33 +37,33 @@ def parse_mcp_tool_selector(selector: str) -> "tuple[str, str | None] | None":
         return None
     parts = selector.split(":")
     if len(parts) != 3 or parts[0] != "mcp":
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     server_id = _decode_selector_component(parts[1])
     if not server_id or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     if parts[2] == "*":
         return server_id, None
     tool_name = _decode_selector_component(parts[2])
     if not tool_name or tool_name != tool_name.strip() or _has_control(tool_name):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     return server_id, tool_name
 
 
 def mcp_server_selector(server_id: str) -> str:
     """Return the selector for every tool from one MCP server."""
     if not isinstance(server_id, str) or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     return f"mcp:{_encode_selector_component(server_id)}:*"
 
 
 def mcp_tool_selector(server_id: str, tool_name: str) -> str:
     """Return the selector for one exact upstream MCP tool."""
     if not isinstance(server_id, str) or not server_id.strip():
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     if not isinstance(tool_name, str) or not tool_name:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     if tool_name != tool_name.strip() or _has_control(tool_name):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     return (
         f"mcp:{_encode_selector_component(server_id)}:"
         f"{_encode_selector_component(tool_name)}"
@@ -77,12 +77,12 @@ def canonical_selectors(
     mcp: bool = False,
 ) -> "tuple[str, ...]":
     if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} must be an array of strings")
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} must be an array of strings", safe_details={})
     selectors: set[str] = set()
     has_all = False
     for raw in value:
         if not isinstance(raw, str) or not raw or raw != raw.strip():
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector", safe_details={})
         if raw == "*":
             has_all = True
             continue
@@ -99,14 +99,16 @@ def canonical_selectors(
             raise AIError(
                 ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                 f"{field_name} contains an unsupported selector",
+                safe_details={},
             )
         if workspace_selector and not mcp:
             raise AIError(
                 ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                 f"{field_name} contains an invalid selector",
+                safe_details={},
             )
         if not mcp and "*" in raw:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector", safe_details={})
         selector = raw
         parsed = parse_mcp_tool_selector(raw) if mcp else None
         if parsed is not None:
@@ -117,7 +119,7 @@ def canonical_selectors(
                 else mcp_tool_selector(server_id, tool_name)
             )
         elif raw.startswith("mcp__") or ("*" in raw and not workspace_selector):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{field_name} contains an invalid selector", safe_details={})
         selectors.add(selector)
     ordered = tuple(sorted(selectors))
     return ("*", *ordered) if has_all else ordered
@@ -125,11 +127,11 @@ def canonical_selectors(
 
 def _encode_selector_component(value: str) -> str:
     if not isinstance(value, str) or not value:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     try:
         payload = value.encode("utf-8", errors="strict")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
     return "".join(
         chr(byte) if byte in _SELECTOR_SAFE_BYTES else f"%{byte:02X}"
         for byte in payload
@@ -138,32 +140,32 @@ def _encode_selector_component(value: str) -> str:
 
 def _decode_selector_component(value: str) -> str:
     if not value:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     payload = bytearray()
     index = 0
     while index < len(value):
         character = value[index]
         if character == "%":
             if index + 2 >= len(value):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             encoded = value[index + 1 : index + 3]
             if re.fullmatch(r"[0-9A-Fa-f]{2}", encoded) is None:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             payload.append(int(encoded, 16))
             index += 3
             continue
         try:
             encoded = character.encode("ascii")
         except UnicodeEncodeError as error:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
         if encoded[0] not in _SELECTOR_SAFE_BYTES:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         payload.extend(encoded)
         index += 1
     try:
         return payload.decode("utf-8", errors="strict")
     except UnicodeDecodeError as error:
-        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
 
 
 def _has_control(value: str) -> bool:
@@ -257,7 +259,7 @@ class AgentSpec:
         allow_skills = canonical_selectors(self.allow_skills, field_name="allow_skills")
         preload_skills = canonical_selectors(self.preload_skills, field_name="preload_skills")
         if "*" in preload_skills:
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "preload skills must be explicit ids")
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "preload skills must be explicit ids", safe_details={})
         for skill_id in preload_skills:
             validate_logical_id(skill_id)
         object.__setattr__(self, "preload_skills", preload_skills)
@@ -320,16 +322,16 @@ class SubagentRef:
 
     def __post_init__(self) -> None:
         if self.kind != "agent":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         try:
             validate_logical_id(self.id)
             _validate_revision(self.revision)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if self.description is not None and (
             not isinstance(self.description, str) or not 1 <= len(self.description) <= 1024
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     def to_payload(self) -> "dict[str, object]":
         payload: dict[str, object] = {
@@ -348,7 +350,7 @@ class SubagentRef:
             or not {"kind", "id"}.issubset(value)
             or value.get("kind") != "agent"
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         identity = value.get("id")
         description = value.get("description")
         revision = value.get("revision", 1)
@@ -360,7 +362,7 @@ class SubagentRef:
                 revision=revision,
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 @dataclass(frozen=True, slots=True)

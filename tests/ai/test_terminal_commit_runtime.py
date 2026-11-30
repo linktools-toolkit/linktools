@@ -322,7 +322,7 @@ async def test_pending_unknown_commit_reconciles_without_replaying_model_or_comm
                 writes.append(1)
                 if len(writes) == 1:
                     committed.set()
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
         async def fail_confirmation(owner, stores, callback):
             if owner is storage_group and committed.is_set() and unavailable:
@@ -371,7 +371,7 @@ async def test_standalone_confirmed_rollback_allows_new_execution_without_fabric
                 nonlocal failed
                 if owner is storage_group and not failed:
                     failed = True
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return await original(owner, stores, callback)
             monkeypatch.setattr(type(storage_group), 'mutate', rollback)
             execution = await runtime.agents.get().start('question', idempotency_key='request')

@@ -32,7 +32,7 @@ async def test_pending_unsuccessful_standalone_has_one_source_commit_and_no_mode
         if len(calls) == 1:
             if cancelled:
                 raise asyncio.CancelledError
-            raise AIError(ErrorCode.INTERNAL_ERROR)
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
         return ModelResponse(parts=[TextPart("next answer")])
 
     features = RuntimeFeatures("pending-outcome", defaults={"execution": {"retain_history": True}}, execution_commit=CommitPolicy.terminal())
@@ -86,7 +86,7 @@ async def test_pending_unsuccessful_session_commits_actual_result_once_and_reope
             if cancelled:
                 entered.set()
                 await asyncio.Event().wait()
-            raise AIError(ErrorCode.INTERNAL_ERROR)
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
         return ModelResponse(parts=[TextPart("next answer")])
 
     features = RuntimeFeatures("pending-outcome")

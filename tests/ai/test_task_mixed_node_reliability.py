@@ -400,7 +400,7 @@ class _ContractTaskRunner:
         value: JsonValue,
     ) -> TaskNodeRunResult:
         del invocation, execution_id, value
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def resolve_effect(
         self,
@@ -409,7 +409,7 @@ class _ContractTaskRunner:
         resolution: TaskEffectResolution,
     ) -> TaskNodeRunResult | None:
         del invocation, execution_id, resolution
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def cancel(self, invocation: TaskNodeInvocation) -> None:
         del invocation
@@ -477,7 +477,7 @@ class _ExecutionBackedContractRunner:
         value: JsonValue,
     ) -> TaskNodeRunResult:
         del invocation, execution_id, value
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def resolve_effect(
         self,
@@ -486,7 +486,7 @@ class _ExecutionBackedContractRunner:
         resolution: TaskEffectResolution,
     ) -> TaskNodeRunResult | None:
         del invocation, execution_id, resolution
-        raise AIError(ErrorCode.TASK_NOT_READY)
+        raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
     async def cancel(self, invocation: TaskNodeInvocation) -> None:
         if invocation.execution_id is None:
@@ -590,7 +590,7 @@ async def test_execution_cancel_winning_during_output_store_projects_cancelled_n
                 value: JsonValue,
             ) -> TaskNodeRunResult:
                 del invocation, execution_id, value
-                raise AIError(ErrorCode.TASK_NOT_READY)
+                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
             async def resolve_effect(
                 self,
@@ -599,7 +599,7 @@ async def test_execution_cancel_winning_during_output_store_projects_cancelled_n
                 resolution: TaskEffectResolution,
             ) -> TaskNodeRunResult | None:
                 del invocation, execution_id, resolution
-                raise AIError(ErrorCode.TASK_NOT_READY)
+                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
             async def cancel(self, invocation: TaskNodeInvocation) -> None:
                 del invocation
@@ -792,7 +792,7 @@ async def test_pending_node_cancel_recovery_keeps_running_sibling_alive(
                 and not injected_ack_failure
             ):
                 injected_ack_failure = True
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await original_record_success(
                 operation,
                 tenant_id,
@@ -913,7 +913,7 @@ async def test_terminal_node_cancel_recovery_settles_and_replays_same_receipt(
             nonlocal interrupted_projection
             if cancel_confirmed and not interrupted_projection:
                 interrupted_projection = True
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
             return await original_cancel_node(
                 graph_id,
                 node_id,
@@ -1173,7 +1173,7 @@ async def test_task_execution_cancel_persists_node_intent_before_execution_io(
                 value: JsonValue,
             ) -> TaskNodeRunResult:
                 del invocation, execution_id, value
-                raise AIError(ErrorCode.TASK_NOT_READY)
+                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
             async def resolve_effect(
                 self,
@@ -1182,7 +1182,7 @@ async def test_task_execution_cancel_persists_node_intent_before_execution_io(
                 resolution: TaskEffectResolution,
             ) -> TaskNodeRunResult | None:
                 del invocation, execution_id, resolution
-                raise AIError(ErrorCode.TASK_NOT_READY)
+                raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
             async def cancel(self, invocation: TaskNodeInvocation) -> None:
                 del invocation
@@ -1471,7 +1471,7 @@ async def test_reconciled_attempt_rejects_late_callback_from_same_execution() ->
             lambda: runtime_engine._execution_service.fail_task(
                 execution.execution_id,
                 principal=principal,
-                error=AIError(ErrorCode.TASK_NODE_FAILED),
+                error=AIError(ErrorCode.TASK_NODE_FAILED, safe_details={}),
                 attempt=first,
             )
         )
@@ -2393,7 +2393,7 @@ async def test_all_terminal_tasks_run_after_failed_and_blocked_dependencies() ->
     observed: dict[str, TaskStatus] = {}
 
     async def fail(context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     async def collect(context: TaskNodeContext[None]) -> JsonValue:
         observed.update(
@@ -2455,7 +2455,7 @@ async def test_any_succeeded_waits_for_all_terminal_dependencies_and_filters_res
         if context.node_id == "held-failure":
             held_started.set()
             await release_held.wait()
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     async def succeed(_context: TaskNodeContext[None]) -> JsonValue:
         success_returned.set()
@@ -2684,7 +2684,7 @@ async def test_expansion_applies_dependency_policies_to_each_new_node() -> None:
         return context.node_id
 
     async def fail(_context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     handler = TaskFunction[None](
         "example.expansion-policy-handler",
@@ -2875,7 +2875,7 @@ async def test_expanded_join_failure_propagates_after_isolated_candidate_failure
                     for node_id, state in context.dependency_states.items()
                 }
             )
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     application = RuntimeFeatures[None]("application")
     source_task = TaskFunction[None](
@@ -5009,7 +5009,7 @@ async def test_retry_beyond_task_deadline_fails_execution_instead_of_leaving_sta
         nonlocal calls
         del context
         calls += 1
-        raise AIError(ErrorCode.MODEL_TIMEOUT)
+        raise AIError(ErrorCode.MODEL_TIMEOUT, safe_details={})
 
     application = workspace_features("application", workspace=workspace, features_type=RuntimeFeatures)
     handler = TaskFunction[None](
@@ -5413,7 +5413,7 @@ async def test_bound_wait_outcome_preserves_its_waiting_classification(
             value: JsonValue,
         ) -> TaskNodeRunResult:
             del invocation, execution_id, value
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
         async def resolve_effect(
             self,
@@ -5422,7 +5422,7 @@ async def test_bound_wait_outcome_preserves_its_waiting_classification(
             resolution: TaskEffectResolution,
         ) -> TaskNodeRunResult | None:
             del invocation, execution_id, resolution
-            raise AIError(ErrorCode.TASK_NOT_READY)
+            raise AIError(ErrorCode.TASK_NOT_READY, safe_details={})
 
         async def cancel(self, invocation: TaskNodeInvocation) -> None:
             del invocation
@@ -5676,7 +5676,7 @@ async def test_any_succeeded_barrier_survives_runtime_restart(
             except asyncio.CancelledError:
                 held_cancelled.set()
                 raise
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     async def join(context: TaskNodeContext[None]) -> JsonValue:
         nonlocal join_calls

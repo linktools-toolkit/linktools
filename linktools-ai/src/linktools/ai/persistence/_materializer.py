@@ -214,6 +214,7 @@ async def materialize_runtime_storage(
         raise AIError(
             ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
             "checkpoint and execution must share a StateStorageGroup",
+            safe_details={},
         )
     trace_store = stores[PersistenceDomain.TRACE]
     if (trace_store.storage_group is not execution_group
@@ -221,6 +222,7 @@ async def materialize_runtime_storage(
         raise AIError(
             ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
             "A separate Trace route requires SQL Conversation and Trace storage",
+            safe_details={},
         )
 
     bundles: dict[PersistenceDomain, dict[str, RepositoryBase]] = {
@@ -300,7 +302,7 @@ async def materialize_runtime_storage(
         transcript = run_store.conversation_persistence.archive.transcript_repository
         native = transcript._native_messages
         if native is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "SQL session turns require native message storage")
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "SQL session turns require native message storage", safe_details={})
         conversation_store = stores[PersistenceDomain.CONVERSATION]
         session_turn_reader.bind_transcript_reader(conversation_store, transcript.content_archive, native.capture_message_roots)
         session_turn_reader.bind_input_reader(partial(objects.read_object, PersistenceDomain.EXECUTION))
@@ -391,7 +393,7 @@ def _repositories(
             ),
         )
     except KeyError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 def _unique(values: tuple[RepositoryBase, ...]) -> tuple[RepositoryBase, ...]:

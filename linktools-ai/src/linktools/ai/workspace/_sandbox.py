@@ -33,7 +33,7 @@ class WorkspaceOperationRejected(AIError):
             code,
             message,
             retryable=False,
-            safe_details=safe_details,  # type: ignore[arg-type]
+            safe_details={} if safe_details is None else safe_details,  # type: ignore[arg-type]
             diagnostics=diagnostics,
         )
 
@@ -130,9 +130,9 @@ class WorkspaceResource:
             try:
                 validate_workspace_path(relative)
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID) from error
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={}) from error
             if relative == "." or not isinstance(ref, AssetVersionRef):
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         refs = tuple(ref for _relative, ref in ordered)
         paths = await reader.local_paths(tuple(ref.key for ref in refs))
         if any(path is None for path in paths):
@@ -143,27 +143,27 @@ class WorkspaceResource:
             )
             return cls(resource_id, materialized.root, materialized.files)
         if await reader.resolve_versions(tuple(ref.key for ref in refs)) != refs:
-            raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
+            raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
         await reader.read_versions(refs)
         local: dict[str, Path] = {}
         roots: set[Path] = set()
         for (relative, _ref), path in zip(ordered, paths, strict=True):
             if path is None:
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             try:
                 resolved = path.resolve(strict=True)
             except (OSError, RuntimeError) as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
             if not resolved.is_file():
-                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+                raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
             if executable_bits is not None:
                 expected = executable_bits.get(relative)
                 try:
                     mode = resolved.stat().st_mode & 0o111
                 except OSError as error:
-                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
                 if expected is None or mode != expected:
-                    raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
+                    raise AIError(ErrorCode.SNAPSHOT_CONFLICT, safe_details={})
             local[relative] = resolved
             root = path
             for _part in PurePosixPath(relative).parts:
@@ -171,9 +171,9 @@ class WorkspaceResource:
             try:
                 roots.add(root.resolve(strict=True))
             except (OSError, RuntimeError) as error:
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
         if executable_bits is not None and set(executable_bits) != set(local):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         source = next(iter(roots)) if len(roots) == 1 else None
         if source is not None:
             for relative, path in local.items():
@@ -351,7 +351,7 @@ def _normalize_stdio_environment(
     if value is None:
         return {}
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     result: dict[str, str] = {}
     for key, item in value.items():
         if (
@@ -362,7 +362,7 @@ def _normalize_stdio_environment(
             or not isinstance(item, str)
             or "\x00" in item
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         result[key] = item
     return result
 
@@ -374,15 +374,15 @@ def _stdio_resource_root(
     if resource_id is None:
         return None
     if not isinstance(resource_id, str) or not resource_id:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     resource = next((item for item in resources if item.id == resource_id), None)
     if resource is None or resource.source is None:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     source = resource.source
     try:
         root = source.resolve(strict=True)
         if not source.is_absolute() or source.is_symlink() or not root.is_dir():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         for relative, path in (resource.files or {}).items():
             expected = root.joinpath(*PurePosixPath(relative).parts).resolve(
                 strict=True
@@ -393,9 +393,9 @@ def _stdio_resource_root(
                 or not expected.is_relative_to(root)
                 or not expected.is_file()
             ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     except (OSError, RuntimeError) as error:
-        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE) from error
+        raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={}) from error
     return root
 
 
@@ -419,29 +419,29 @@ class SupportsStdio(Protocol):
 def normalize_workspace_input_path(path: str) -> str:
     """Normalize one logical workspace-relative POSIX path."""
     if not isinstance(path, str) or "\x00" in path or "\\" in path:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     try:
         path.encode("utf-8", errors="strict")
     except UnicodeEncodeError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
     if path == "":
         return "."
     if path.startswith("/") or re.match(r"^[A-Za-z]:", path):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     if path.lower().startswith("file:"):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     parts: list[str] = []
     for part in path.split("/"):
         if part in {"", "."}:
             continue
         if part == "..":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         parts.append(part)
     normalized = "." if not parts else "/".join(parts)
     try:
         return validate_workspace_path(normalized)
     except ValueError as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 def _normalize_read_pattern(value: str) -> str:

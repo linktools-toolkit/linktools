@@ -116,7 +116,7 @@ async def test_fixture_dependency_failure_remains_recoverable_before_model_execu
     store, fixture = await _store(_manifest())
     try:
         async def unavailable(refs: object) -> tuple[bytes, ...]:
-            raise AIError(code)
+            raise AIError(code, safe_details={})
 
         monkeypatch.setattr(store, "read_versions", unavailable)
         executor = AgentExecutor(SkillSourceRegistry(()), tool_responses=fixture)

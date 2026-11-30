@@ -955,7 +955,7 @@ async def test_one_failed_client_cleanup_still_closes_other_clients(
                 for toolset in toolsets:
                     assert await toolset.get_tools(_context())
                 if primary_failure:
-                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+                    raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
         assert raised.value.code is (
             ErrorCode.OUTPUT_CONTRACT_INVALID
             if primary_failure
@@ -971,7 +971,7 @@ async def test_one_failed_client_cleanup_still_closes_other_clients(
 async def test_mixed_runtime_does_not_bypass_failed_local_sandbox() -> None:
     class UnavailableWorkspace(LocalWorkspaceBackend):
         async def working_dir(self) -> str:
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE, safe_details={})
 
     async with _serve() as remote:
         group = RuntimeFeatures[object](

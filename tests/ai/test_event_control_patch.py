@@ -56,7 +56,7 @@ async def test_event_control_patch_preserves_owners_and_atomicity(
                     await insert(self, facts)
                     writes.extend(facts)
                     assert (await self.get_record(key)).storage_revision == before.storage_revision + 1
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 monkeypatch.setattr(transaction_type, "insert_facts", insert_then_fail)
             return await events.append_many_in_transaction(tx, original.execution_id, tenant_id="tenant",
                 events=(ExecutionEventAppend("audit", {"value": 1}), ExecutionEventAppend("audit", {"value": 2})),

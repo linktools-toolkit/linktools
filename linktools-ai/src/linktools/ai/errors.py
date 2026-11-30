@@ -44,10 +44,8 @@ def _is_sha256(value: object) -> bool:
 
 
 def _safe_json_mapping(
-    value: "Mapping[str, _SafeJsonValue] | None",
+    value: "Mapping[str, _SafeJsonValue]",
 ) -> "dict[str, _SafeJsonValue]":
-    if value is None:
-        return {}
     normalized = _safe_json_value(value, set())
     if not isinstance(normalized, dict):
         raise TypeError("safe error details must be a mapping")
@@ -432,17 +430,20 @@ class SafeError:
 
 
 class AIError(Error):
-    """An error with a stable machine-readable code."""
+    """An error with a stable machine-readable code and explicit safe details.
+
+    Pass an empty mapping when no diagnostic fields can safely be disclosed.
+    """
 
     def __init__(
         self,
         code: ErrorCode,
         message: str = "",
         *,
+        safe_details: "Mapping[str, _SafeJsonValue]",
         category: "str | None" = None,
         retryable: "bool | None" = None,
         operation_id: "str | None" = None,
-        safe_details: "Mapping[str, _SafeJsonValue] | None" = None,
         diagnostics: "ErrorDiagnostics | None" = None,
     ) -> None:
         super().__init__(message or code.value)
@@ -491,7 +492,7 @@ class AIError(Error):
 
 class StorageError(AIError):
     def __init__(self, message: str, code: ErrorCode = ErrorCode.STORAGE_UNAVAILABLE) -> None:
-        super().__init__(code, message)
+        super().__init__(code, message, safe_details={})
 
 
 class InvalidStoragePathError(StorageError):
@@ -501,7 +502,7 @@ class InvalidStoragePathError(StorageError):
 
 class AssetError(AIError):
     def __init__(self, message: str, code: ErrorCode = ErrorCode.STORAGE_UNAVAILABLE) -> None:
-        super().__init__(code, message)
+        super().__init__(code, message, safe_details={})
 
 
 class ObservationError(AIError):
@@ -536,7 +537,7 @@ class ObservationError(AIError):
         )
         super().__init__(
             code,
-            safe_details=safe_details,
+            safe_details={} if safe_details is None else safe_details,
             diagnostics=diagnostics,
         )
         self.origin = origin

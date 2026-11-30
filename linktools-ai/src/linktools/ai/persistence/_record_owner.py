@@ -240,7 +240,7 @@ def record_owner_values(name: str, values: Mapping[str, object]) -> dict[str, ob
         if "key" in values and "kind" in values:
             key = values["key"]
             if not isinstance(key, bytes) or values["kind"] != decode_key_components(key, RECORD_KEY_MAX_BYTES)[4]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if "sort_key" in values and (
             type(values["sort_key"]) is not bytes or not 1 <= len(values["sort_key"]) <= EXECUTION_SORT_KEY_MAX_BYTES
         ):

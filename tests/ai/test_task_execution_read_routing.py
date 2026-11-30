@@ -177,7 +177,7 @@ async def test_agent_inspect_requires_both_authorities_and_returns_producer_view
             async def authorize(self, principal, action, resource):
                 reached.append("task")
                 if denial == "task":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 await TenantAuthorizationPolicy().authorize(principal, action, resource)
 
         class Producer:
@@ -185,7 +185,7 @@ async def test_agent_inspect_requires_both_authorities_and_returns_producer_view
                 assert execution_id == "execution" and principal == _PRINCIPAL
                 reached.append("producer")
                 if denial == "producer":
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
                 return producer_view
 
         key = "execution" if route == "direct" else "root"
@@ -277,7 +277,7 @@ async def test_noninspect_reads_call_selected_service_operation(
         assert calls == [("execution", _PRINCIPAL, kwargs)]
 
         async def rejected(*args, **kwargs):
-            raise AIError(ErrorCode.EXECUTION_NOT_READY)
+            raise AIError(ErrorCode.EXECUTION_NOT_READY, safe_details={})
 
         monkeypatch.setattr(selected, method, rejected)
         with pytest.raises(AIError) as raised:

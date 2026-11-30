@@ -73,7 +73,7 @@ def _request_correlation(value: Mapping[str, object] | None) -> CorrelationData:
     try:
         return normalize_correlation(value)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 def _is_digest(value: object) -> bool:
@@ -107,13 +107,13 @@ class ExecutionRequest:
         normalize_tool_effects(self.tool_effects)
         normalize_session_context(self.session_context)
         if self.tool_response_ref is not None and not isinstance(self.tool_response_ref, AssetVersionRef):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.input_context is not None and not isinstance(self.input_context, ExecutionInputContext):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if self.input_context is not None and self.input_context.unavailable_reason is not None:
-            raise AIError(ErrorCode.INPUT_CONTEXT_UNAVAILABLE)
+            raise AIError(ErrorCode.INPUT_CONTEXT_UNAVAILABLE, safe_details={})
         if self.input_context is not None and self.memory_scope is not None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "imported_context_owns_memory_scope"})
         object.__setattr__(self, "user_prompt", validate_user_input(self.user_prompt))
@@ -124,7 +124,7 @@ class ExecutionRequest:
         mode = normalize_execution_mode(self.mode)
         thinking = normalize_thinking(self.thinking)
         if not isinstance(self.planning, bool) or mode == "plan" and not self.planning:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "mode", mode)
         object.__setattr__(self, "thinking", thinking)
         object.__setattr__(self, "correlation", _request_correlation(self.correlation))
@@ -158,7 +158,7 @@ class ForkExecutionRequest:
 
     def __post_init__(self) -> None:
         if self.budget is not None and not isinstance(self.budget, RunBudget):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         object.__setattr__(self, "user_prompt", validate_user_input(self.user_prompt))
         files = normalize_input_files(self.files)
         validate_execution_request_key(self.idempotency_key)
@@ -674,11 +674,11 @@ class ApprovalDecisionRequest:
         validate_resource_id(self.approval_id)
         validate_idempotency_key(self.idempotency_key)
         if self.message is not None and not isinstance(self.message, str):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         try:
             object.__setattr__(self, "metadata", dict(self.metadata))
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -730,16 +730,16 @@ class ExternalSupplyRequest:
             self.resolution,
             (ExternalCallSucceeded, ExternalCallRetry, ExternalCallFailed),
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if isinstance(
             self.resolution,
             (ExternalCallRetry, ExternalCallFailed),
         ) and not self.resolution.message:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         try:
             object.__setattr__(self, "metadata", dict(self.metadata))
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={}) from error
 
 
 @dataclass(frozen=True, slots=True)

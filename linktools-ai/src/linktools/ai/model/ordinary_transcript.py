@@ -54,20 +54,20 @@ def _expanded_wire(
 
     allowed = {_INSTRUCTIONS, _SYSTEM_PROMPT}
     if not isinstance(payload, dict) or not isinstance(payload.get("messages"), list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     declared = payload.keys() - {"messages"}
     if not declared or not declared <= allowed or any(payload[flag] is not True for flag in declared):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     static_instructions = None
     if _INSTRUCTIONS in declared and not display:
         if not isinstance(instructions, list) or not all(isinstance(line, str) for line in instructions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing frozen Agent instructions")
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing frozen Agent instructions", safe_details={})
         static_instructions = "\n".join(instructions)
         if not static_instructions:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing frozen Agent instructions")
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing frozen Agent instructions", safe_details={})
     if _SYSTEM_PROMPT in declared and not display and (not isinstance(system_prompt, str) or not system_prompt):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing its frozen system prompt")
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn is missing its frozen system prompt", safe_details={})
 
     seen = set()
     expanded = []
@@ -81,7 +81,7 @@ def _expanded_wire(
             request["instructions"] = static_instructions
         parts = request.get("parts")
         if not isinstance(parts, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if _SYSTEM_PROMPT in declared:
             restored = []
             for part in parts:
@@ -94,7 +94,7 @@ def _expanded_wire(
             request["parts"] = restored
         expanded.append(request)
     if seen != declared:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn has inconsistent Agent instruction references")
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Ordinary turn has inconsistent Agent instruction references", safe_details={})
     return canonical_json_bytes(expanded)
 
 

@@ -31,7 +31,7 @@ class PreparedExecutionContext:
     async def publish(self) -> None:
         scope = active_state_scope()
         if scope is None or not scope.writable or scope.group is not self.archive.store.storage_group:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         await self.archive.store.mutate(lambda tx: self.archive.publish(tx, self.records))
 
 
@@ -53,11 +53,11 @@ class ExecutionContextArchive:
         if self._archive is not None:
             return self._archive
         if not isinstance(self._store.storage_group, StateStorageGroup):
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
         group = self._store.storage_group
         opened = group.opened_archive or await group.open_archive(create=create)
         if opened is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         scope, store = opened
         self._archive = ContentArchive(store, scope, namespace=self._namespace,
                                        tenant_id=self._tenant_id, object_store=self._objects, object_reader=self._object_reader)
@@ -126,7 +126,7 @@ class ExecutionContextArchive:
                 components[name] = None
                 continue
             if not isinstance(mapping, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             fields: list[tuple[str, int]] = []
             for key in sorted(mapping):
                 fields.append((key, len(values)))
@@ -167,38 +167,38 @@ class ExecutionContextArchive:
         try:
             if (reference.source_domain is not PersistenceDomain.EXECUTION
                     or reference.payload.kind != "inline" or reference.payload.encoding != "json"):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             value = reference.payload.decode()
             if not isinstance(value, Mapping) or value.get("kind") != "execution-context" or value.get("version") != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             item = value["repository_instructions"]
             if item is None:
                 return None
             archive = await self._open()
             if (not isinstance(item, Mapping) or item.get("archive_scope") != archive.scope_id
                     or item.get("content_scope") != archive.content_scope):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             bodies = await archive.read_contents((item["content_id"],), codec="json")
             instructions = json.loads(bodies[0])
             if not isinstance(instructions, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return await self.decode_repository_instructions(instructions)
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
     async def load(self, reference: RuntimePayloadRef) -> ExecutionInputContext:
         if reference.payload.kind != "inline":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         value = reference.payload.decode()
         if not isinstance(value, Mapping) or value.get("kind") != "execution-context" or value.get("version") != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         archive = await self._open()
         try:
             wire = value["history"]
             if isinstance(wire, Mapping) and wire.get("type") == "native_message_root":
                 root = NativeMessageRoot.from_json(wire)
                 if self._native is None:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 message_bytes = (await self._native.read_message_roots((root,)))[0]
             else:
                 root = ArchiveRoot.from_json(wire)
@@ -212,7 +212,7 @@ class ExecutionContextArchive:
                     maps[name] = None
                     continue
                 if not isinstance(fields, Mapping):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 items = []
                 for key, item in fields.items():
                     items.append((key, len(references)))
@@ -225,7 +225,7 @@ class ExecutionContextArchive:
             skill_indices = []
             skills = value["preload_skills"]
             if not isinstance(skills, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             for skill in skills:
                 skill_indices.append(len(references))
                 references.append(skill)
@@ -233,7 +233,7 @@ class ExecutionContextArchive:
             for item in references:
                 if (not isinstance(item, Mapping) or item.get("archive_scope") != archive.scope_id
                         or item.get("content_scope") != archive.content_scope):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 ids.append(item["content_id"])
             bodies = tuple(json.loads(raw) for raw in await archive.read_contents(ids, codec="json"))
             fields = {name: None if items is None else {key: bodies[index] for key, index in items}
@@ -245,10 +245,10 @@ class ExecutionContextArchive:
                 unavailable_reason=value["unavailable_reason"],
                 preload_skills=tuple(bodies[index] for index in skill_indices))
             if result.digest != value["semantic_digest"]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return result
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
 
 __all__ = ["ExecutionContextArchive", "PreparedExecutionContext"]

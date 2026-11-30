@@ -201,10 +201,10 @@ class SessionDisplayCache:
                     return False
             record = await sessions.get(header.id, tenant_id=principal.tenant_id)
             if record is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if (header.kind is not ResourceKind.SESSION or record.session_id != header.id
                     or record.owner_principal_id != header.owner_principal_id):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if (record.timeline_parent_session_id is not None
                     or self._display_session_identity(record) != entry["root"]
                     or record.revision > detail.session.revision):
@@ -221,7 +221,7 @@ class SessionDisplayCache:
                 # capture. Only authoritative absence is an integrity failure.
                 records = await self._executions.get_many_fresh(ids, tenant_id=principal.tenant_id)
             if len(records) != len(ids):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if current_revision:
                 active = SessionManager.validate_admission(
                     record, records.get(record.active_execution_id) if record.active_execution_id else None,
@@ -246,7 +246,7 @@ class SessionDisplayCache:
                 )
                 retained = {value.execution_id: self._display_commit_identity(value) for value in current_commits}
                 if any(records[key].completed_at is None for key in commits):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if any(retained.get(key) != identity for key, identity in commits.items()):
                     return False
             if required_end == 0:
@@ -262,7 +262,7 @@ class SessionDisplayCache:
                 # source membership and replace that older ordinary cache batch.
                 value = await histories.get_with_head_fresh(record.history_id, tenant_id=principal.tenant_id)
             if value is None:
-                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
+                raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE, safe_details={})
             history, head = value
             return (history.session_id == record.session_id and history.parent_history_id is None
                     and head.message_count >= required_end)

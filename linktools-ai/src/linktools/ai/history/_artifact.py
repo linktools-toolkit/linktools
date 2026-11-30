@@ -80,11 +80,11 @@ class DefaultArtifactService:
     async def get(self, artifact_id: str, *, principal: Principal) -> ArtifactDownload:
         header = await self._state.records.get_header(artifact_id, tenant_id=principal.tenant_id)
         if header is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await self._authorization.authorize(principal, AuthorizationAction.ARTIFACT_READ, header)
         record = await self._state.records.get_metadata(artifact_id, tenant_id=principal.tenant_id)
         if record is None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         expires_at = int(time.time()) + 300
         nonce = secrets.token_hex(16)
         request_digest = canonical_sha256({"action": "artifact.download", "tenant_id": principal.tenant_id, "principal_id": principal.principal_id, "artifact_id": artifact_id, "artifact_digest": record.object_ref.digest})
@@ -149,7 +149,7 @@ class DefaultArtifactService:
                 raise ValueError("artifact grant target mismatch")
             return record.object_ref.key
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED) from error
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={}) from error
 
 
 def _encode_grant(payload: dict[str, str | int]) -> str:
@@ -182,5 +182,5 @@ def _decode_cursor(cursor: str | None, tenant_id: str, execution_id: str, signer
         filter_digest=_artifact_filter(execution_id),
     )
     if payload.revision != 0:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return payload.position

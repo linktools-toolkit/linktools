@@ -26,7 +26,7 @@ class _StopAtIdle(LocalTaskGraphLauncher):
 async def _prepared_run(repository, *, outcome="success"):
     async def finished():
         if outcome == "failure":
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
         if outcome == "cancelled":
             raise asyncio.CancelledError
 

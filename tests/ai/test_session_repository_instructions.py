@@ -387,7 +387,7 @@ async def test_session_scope_union_is_transactional_and_requires_execution_owner
                         return await mutation(context, write, domain=domain, **options)
                     async def rollback(connection):
                         await write(connection)
-                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
                     return await mutation(context, rollback, domain=domain, **options)
 
                 async def remember(scopes, *, generation=1):
@@ -421,7 +421,7 @@ async def test_session_scope_union_is_transactional_and_requires_execution_owner
 
             async def rollback(transaction):
                 await remember(transaction)
-                raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+                raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
             with pytest.raises(AIError) as interrupted:
                 await sessions.state_store.mutate(rollback)
@@ -550,11 +550,11 @@ async def test_discovery_scope_commit_precedes_execution_pin_across_storage_grou
         async def store_pin(execution, instructions):
             del execution, instructions
             pin_attempts.append(True)
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         async def fail_scope(*args, **kwargs):
             del args, kwargs
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
         if failure == "scope":
             monkeypatch.setattr(sessions, "remember_repository_instruction_scopes_in_transaction", fail_scope)

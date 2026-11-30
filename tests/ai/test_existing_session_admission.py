@@ -266,7 +266,7 @@ async def test_existing_session_rechecks_execution_permission_after_binding(monk
 
         async def authorize(self, principal, action, resource):
             if self.revoked and action is AuthorizationAction.EXECUTION_RUN:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             await super().authorize(principal, action, resource)
 
     actor = Principal("caller", "default", "service")

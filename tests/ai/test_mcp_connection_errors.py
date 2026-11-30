@@ -19,7 +19,7 @@ from linktools.ai.workspace import WorkspaceResource, WorkspaceResourcePath
 
 class _Process:
     def __init__(self) -> None:
-        self.failure: AIError | None = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+        self.failure: AIError | None = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
         self.closed = False
 
     async def write_stdin(self, data: bytes) -> None:
@@ -61,7 +61,7 @@ async def test_mcp_connection_primary_is_not_replaced_by_cleanup(
     cleanup = process.failure
     primary: BaseException
     if failure_kind == "typed":
-        primary = AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        primary = AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
     elif failure_kind == "wrapper_prefix":
         primary = RuntimeError("Client failed to connect: internal state invariant")
     else:
@@ -100,7 +100,7 @@ async def test_mcp_connection_keeps_sdk_wrapper_classification(
     if failure_kind == "io":
         primary = OSError("controlled connection failure")
     elif failure_kind == "typed":
-        primary = AIError(ErrorCode.CAPABILITY_CONFLICT)
+        primary = AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
     elif failure_kind == "negotiation":
         primary = RuntimeError("Failed to initialize server session")
     else:

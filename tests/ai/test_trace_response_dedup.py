@@ -552,7 +552,7 @@ async def test_history_metadata_authorization_preserves_owner_and_source_existen
             assert action is AuthorizationAction.EXECUTION_READ
             assert resource == ResourceRef(ResourceKind.EXECUTION, "execution", "tenant", "owner")
             if outcome == "denied":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if outcome == "removed":
                 available = False
 

@@ -127,7 +127,7 @@ def _validate_timeout(timeout_seconds: float) -> None:
         or not math.isfinite(timeout_seconds)
         or timeout_seconds < 0
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
 
 __all__ = [

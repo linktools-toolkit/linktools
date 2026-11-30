@@ -154,7 +154,7 @@ async def test_recovery_receipt_rolls_back_with_producer_checkpoint(
     operations = storage.execution.operations
 
     async def fail_receipt(*args, **kwargs):
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     monkeypatch.setattr(operations, "append_in_transaction", fail_receipt)
     with pytest.raises(AIError) as failed:
@@ -186,7 +186,7 @@ async def test_recovery_receipt_reconciles_lost_commit_acknowledgement(
         result = await original(current_group, stores, callback)
         if current_group is group and not interrupted:
             interrupted = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         return result
 
     monkeypatch.setattr(type(group), "mutate", lose_ack)

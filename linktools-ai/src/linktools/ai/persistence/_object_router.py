@@ -82,7 +82,7 @@ class _RuntimeObjectRouter:
     async def read_object(self, domain: PersistenceDomain, reference: ObjectRef) -> bytes:
         """Read verified bytes with bounded source-membership staleness."""
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         store = self.object_store(domain)
         task = asyncio.create_task(self._read_accepted(domain, store, reference))
         self._pending_reads.add(task)
@@ -95,9 +95,9 @@ class _RuntimeObjectRouter:
     async def read_archive_object(self, domain: PersistenceDomain, reference: ObjectRef) -> bytes:
         """Read reserved archive keys using the same bounded source validation."""
         if not reference.key.startswith("v1/archive/"):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if self._closing:
-            raise AIError(ErrorCode.STORAGE_CLOSED)
+            raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         store = self.archive_object_store(domain)
         task = asyncio.create_task(self._read_accepted(domain, store, reference, archive=True))
         self._pending_reads.add(task)
@@ -166,13 +166,13 @@ class _RuntimeObjectRouter:
     async def _validate_source(self, store: ObjectStore, reference: ObjectRef) -> None:
         current = await store.stat(reference.key)
         if current is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         if (
             current.key != reference.key
             or current.size != reference.size
             or current.digest != reference.digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def _read_origin(self, store: ObjectStore, reference: ObjectRef) -> bytes:
         return await read_object(
@@ -212,13 +212,13 @@ class _RuntimeObjectRouter:
         try:
             return self._stores[domain]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY) from error
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={}) from error
 
     def archive_object_store(self, domain: PersistenceDomain) -> ObjectStore:
         try:
             return self._archive_stores[domain]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY) from error
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={}) from error
 
     def local_paths(self) -> tuple[Path, ...]:
         paths: list[Path] = []
@@ -308,7 +308,7 @@ def build_runtime_object_router(
             values[domain] = store
             close_guard_stores.append(store)
         else:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
     archive_values: dict[PersistenceDomain, ObjectStore] = {}
     group_objects = {}
     for domain, state_store in stores.items():
@@ -321,7 +321,7 @@ def build_runtime_object_router(
             elif isinstance(group, SqlStateStorageGroup) and domain in contexts:
                 archive_store = SqlObjectStore.from_context(contexts[domain])
             else:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
             group_objects[group] = archive_store
             close_guard_stores.append(archive_store)
         archive_values[domain] = group_objects[group]

@@ -827,7 +827,7 @@ async def test_recover_pending_preflights_all_subjects_before_dispatch() -> None
             del recovery_nodes, recovery_principal
             events.append(("preflight", graph_id, principal))
             if graph_id == self.fail_on:
-                raise AIError(ErrorCode.BINDING_NOT_REGISTERED)
+                raise AIError(ErrorCode.BINDING_NOT_REGISTERED, safe_details={})
 
     class GraphService:
         def __init__(self, *, fail_authorize_on: str | None = None) -> None:
@@ -841,7 +841,7 @@ async def test_recover_pending_preflights_all_subjects_before_dispatch() -> None
         ) -> object:
             events.append(("authorize", graph_id, principal))
             if graph_id == self.fail_authorize_on:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             return object()
 
         async def recover(

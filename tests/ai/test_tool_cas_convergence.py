@@ -162,7 +162,7 @@ class _StorageGroup:
         self.attempts += 1
         if self.conflict_once:
             self.conflict_once = False
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return await callback(_GroupTransaction(self.transaction))
 
 
@@ -385,7 +385,7 @@ async def test_tool_bridge_preserves_result_conflict_instead_of_integrity_error(
     )
 
     async def failed_commit() -> ToolOperationRecord:
-        raise AIError(ErrorCode.TOOL_RESULT_CONFLICT)
+        raise AIError(ErrorCode.TOOL_RESULT_CONFLICT, safe_details={})
 
     with pytest.raises(AIError) as raised:
         await bridge._finish_with_readback(
@@ -416,7 +416,7 @@ async def test_tool_bridge_requires_terminal_owner_and_fence_identity() -> None:
     )
 
     async def failed_commit() -> ToolOperationRecord:
-        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
 
     with pytest.raises(AIError) as raised:
         await bridge._finish_with_readback(

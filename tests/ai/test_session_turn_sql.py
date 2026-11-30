@@ -481,7 +481,7 @@ async def test_runtime_uses_its_conversation_route_for_new_turn_storage(tmp_path
             if (principal.principal_id, action, resource.kind, resource.id) != (
                 "tester", AuthorizationAction.SESSION_READ, ResourceKind.SESSION, "chat",
             ):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async with Runtime.open("test", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db"),
                             features=RuntimeFeatures("test"), metrics=None,

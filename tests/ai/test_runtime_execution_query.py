@@ -53,9 +53,9 @@ class _DenyOne:
     async def authorize(self, principal, action, resource) -> None:
         del action
         if resource.id == "exec-002":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if principal.tenant_id != resource.tenant_id:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 class _CandidateRepository:

@@ -46,7 +46,7 @@ _TERMINAL = {"succeeded", "failed", "cancelled"}
 
 
 def _invalid() -> AIError:
-    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid ordinary session snapshot")
+    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid ordinary session snapshot", safe_details={})
 
 
 def has_waiting_turns(rows: Mapping[str, list[dict[str, object]]]) -> bool:
@@ -99,7 +99,7 @@ def ordinary_input_object_refs(
         for reference in decode_domain(manifest, StoredUserInput).payload.object_refs():
             if (reference.store_id != RUNTIME_OBJECT_STORE_ID
                     or reference.key != keys.key(PersistenceDomain.EXECUTION, tenant_id, reference.digest)):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             yield reference
 
 
@@ -120,7 +120,7 @@ def ordinary_message_roots(
             compacted = decode_session_compacted_context(result)
             if compacted is not None:
                 if row.get("split_source_receipt") is not None or row["request_json"].get("graph_execution") is not None:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
                 yield compacted
 
 
@@ -242,7 +242,7 @@ def decode_ordinary_snapshot(value: object, *, tenant_id: str, paired_split: boo
                 if paired_split and state in _ACTIVE:
                     # Before the first source registration an active split turn
                     # has no receipt. The paired profile never exports that gap.
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Paired split Step snapshots require terminal turns")
+                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Paired split Step snapshots require terminal turns", safe_details={})
                 turn_id, request_key = row["turn_id"], row["request_key"]
                 if (session_id not in session_ids or turn_id in turn_ids or (session_id, request_key) in request_keys
                         or state not in (*_ACTIVE, *_TERMINAL)
@@ -345,7 +345,7 @@ async def capture_ordinary_snapshot(
 
     async def capture(transaction: StateTransaction) -> dict[str, list[dict[str, object]]]:
         if not isinstance(transaction, SqlStateRowReader):
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, safe_details={})
         result: dict[str, list[dict[str, object]]] = {}
         for section, table_name, fields, binary in _TABLES:
             table = metadata.tables[table_name]
@@ -366,7 +366,7 @@ async def capture_ordinary_snapshot(
                     wire = _encode_row({key: row[key] for key in fields}, binary)
                     if section == "turns" and (receipt := row.get("split_source_receipt")) is not None:
                         if not paired_split or row["state"] not in _TERMINAL:
-                            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step receipts require a paired terminal snapshot")
+                            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step receipts require a paired terminal snapshot", safe_details={})
                         wire["split_source_receipt"] = receipt.decode("utf-8")
                     accept(wire)
                     output.append(wire)
@@ -387,7 +387,7 @@ async def restore_ordinary_snapshot(
 ) -> None:
     """Insert the complete logical session graph in the active Conversation write boundary."""
     if not isinstance(transaction, SqlStateTransaction):
-        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, safe_details={})
     scope = state_store_key(namespace, tenant_id, "regenerable-session")
     metadata = store.storage_group.metadata
 

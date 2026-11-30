@@ -80,7 +80,7 @@ class RuntimeRecoveryCommands:
             ExecutionStatus.STARTED,
             ExecutionStatus.CANCELLING,
         }:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return await self._commit_execution_transition(
             execution,
             next_status=ExecutionStatus.RECOVERY_REQUIRED,
@@ -104,7 +104,7 @@ class RuntimeRecoveryCommands:
         if recovery_operation is None and execution.status not in {
             ExecutionStatus.RECOVERY_REQUIRED, ExecutionStatus.STARTED,
         }:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         return await self._commit_execution_transition(
             execution,
             next_status=ExecutionStatus.STARTED,
@@ -131,7 +131,7 @@ class RuntimeRecoveryCommands:
             self._execution_operations.state_store,
         ))
         if any(store.storage_group is not stores[0].storage_group for store in stores):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         async def durable_operation() -> OperationLedgerRecord:
             async def mutate(group: StateGroupTransaction) -> OperationLedgerRecord:
@@ -146,7 +146,7 @@ class RuntimeRecoveryCommands:
                         existing.execution_id != execution.execution_id
                         or not _same_operation_identity(existing, operation)
                     ):
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     return existing
                 validate_recovery_operation(
                     operation, execution_id=execution.execution_id,
@@ -172,7 +172,7 @@ class RuntimeRecoveryCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT),
+                        error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={}),
                     )
                 return CommitObservation(DurableCommitState.COMMITTED, value=existing)
             return CommitObservation(DurableCommitState.NOT_COMMITTED)
@@ -183,7 +183,7 @@ class RuntimeRecoveryCommands:
 
     async def commit_cancel_claim(self, execution: ExecutionRecord) -> ExecutionRecord:
         if execution.status is not ExecutionStatus.RECOVERY_REQUIRED:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         target = replace(
             execution,
             status=ExecutionStatus.CANCELLING,
@@ -221,7 +221,7 @@ class RuntimeRecoveryCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.STORAGE_CONFLICT),
+                        error=AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}),
                     )
                 return _partial()
             except AIError as error:
@@ -257,7 +257,7 @@ class RuntimeRecoveryCommands:
             )
         )
         if any(store.storage_group is not stores[0].storage_group for store in stores):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         replayed_operation: OperationLedgerRecord | None = None
 
         async def durable_operation() -> OperationLedgerRecord:
@@ -272,7 +272,7 @@ class RuntimeRecoveryCommands:
                 )
                 if current_operation is not None:
                     if not _same_operation_identity(current_operation, operation):
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     replayed_operation = current_operation
                     return current_operation
                 async def admit_operation() -> OperationLedgerRecord:
@@ -280,7 +280,7 @@ class RuntimeRecoveryCommands:
                         operation_tx, self._execution_operations, operation,
                     )
                     if replayed:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     return admitted
 
                 return await self._execution.record_recovery_cancel_in_transaction(
@@ -302,7 +302,7 @@ class RuntimeRecoveryCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT),
+                        error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={}),
                     )
                 current_execution = await self._load_execution(
                     execution.execution_id,
@@ -368,14 +368,14 @@ class RuntimeRecoveryCommands:
         if recovery_operation is not None and any(
             item.storage_group is not stores[0].storage_group for item in stores
         ):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         async def operation() -> ExecutionRecord:
             async def mutate(transaction: StateTransaction) -> ExecutionRecord:
                 if recovery_operation is not None and execution.status not in {
                     ExecutionStatus.RECOVERY_REQUIRED, ExecutionStatus.STARTED,
                 }:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                 return await self._execution.transition_recovery_in_transaction(
                     transaction, execution,
                     next_status=next_status,
@@ -402,13 +402,13 @@ class RuntimeRecoveryCommands:
                         existing.execution_id != execution.execution_id
                         or not _same_operation_identity(existing, recovery_operation)
                     ):
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     current = await self._execution.get_in_transaction(
                         execution_tx, execution.execution_id,
                         tenant_id=self._execution.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     return current
                 validate_recovery_operation(
                     recovery_operation, execution_id=execution.execution_id,
@@ -436,7 +436,7 @@ class RuntimeRecoveryCommands:
                         ):
                             return CommitObservation(
                                 DurableCommitState.NOT_COMMITTED,
-                                error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT),
+                                error=AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={}),
                             )
                         current = await self._load_execution(
                             execution.execution_id, tenant_id=self._execution.tenant_id,
@@ -498,7 +498,7 @@ class RuntimeRecoveryCommands:
                 ):
                     return CommitObservation(
                         DurableCommitState.NOT_COMMITTED,
-                        error=AIError(ErrorCode.STORAGE_CONFLICT),
+                        error=AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}),
                     )
                 return _partial()
             except AIError as error:
@@ -549,7 +549,7 @@ class RuntimeRecoveryCommands:
             (self._operations.state_store, self._tools.state_store)
         )
         if any(store.storage_group is not stores[0].storage_group for store in stores):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
         async def durable_operation() -> ToolOperationRecord:
             async def mutate(group: StateGroupTransaction) -> ToolOperationRecord:
@@ -566,11 +566,11 @@ class RuntimeRecoveryCommands:
                         tenant_id=self._tools.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                        raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                     if current.execution_id != operation.execution_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     if not _same_resolution_operation(existing_operation, operation):
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     if not _resolved_tool_matches(
                         current,
                         expected_fence=expected_fence,
@@ -579,7 +579,7 @@ class RuntimeRecoveryCommands:
                         error_code=error_code,
                         error_payload=error_payload,
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     return current
 
                 async def admit_operation() -> OperationLedgerRecord:
@@ -700,24 +700,24 @@ def _dedupe_stores(stores: Sequence[StateStore]) -> tuple[StateStore, ...]:
 def _partial(error: BaseException | None = None):
     return CommitObservation(
         DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-        error=error or AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+        error=error or AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}),
     )
 
 
 def _require_committed(outcome):
     if outcome.state is DurableCommitState.COMMITTED:
         if outcome.value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if outcome.cancelled:
             raise asyncio.CancelledError
         return outcome.value
     if outcome.state is DurableCommitState.NOT_COMMITTED:
         if outcome.error is not None:
             raise outcome.error
-        raise AIError(ErrorCode.STORAGE_CONFLICT)
+        raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
     if outcome.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from outcome.error
-    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from outcome.error
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from outcome.error
+    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from outcome.error
 
 
 __all__ = ["RuntimeRecoveryCommands"]

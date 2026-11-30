@@ -22,7 +22,7 @@ class _Authorization(TenantAuthorizationPolicy):
     async def authorize(self, principal, action, resource):
         await super().authorize(principal, action, resource)
         if action is AuthorizationAction.EXECUTION_READ and resource.id == self.denied_turn:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 def _features(model):

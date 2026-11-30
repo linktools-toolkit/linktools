@@ -76,7 +76,7 @@ def _canonical_delta(
     prefix = len(frozen)
     if tuple(messages[:prefix]) != frozen:
         if not merge_context_requests:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable run replaced its context")
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable run replaced its context", safe_details={})
         # The SDK joins adjacent provider requests, including the last output
         # receipt of one turn and the stored user prompt of the next. Compare the
         # full repaired envelope, but never accept dropped or synthesized parts.
@@ -84,10 +84,10 @@ def _canonical_delta(
         prefix = len(repaired)
         if (prefix >= len(frozen) or tuple(messages[:prefix]) != repaired
                 or _request_merge_contents(frozen) != _request_merge_contents(repaired)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable run replaced its context")
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable run replaced its context", safe_details={})
     suffix = tuple(messages[prefix:])
     if not suffix or reply_from_turn(suffix, structured=structured) != output:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Terminal output cannot be projected from the transcript")
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Terminal output cannot be projected from the transcript", safe_details={})
     return (substitute_turn_input(suffix[0], prompt, ""), *suffix[1:])
 
 
@@ -111,5 +111,5 @@ def reply_from_turn(messages: Sequence[ModelMessage], *, structured: bool = Fals
         return canonical_structured_output(messages, canonical_structured_output_reference(messages))
     response = messages[-1] if messages else None
     if not isinstance(response, ModelResponse) or response.text is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no final text")
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Regenerable turn has no final text", safe_details={})
     return {"text": response.text}

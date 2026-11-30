@@ -421,7 +421,7 @@ class FilesystemWriterLock:
         if self._lock is not None:
             return
         if self._release_task is not None and not self._release_task.done():
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         lock = FileLock(str(self.path), thread_local=False)
         acquire_task = asyncio.create_task(asyncio.to_thread(self._acquire, lock))
         try:
@@ -435,9 +435,9 @@ class FilesystemWriterLock:
             )
             raise
         except Timeout as error:
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}) from error
         if not acquired:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         self._lock = lock
         _logger.debug("runtime writer lock acquired: path=%s", self.path)
 
@@ -511,7 +511,7 @@ class FilesystemMutationLock:
                 exist_ok=True,
             )
         except OSError as error:
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
         await _filesystem_mutation_locks.acquire(self._key)
         owner = asyncio.current_task()
         if owner is None:
@@ -537,7 +537,7 @@ class FilesystemMutationLock:
                 await asyncio.sleep(self.poll_interval)
         except OSError as error:
             await self._release_process_lock()
-            raise AIError(ErrorCode.STORAGE_UNAVAILABLE) from error
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={}) from error
         except asyncio.CancelledError:
             if not cleanup_detached:
                 _detach_lock_task(

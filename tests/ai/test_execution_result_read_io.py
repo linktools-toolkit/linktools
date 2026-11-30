@@ -277,7 +277,7 @@ async def test_denied_result_read_does_not_resolve_payload(history: bool, method
 
         class Authorization:
             async def authorize(self, principal, action, resource):
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         with pytest.raises(AIError) as caught:
             await getattr(_service(state, authorization=Authorization(), history=history), method)("execution", principal=_PRINCIPAL)

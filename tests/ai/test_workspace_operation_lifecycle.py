@@ -344,7 +344,7 @@ async def test_cleanup_retry_retains_process_identity_and_output_readers(
         observed.append((state, state.stdout_reader_task, state.stderr_reader_task,
                          state.process_start_time, state.process_session_id))
         if failed:
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
         return inspect_group(state)
 
     opening: asyncio.Task[object] | None = None

@@ -113,7 +113,7 @@ async def test_checkpoint_recovery_holds_admission_through_producer_launch() -> 
 async def test_explicit_recovery_releases_admission_when_producer_commit_fails() -> None:
     admission = _TurnAdmission()
     port = _port(admission)
-    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     async def commit(*args, **kwargs):
         assert admission.active
@@ -172,7 +172,7 @@ async def test_deferred_resume_claim_requires_turn_admission() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("control", ("terminal", "cancel"))
 async def test_control_only_reconciliation_does_not_require_turn_admission(control: str) -> None:
-    admission = _TurnAdmission(AIError(ErrorCode.STORAGE_CONFLICT))
+    admission = _TurnAdmission(AIError(ErrorCode.STORAGE_CONFLICT, safe_details={}))
     port = _port(admission)
     if control == "terminal":
         port.execution = replace(port.execution, status=ExecutionStatus.SUCCEEDED)

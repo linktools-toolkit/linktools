@@ -152,7 +152,7 @@ class _CommitUnknownOnceMetricStore(_FailingMetricStore):
         del namespace
         self.batches.append(observations)
         if len(self.batches) == 1:
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
     async def get_observation(
         self,
@@ -246,7 +246,7 @@ async def test_isolated_task_failure_keeps_results_events_and_metrics_consistent
     start = datetime.now(timezone.utc) - timedelta(seconds=1)
 
     async def fail(_context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
 
     async def succeed(_context: TaskNodeContext[None]) -> JsonValue:
         return {"value": "ok"}
@@ -637,7 +637,7 @@ class _CommitUnknownTaskRepository:
                 ),
             )
         )
-        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
 
     async def fail(self, *args: object, **kwargs: object) -> None:
         del args, kwargs
@@ -742,7 +742,7 @@ async def test_agent_metric_cancellation_follows_usage_accounting(failure: bool)
     executor = object.__new__(AgentExecutor)
     executor._metrics = BlockingRecorder()
     usage = UsageMetrics(model_requests=1, input_tokens=4, output_tokens=2)
-    original_error = AIError(ErrorCode.MODEL_UNAVAILABLE)
+    original_error = AIError(ErrorCode.MODEL_UNAVAILABLE, safe_details={})
 
     async def execute(scope: object, *, run_usage: RunUsage, usage_limits: object) -> AgentExecutionResult:
         if failure:
@@ -787,7 +787,7 @@ async def test_terminal_metric_cancellation_preserves_published_success_and_hist
         result = await original_commit(self, *args, **kwargs)
         if commit_unknown and not committed_unknown:
             committed_unknown = True
-            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
         return result
 
     monkeypatch.setattr(StateCommands, "commit_terminal_checkpoint", commit)

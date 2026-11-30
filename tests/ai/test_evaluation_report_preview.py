@@ -82,7 +82,7 @@ async def test_repeated_report_previews_preserve_state_and_objects(
             self: TenantAuthorizationPolicy, principal: Principal,
             action: AuthorizationAction, resource: ResourceRef,
         ) -> None:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
         with monkeypatch.context() as patch:
             patch.setattr(TenantAuthorizationPolicy, "authorize", deny_read)

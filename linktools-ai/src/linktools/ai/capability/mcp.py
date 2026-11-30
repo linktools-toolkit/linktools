@@ -133,7 +133,7 @@ class MCPToolset(SDKMCPToolset[object]):
             _raise_connection_failure(error, self._details("tools/list"))
         names = tuple(tool.name for tool in tools)
         if len(names) != len(set(names)):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
         return tools
 
     async def close_resources(self) -> None:

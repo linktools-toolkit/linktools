@@ -51,7 +51,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         ordered = tuple(sorted(refs, key=lambda item: item.id))
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
-            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={})
         metadata = {} if descriptions is None else dict(descriptions)
         if any(
             key not in ids
@@ -59,7 +59,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             and (not isinstance(value, str) or not 1 <= len(value) <= 1024)
             for key, value in metadata.items()
         ):
-            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, safe_details={})
         self._refs = ordered
         self._by_id = {item.id: item for item in ordered}
         self._descriptions = metadata
@@ -92,7 +92,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         ) -> dict[str, PydanticJsonValue]:
             """Delegate one task and an explicit file subset to a selected subagent."""
             if not ctx.tool_call_id:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
             return await self.invoke_delegate_tool(
                 subagent_id, task, files=files, invocation_id=ctx.tool_call_id,
             )
@@ -203,10 +203,10 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             validate_user_prompt(task)
         except AIError as error:
             if error.code is ErrorCode.PROMPT_TOO_LARGE:
-                raise _DelegatedTaskPromptError(ErrorCode.PROMPT_TOO_LARGE) from error
+                raise _DelegatedTaskPromptError(error.code, safe_details=error.safe_details) from error
             raise
         if not isinstance(invocation_id, str) or not invocation_id.strip():
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         if not isinstance(files, Sequence) or isinstance(
             files,
             (str, bytes, bytearray),
@@ -234,7 +234,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             invocation_id=invocation_id,
         )
         if not isinstance(result, dict):
-            raise AIError(ErrorCode.INTERNAL_ERROR)
+            raise AIError(ErrorCode.INTERNAL_ERROR, safe_details={})
         return result
 
 

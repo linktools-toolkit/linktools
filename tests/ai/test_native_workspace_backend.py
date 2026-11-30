@@ -115,7 +115,7 @@ def test_native_output_cap_is_explicit_not_silent_truncation(tmp_path: Path) -> 
 def test_native_command_unknown_effect_error_remains_unknown() -> None:
     class Session(LocalWorkspaceBackend):
         async def execute_command(self, command: str, **kwargs: object) -> object:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
     async def run() -> None:
         with pytest.raises(AIError):
             await Session(Path(".")).run("touch changed", shell=True)
@@ -185,7 +185,7 @@ def test_command_timeout_keeps_failed_cleanup_owned_for_close(tmp_path: Path, mo
             nonlocal attempts
             attempts += 1
             if attempts == 1:
-                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
 
         monkeypatch.setattr(backend, "_start_process", start)
         monkeypatch.setattr(_local_sandbox, "_stop_process", stop)
@@ -346,7 +346,7 @@ def test_failed_write_rolls_back_only_owned_empty_parents(
             path.parent.mkdir()
         elif failure == "cancellation":
             raise asyncio.CancelledError()
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     monkeypatch.setattr(_local_sandbox, "_atomic_stream_write", fail_write)
 
@@ -410,7 +410,7 @@ def test_failed_workspace_cleanup_can_be_retried(
         owner._close_task = None
         started, release = asyncio.Event(), asyncio.Event()
         owned = {"process"}
-        failure = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+        failure = AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
         fail = True
 
         async def cleanup() -> None:
@@ -458,7 +458,7 @@ def test_local_provider_retries_retained_stdio_cleanup(tmp_path: Path) -> None:
         class Handle:
             async def close(self) -> None:
                 if failed:
-                    raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+                    raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED, safe_details={})
                 backend._stdio_processes.discard(self)
 
         handle = Handle()

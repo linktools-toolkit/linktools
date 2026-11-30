@@ -76,7 +76,7 @@ async def test_native_session_state_is_an_authorized_point_read(tmp_path: Path, 
             assert resource.id == "session"
             assert resource.owner_principal_id is None
             if scope == "other_owner":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async with Persistence.open(
         "session-lookup", tenant_id="tenant", storage=PersistenceStorage.sqlite(tmp_path / "state.db"),
@@ -117,7 +117,7 @@ async def test_native_session_state_is_an_authorized_point_read(tmp_path: Path, 
 async def test_session_lookup_preserves_policy_errors(resource_id: str, code: ErrorCode) -> None:
     state = Persistence(PersistenceStorage.in_memory())
     await state.initialize(namespace="session-lookup", tenant_id="tenant")
-    failure = AIError(code)
+    failure = AIError(code, safe_details={})
 
     class Authorization(TenantAuthorizationPolicy):
         async def authorize(self, principal, action, resource):
@@ -142,7 +142,7 @@ async def test_session_lookup_authorizes_scope_before_absence(
 
     class Authorization:
         async def authorize(self, principal, action, resource):
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     async def no_read(*args, **kwargs):
         raise AssertionError("discovery must be authorized before reading the ID")
@@ -182,7 +182,7 @@ async def test_session_lookup_rechecks_the_authorized_record(
     state = Persistence(PersistenceStorage.in_memory())
     await state.initialize(namespace="session-lookup", tenant_id="tenant")
     authorized = False
-    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+    failure = AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
     class Authorization(TenantAuthorizationPolicy):
         async def authorize(self, principal, action, resource):
@@ -242,7 +242,7 @@ async def test_session_lookup_preserves_initial_repository_failures(
     async def get(session_id, *, tenant_id):
         if corrupt:
             return replace(_session(), session_id="wrong-id", owner_principal_id="other")
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
 
     try:
         with monkeypatch.context() as patch:

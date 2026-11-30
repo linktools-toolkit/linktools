@@ -352,7 +352,7 @@ async def test_wait_caller_cancellation_only_interrupts_local_waiting() -> None:
 
 @pytest.mark.asyncio
 async def test_wait_propagates_authoritative_read_failure_unchanged() -> None:
-    error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
 
     class BrokenRepository(_Repository):
         async def graph_state(self, graph_id: str, *, tenant_id: str) -> TaskGraphState:

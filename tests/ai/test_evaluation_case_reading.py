@@ -38,7 +38,7 @@ async def test_coordinator_reads_distinct_case_versions_afresh(
         reads.append(ref)
         if second_pass and ref == refs[1]:
             if failure == "unavailable":
-                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
+                raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE, safe_details={})
             if failure == "cancelled":
                 raise asyncio.CancelledError
         return object()

@@ -32,14 +32,14 @@ def get_preview_positions(events: Mapping[str, int] | None) -> dict[str, tuple[s
 def _decode_execution_positions(value: Mapping[str, object]) -> Mapping[str, int]:
     if isinstance(value.get("events"), Mapping):
         if set(value) != {"events", "previews"} or not isinstance(value["previews"], dict):
-            raise AIError(ErrorCode.CURSOR_INVALID)
+            raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
         previews = {}
         for key, position in value["previews"].items():
             if (not isinstance(key, str) or not key or not isinstance(position, list)
                     or len(position) != 2 or not isinstance(position[0], str) or not position[0]
                     or len(position[0]) > 4096 or isinstance(position[1], bool)
                     or not isinstance(position[1], int) or position[1] < 0):
-                raise AIError(ErrorCode.CURSOR_INVALID)
+                raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
             previews[key] = (position[0], position[1])
         return ExecutionWatchPositions(_execution_event_seqs(value["events"]), previews)
     return _execution_event_seqs(value)
@@ -93,17 +93,17 @@ def decode_execution_watch_cursor(
         ),
     )
     if payload.revision != 0:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         return _decode_execution_positions(value)
     except AIError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
 
 
 def encode_execution_observation_cursor(
@@ -154,17 +154,17 @@ def decode_execution_observation_cursor(
         ),
     )
     if payload.revision != 0:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         return _decode_execution_positions(value)
     except AIError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
 
 
 def encode_graph_watch_cursor(
@@ -181,7 +181,7 @@ def encode_graph_watch_cursor(
         or not isinstance(graph_event_seq, int)
         or graph_event_seq < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
     normalized = _graph_execution_event_seqs(execution_event_seqs)
     return encode_runtime_cursor(
         _signer(namespace, "task-graph-watch"),
@@ -224,30 +224,30 @@ def decode_graph_watch_cursor(
         ),
     )
     if payload.revision != 0:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         value = json.loads(payload.position)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if not isinstance(value, Mapping) or set(value) != {
         "graph_event_seq",
         "execution_event_seqs",
     }:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     sequence = value.get("graph_event_seq")
     if (
         isinstance(sequence, bool)
         or not isinstance(sequence, int)
         or sequence < 0
     ):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     raw_execution = value.get("execution_event_seqs")
     if not isinstance(raw_execution, Mapping):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     try:
         execution = _graph_execution_event_seqs(raw_execution)
     except AIError as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     return sequence, execution
 
 
@@ -268,7 +268,7 @@ def encode_task_results_cursor(
         or not isinstance(last_node_id, str)
         or not last_node_id
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return encode_runtime_cursor(
         _signer(namespace, "task-graph-results"),
         tenant_id=tenant_id,
@@ -304,7 +304,7 @@ def decode_task_results_cursor(
         ),
     )
     if not payload.position:
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return payload.revision, payload.position
 
 
@@ -323,7 +323,7 @@ def _filter_digest(
         or not resource_id
         or not isinstance(include_content, bool)
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return canonical_sha256(
         {
             "version": _WATCH_CURSOR_VERSION,
@@ -348,7 +348,7 @@ def _results_filter_digest(
         or not isinstance(max_content_bytes, int)
         or max_content_bytes < 1
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     return canonical_sha256(
         {
             "version": _RESULTS_CURSOR_VERSION,
@@ -362,7 +362,7 @@ def _results_filter_digest(
 
 def _execution_event_seqs(value: Mapping[object, object]) -> dict[str, int]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     result: dict[str, int] = {}
     for execution_id, sequence in value.items():
         if (
@@ -372,7 +372,7 @@ def _execution_event_seqs(value: Mapping[object, object]) -> dict[str, int]:
             or not isinstance(sequence, int)
             or sequence < 0
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         result[execution_id] = sequence
     return result
 
@@ -381,7 +381,7 @@ def _graph_execution_event_seqs(
     value: Mapping[object, object],
 ) -> dict[str, dict[str, int]]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
     result: dict[str, dict[str, int]] = {}
     for node_id, raw_sequences in value.items():
         if (
@@ -389,7 +389,7 @@ def _graph_execution_event_seqs(
             or not node_id
             or not isinstance(raw_sequences, Mapping)
         ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         result[node_id] = _execution_event_seqs(raw_sequences)
     return result
 
@@ -432,9 +432,9 @@ def decode_evaluation_watch_cursor(
     try:
         values = json.loads(payload.position)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.CURSOR_INVALID) from error
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={}) from error
     if (payload.revision != 0 or not isinstance(values, dict)
             or any(not isinstance(key, str) or not key or not isinstance(value, str) or not value
                    for key, value in values.items())):
-        raise AIError(ErrorCode.CURSOR_INVALID)
+        raise AIError(ErrorCode.CURSOR_INVALID, safe_details={})
     return values

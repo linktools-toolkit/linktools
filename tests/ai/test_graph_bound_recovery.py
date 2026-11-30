@@ -69,7 +69,7 @@ class _GraphAuthorization:
             return await self.default.authorize(principal, action, resource)
         if principal == _ACTOR and action is AuthorizationAction.TASK_RUN:
             return
-        raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
 
 class _RecoveryBackend:
@@ -89,7 +89,7 @@ class _RecoveryBackend:
     ) -> ExecutionRecord:
         assert recovery_operation is not None
         if self.owns_execution(execution_id, tenant_id=tenant_id):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         operation = recovery_operation
         self.operations.append(operation)
         current = await self.storage.execution.executions.get(execution_id, tenant_id=tenant_id)
@@ -97,7 +97,7 @@ class _RecoveryBackend:
         if operation.operation_id in self.claims:
             return current
         if execution_id == self.fail_execution:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         assert current.revision == expected_revision
         self.claims[operation.operation_id] = operation
         return await self.storage.execution.executions.compare_and_swap(

@@ -47,7 +47,7 @@ async def test_usage_tree_reads_only_membership_after_initial_authorization(
 
         async def usage(execution_id, **kwargs):
             if outcome == "denied" and execution_id == "child":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             return await original_usage(execution_id, **kwargs)
 
         async def reject_full_children(*args, **kwargs):

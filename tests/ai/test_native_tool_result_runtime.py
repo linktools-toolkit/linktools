@@ -81,7 +81,7 @@ async def test_tool_reference_and_step_publication_roll_back_together(tmp_path: 
                     assert replaced
                     assert await transaction.get_record(record.key) == record
                     failed += 1
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return replaced
         with monkeypatch.context() as patch:
             patch.setattr(target, "replace_record", fail_after_owner)

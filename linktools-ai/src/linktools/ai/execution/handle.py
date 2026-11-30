@@ -133,7 +133,7 @@ class Execution(Generic[AppT]):
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
         if not isinstance(include_model_interactions, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if include_model_interactions:
             return await wait_for_result(
                 scope="execution", resource_id=self.execution_id,
@@ -216,11 +216,11 @@ class Execution(Generic[AppT]):
         and require their independent opt-in.
         """
         if not isinstance(include_descendants, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(include_output_preview, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if not isinstance(include_model_interactions, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if include_model_interactions:
             finalizing = asyncio.Event()
             return owned_watch(
@@ -243,7 +243,7 @@ class Execution(Generic[AppT]):
     ) -> AsyncIterator[ExecutionObservationEvent]:
         self._binding.ensure_open()
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return _ExecutionModelObservation(
             self._binding, self.execution_id, self._principal, self._watch_tree,
             cursor, include_content, finalizing, include_output_preview=include_output_preview,
@@ -256,7 +256,7 @@ class Execution(Generic[AppT]):
     ) -> AsyncIterator[ExecutionTreeEvent]:
         self._binding.ensure_open()
         if not isinstance(include_content, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         sequences = None if cursor is None else decode_execution_watch_cursor(
             self._binding.namespace, self._principal.tenant_id, self.execution_id,
             cursor, include_content=include_content,
@@ -284,7 +284,7 @@ class Execution(Generic[AppT]):
                 if durable_seq is not None:
                     previous = sequences.get(event.execution_id, 0)
                     if durable_seq <= previous:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                     sequences[event.execution_id] = durable_seq
                 if isinstance(event.event, SharedStreamEvent):
                     if event.event.position[0]:
@@ -435,7 +435,7 @@ class Execution(Generic[AppT]):
     ) -> "Page[ExecutionEvent]":
         read = self._binding.list_events
         if read is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={})
         return await read(
             self.execution_id,
             principal=self._principal,

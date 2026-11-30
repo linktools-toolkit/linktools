@@ -162,7 +162,7 @@ async def test_preload_input_admission_fails_before_model_without_fixed_access(t
     else:
         class CorruptStore(AssetStore):
             async def require_retained_versions(self, refs):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         backend = InMemoryAssetBackend()
         store_class = CorruptStore if failure == "integrity" else AssetStore
         store = store_class(StorageOverlay(backend, writer=backend))
@@ -316,7 +316,7 @@ async def test_execution_authorization_precedes_preload_retained_read_and_model(
     class Authorization:
         async def authorize(self, principal, action, resource):
             if action is AuthorizationAction.EXECUTION_RUN:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
 
     backend = InMemoryAssetBackend()
     store = RecordingStore(StorageOverlay(backend, writer=backend))

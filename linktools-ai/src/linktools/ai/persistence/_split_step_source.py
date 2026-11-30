@@ -168,7 +168,7 @@ class SqlSplitStepSource:
         if generation < 1 or (predecessor is None) != (generation == 1):
             raise ValueError("split source adoption requires an exact predecessor")
         if predecessor is not None and predecessor.waiting is not None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         columns = self._runs.c
         previous = ((columns.turn_source_generation.is_(None),) if predecessor is None else (
             columns.turn_source_generation == generation - 1,
@@ -181,7 +181,7 @@ class SqlSplitStepSource:
     async def adopt_ready(self, session: AsyncSession, source: SplitStepSourceObservation) -> bool:
         """Open only after the target grant of this exact settled waiting receipt."""
         if source.phase != "ready" or source.pin.waiting is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         columns = self._runs.c
         changed = await session.execute(self._runs.update().where(
             *self._where(self._runs, turn_id=source.turn_id, session_id=source.session_id),
@@ -197,13 +197,13 @@ class SqlSplitStepSource:
         """Fence even the previous owner's first checkpoint before target takeover."""
         if (source.pin.waiting is None or source.phase not in ("ready", "resuming", "resume_hold")
                 or source.generation not in (expired_generation - 1, expired_generation)):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return await self._move_waiting_pin(session, source, generation=expired_generation, phase="resume_hold")
 
     async def adopt_frozen_resume(self, session: AsyncSession, source: SplitStepSourceObservation) -> bool:
         """Reopen only the retained source following a proven target grant."""
         if source.phase != "resume_hold" or source.pin.waiting is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return await self._move_waiting_pin(session, source, generation=source.generation + 1, phase="resuming")
 
     async def _move_waiting_pin(
@@ -223,22 +223,22 @@ class SqlSplitStepSource:
     ) -> None:
         waiting = source.pin.waiting
         if source.phase != "resuming" or waiting is None or waiting.kind != "approval":
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         # Acquire the same write fence as source freeze/consume, without
         # advancing the phase or replacing the retained checkpoint.
         if not await self._move_waiting_pin(
             session, source, generation=source.generation, phase="resuming",
         ):
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
         if await self.observe_pin(
             session, turn_id=source.turn_id, session_id=source.session_id, generation=source.generation,
         ) != source:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def consume_resumed_checkpoint(self, session: AsyncSession, source: SplitStepSourceObservation) -> bool:
         """Remove the retained pin only inside its first new checkpoint transaction."""
         if source.phase != "resuming" or source.pin.waiting is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         columns = self._runs.c
         changed = await session.execute(self._runs.update().where(
             *self._where(self._runs, turn_id=source.turn_id, session_id=source.session_id),
@@ -265,7 +265,7 @@ class SqlSplitStepSource:
     ) -> SplitStepSourceObservation:
         """Claim the exact unique identity before its first writer can."""
         if pin.terminal_state != "cancelled" or pin.checkpoint_id is not None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         await session.execute(self._runs.insert().values(
             store_locator=native_store_locator(self.store_key), store_key=self.store_key,
             run_id=turn_id, conversation_id=session_id, metadata="{}", started_at=admitted_at,
@@ -295,7 +295,7 @@ class SqlSplitStepSource:
             columns.turn_source_phase == "open",
         ).values(turn_source_generation=columns.turn_source_generation))
         if held.rowcount != 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def latest_complete_checkpoint_key(
         self, session: AsyncSession, *, turn_id: str, session_id: str,
@@ -312,13 +312,13 @@ class SqlSplitStepSource:
             *self._where(table, turn_id=turn_id, session_id=session_id), table.c.pruned.is_(False),
         ).order_by(table.c.id.desc()).limit(1))).one_or_none()
         if row is None or row.state != "complete":
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         try:
             key = decode_native_replay_key(row.idempotency_key)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         if key is None:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
         return key
 
     async def guard_sealed(self, session: AsyncSession, source: SplitStepSourceObservation) -> None:
@@ -331,7 +331,7 @@ class SqlSplitStepSource:
             columns.turn_source_receipt == source.pin.receipt_id,
         ).values(turn_source_generation=columns.turn_source_generation))
         if held.rowcount != 1:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
+            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
 
     async def seal(
         self, session: AsyncSession, *, turn_id: str, session_id: str,
@@ -339,7 +339,7 @@ class SqlSplitStepSource:
     ) -> bool:
         """Stop source writes and retain the exact handoff in the same transaction."""
         if pin.waiting is not None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
         return await self._seal(session, turn_id=turn_id, session_id=session_id, generation=generation, pin=pin)
 
     async def seal_waiting(
@@ -351,14 +351,14 @@ class SqlSplitStepSource:
 
         waiting, checkpoint_id = pin.waiting, pin.checkpoint_id
         if waiting is None or checkpoint_id is None or waiting.original_generation != generation:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         frontier = CanonicalDeferredFrontier.from_split_waiting(
             SessionTurnKey(session_id, turn_id), checkpoint_id=checkpoint_id, waiting=waiting,
         )
         if pin.receipt_id != frontier.split_receipt_id:
             # This source has no owner of arbitrary deferred metadata. Do not
             # commit a wait whose target payload could be lost on process exit.
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
         return await self._seal(session, turn_id=turn_id, session_id=session_id, generation=generation, pin=pin)
 
     async def _seal(
@@ -390,10 +390,10 @@ class SqlSplitStepSource:
                 query = query.where(rows.c.state == "interrupted")
             found = await session.scalar(query)
             if found is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if pin.transcript is not None:
             if pin.transcript.store_key != self.store_key:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             stage_owner(session, self._runs.name, self.store_key, (turn_id,), pin.transcript)
         return True
 
@@ -404,7 +404,7 @@ class SqlSplitStepSource:
                 or (source.generation != generation and not (
                     source.generation == generation - 1 and source.phase in ("ready", "resume_hold")
                 ))):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         columns = self._runs.c
         pin = SplitStepPin(
             source.pin.receipt_id, checkpoint_id=source.pin.checkpoint_id, terminal_state="cancelled", result=result,
@@ -428,7 +428,7 @@ class SqlSplitStepSource:
         prior = source.pin
         if (source.phase != "sealed" or prior.waiting is not None
                 or prior.terminal_state is not None or prior.checkpoint_id is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         pin = SplitStepPin(
             prior.receipt_id, checkpoint_id=prior.checkpoint_id, terminal_state="cancelled", result=result,
         )
@@ -451,7 +451,7 @@ class SqlSplitStepSource:
     async def mark_waiting_ready(self, session: AsyncSession, source: SplitStepSourceObservation) -> bool:
         """Advance this exact pin inside the transaction settling its existing leaf."""
         if source.phase != "waiting" or source.pin.waiting is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         columns = self._runs.c
         changed = await session.execute(self._runs.update().where(
             *self._where(self._runs, turn_id=source.turn_id, session_id=source.session_id),
@@ -483,13 +483,13 @@ class SqlSplitStepSource:
             if (phase in ("waiting", "ready", "resuming", "resume_hold")) != (pin.waiting is not None):
                 raise ValueError("split waiting pin does not match its source phase")
         except (ValueError, TypeError, KeyError, AttributeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
         return SplitStepSourceObservation(turn_id, session_id, generation, phase, pin)
 
     async def reconcile_discarded(self, session: AsyncSession, source: SplitStepSourceObservation) -> bool:
         """Release an unprojected terminal outcome only after exact target cancellation proof."""
         if source.pin.terminal_state not in ("succeeded", "failed"):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         columns = self._runs.c
         changed = await session.execute(self._runs.update().where(
             *self._where(self._runs, turn_id=source.turn_id, session_id=source.session_id),

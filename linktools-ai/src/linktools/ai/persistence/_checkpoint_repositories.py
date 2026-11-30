@@ -112,10 +112,10 @@ class ApprovalRepositoryImpl(_ResourceRepository[ApprovalRecord]):
         async def mutate(transaction: StateTransaction) -> ApprovalRecord:
             record = await transaction.get_record(self._key("approval", (approval_id,)))
             if record is None:
-                raise AIError(ErrorCode.APPROVAL_CONFLICT)
+                raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
             current = await self._decode(record, ApprovalRecord)
             if current.status is not expected_status:
-                raise AIError(ErrorCode.APPROVAL_CONFLICT)
+                raise AIError(ErrorCode.APPROVAL_CONFLICT, safe_details={})
             value = replace(
                 current,
                 status=ApprovalStatus.APPROVED
@@ -158,10 +158,10 @@ class ApprovalRepositoryImpl(_ResourceRepository[ApprovalRecord]):
         for approval_id, key in zip(ordered, keys, strict=True):
             stored = stored_records.get(key)
             if stored is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             current = await self._decode(stored, ApprovalRecord)
             if current.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if current.status is not ApprovalStatus.PENDING:
                 values.append(current)
                 continue
@@ -234,10 +234,10 @@ class ExternalCallRepositoryImpl(_ResourceRepository[ExternalCallRecord]):
         async def mutate(transaction: StateTransaction) -> ExternalCallRecord:
             record = await transaction.get_record(self._key("external_call", (call_id,)))
             if record is None:
-                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
+                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
             current = await self._decode(record, ExternalCallRecord)
             if current.status is not expected_status:
-                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT)
+                raise AIError(ErrorCode.EXTERNAL_RESULT_CONFLICT, safe_details={})
             value = replace(
                 current,
                 status=ExternalCallStatus.SUPPLIED,
@@ -276,10 +276,10 @@ class ExternalCallRepositoryImpl(_ResourceRepository[ExternalCallRecord]):
         for call_id, key in zip(ordered, keys, strict=True):
             stored = stored_records.get(key)
             if stored is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             current = await self._decode(stored, ExternalCallRecord)
             if current.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             if current.status is not ExternalCallStatus.PENDING:
                 values.append(current)
                 continue
@@ -384,7 +384,7 @@ class ToolRepositoryImpl(_RepositoryBase):
             if observed is None:
                 stored = await transaction.get_record(self._tool_key(tool_operation_id))
                 if stored is None:
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                 current = await self._decode(stored, ToolOperationRecord)
             else:
                 current = observed.value
@@ -394,7 +394,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                     or current.tool_name != effect.tool_name or current.binding_digest != binding_digest
                     or current.agent_run_id not in {effect.run_id, recovery_agent_run_id}
                     or current.to_tool_effect(effect.run_id).status != effect.status):
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             value = replace(current,
                 effect_started_at=current.effect_started_at or effect.started_at,
                 effect_idempotency_key=effect.idempotency_key if effect.idempotency_key is not None else current.effect_idempotency_key,
@@ -419,7 +419,7 @@ class ToolRepositoryImpl(_RepositoryBase):
             )
             values = [await self._decode(stored, ToolOperationRecord) for stored in await self._tool_content.expand_many(records)]
             if any(value.execution_id != execution_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             direct = {run_id, source_run_id} - {None}
             selected = {stored.key for stored, value in zip(records, values, strict=True)
                         if value.agent_run_id in direct}
@@ -440,7 +440,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 result.fence,
             )
             if result.status is ToolOperationStatus.EFFECT_UNKNOWN:
-                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN)
+                raise AIError(ErrorCode.TOOL_EFFECT_UNKNOWN, safe_details={})
             return result
 
         return await self._retry_storage_conflict(attempt)
@@ -453,7 +453,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         expected_pending: ToolOperationRecord | None = None,
     ) -> Observed[ToolOperationRecord]:
         if expected_pending is not None and (known_new or observed is not None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         validate_lease_owner(request.owner)
         if known_new and (observed is not None or request.recovery_agent_run_id is not None):
             raise ValueError("known-new admission cannot carry recovery evidence")
@@ -466,13 +466,13 @@ class ToolRepositoryImpl(_RepositoryBase):
                         or current.execution_id != request.execution_id
                         or current.agent_run_id not in {request.agent_run_id, request.recovery_agent_run_id}
                         or current.tool_call_id != request.tool_call_id):
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 record = replace(self._stored("tool_operation", (current.tool_operation_id,), current),
                                  storage_revision=observed.storage_revision)
             else:
                 record = await transaction.get_record(self._tool_key(request.tool_operation_id))
             if expected_pending is not None and record is None:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if record is None:
                 now = datetime.now(timezone.utc)
                 value = ToolOperationRecord(
@@ -508,12 +508,12 @@ class ToolRepositoryImpl(_RepositoryBase):
                 return Observed(value, 0)
             current = await self._decode(record, ToolOperationRecord)
             if not _tool_admission_matches(current, request):
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             if expected_pending is not None and (
                 current != expected_pending or current.status is not ToolOperationStatus.PENDING
                 or current.owner is not None
             ):
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             now = (
                 datetime.now(timezone.utc)
                 if current.status
@@ -530,16 +530,16 @@ class ToolRepositoryImpl(_RepositoryBase):
                 ToolOperationStatus.CANCELLED,
             }:
                 if current.status is ToolOperationStatus.CANCELLED:
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                 return Observed(current, record.storage_revision)
             if now is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if current.status is ToolOperationStatus.CLAIMED:
                 if current.owner == request.owner:
                     return Observed(current, record.storage_revision)
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if current.status is not ToolOperationStatus.PENDING:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             value = replace(current, status=ToolOperationStatus.CLAIMED,
                             owner=request.owner, fence=current.fence + 1,
                             producer_generation=request.producer_generation, updated_at=now)
@@ -560,7 +560,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 if existing_record is not None:
                     existing = await self._decode(existing_record, ToolOperationRecord)
                     if not _tool_replay_matches(existing, record):
-                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                        raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                     return existing
                 stored = self._stored(
                     "tool_operation",
@@ -583,7 +583,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         values = tuple(records)
         keys = tuple(self._tool_key(record.tool_operation_id) for record in values)
         if len(set(keys)) != len(keys):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         results: list[ToolOperationRecord] = []
         inserts: list[StoredRecord] = []
         for key, record in zip(keys, values, strict=True):
@@ -594,7 +594,7 @@ class ToolRepositoryImpl(_RepositoryBase):
             if previous is not None:
                 existing = await self._decode(previous, ToolOperationRecord)
                 if not _tool_replay_matches(existing, record):
-                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                    raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 results.append(existing)
                 continue
             stored = self._stored(
@@ -630,7 +630,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         """Settle only inside the waiting turn's already-held receipt transaction."""
         transaction = active_state_transaction(self.state_store, writable=True)
         if transaction is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         return await self.settle_deferred_result_in_transaction(
             transaction, expected, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
         )
@@ -642,10 +642,10 @@ class ToolRepositoryImpl(_RepositoryBase):
     ) -> ToolOperationRecord:
         stored = await transaction.get_record(self._tool_key(expected.tool_operation_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         current = await self._decode(stored, ToolOperationRecord)
         if not _tool_replay_matches(current, expected) or current.fence != expected.fence:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         target = ToolOperationStatus.COMPLETED if result_payload is not None else ToolOperationStatus.FAILED
         if target is ToolOperationStatus.FAILED:
             decode_tool_operation_failure(error_code, error_payload)
@@ -653,9 +653,9 @@ class ToolRepositoryImpl(_RepositoryBase):
             if (current.result_payload == result_payload and current.error_code == error_code
                     and current.error_payload == error_payload):
                 return current
-            raise AIError(ErrorCode.TOOL_RESULT_CONFLICT)
+            raise AIError(ErrorCode.TOOL_RESULT_CONFLICT, safe_details={})
         if current.status is not ToolOperationStatus.PENDING or current.owner is not None:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         value = replace(current, status=target, result_payload=result_payload,
                         error_code=error_code, error_payload=error_payload,
                         updated_at=datetime.now(timezone.utc))
@@ -669,10 +669,10 @@ class ToolRepositoryImpl(_RepositoryBase):
     ) -> ToolOperationRecord:
         stored = await transaction.get_record(self._tool_key(tool_operation_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         current = await self._decode(stored, ToolOperationRecord)
         if current.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if current.status is not ToolOperationStatus.CLAIMED:
             return current
         same_turn = (current.owner == producer_claim_id
@@ -682,7 +682,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         if (current.producer_generation is None
                 or current.producer_generation > producer_generation
                 or current.producer_generation == producer_generation and not same_turn):
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         retry = current.replay_safe and not turn_stopping
         value = replace(
             current,
@@ -725,9 +725,9 @@ class ToolRepositoryImpl(_RepositoryBase):
         key = self._tool_key(original.tool_operation_id)
         record = await transaction.get_record(key)
         if record is None or await self._decode(record, ToolOperationRecord) != original:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         if await transaction.guard_record_revision(key, expected_storage_revision=record.storage_revision) is None:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
 
     async def settle_recovered_subagent_in_transaction(
         self, transaction: StateTransaction, original: ToolOperationRecord, *,
@@ -737,7 +737,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         """Settle an original delegate claim after the caller proves the child outcome."""
         stored = await transaction.get_record(self._tool_key(original.tool_operation_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         current = await self._decode(stored, ToolOperationRecord)
         target = ToolOperationStatus.COMPLETED if result_payload is not None else ToolOperationStatus.FAILED
         updated = replace(
@@ -747,7 +747,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         if current == updated:
             return current
         if current != original:
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         await self._replace_tool_in_transaction(transaction, stored, updated)
         return updated
 
@@ -767,15 +767,15 @@ class ToolRepositoryImpl(_RepositoryBase):
         """Resolve an unknown effect after admitting its receipt in this group transaction."""
         stored = await transaction.get_record(self._tool_key(tool_operation_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         current = await self._decode(stored, ToolOperationRecord)
         if current.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
         if (
             current.status is not ToolOperationStatus.EFFECT_UNKNOWN
             or current.fence != expected_fence
         ):
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         resolved_at = datetime.now(timezone.utc)
         if target_status is ToolOperationStatus.COMPLETED:
             updated = replace(
@@ -832,7 +832,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 [await self._decode(record, ToolOperationRecord) for record in await self._tool_content.expand_many(records)]
             )
             if any(value.execution_id != execution_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return tuple(values)
         return await self._read_content(read)
 
@@ -875,7 +875,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 if (record.kind != "tool_operation" or record.key != key
                         or value.tool_operation_id != identity or record.subject_id != value.tool_call_id
                         or record.state != value.status.value):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 values.append(value)
             return tuple(values)
         return await self._store.read(read)
@@ -888,7 +888,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 continue
             stored = await transaction.get_record(self._tool_key(operation.tool_operation_id))
             if stored is None or await self._decode(stored, ToolOperationRecord) != operation:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             await self._replace_tool_in_transaction(
                 transaction, stored, replace(operation, status=ToolOperationStatus.CANCELLED, updated_at=cancelled_at),
             )
@@ -909,12 +909,12 @@ class ToolRepositoryImpl(_RepositoryBase):
             await self._tool_content.prefetch_owners(keys)
             records = await transaction.get_records(keys)
             if any(record.kind != "tool_operation" for record in records.values()):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             expanded = await self._tool_content.expand_many(tuple(records[key] for key in keys if key in records))
             values = tuple([await self._decode(record, ToolOperationRecord) for record in expanded])
             if any(value.tool_operation_id != identity for identity, value in zip(
                     (identity for identity, key in zip(ordered, keys, strict=True) if key in records), values, strict=True)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return values
         return await self._read_content(read)
 
@@ -942,7 +942,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 [await self._decode(record, ToolOperationRecord) for record in await self._tool_content.expand_many(records)]
             )
             if any(value.agent_run_id != agent_run_id for value in values):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             return tuple(values)
         return await self._read_content(read)
 
@@ -1037,11 +1037,11 @@ class ToolRepositoryImpl(_RepositoryBase):
         fence: int,
     ) -> ToolOperationRecord:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         validate_lease_owner(owner)
         record = await transaction.get_record(self._tool_key(tool_operation_id))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
         current = await self._decode(record, ToolOperationRecord)
         if current.status is ToolOperationStatus.PENDING:
             if (
@@ -1049,7 +1049,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                 and current.fence == fence
             ):
                 return current
-            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+            raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
         now = datetime.now(timezone.utc)
         _require_tool_claim(current, owner=owner, fence=fence)
         value = replace(
@@ -1077,13 +1077,13 @@ class ToolRepositoryImpl(_RepositoryBase):
     ) -> ToolOperationRecord:
         async def attempt() -> ToolOperationRecord:
             if tenant_id != self._tenant_id:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
             validate_lease_owner(owner)
 
             async def mutate(transaction: StateTransaction) -> ToolOperationRecord:
                 record = await transaction.get_record(self._tool_key(tool_operation_id))
                 if record is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
                 current = await self._decode(record, ToolOperationRecord)
                 now = datetime.now(timezone.utc)
                 if current.status is ToolOperationStatus.EFFECT_UNKNOWN:
@@ -1097,10 +1097,10 @@ class ToolRepositoryImpl(_RepositoryBase):
                                 record.key, expected_storage_revision=record.storage_revision,
                             )
                             if guarded is None:
-                                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
                             await write(transaction)
                         return current
-                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
                 _require_tool_claim(current, owner=owner, fence=fence)
                 value = replace(
                     current,
@@ -1134,7 +1134,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         observed: Observed[ToolOperationRecord] | None = None,
     ) -> Observed[ToolOperationRecord]:
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         validate_lease_owner(owner)
         if terminal_status is ToolOperationStatus.FAILED:
             decode_tool_operation_failure(
@@ -1148,9 +1148,9 @@ class ToolRepositoryImpl(_RepositoryBase):
                           self._stored("tool_operation", (observed.value.tool_operation_id,), observed.value),
                           storage_revision=observed.storage_revision))
             if observed is not None and observed.value.tool_operation_id != tool_operation_id:
-                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
             if record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             current = observed.value if observed is not None else await self._decode(record, ToolOperationRecord)
             now = datetime.now(timezone.utc)
             if current.status is ToolOperationStatus.COMPLETED:
@@ -1162,8 +1162,8 @@ class ToolRepositoryImpl(_RepositoryBase):
                 ):
                     return Observed(current, record.storage_revision)
                 if terminal_status is ToolOperationStatus.COMPLETED:
-                    raise AIError(ErrorCode.TOOL_RESULT_CONFLICT)
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                    raise AIError(ErrorCode.TOOL_RESULT_CONFLICT, safe_details={})
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if current.status is ToolOperationStatus.FAILED:
                 if (
                     terminal_status is ToolOperationStatus.FAILED
@@ -1173,9 +1173,9 @@ class ToolRepositoryImpl(_RepositoryBase):
                     and current.error_payload == requested_error_payload
                 ):
                     return Observed(current, record.storage_revision)
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             if current.status is ToolOperationStatus.CANCELLED:
-                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+                raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
             _require_tool_claim(current, owner=owner, fence=fence, allow_unknown=True)
             next_value = value(current, now)
             await self._replace_tool_in_transaction(transaction, record, next_value, error_source=error_source)
@@ -1252,7 +1252,7 @@ class ToolRepositoryImpl(_RepositoryBase):
     ) -> None:
         """Converge a split publication only after its same-group event is durable."""
         if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         opened = await self.state_store.storage_group.open_archive()
         if opened is None or opened[0] != source.group_id:
             return
@@ -1260,7 +1260,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         async def update(transaction: StateTransaction) -> None:
             stored = await transaction.get_record(self._tool_key(tool_operation_id))
             if stored is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND, safe_details={})
             envelope = decode_envelope(stored.data)
             payload = envelope.value["payload"]
             current = payload["fields"].get("error_payload")
@@ -1429,7 +1429,7 @@ def _require_tool_claim(
     if allow_unknown:
         allowed.add(ToolOperationStatus.EFFECT_UNKNOWN)
     if current.status not in allowed or current.owner != owner or current.fence != fence:
-        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
+        raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT, safe_details={})
 
 
 
@@ -1448,7 +1448,7 @@ def _validate_cancel_request(
     timestamp: datetime,
 ) -> None:
     if tenant_id != expected_tenant_id:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
     if isinstance(identities, (str, bytes)) or not isinstance(identities, Sequence):
         raise TypeError("identities must be a sequence")
     if any(not isinstance(value, str) or not value for value in identities):

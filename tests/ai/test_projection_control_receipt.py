@@ -110,7 +110,7 @@ async def test_projection_notification_requires_direct_commit_confirmation(
     async def commit(*args, **kwargs):
         result = await original_commit(*args, **kwargs)
         if uncertain and result.committed:
-            return replace(result, error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN))
+            return replace(result, error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}))
         return result
     monkeypatch.setattr(runs, "run_durable_commit", commit)
     original_bind = runs.RuntimeAgentRunStore.bind_step_boundary

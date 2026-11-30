@@ -230,7 +230,7 @@ class ModelInteractionCapture:
             model_value = self._interaction_models.pop(model_request_seq)
             attachments = self._interaction_attachments.pop(model_request_seq)
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
 
         response_projection = None
         if response is not None:

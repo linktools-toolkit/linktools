@@ -168,7 +168,7 @@ async def test_sessionless_pending_failure_rolls_back_every_domain(tmp_path: Pat
         async def fail(self, *args, **kwargs):
             result = await original(self, *args, **kwargs)
             if self is repository:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return result
 
         with monkeypatch.context() as patch:
@@ -194,7 +194,7 @@ async def test_sessionless_pending_lost_ack_requires_strong_confirmation(tmp_pat
             result = await original_mutate(self, stores, callback)
             if self is group:
                 lost = True
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
             return result
 
         async def read(self, stores, callback):

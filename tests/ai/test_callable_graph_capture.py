@@ -153,10 +153,10 @@ async def test_callable_graph_capture_distinguishes_unstarted_from_missing_invoc
         return dict(context.input)
 
     async def fail(context: TaskNodeContext[None]) -> JsonValue:
-        raise AIError(ErrorCode.TASK_NODE_FAILED)
+        raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details={})
 
     async def unavailable(execution_id: str, invocation: TaskNodeInvocation) -> None:
-        raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, safe_details={})
 
     task = Task("capture.echo", echo, effect_policy="none")
     gate = Task("capture.gate", fail, effect_policy="none")

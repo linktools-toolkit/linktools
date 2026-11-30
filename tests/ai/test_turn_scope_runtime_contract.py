@@ -58,7 +58,7 @@ class _ContextScope:
     def require_active(self) -> None:
         self.inner.require_active()
         if self.lost.is_set():
-            raise AIError(ErrorCode.STORAGE_CONFLICT, "test owner lost")
+            raise AIError(ErrorCode.STORAGE_CONFLICT, "test owner lost", safe_details={})
 
     async def wait_signal(self) -> Literal["owner_lost", "cancel_requested"]:
         source = asyncio.create_task(self.inner.wait_signal())

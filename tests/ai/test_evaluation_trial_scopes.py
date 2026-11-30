@@ -458,7 +458,7 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
                         ) -> ExecutionRecord:
                             del error, agent_run_id
                             return await backend._commit_recovery_required(
-                                execution, AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED), (),
+                                execution, AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={}), (),
                                 producer_generation=producer_generation,
                             )
 
@@ -920,7 +920,7 @@ async def test_reconcile_attempts_every_owned_scope_cleanup_when_one_exit_fails(
     @asynccontextmanager
     async def failing_scope(descriptor: EvaluationTrialScope) -> AsyncIterator[TaskEngine[Path]]:
         if descriptor.slot_id == slots[-1]:
-            raise AIError(ErrorCode.BINDING_CONFLICT)
+            raise AIError(ErrorCode.BINDING_CONFLICT, safe_details={})
         try:
             async with scopes(descriptor) as engine:
                 yield engine
@@ -1358,7 +1358,7 @@ async def test_interrupted_scope_entry_closes_local_resources_and_reconciles_the
         recovered_terminal = []
         rejected = AIError(ErrorCode.AUTHORIZATION_DENIED if recovery_boundary == "other_error"
                            else ErrorCode.STORAGE_INTEGRITY_ERROR if recovery_boundary == "read_error"
-                           else ErrorCode.TASK_NOT_READY)
+                           else ErrorCode.TASK_NOT_READY, safe_details={})
         if recovery_boundary != "native":
             recover = TaskGraphRun.recover
 

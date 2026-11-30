@@ -167,7 +167,7 @@ async def test_sql_turn_failed_successor_rolls_back_predecessor_retirement(tmp_p
 
         async def fail_publication(tx, statement, parameters=None):
             if statement.is_insert and statement.table.name == "ai_execution_records":
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
+                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
             return await execute(tx, statement, parameters)
 
         with monkeypatch.context() as failure:

@@ -127,7 +127,7 @@ async def test_mcp_reads_admitted_files_without_changing_receipts_and_cleans_aft
                 loading.set()
                 await asyncio.Event().wait()
         if not authorized:
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         assert all(value.ref == reference.ref and value.media_type == reference.media_type for value in contents)
         return [ReferencedInputResult(value, _BODY) for value in contents]
 

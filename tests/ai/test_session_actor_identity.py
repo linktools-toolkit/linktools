@@ -24,11 +24,11 @@ class SharedSessionPolicy(TenantAuthorizationPolicy):
     async def authorize(self, principal: Principal, action: AuthorizationAction, resource: ResourceRef) -> None:
         if resource.kind is ResourceKind.SESSION and resource.id == "shared":
             if principal.tenant_id != resource.tenant_id or principal.principal_id not in {"owner", "peer"}:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
             if action is AuthorizationAction.SESSION_READ:
                 return
             if principal.principal_id != "owner":
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         await super().authorize(principal, action, resource)
 
 

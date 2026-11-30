@@ -21,11 +21,11 @@ class _Session:
         if path == "":
             return "."
         if "\x00" in path:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         if path == "../outside":
-            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED, safe_details={})
         if "\\" in path:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return path
 
 
@@ -114,7 +114,7 @@ async def test_invalid_workspace_target_retries_before_instruction_lookup(
 
 @pytest.mark.asyncio
 async def test_instruction_boundary_error_for_valid_root_target_is_fatal() -> None:
-    error = AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
+    error = AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={})
     repository = _RepositoryBoundary(error)
     toolset = _toolset(repository)
     context = tool_run_context()

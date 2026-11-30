@@ -33,7 +33,7 @@ class _CountingSession:
         self.reads.append((path, max_bytes))
         value = self.values[path]
         if max_bytes is not None and len(value) > max_bytes:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={})
         return value
 
     async def close(self) -> None:
