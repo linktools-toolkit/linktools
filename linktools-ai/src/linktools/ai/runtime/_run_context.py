@@ -39,6 +39,10 @@ class RunContextCapture:
     def start(self) -> None:
         self._last_checkpoint_transcript_count = len(self.recorder.transcript_messages())
 
+    def release_working_set(self) -> None:
+        """Release the duplicate-detection input after the run's last checkpoint."""
+        self._last_checkpoint_context = None
+
     async def save_checkpoint(
         self,
         ctx: PydanticRunContext[None],

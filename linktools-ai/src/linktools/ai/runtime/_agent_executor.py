@@ -774,15 +774,17 @@ class AgentExecutor:
             nonlocal tool_cleanup
             tool_cleanup = callback
 
+        execution_cwd = scope.execution_cwd
+
         async def open_workspace() -> WorkspaceBackend | None:
             nonlocal session
             if session is not None or factory is None:
                 return session
             if workspace is None:
-                if scope.execution_cwd is None:
+                if execution_cwd is None:
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                                   safe_details={"reason": "sandbox_cwd_unavailable"})
-                root = Path(scope.execution_cwd)
+                root = Path(execution_cwd)
             else:
                 root = workspace.root
             candidate = factory(root, resources=skill_resources)
@@ -1324,19 +1326,22 @@ async def _materialize_agent(
         else:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
+    deferred_approvals = scope.deferred_approvals
+    deferred_capability_refs = scope.deferred_capability_refs
+
     def observe_tool_validation(call: ToolCallPart, tool_def: ToolDefinition) -> None:
         # Native validation wrappers can skip their inner validation lifecycle.
         reference = tool_capability_ref(tool_def)
-        for pending in scope.deferred_approvals:
+        for pending in deferred_approvals:
             if pending.tool_call_id == call.tool_call_id and pending.capability_ref is not None:
                 if pending.tool_name != tool_def.name or pending.capability_ref != reference:
                     raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                                   safe_details={"reason": "deferred_tool_capability_unavailable"})
                 break
         if reference is not None:
-            scope.deferred_capability_refs[call.tool_call_id] = reference
+            deferred_capability_refs[call.tool_call_id] = reference
         else:
-            scope.deferred_capability_refs.pop(call.tool_call_id, None)
+            deferred_capability_refs.pop(call.tool_call_id, None)
 
     split_approval = scope.tool_operations
     capabilities: list[AbstractCapability[AgentContext[object]]] = [
@@ -1430,25 +1435,30 @@ async def _materialize_agent(
         )
     )
 
+    run_store = scope.run_store
+    agent_run_id = scope.agent_run_id
+    execution_id = scope.context.execution_id
+    history_producer_generation = scope.history_producer_generation
+
     async def commit_history_boundary() -> None:
-        if isinstance(scope.run_store, RuntimeAgentRunStore):
-            await scope.run_store.flush_execution_projection(
-                scope.agent_run_id,
-                execution_id=scope.context.execution_id,
-                producer_generation=scope.history_producer_generation,
+        if isinstance(run_store, RuntimeAgentRunStore):
+            await run_store.flush_execution_projection(
+                agent_run_id,
+                execution_id=execution_id,
+                producer_generation=history_producer_generation,
                 deferred=True,
             )
 
     async def save_checkpoint(checkpoint: AgentRunCheckpoint) -> None:
-        if isinstance(scope.run_store, RuntimeAgentRunStore):
-            await scope.run_store.save_checkpoint(
+        if isinstance(run_store, RuntimeAgentRunStore):
+            await run_store.save_checkpoint(
                 checkpoint,
-                execution_id=scope.context.execution_id,
-                producer_generation=scope.history_producer_generation,
+                execution_id=execution_id,
+                producer_generation=history_producer_generation,
             )
         else:
-            await scope.run_store.save_checkpoint(
-                checkpoint, execution_id=scope.context.execution_id,
+            await run_store.save_checkpoint(
+                checkpoint, execution_id=execution_id,
             )
 
     run_recorder = AgentRunRecorder(
@@ -1535,9 +1545,11 @@ async def _materialize_agent(
         bound for template in runtime_capabilities
         if (bound := template.visit_and_replace(bind_workspace)) is not None
     )
+    native_turn = scope.canonical_step is not None
+
     async def current_tools() -> CompiledAgent:
         # Native Step keeps the admitted tool registry; only skills can rediscover.
-        if scope.canonical_step is not None or current_agent is None:
+        if native_turn or current_agent is None:
             return compiled_agent
         return await current_agent(compiled_agent)
 
@@ -1551,16 +1563,18 @@ async def _materialize_agent(
             reserved_tool_names=scope.memory_tool_names, owned_tool_names=frozenset(owned_tools),
             manage_approval=scope.canonical_step is not None and not scope.split_step,
         ))
+    event_sink = scope.event_sink
+
     async def publish_model_request_event(
         event_type: ExecutionEventType,
         payload: JsonValue,
     ) -> None:
-        if scope.event_sink is not None:
-            await scope.event_sink(DurableBoundary(event_type, payload))
+        if event_sink is not None:
+            await event_sink(DurableBoundary(event_type, payload))
 
     async def commit_model_boundary(model: Model) -> Model:
-        if (isinstance(scope.run_store, RuntimeAgentRunStore)
-                and scope.run_store.can_join_step_projection(scope.agent_run_id)):
+        if (isinstance(run_store, RuntimeAgentRunStore)
+                and run_store.can_join_step_projection(agent_run_id)):
             dispatched = await AtomicStepPersistence.publish_model_boundary(model)
             if dispatched is not None:
                 return dispatched

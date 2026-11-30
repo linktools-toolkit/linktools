@@ -43,7 +43,7 @@ from uuid import uuid4
 import anyio
 from pydantic_ai import CallToolsNode, DeferredToolRequests, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, CombinedCapability, durable_operation
-from pydantic_ai.capabilities.abstract import AgentNode, NodeResult
+from pydantic_ai.capabilities.abstract import AgentNode, NodeResult, WrapRunHandler
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
@@ -369,6 +369,17 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost", wrapped_by=self._atomic_model_wrappers)
+
+    async def wrap_run(
+        self, ctx: RunContext[AgentDepsT], *, handler: WrapRunHandler,
+    ) -> AgentRunResult[Any]:
+        try:
+            return await super().wrap_run(ctx, handler=handler)
+        finally:
+            # The native terminal and error hooks have finished consuming history.
+            self._atomic_model_context = None
+            self._atomic_live_history = None
+            self._atomic_last_snapshot_messages = None
 
     async def prepare_model_request(
         self, ctx: RunContext[AgentDepsT], request_context: ModelRequestContext,

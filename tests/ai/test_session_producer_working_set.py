@@ -9,10 +9,12 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 from linktools.ai.capability import AgentContext, SessionCapability
+from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.core import ExecutionStatus, ToolOperationStatus
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime
 from linktools.ai.runtime._step_store import RuntimeStepStore
+from linktools.ai.runtime._run_hooks import AgentRunCapture
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
@@ -30,8 +32,24 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
     released = asyncio.Event()
     steps: list[RuntimeStepStore] = []
     bridges: list[RuntimeToolOperationBridge] = []
+    atomic: dict[int, AtomicStepPersistence] = {}
+    prepare = AtomicStepPersistence.prepare_model_request
+    recorders: dict[int, AgentRunCapture] = {}
+    capture_request = AgentRunCapture.before_model_request
     release_step = RuntimeStepStore.release_snapshot_working_set
     release_tools = RuntimeToolOperationBridge.release_turn_working_set
+
+    async def observe_request(capability, ctx, request_context):
+        result = await prepare(capability, ctx, request_context)
+        assert capability._atomic_model_context is ctx
+        atomic[id(capability)] = capability
+        return result
+
+    async def observe_capture(capture, ctx, request_context):
+        result = await capture_request(capture, ctx, request_context)
+        assert capture.live_messages is ctx.messages
+        recorders[id(capture)] = capture
+        return result
 
     def observe_step(store: RuntimeStepStore) -> None:
         assert store._output_retries_used is not None
@@ -45,6 +63,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         bridges.append(bridge)
         released.set()
 
+    monkeypatch.setattr(AtomicStepPersistence, "prepare_model_request", observe_request)
+    monkeypatch.setattr(AgentRunCapture, "before_model_request", observe_capture)
     monkeypatch.setattr(RuntimeStepStore, "release_snapshot_working_set", observe_step)
     monkeypatch.setattr(RuntimeToolOperationBridge, "release_turn_working_set", observe_tools)
 
@@ -76,6 +96,14 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         await asyncio.wait_for(released.wait(), timeout=5)
         [store] = steps
         [bridge] = bridges
+        [capture] = atomic.values()
+        assert capture._atomic_model_context is None
+        assert capture._atomic_live_history is None
+        assert capture._atomic_last_snapshot_messages is None
+        [recorder] = recorders.values()
+        assert recorder.live_messages is None
+        assert recorder._captured_request is None and recorder._pending_tool_node is None
+        assert recorder.context._last_checkpoint_context is None
         assert store._output_retries_used is None
         assert bridge._operation_observer is None
         assert not bridge._decisions and not bridge._effect_receipts and not bridge._tool_events

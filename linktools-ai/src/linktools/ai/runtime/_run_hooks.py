@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic_ai import CallToolsNode, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability, AgentNode, CapabilityOrdering, NodeResult
+from pydantic_ai.capabilities.abstract import WrapRunHandler
 from pydantic_ai.messages import ModelMessage, ModelRequest, RetryFeedbackPart, ToolReturnPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.run import AgentRunResult
@@ -93,6 +94,18 @@ class AgentRunCapture(AbstractCapability[None]):
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost")
+
+    async def wrap_run(
+        self, ctx: PydanticRunContext[None], *, handler: WrapRunHandler,
+    ) -> AgentRunResult[Any]:
+        try:
+            return await handler()
+        finally:
+            self._live_messages = None
+            self._pending_tool_node = None
+            self._captured_request = None
+            self._counted_tool_request = None
+            self.context.release_working_set()
 
     async def before_run(self, ctx: PydanticRunContext[None]) -> None:
         if self._registered:
