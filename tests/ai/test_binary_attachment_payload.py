@@ -15,7 +15,7 @@ from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError
 from linktools.ai.inputs import encode_user_content
 from linktools.ai.model.attachments import (
-    attachment_payload_objects, read_attachment_payload, store_attachment_payload,
+    attachment_payload_objects, read_attachment_payload, restore_attachment_payload, store_attachment_payload,
 )
 from linktools.ai.model.messages import decode_model_messages, encode_model_messages, encode_tool_return_content
 from linktools.ai.persistence._step_message_content import PreparedMessagePayload
@@ -131,3 +131,32 @@ async def test_asset_references_never_copy_asset_bodies_into_runtime_objects() -
     raw = encode_model_messages(messages)
     assert await _stored(raw, "model-messages") == (None, {})
     assert decode_model_messages(raw) == tuple(messages)
+
+
+@pytest.mark.asyncio
+async def test_restoring_attachment_manifest_only_decodes_each_binary_body_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    raw = encode_model_messages(_messages())
+    payload, _ = await _stored(raw, "model-messages")
+    manifest = payload.value
+    original_decode = base64.b64decode
+    decoded_bytes = 0
+
+    def count_decode(*args, **kwargs):
+        nonlocal decoded_bytes
+        data = original_decode(*args, **kwargs)
+        decoded_bytes += len(data)
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(base64, "b64decode", count_decode)
+        restored = restore_attachment_payload(raw, format=manifest["format"], attachments=manifest["attachments"])
+
+    assert restored == payload
+    assert decoded_bytes == sum(ref.size for ref in payload.object_refs())
+    manifest["attachments"][0]["ref"]["digest"] = "0" * 64
+    with pytest.raises(ValueError, match="reference does not match"):
+        restore_attachment_payload(raw, format=manifest["format"], attachments=manifest["attachments"])

@@ -292,8 +292,8 @@ def test_native_sse_projects_tool_updates_without_unused_or_empty_fields():
         "item": {"kind": "tool", "key": "tool:1", "tool_name": "lookup", "status": "SUCCEEDED", "elapsed_ms": 0},
     }
     assert _sse_frame("turn", live, compact=True) == (
-        'event: turn\ndata: {"turn_id":"turn","generation":2,"type":"tool",'
-        '"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","elapsed_ms":0}}\n\n'
+        b'event: turn\ndata: {"turn_id":"turn","generation":2,"type":"tool",'
+        b'"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","elapsed_ms":0}}\n\n'
     )
     assert _native_turn_event_wire({
         **scope, "type": "progress", "item": {"kind": "model", "key": "model:1:2", "status": "RUNNING"},
@@ -307,6 +307,29 @@ def test_native_sse_projects_tool_updates_without_unused_or_empty_fields():
         **scope, "type": "terminal", "state": "succeeded", "prompt": "question",
         "items": [{"item_kind": "assistant", "content": "answer"}],
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_shutdown", (False, True))
+async def test_sse_sends_preencoded_utf8_frames(with_shutdown):
+    from linktools.ai.web._app import _sse_frame, _SSEStream
+
+    frame = _sse_frame("turn", {"text": "你好"}, "12", compact=True)
+    expected = 'id: 12\nevent: turn\ndata: {"text":"你好"}\n\n'.encode()
+    assert frame == expected
+
+    async def body():
+        yield frame
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    response = _SSEStream(body(), asyncio.Event() if with_shutdown else None)
+    await response.stream_response(send)
+    assert sent[1] == {"type": "http.response.body", "body": expected, "more_body": True}
+    assert sent[1]["body"] is frame
 
 
 @pytest.mark.asyncio

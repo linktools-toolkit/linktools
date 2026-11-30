@@ -111,10 +111,18 @@ def attachment_payload_objects(raw: bytes, payload: StoredPayload) -> tuple[tupl
     manifest = payload.value
     content, bodies = _split(raw, manifest["format"])
     if (len(raw) != payload.size or hashlib.sha256(raw).hexdigest() != payload.digest
-            or content != manifest["content"] or len(bodies) != len(manifest["attachments"])):
+            or content != manifest["content"]):
+        raise ValueError("attachment manifest does not match source bytes")
+    return _match_attachment_bodies(bodies, manifest["attachments"], payload.object_refs())
+
+
+def _match_attachment_bodies(
+    bodies: list[tuple[_Path, bytes]], attachments: Sequence[JsonValue], refs: tuple[ObjectRef, ...],
+) -> tuple[tuple[ObjectRef, bytes], ...]:
+    if len(bodies) != len(refs):
         raise ValueError("attachment manifest does not match source bytes")
     objects = []
-    for (path, data), attachment, ref in zip(bodies, manifest["attachments"], payload.object_refs(), strict=True):
+    for (path, data), attachment, ref in zip(bodies, attachments, refs, strict=True):
         if (list(path) != attachment["path"] or len(data) != ref.size
                 or hashlib.sha256(data).hexdigest() != ref.digest):
             raise ValueError("attachment reference does not match source bytes")
@@ -131,10 +139,11 @@ def restore_attachment_payload(
     raw: bytes, *, format: str, attachments: Sequence[Mapping[str, JsonValue]],
 ) -> StoredPayload:
     """Rebuild a verified existing file manifest without writing any object bytes."""
-    content, _bodies = _split(raw, format)
-    payload = StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw),
-                            {"format": format, "content": content, "attachments": [dict(item) for item in attachments]})
-    validate_attachment_payload(raw, payload)
+    content, bodies = _split(raw, format)
+    entries = [dict(item) for item in attachments]
+    manifest = {"format": format, "content": content, "attachments": entries}
+    payload = StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw), manifest)
+    _match_attachment_bodies(bodies, entries, payload.object_refs())
     return payload
 
 
