@@ -14,18 +14,20 @@ from enum import Enum
 from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
+from uuid import uuid4
 
 import anyio
 import httpx2
 from pydantic_ai.messages import BinaryContent
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from linktools.core import environ
 from ..core import Page, Principal, PrincipalKind, PromptLimits
-from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError
+from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError, error_log_scope
 from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
 from ..history import History
@@ -40,7 +42,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
     from ..execution import ExecutionObservationEvent
     from ..runtime import TurnNoticeTransport
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 _logger = environ.get_logger("ai.web")
 _ASSETS = Path(__file__).with_name("assets")
@@ -62,6 +64,11 @@ _JSON_REQUEST_MAX_BYTES = 8 * 1024 * 1024
 _TURN_JSON_REQUEST_MAX_BYTES = 512 * 1024
 _TURN_SSE_LIMIT = 128
 _TURN_SSE_BUFFER = 256 * 1024
+_INFRASTRUCTURE_FAILURES = frozenset({
+    ErrorCode.INTERNAL_ERROR, ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, ErrorCode.SERVICE_NOT_READY,
+    ErrorCode.STORAGE_UNAVAILABLE, ErrorCode.STORAGE_INTEGRITY_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN,
+    ErrorCode.STORAGE_RECOVERY_REQUIRED, ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+})
 
 _SSE_HEADERS = {
     **_HEADERS,
@@ -429,6 +436,36 @@ class _LocalBoundary:
             await _json({"error_code": "CONSOLE_REQUEST_REQUIRED"}, 403)(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+
+class _RequestDiagnostics:
+    def __init__(self, app: "ASGIApp") -> None:
+        self.app = app
+
+    async def __call__(self, scope: "Scope", receive: "Receive", send: "Send") -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        correlation_id = uuid4().hex
+        scope.setdefault("state", {})["correlation_id"] = correlation_id
+        response_started = False
+
+        async def send_response(message: "Message") -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        with error_log_scope(correlation_id):
+            try:
+                await self.app(scope, receive, send_response)
+            except Exception as error:
+                if response_started:
+                    raise
+                # Respond before Starlette's server middleware can re-raise the
+                # raw error to the ASGI host and its unrestricted traceback log.
+                response = await _error(Request(scope), error)
+                await response(scope, receive, send_response)
 
 
 class _SSEStream(StreamingResponse):
@@ -810,8 +847,7 @@ class _Console:
                         return
                     yield frame
             except AIError as error:
-                _debug_error(request, error)
-                yield _sse_frame("session_error", {"error_code": error.code.value})
+                yield _sse_frame("session_error", _stream_error_payload(request, error))
             finally:
                 if unsubscribe is not None:
                     unsubscribe()
@@ -997,8 +1033,7 @@ class _Console:
                     state_task = asyncio.create_task(anext(watch, None))
                     yield _sse_frame("message", occupancy)
             except AIError as error:
-                _debug_error(request, error)
-                yield _sse_frame("session_error", {"error_code": error.code.value})
+                yield _sse_frame("session_error", _stream_error_payload(request, error))
             finally:
                 publication.close()
                 if unsubscribe is not None:
@@ -1186,11 +1221,11 @@ class _Console:
 
     @staticmethod
     def _execution_error_frame(request: Request, error: AIError, *, chat: bool) -> _ExecutionFrame:
-        _debug_error(request, error)
+        payload = _stream_error_payload(request, error)
         details = error.safe_details
         if chat:
             details = {key: value for key, value in details.items() if key == "cleanup_pending"}
-        payload = {"error_code": error.code.value, "safe_details": details}
+        payload["safe_details"] = details
         if isinstance(error, ObservationError):
             payload.update(cursor=error.cursor, origin=error.origin)
         return "observation_error", payload, None
@@ -1222,32 +1257,63 @@ class _Console:
 
 
 def _operation_id(request: Request, error: AIError | None = None) -> str:
-    return (error.operation_id if error is not None else None) or request.scope.get("state", {}).get("operation_id") or request.path_params.get("execution_id", "web")
+    return (error.operation_id if error is not None else None) or (
+        getattr(request.state, "operation_id", None) or request.state.correlation_id
+    )
 
 
 def _debug_error(request: Request, error: AIError) -> None:
     if environ.debug:
         state = request.scope.get("state", {})
+        route = (getattr(request.scope.get("endpoint"), "__name__", "request")
+                 if request.path_params else request.url.path)
+        phase = (route if request.path_params.keys() & {"action", "kind"}
+                 else state.get("phase", "request"))
         _logger.debug(
-            "Web request failed: path=%s phase=%s code=%s operation_id=%s field=%r reason=%r wire_type=%s missing_fields=%s error_phase=%r",
-            request.url.path, state.get("phase", "request"), error.code.value, _operation_id(request, error),
+            "Web request failed: path=%s phase=%s code=%s operation_id=%s field=%r reason=%r wire_type=%s missing_fields=%s "
+            "error_phase=%r correlation_id=%s",
+            route, phase, error.code.value, _operation_id(request, error),
             error.safe_details.get("field"), error.safe_details.get("reason"),
-            error.safe_details.get("wire_type"), error.safe_details.get("missing_fields"), error.safe_details.get("phase"),
+            error.safe_details.get("wire_type"), error.safe_details.get("missing_fields"),
+            error.safe_details.get("phase"), request.state.correlation_id,
         )
+
+
+def _log_server_error(request: Request, error: Exception, code: str, operation_id: str) -> None:
+    cause = error.__cause__ or error
+    frame = cause.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    route = getattr(request.scope.get("endpoint"), "__name__", "request")
+    # Dynamic action/kind path components are untrusted. The endpoint name is
+    # sufficient for those routes; fixed phases on other routes are server-owned.
+    phase = (route if request.path_params.keys() & {"action", "kind"}
+             else getattr(request.state, "phase", route))
+    details = error.safe_details if isinstance(error, AIError) else {}
+    _logger.error(
+        "Web request failed: route=%s phase=%s code=%s operation_id=%r correlation_id=%s error_type=%s "
+        "cause_type=%s at=%s:%s:%s error_phase=%r reason=%r",
+        route, phase, code, operation_id, request.state.correlation_id,
+        type(error).__name__, type(cause).__name__,
+        frame.tb_frame.f_globals.get("__name__", "?") if frame is not None else "unknown",
+        frame.tb_frame.f_code.co_name if frame is not None else "unknown",
+        frame.tb_lineno if frame is not None else 0, details.get("phase"), details.get("reason"),
+    )
+
+
+def _stream_error_payload(request: Request, error: AIError) -> dict[str, object]:
+    payload: dict[str, object] = {"error_code": error.code.value}
+    if error.code in _INFRASTRUCTURE_FAILURES:
+        operation_id = _operation_id(request, error)
+        _log_server_error(request, error, error.code.value, operation_id)
+        payload["operation_id"] = operation_id
+    _debug_error(request, error)
+    return payload
 
 
 async def _error(request: Request, error: Exception) -> Response:
     if isinstance(error, AIError):
-        if request.url.path == "/api/session/recover" and (
-            error.code is ErrorCode.STORAGE_RECOVERY_REQUIRED or "recovery_stage" in error.safe_details
-        ):
-            _logger.warning(
-                "Session recover blocked: operation_id=%r code=%s recovery_stage=%r reason=%r",
-                _operation_id(request, error), error.code.value,
-                error.safe_details.get("recovery_stage"), error.safe_details.get("reason"),
-            )
-        else:
-            _debug_error(request, error)
+        operation_id = _operation_id(request, error)
         code = error.code.value
         status = 404 if code in {"AUTHORIZATION_DENIED", "SESSION_NOT_FOUND", "EXECUTION_NOT_FOUND"} else (
             409 if code == "SESSION_TURN_PENDING" or any(part in code for part in ("CONFLICT", "BUSY", "CLOSED", "MISMATCH")) else (
@@ -1255,22 +1321,26 @@ async def _error(request: Request, error: Exception) -> Response:
                 and any(part in code for part in ("INVALID", "REQUIRED")) else 503
             )
         )
-        return _json(asdict(error.to_safe_error(operation_id=_operation_id(request, error))), status)
+        if request.url.path == "/api/session/recover" and (
+            error.code is ErrorCode.STORAGE_RECOVERY_REQUIRED or "recovery_stage" in error.safe_details
+        ):
+            _logger.warning(
+                "Session recover blocked: operation_id=%r code=%s recovery_stage=%r reason=%r correlation_id=%s",
+                operation_id, code, error.safe_details.get("recovery_stage"),
+                error.safe_details.get("reason"), request.state.correlation_id,
+            )
+        else:
+            if status >= 500 and error.code in _INFRASTRUCTURE_FAILURES:
+                _log_server_error(request, error, code, operation_id)
+            _debug_error(request, error)
+        return _json(asdict(error.to_safe_error(operation_id=operation_id)), status)
     if isinstance(error, _RequestBodyTooLarge):
         return _json({"code": "REQUEST_BODY_TOO_LARGE", "message": "The request exceeds the upload limit"}, 413)
     if isinstance(error, (TypeError, ValueError, KeyError)):
         return _json({"error_code": "REQUEST_FIELD_INVALID", "message": "Check the request fields and paging parameters"}, 400)
-    frame = error.__traceback__
-    while frame is not None and frame.tb_next is not None:
-        frame = frame.tb_next
-    _logger.error(
-        "Web request failed: path=%s operation_id=%r phase=%s error_type=%s at=%s:%s",
-        request.url.path, _operation_id(request), request.scope.get("state", {}).get("phase", "request"),
-        type(error).__name__,
-        frame.tb_frame.f_globals.get("__name__", "?") if frame is not None else "unknown",
-        frame.tb_lineno if frame is not None else 0,
-    )
-    return _json({"error_code": "INTERNAL_ERROR"}, 500)
+    operation_id = _operation_id(request)
+    _log_server_error(request, error, ErrorCode.INTERNAL_ERROR.value, operation_id)
+    return _json({"error_code": ErrorCode.INTERNAL_ERROR.value, "operation_id": operation_id}, 500)
 
 
 async def _asset(request: Request) -> Response:
@@ -1334,5 +1404,6 @@ def create_app(
         Route("/api/executions/{execution_id}/{kind}", console.detail),
         Route("/api/executions/{execution_id}/{action}", console.execution_action, methods=["POST"]),
         Route("/api/metrics", console.metric_query),
-    ], lifespan=lifespan, exception_handlers={AIError: _error, ValueError: _error, TypeError: _error, KeyError: _error, Exception: _error})
+    ], lifespan=lifespan, middleware=[Middleware(_RequestDiagnostics)],
+        exception_handlers={AIError: _error, ValueError: _error, TypeError: _error, KeyError: _error})
     return _LocalBoundary(app)

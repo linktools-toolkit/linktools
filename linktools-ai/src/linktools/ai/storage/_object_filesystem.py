@@ -113,7 +113,10 @@ class FilesystemObjectStore:
             data_path = temporary / _DATA_NAME
             size, digest = await _spool_file(chunks, data_path, expected_size)
             if digest != expected_digest or size != expected_size:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_publish", "reason": "content_size_or_digest_mismatch"},
+                )
             await asyncio.to_thread(_sync_file, data_path)
             await asyncio.to_thread(
                 write_json_atomic,
@@ -277,12 +280,18 @@ class FilesystemObjectStore:
                     break
                 next_size = size + len(chunk)
                 if next_size > expected.size:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_read", "reason": "content_size_exceeded"},
+                    )
                 digest.update(chunk)
                 size = next_size
                 yield chunk
             if expected.size != size or expected.digest != digest.hexdigest():
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_read", "reason": "content_size_or_digest_mismatch"},
+                )
         finally:
             close_task = asyncio.create_task(asyncio.to_thread(handle.close))
             _track_object_task(self._background_tasks, close_task)
@@ -348,10 +357,16 @@ def _validate_filesystem_objects(root: Path, store_id: str) -> None:
         stat = _read_filesystem_metadata(object_path)
         digest = _object_path_digest(store_id, stat.key)
         if object_path.name != digest or object_path.parent.name != digest[:2]:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_validate", "reason": "object_locator_mismatch"},
+            )
         actual_size, actual_digest = _hash_file(object_path / _DATA_NAME)
         if actual_size != stat.size or actual_digest != stat.digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_validate", "reason": "content_size_or_digest_mismatch"},
+            )
 
 
 def _list_filesystem_objects(root: Path, store_id: str) -> tuple[ObjectStat, ...]:
@@ -360,7 +375,10 @@ def _list_filesystem_objects(root: Path, store_id: str) -> tuple[ObjectStat, ...
         value = _read_filesystem_metadata(object_path)
         digest = _object_path_digest(store_id, value.key)
         if object_path.name != digest or object_path.parent.name != digest[:2]:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_list", "reason": "object_locator_mismatch"},
+            )
         values.append(value)
     return tuple(values)
 
@@ -427,7 +445,10 @@ def _read_filesystem_metadata(
     _require_regular_file(data_path)
     names = {path.name for path in destination.iterdir()}
     if names != {_METADATA_NAME, _DATA_NAME}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "object_members_invalid"},
+        )
     try:
         value = json.loads(metadata.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -445,12 +466,21 @@ def _read_filesystem_metadata(
         "digest",
         "size",
     }:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "metadata_shape_invalid"},
+        )
     version = value["version"]
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "metadata_version_invalid"},
+        )
     if version != _OBJECT_FORMAT_VERSION:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_VERSION_UNSUPPORTED,
+            safe_details={"phase": "object_metadata", "reason": "metadata_version_unsupported"},
+        )
     stored_key = value["key"]
     digest = value["digest"]
     size = value["size"]
@@ -461,14 +491,23 @@ def _read_filesystem_metadata(
         or not isinstance(size, int)
         or size < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "metadata_fields_invalid"},
+        )
     try:
         _validate_key(stored_key)
         _validate_digest(digest)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "metadata_key_or_digest_invalid"},
+        ) from error
     if key is not None and stored_key != key:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_metadata", "reason": "object_key_mismatch"},
+        )
     return ObjectStat(stored_key, digest, size)
 
 
@@ -485,14 +524,20 @@ def _filesystem_object_paths(root: Path) -> tuple[Path, ...]:
             _require_regular_file(child)
             continue
         if not _is_lower_hex(child.name, 2):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_walk", "reason": "object_shard_invalid"},
+            )
         _require_directory(child)
         for object_path in sorted(child.iterdir(), key=lambda value: value.name):
             if (
                 not _is_lower_hex(object_path.name, 64)
                 or not object_path.name.startswith(child.name)
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_walk", "reason": "object_locator_invalid"},
+                )
             _require_directory(object_path)
             values.append(object_path)
     return tuple(values)
@@ -510,18 +555,30 @@ def _require_regular_file(path: Path) -> None:
     try:
         mode = path.lstat().st_mode
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_layout", "reason": "file_stat_failed"},
+        ) from error
     if not stat_module.S_ISREG(mode):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_layout", "reason": "expected_regular_file"},
+        )
 
 
 def _require_directory(path: Path) -> None:
     try:
         mode = path.lstat().st_mode
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_layout", "reason": "directory_stat_failed"},
+        ) from error
     if not stat_module.S_ISDIR(mode):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_layout", "reason": "expected_directory"},
+        )
 
 
 def _is_lower_hex(value: str, length: int) -> bool:

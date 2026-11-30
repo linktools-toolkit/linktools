@@ -61,7 +61,10 @@ class _PendingExecutionTurn:
             if self.promoted:
                 return None
             if self.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    safe_details={"phase": "pending_tool_admission", "reason": "pending_turn_commit_unconfirmed"},
+                )
             self.require_active(request.producer_generation or 0, allow_cancelling=False)
             if (request.execution_id != self.execution.execution_id
                     or request.agent_run_id != self.execution.recovery.agent_run_id
@@ -269,7 +272,10 @@ class _PendingExecutionTurns:
             if turn.failure is not None:
                 raise turn.failure
             if turn.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    safe_details={"phase": "pending_session_observation", "reason": "pending_turn_commit_unconfirmed"},
+                )
         return (None if turn is None else turn.execution), self._session_membership_epoch
 
     def get(self, execution_id: str, *, tenant_id: str) -> _PendingExecutionTurn | None:

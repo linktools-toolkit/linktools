@@ -202,7 +202,10 @@ class SessionInstructionFrontier:
             if not overlay.documents:
                 raise ValueError("empty instruction frontier")
         except (TypeError, ValueError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_resume", "reason": "instruction_frontier_invalid"},
+            ) from error
         return cls(overlay)
 
 
@@ -246,7 +249,10 @@ class CanonicalDeferredFrontier:
                 raise ValueError("invalid deferred operation metadata")
             metadata = ImmutableJsonMapping(metadata)
         except (KeyError, ValueError, TypeError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_resume", "reason": "deferred_frontier_invalid"},
+            ) from error
         return cls(key, generation, checkpoint, approvals, calls, metadata)
 
     @classmethod
@@ -276,7 +282,10 @@ class CanonicalDeferredFrontier:
             or tuple(item.operation_id for item in continuation.approvals) != self.approval_operation_ids
             or tuple(item.operation_id for item in continuation.calls) != self.external_operation_ids
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_resume", "reason": "deferred_frontier_continuation_mismatch"},
+            )
 
 
 class SqlSessionTurnReader:
@@ -307,17 +316,26 @@ class SqlSessionTurnReader:
         """Resolve the authorized turn's external scalar, never an attachment body."""
         ref = value.payload.ref
         if value.codec != "text" or ref is None or value.view is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_input", "reason": "text_object_reference_invalid"},
+            )
         if ref.store_id != RUNTIME_OBJECT_STORE_ID or ref.key != self._input_object_key.key(
             PersistenceDomain.EXECUTION, self._tenant_id, ref.digest,
         ):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
         if self._input_reader is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "session_input", "reason": "input_object_reader_unavailable"},
+            )
         try:
             return (await self._input_reader(ref)).decode("utf-8")
         except UnicodeDecodeError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_input", "reason": "text_object_encoding_invalid"},
+            ) from error
 
     def _bind_split_transcript_reader(self, resolve) -> None:
         self._split_transcript_source = resolve
@@ -329,7 +347,10 @@ class SqlSessionTurnReader:
                                 context_budget: int | None = None,
                                 ) -> tuple[Mapping[str, object], ...]:
         if self._transcript_source is None:
-            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "session_history", "reason": "transcript_reader_unavailable"},
+            )
         turn_store, archive_provider, capture = self._transcript_source
         group = turn_store.storage_group
         opened_archive = group.opened_archive or await group.open_archive(create=False)
@@ -343,17 +364,26 @@ class SqlSessionTurnReader:
 
             owner = group.transaction(turn_store)
             if not isinstance(owner, SqlStateRowReader):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "session_history", "reason": "sql_row_reader_unavailable"},
+                )
             rows = await owner.read_sql_rows(self._context, statement)
             if expected_turns is not None and (
                     len(rows) != len(expected_turns)
                     or any(row["turn_no"] != number for row, number in zip(rows, expected_turns))):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The finalized session history page is incomplete", safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR, "The finalized session history page is incomplete",
+                    safe_details={"phase": "session_history", "reason": "finalized_history_page_incomplete"},
+                )
             if reset_window is not None:
                 after, through, missing = reset_window
                 if (len(rows) != through - after
                         or any(row["turn_no"] != number for number, row in enumerate(rows, after + 1))):
-                    raise AIError(missing, "The finalized session context range is incomplete", safe_details={})
+                    raise AIError(
+                        missing, "The finalized session context range is incomplete",
+                        safe_details={"phase": "session_history", "reason": "finalized_context_range_incomplete"},
+                    )
                 for index in range(len(rows) - 1, -1, -1):
                     if rows[index]["state"] == "succeeded" and rows[index]["reset_context"] is True:
                         rows = rows[index:]
@@ -394,7 +424,10 @@ class SqlSessionTurnReader:
                 if not isinstance(value, Mapping) or "$native_user_input" not in value:
                     continue
                 if row["split_source_receipt"] is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_history", "reason": "native_input_has_split_source"},
+                    )
                 reference = decode_session_input_reference(
                     {"input": value, "prompt": row["prompt"], "graph_execution": row["graph_execution"]},
                     row["turn_id"].decode("utf-8"),
@@ -432,17 +465,26 @@ class SqlSessionTurnReader:
             )))
             if roots:
                 if archive_store is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_history", "reason": "transcript_archive_missing"},
+                    )
                 archive = group.transaction(archive_store)
                 if not isinstance(archive, SqlStateRowReader):
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                        safe_details={"phase": "session_history", "reason": "archive_sql_reader_unavailable"},
+                    )
                 load = await capture(roots, transaction=archive)
             binding_keys = tuple(dict.fromkeys(
                 row["binding_key"] for row in rows[:body_limit]
                 if not display and row["state"] == "succeeded" and row["result_json"]["binding_refs"]
             ))
             if binding_keys and content_archive is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_history", "reason": "binding_archive_missing"},
+                )
             bindings = await self._read_binding_payloads(content_archive, binding_keys)
             return rows, manifests, local_positions, foreign, load, bindings, roots, prompts, latest_context
 
@@ -452,7 +494,10 @@ class SqlSessionTurnReader:
         encoded_by_position = {index: bodies[manifests[index][0]] for index in local_positions}
         if foreign:
             if self._split_transcript_source is None:
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
+                    safe_details={"phase": "session_history", "reason": "split_transcript_reader_unavailable"},
+                )
             from ._split_session_transcript import SplitTranscriptReference
 
             # The earlier authorized Conversation read cannot be held open while
@@ -478,11 +523,17 @@ class SqlSessionTurnReader:
                 reference = prompts[position]
                 parts = bodies[reference.root]
                 if len(parts) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_history", "reason": "native_input_message_count_invalid"},
+                    )
                 stored = restore_native_user_input(reference, parts[0])
                 admitted_prompt = native_graph_input_content(stored)
                 if admitted_prompt is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_history", "reason": "native_input_prompt_missing"},
+                    )
                 row = ({**row, "prompt": admitted_prompt, "stored_input": None} if isinstance(admitted_prompt, str)
                        else {**row, "prompt": "", "stored_input": encode_domain(stored)})
             if row["state"] != "succeeded" or (body_limit is not None and position >= body_limit):
@@ -504,16 +555,28 @@ class SqlSessionTurnReader:
             for body in encoded:
                 parts = decode_model_messages(body)
                 if len(parts) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_history", "reason": "transcript_member_message_count_invalid"},
+                    )
                 messages.append(parts[0])
             if terminal_text_bytes(messages[-1]) != row["result_json"]["terminal_text_bytes"]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Session terminal transcript charge differs", safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR, "Session terminal transcript charge differs",
+                    safe_details={"phase": "session_history", "reason": "terminal_text_charge_mismatch"},
+                )
             if row["result_json"].get("graph_trace_suffix") is True:
                 if position not in prompts:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript lacks its admitted input", safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript lacks its admitted input",
+                        safe_details={"phase": "session_history", "reason": "graph_admitted_input_missing"},
+                    )
                 first = messages[0]
                 if not isinstance(first, ModelRequest):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript has no request", safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript has no request",
+                        safe_details={"phase": "session_history", "reason": "graph_transcript_request_missing"},
+                    )
                 parts = [part for part in first.parts if isinstance(part, UserPromptPart)]
                 raw_prompt = parts[0].content if len(parts) == 1 else None
                 if isinstance(raw_prompt, tuple):
@@ -536,7 +599,10 @@ class SqlSessionTurnReader:
                             expected_prompt = list(expected_prompt)
                         matches = raw_prompt == expected_prompt
                 if not matches:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript differs from its admitted input", safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "Raw Graph transcript differs from its admitted input",
+                        safe_details={"phase": "session_history", "reason": "graph_admitted_input_mismatch"},
+                    )
                 messages[0] = replace(first, parts=[
                     replace(part, content="") if part is parts[0] else part for part in first.parts
                 ])
@@ -548,16 +614,25 @@ class SqlSessionTurnReader:
                 context_root = latest_context[1]
                 context_messages = [decode_model_messages(body) for body in bodies[context_root]]
                 if len(context_messages) != context_root.count or any(len(part) != 1 for part in context_messages):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Session compaction messages", safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "Invalid Session compaction messages",
+                        safe_details={"phase": "session_history", "reason": "compaction_messages_invalid"},
+                    )
                 context = tuple(singleton[0] for singleton in context_messages)
                 if (not session_compaction_summaries(context) or context[-1] != messages[-1]
                         or binary_content_usage(context)[0]):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Session compaction does not match its turn", safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "Session compaction does not match its turn",
+                        safe_details={"phase": "session_history", "reason": "compaction_turn_mismatch"},
+                    )
             projected.append({**row, "messages": tuple(messages), "compacted_context": context})
         try:
             next(loaded, None)
         except ValueError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_history", "reason": "transcript_projection_invalid"},
+            ) from error
         return tuple(projected)
 
     @staticmethod
@@ -655,7 +730,10 @@ class SqlSessionTurnReader:
             return None
         session_key, generation, graph_execution = linked
         if graph_execution != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_history", "reason": "graph_execution_link_mismatch"},
+            )
         return SessionTurnKey(session_key.decode("utf-8"), execution_id), generation
 
     async def read_linked_graph_context(
@@ -694,7 +772,10 @@ class SqlSessionTurnReader:
         if row["owner_key"] is None:
             raise AIError(ErrorCode.INPUT_CONTEXT_UNAVAILABLE, safe_details={})
         if row["context_through"] != row["turn_no"] - 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_context", "reason": "admitted_context_boundary_mismatch"},
+            )
         lineage = decode_session_lineage(row["lineage_json"])
         for segment in lineage:
             await authorization.authorize(
@@ -736,7 +817,10 @@ class SqlSessionTurnReader:
             if not rows:
                 return None
             if archive is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_resume", "reason": "binding_archive_missing"},
+                )
             row, = rows
             key = row["binding_key"]
             return {**row, "binding_json": (await self._read_binding_payloads(archive, (key,)))[key]}
@@ -840,7 +924,10 @@ class SqlSessionTurnReader:
         load = await group.read_many((archive.store,), read)
         (parts,) = await load()
         if len(parts) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_input", "reason": "native_input_message_count_invalid"},
+            )
         return restore_native_user_input(reference, parts[0])
 
     async def find_request(self, session_id: str, request_key: str) -> Mapping[str, object] | None:
@@ -963,7 +1050,10 @@ class SqlSessionTurnReader:
         from sqlalchemy import LargeBinary, case, cast, func, select, type_coerce
 
         if not 0 <= through - after <= _CONTEXT_POSITIONS or after < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted context range is invalid", safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted context range is invalid",
+                safe_details={"phase": "session_context", "reason": "admitted_context_range_invalid"},
+            )
         if after == through:
             return ()
 
@@ -1151,7 +1241,10 @@ def decode_instruction_scopes(config: Mapping[str, JsonValue]) -> tuple[str, ...
                 or raw != sorted(set(raw))):
             raise ValueError("invalid remembered scope list")
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_instructions", "reason": "remembered_scope_list_invalid"},
+        ) from error
     return tuple(raw)
 
 
@@ -1773,7 +1866,10 @@ class SqlSessionTurns(SqlSessionTurnReader):
                 # Compare the typed frontier while the same CAS owns the row.
                 # A mismatching frontier rolls back READY rather than replacing it.
                 if not await matches(connection):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_resume", "reason": "split_ready_publication_mismatch"},
+                    )
                 return True
             return False
 
@@ -2188,7 +2284,10 @@ class SqlSessionTurns(SqlSessionTurnReader):
             if row is None:
                 return False, None
             if CanonicalDeferredFrontier.from_json(key, frontier.generation, row[0]) != frontier:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_resume", "reason": "split_frontier_takeover_mismatch"},
+                )
             # The existing READY payload is immutable at this generation. The
             # CAS fences concurrent regrant/Stop. Retain the exact original
             # frontier until the source durably checkpoints the resumed state.
@@ -2222,7 +2321,10 @@ class SqlSessionTurns(SqlSessionTurnReader):
             return None
         frontier = CanonicalDeferredFrontier.from_json(key, expected.generation, row[0])
         if frontier != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_resume", "reason": "split_ready_frontier_mismatch"},
+            )
         return frontier
 
     async def read_split_resuming_frontier(
@@ -2376,7 +2478,10 @@ class SqlSessionTurns(SqlSessionTurnReader):
                 session, run_id=key.turn_id, conversation_id=key.session_id, replay_key=frontier.checkpoint_id,
             )
             if checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_resume", "reason": "ready_checkpoint_missing"},
+                )
             return checkpoint, await self._capture_instruction_frontier(session, key)
 
         checkpoint, instructions = await self._context.run_mutation(write, domain="session.recover")

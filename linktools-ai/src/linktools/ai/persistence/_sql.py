@@ -988,7 +988,6 @@ class SqlStateStorageGroup:
                 TimeoutError as SqlAlchemyTimeoutError,
             )
 
-            internal_details = {"phase": "runtime_storage_sql_mutation"}
             if isinstance(error, IntegrityError):
                 violation = self._context.dialect.classify_integrity_error(error)
                 code = (
@@ -996,23 +995,26 @@ class SqlStateStorageGroup:
                     if violation is IntegrityViolationKind.UNIQUE_CONFLICT
                     else ErrorCode.INTERNAL_ERROR
                 )
-            elif isinstance(error, (ProgrammingError, DataError)):
-                code = ErrorCode.INTERNAL_ERROR
-            elif isinstance(
-                error,
-                (InterfaceError, OperationalError, SqlAlchemyTimeoutError),
-            ):
-                code = ErrorCode.STORAGE_UNAVAILABLE
+                reason = f"sql_integrity_{violation.value}"
+            elif isinstance(error, ProgrammingError):
+                code, reason = ErrorCode.INTERNAL_ERROR, "sql_programming_error"
+            elif isinstance(error, DataError):
+                code, reason = ErrorCode.INTERNAL_ERROR, "sql_data_error"
+            elif isinstance(error, SqlAlchemyTimeoutError):
+                code, reason = ErrorCode.STORAGE_UNAVAILABLE, "sqlalchemy_timeout"
+            elif isinstance(error, InterfaceError):
+                code, reason = ErrorCode.STORAGE_UNAVAILABLE, "sql_interface_error"
+            elif isinstance(error, OperationalError):
+                code, reason = ErrorCode.STORAGE_UNAVAILABLE, "sql_operational_error"
             elif isinstance(error, DBAPIError):
-                code = (
-                    ErrorCode.STORAGE_UNAVAILABLE
-                    if error.connection_invalidated is True
-                    else ErrorCode.INTERNAL_ERROR
-                )
+                if error.connection_invalidated is True:
+                    code, reason = ErrorCode.STORAGE_UNAVAILABLE, "sql_connection_invalidated"
+                else:
+                    code, reason = ErrorCode.INTERNAL_ERROR, "sql_driver_error"
             elif isinstance(error, SQLAlchemyError):
-                code = ErrorCode.INTERNAL_ERROR
+                code, reason = ErrorCode.INTERNAL_ERROR, "sqlalchemy_error"
             else:
-                code = ErrorCode.INTERNAL_ERROR
+                code, reason = ErrorCode.INTERNAL_ERROR, "unexpected_mutation_error"
 
             if not isinstance(error, (SQLAlchemyError, TimeoutError)):
                 frame = error.__traceback__
@@ -1027,13 +1029,11 @@ class SqlStateStorageGroup:
                     "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s",
                     type(error).__name__, code.value, location,
                 )
-            if code is ErrorCode.INTERNAL_ERROR:
-                raise AIError(
-                    code,
-                    retryable=False,
-                    safe_details=internal_details,
-                ) from error
-            raise AIError(code, safe_details={}) from error
+            raise AIError(
+                code,
+                retryable=False if code is ErrorCode.INTERNAL_ERROR else None,
+                safe_details={"phase": "runtime_storage_sql_mutation", "reason": reason},
+            ) from error
         finally:
             if lock is not None:
                 lock.release()

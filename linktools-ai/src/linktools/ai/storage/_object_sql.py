@@ -119,7 +119,10 @@ class SqlObjectStore:
         try:
             size, digest = await _spool_file(chunks, temporary, expected_size)
             if size != expected_size or digest != expected_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_publish", "reason": "content_size_or_digest_mismatch"},
+                )
             try:
                 await self._insert(key, temporary, size, digest)
             except IntegrityError:
@@ -219,7 +222,10 @@ class SqlObjectStore:
             with self._context.observe_failure("storage.object.validate", "close"):
                 await session.close()
         if orphan is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_validate", "reason": "orphan_chunk"},
+            )
 
         cursor = 0
         while True:
@@ -256,9 +262,15 @@ class SqlObjectStore:
                     object_key = bytes(header["object_key"]).decode("utf-8")
                     _validate_key(object_key)
                     if header["object_locator"] != _object_locator(object_key):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "object_validate", "reason": "object_locator_mismatch"},
+                        )
                 except (UnicodeDecodeError, TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_validate", "reason": "object_key_encoding_invalid"},
+                    ) from error
                 stream = self._stream_open(object_key)
                 try:
                     async for _chunk in stream:
@@ -294,7 +306,10 @@ class SqlObjectStore:
             for row in rows:
                 key = bytes(row["object_key"]).decode("utf-8")
                 if row["object_locator"] != _object_locator(key):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_list", "reason": "object_locator_mismatch"},
+                    )
                 yield ObjectStat(key, str(row["content_digest"]), int(row["size"]))
             if len(rows) < 128:
                 return
@@ -412,7 +427,10 @@ class SqlObjectStore:
                 except StopAsyncIteration:
                     break
                 if row["chunk_index"] is not None and int(row["chunk_index"]) != expected_index:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_read", "reason": "chunk_sequence_invalid"},
+                    )
                 if header is None:
                     if bytes(row["object_key"]) != key.encode("utf-8"):
                         raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={})
@@ -430,7 +448,10 @@ class SqlObjectStore:
                 size != header.size
                 or digest.hexdigest() != header.digest
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_read", "reason": "content_size_or_digest_mismatch"},
+                )
         finally:
             try:
                 if result is not None:

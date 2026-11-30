@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, ClassVar, NoReturn, TypeVar
 
 from linktools.core import environ
 
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, current_error_log_id
 from ._sql_observation import attach_sql_observation
 from ._sqlite_owner import _LOCAL_PROFILE, _SqliteFileOwner, _connection_file, _finish_owned_io, require_sqlite_write
 from ._dialects import (
@@ -114,13 +114,13 @@ class SqlStorageContext:
         log(
             "SQL storage failure: domain=%s dialect=%s phase=%s outcome=%s attempt=%s "
             "duration_ms=%s error_type=%s driver_error_type=%s connection_invalidated=%s "
-            "sqlite_errorcode=%s sqlite_errorname=%s mysql_errno=%s sqlstate=%s",
+            "sqlite_errorcode=%s sqlite_errorname=%s mysql_errno=%s sqlstate=%s correlation_id=%r",
             domain, dialect, phase, outcome, attempt,
             None if started is None else round((monotonic() - started) * 1000, 3),
             type(error).__name__, type(original).__name__, _connection_invalidated(error),
             sqlite_code, sqlite_name,
             _read_mysql_errno(original) if dialect == "mysql" and original is not error else None,
-            sqlstate,
+            sqlstate, current_error_log_id(),
         )
 
     async def initialize(self, *, metadata: "MetaData | None" = None) -> None:
@@ -149,7 +149,10 @@ class SqlStorageContext:
             if self._closed:
                 return
             if any(self._local_mutations.values()):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, "Local SQLite mutations must settle before close", safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_CONFLICT, "Local SQLite mutations must settle before close",
+                    safe_details={"phase": "sqlite_close", "reason": "local_mutation_unsettled"},
+                )
             self._closed = True
             if self._sqlite_owner is not None:
                 self._sqlite_owner.stop_writes()
@@ -172,11 +175,17 @@ class SqlStorageContext:
             if self._closed:
                 raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
             if not self.owns_engine or self.engine.dialect.name != "sqlite":
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_CAPABILITY_MISSING,
+                    safe_details={"phase": "sqlite_initialize", "reason": "owned_sqlite_engine_required"},
+                )
             if self._sqlite_owner is None:
                 self._sqlite_owner = _SqliteFileOwner(path)
             elif self._sqlite_owner.path != Path(path).expanduser().resolve():
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "sqlite_initialize", "reason": "writer_already_bound_to_other_source"},
+                )
             await self._sqlite_owner.acquire()
 
     async def is_local_sqlite_source(self, path: str | Path) -> bool:
@@ -184,11 +193,17 @@ class SqlStorageContext:
         if self._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED, safe_details={})
         if self.engine.dialect.name != "sqlite":
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_CAPABILITY_MISSING,
+                safe_details={"phase": "sqlite_initialize", "reason": "sqlite_engine_required"},
+            )
         async with self.engine.connect() as connection:
             source = await _connection_file(connection)
         if source.path != Path(path).expanduser().resolve():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "sqlite_initialize", "reason": "sqlite_connection_file_mismatch"},
+            )
         return source.profile == _LOCAL_PROFILE
 
     @property
@@ -361,7 +376,10 @@ class SqlStorageContext:
                         if disposition is SqlTransactionDisposition.COMMIT_UNKNOWN:
                             self._log_failure(error, domain=domain, phase="commit", outcome="unknown",
                                               attempt=attempt + 1, started=started)
-                            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from error
+                            raise AIError(
+                                ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                                safe_details={"phase": "sql_commit", "reason": "transaction_outcome_unknown"},
+                            ) from error
                         if isinstance(error, sql_failures):
                             self._log_failure(error, domain=domain, phase="commit",
                                               attempt=attempt + 1, started=started)

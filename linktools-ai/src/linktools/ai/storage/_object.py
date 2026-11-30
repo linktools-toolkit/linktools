@@ -94,7 +94,10 @@ async def read_object(
         async for chunk in stream:
             next_size = size + len(chunk)
             if next_size > expected_size:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_read", "reason": "content_size_exceeded"},
+                )
             data.extend(chunk)
             digest.update(chunk)
             size = next_size
@@ -104,7 +107,10 @@ async def read_object(
             close_task = asyncio.ensure_future(close())
             await _finish_owned_task(close_task)
     if size != expected_size or digest.hexdigest() != expected_digest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "object_read", "reason": "content_size_or_digest_mismatch"},
+        )
     return bytes(data)
 
 
@@ -144,7 +150,10 @@ async def _spool_file(
                 raise ValueError("object chunks must be non-empty bytes")
             size += len(chunk)
             if size > expected_size:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_publish", "reason": "content_size_exceeded"},
+                )
             digest.update(chunk)
             for offset in range(0, len(chunk), _CHUNK_SIZE):
                 buffer.extend(chunk[offset : offset + _CHUNK_SIZE])

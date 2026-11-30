@@ -7,7 +7,9 @@ import json
 import math
 import sys
 import traceback
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal, TypeAlias
@@ -28,6 +30,24 @@ _SafeJsonValue: TypeAlias = (
 )
 _DIAGNOSTIC_EXCEPTION_TYPE_MAX_LENGTH = 256
 _DIAGNOSTIC_EXCEPTION_MESSAGE_MAX_LENGTH = 2048
+
+
+_error_log_id: ContextVar[str | None] = ContextVar("ai_error_log_id", default=None)
+
+
+@contextmanager
+def error_log_scope(correlation_id: str) -> Iterator[None]:
+    """Correlate error logs across awaits using a host-generated opaque ID."""
+    token = _error_log_id.set(correlation_id)
+    try:
+        yield
+    finally:
+        _error_log_id.reset(token)
+
+
+def current_error_log_id() -> str | None:
+    """The diagnostic ID inherited from the initiating operation, if any."""
+    return _error_log_id.get()
 
 
 def _cause_digest(value: Mapping[str, str]) -> str:
@@ -554,4 +574,6 @@ __all__ = [
     "SafeError",
     "StorageError",
     "ObservationError",
+    "current_error_log_id",
+    "error_log_scope",
 ]

@@ -682,7 +682,10 @@ class AgentTaskRunner(Generic[AppT]):
                     recovery_operation=operation, principal=lease.recovery_actor,
                 )
                 if not capture_confirmed:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_execution_handoff", "reason": "bound_turn_recovery_unconfirmed"},
+                    )
             elif session_id is not None and lease is not None:
                 disposition = await self.execution_port.resume_bound_graph_turn(
                     invocation.execution_id, task_invocation=invocation,
@@ -696,7 +699,10 @@ class AgentTaskRunner(Generic[AppT]):
                 )
         execution_id = getattr(execution, "execution_id", None)
         if not isinstance(execution_id, str) or not execution_id:
-            raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
+            raise AIError(
+                ErrorCode.EXECUTION_START_UNKNOWN,
+                safe_details={"phase": "graph_execution_handoff", "reason": "execution_handle_missing_id"},
+            )
         if invocation.execution_id is not None:
             await self._acquire_execution_hold(
                 execution_id,

@@ -1986,12 +1986,15 @@ class LocalTaskGraphLauncher:
                 except asyncio.CancelledError:
                     heartbeat_error: BaseException = AIError(
                         ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={},
+                        safe_details={"phase": "task_node_run", "reason": "lease_heartbeat_cancelled"},
                     )
                 except BaseException as error:  # noqa: BLE001
                     heartbeat_error = error
                 else:
-                    heartbeat_error = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    heartbeat_error = AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "task_node_run", "reason": "lease_heartbeat_stopped_before_handoff"},
+                    )
                 if not runner_task.done():
                     runner_task.cancel()
                 await asyncio.gather(runner_task, return_exceptions=True)

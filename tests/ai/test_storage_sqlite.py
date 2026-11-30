@@ -271,3 +271,35 @@ async def test_sql_failure_reports_driver_code_without_message(driver, dialect, 
         assert "private" not in caplog.text
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_failure_correlation_is_isolated_between_concurrent_operations(caplog) -> None:
+    from linktools.ai.errors import error_log_scope
+
+    engine = create_async_engine("sqlite+aiosqlite://")
+    context = create_sql_storage_context(engine)
+
+    async def read(domain, correlation_id):
+        with error_log_scope(correlation_id):
+            await asyncio.sleep(0)
+            with pytest.raises(OperationalError):
+                async with context.read_connection(domain) as connection:
+                    await connection.exec_driver_sql("SELECT * FROM private_marker")
+
+    try:
+        await asyncio.gather(read("first.read", "first-id"), read("second.read", "second-id"))
+        with pytest.raises(OperationalError):
+            async with context.read_connection("unscoped.read") as connection:
+                await connection.exec_driver_sql("SELECT * FROM private_marker")
+        messages = [record.getMessage() for record in caplog.records
+                    if record.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 3
+        for domain, correlation_id in (
+            ("first.read", "first-id"), ("second.read", "second-id"), ("unscoped.read", None),
+        ):
+            message, = [line for line in messages if f"domain={domain} " in line]
+            assert f"correlation_id={correlation_id!r}" in message
+            assert "private_marker" not in message
+    finally:
+        await engine.dispose()

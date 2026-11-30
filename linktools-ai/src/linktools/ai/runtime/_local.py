@@ -1235,7 +1235,10 @@ class LocalExecutionBackend:
                 if existing.request_digest != identity.request_digest:
                     raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT, safe_details={})
                 if existing.status is IdempotencyStatus.START_UNKNOWN:
-                    raise AIError(ErrorCode.EXECUTION_START_UNKNOWN, safe_details={})
+                    raise AIError(
+                        ErrorCode.EXECUTION_START_UNKNOWN,
+                        safe_details={"phase": "execution_admission", "reason": "idempotency_start_unconfirmed"},
+                    )
                 # Let the canonical reservation owner apply terminal replay semantics.
                 return None
             if session is not None:
@@ -1834,7 +1837,10 @@ class LocalExecutionBackend:
             if self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is not turn:
                 return
             if turn.committing or turn.uncertain:
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    safe_details={"phase": "pending_turn_promotion", "reason": "pending_turn_commit_unconfirmed"},
+                )
             if turn.failure is not None:
                 raise turn.failure
 
@@ -1890,7 +1896,10 @@ class LocalExecutionBackend:
                     )
                 if value is None:
                     # Absence does not prove rollback of the original unknown attempt.
-                    raise turn.failure or AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={})
+                    raise turn.failure or AIError(
+                        ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                        safe_details={"phase": "pending_turn_promotion", "reason": "promotion_receipt_not_observed"},
+                    )
                 execution = value
                 checkpoint = execution
                 failure = turn.failure
@@ -2231,12 +2240,18 @@ class LocalExecutionBackend:
         turns = runner._store
         session = await turns.get_session(key.session_id)
         if session is None or session["active_turn_id"] != key.turn_id.encode("utf-8"):
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"recovery_stage": "graph_turn", "reason": "linked_turn_not_active"},
+            )
         lineage = decode_session_lineage(session["lineage_json"])
         await runner._authorize_lineage(lineage, principal=principal, tenant_id=self._tenant_id, authorization=authorization)
         row = await turns.get_turn_for_recovery(key)
         if row is None or row["state"] != ("ready" if ready else "accepted") or row["generation"] != generation:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"recovery_stage": "graph_turn", "reason": "linked_turn_state_or_generation_unconfirmed"},
+            )
         request = row["request_json"]
         if (request.get("graph_execution") != key.turn_id or "cwd" not in request
                 or "repository_instructions" not in request or request.get("principal") != {
@@ -2249,7 +2264,10 @@ class LocalExecutionBackend:
         cwd = request["cwd"]
         if cwd is not None:
             if self._workspace is None:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, "The admitted workspace is unavailable", safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED, "The admitted workspace is unavailable",
+                    safe_details={"recovery_stage": "workspace", "reason": "admitted_workspace_unavailable"},
+                )
             # Validate the stored relative path lexically. Do not resolve it
             # through the mutable workspace or discover the instruction files again.
             try:

@@ -271,7 +271,14 @@ class _TaskArtifactPublisher:
                 )
             except AIError as read_error:
                 if read_error.code is ErrorCode.STORAGE_UNAVAILABLE:
-                    raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={}) from read_error
+                    raise AIError(
+                        ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                        safe_details={
+                            "phase": "task_artifact_publication", "reason": "metadata_readback_unavailable",
+                            "write_code": error.code.value, "readback_code": read_error.code.value,
+                            "write_details": dict(error.safe_details), "readback_details": dict(read_error.safe_details),
+                        },
+                    ) from read_error
                 raise
             if existing is None:
                 raise
@@ -1401,7 +1408,14 @@ class TaskNodeExecutor(Generic[AppT]):
                         or execution.status is not ExecutionStatus.STARTED
                         or execution.producer_generation != 0 or execution.agent_run_seq != 0
                         or execution.producer_claim_id is not None):
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={
+                            "phase": "graph_bound_execution_recovery",
+                            "reason": "linked_session_turn_takeover_preconditions_not_met",
+                            "node_status": node_state.status.value, "execution_status": execution.status.value,
+                        },
+                    )
                 linked.add(execution.execution_id)
                 continue
             if not await agent_runner.recover_bound_execution(
@@ -1415,7 +1429,11 @@ class TaskNodeExecutor(Generic[AppT]):
             if latest is None:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
             if latest.status is ExecutionStatus.RECOVERY_REQUIRED:
-                raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "graph_bound_execution_recovery",
+                                  "reason": "bound_execution_still_requires_recovery"},
+                )
             await self._validate_recovery_node_binding(graph_id, node, node_state, tenant_id)
         return frozenset(linked)
 

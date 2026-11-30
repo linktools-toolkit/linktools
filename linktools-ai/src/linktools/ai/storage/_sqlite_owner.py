@@ -42,7 +42,10 @@ async def _connection_file(connection: 'AsyncConnection') -> _SqliteFile:
     if profile == _LOCAL_PROFILE and path is not None:
         stat = path.stat()
         if stat.st_nlink != 1:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, 'Dedicated SQLite files cannot use hard links', safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_CAPABILITY_MISSING, 'Dedicated SQLite files cannot use hard links',
+                safe_details={"phase": "sqlite_source", "reason": "dedicated_file_hardlink"},
+            )
         identity = stat.st_dev, stat.st_ino
     result = _SqliteFile(profile, path, identity)
     connection.info[_CONNECTION_PROFILE] = result
@@ -98,7 +101,10 @@ class _SqliteFileOwner:
         self.require_open()
         if (source.profile != _LOCAL_PROFILE or source.path != self.path or source.identity is None
                 or self._identity is not None and self._identity != source.identity):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "sqlite_write", "reason": "dedicated_file_identity_changed_or_invalid"},
+            )
         self._identity = source.identity
 
     def stop_writes(self) -> None:
@@ -113,13 +119,19 @@ class _SqliteFileOwner:
 async def require_sqlite_write(connection: 'AsyncConnection', owner: _SqliteFileOwner | None = None) -> None:
     if connection.dialect.name != 'sqlite':
         if owner is not None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_CAPABILITY_MISSING,
+                safe_details={"phase": "sqlite_write", "reason": "writer_bound_to_non_sqlite_connection"},
+            )
         return
     source = await _connection_file(connection)
     if owner is not None:
         owner._require(source)
     elif source.profile == _LOCAL_PROFILE:
-        raise AIError(ErrorCode.STORAGE_CONFLICT, 'Dedicated local SQLite requires its resource write owner', safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_CONFLICT, 'Dedicated local SQLite requires its resource write owner',
+            safe_details={"phase": "sqlite_write", "reason": "dedicated_writer_owner_required"},
+        )
 
 
 __all__ = []

@@ -505,7 +505,10 @@ class TaskEngine(Generic[AppT]):
         )
         result = await self.start_prepared(submission)
         if not result.admitted:
-            raise AIError(ErrorCode.TASK_NOT_READY, "submission_cancelled", safe_details={})
+            raise AIError(
+                ErrorCode.TASK_NOT_READY, "submission_cancelled",
+                safe_details={"phase": "task_submission_start", "reason": "submission_cancelled"},
+            )
         return TaskGraphRun(
             self, self._graph_service, graph.graph_id,
             submission.admission.principal, self._watch_execution_tree,

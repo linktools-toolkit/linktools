@@ -1289,7 +1289,11 @@ def _require_required_keys(
     required: frozenset[str],
 ) -> None:
     if not required.issubset(value):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_decode", "reason": "required_fields_missing",
+                          "missing_schema_fields": sorted(required.difference(value))},
+        )
 
 
 def _unwrap_tagged_list(value: object, tag: str) -> list[object]:
@@ -1319,7 +1323,7 @@ def parse_envelope(value: Mapping[str, JsonValue]) -> CanonicalEnvelope:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             "canonical data must be an object",
-            safe_details={},
+            safe_details={"phase": "persistence_envelope", "reason": "envelope_not_object"},
         )
     _require_required_keys(value, frozenset({"v", "value"}))
     version = value.get("v")
@@ -1328,13 +1332,13 @@ def parse_envelope(value: Mapping[str, JsonValue]) -> CanonicalEnvelope:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             "canonical data version is invalid",
-            safe_details={},
+            safe_details={"phase": "persistence_envelope", "reason": "envelope_version_invalid"},
         )
     if not isinstance(payload, Mapping):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             "canonical data value is invalid",
-            safe_details={},
+            safe_details={"phase": "persistence_envelope", "reason": "envelope_payload_not_object"},
         )
     return CanonicalEnvelope(version, dict(payload))
 
@@ -1342,9 +1346,15 @@ def parse_envelope(value: Mapping[str, JsonValue]) -> CanonicalEnvelope:
 def decode_envelope(value: Mapping[str, JsonValue]) -> CanonicalEnvelope:
     envelope = parse_envelope(value)
     if envelope.version not in _VERSION_CODECS:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_VERSION_UNSUPPORTED,
+            safe_details={"phase": "persistence_envelope", "reason": "envelope_version_unsupported"},
+        )
     if _VERSION_CODECS[envelope.version].version != envelope.version:
-        raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED, safe_details={})
+        raise AIError(
+            ErrorCode.STORAGE_VERSION_UNSUPPORTED,
+            safe_details={"phase": "persistence_envelope", "reason": "codec_version_mismatch"},
+        )
     return envelope
 
 
@@ -3182,7 +3192,11 @@ def _decode_dataclass_fields(
         except AIError:
             raise
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_decode", "reason": "field_value_invalid",
+                              "wire_type": _codec_wire_type_id(target, codec), "field": field_name},
+            ) from error
         if field_init:
             kwargs[field_name] = decoded
         else:
@@ -3190,14 +3204,26 @@ def _decode_dataclass_fields(
     try:
         result = target(**kwargs)
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_decode", "reason": "record_constructor_rejected_fields",
+                          "wire_type": _codec_wire_type_id(target, codec)},
+        ) from error
     for field_name, expected in post_init_fields.items():
         try:
             actual = attrgetter(field_name)(result)
         except AttributeError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={}) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_decode", "reason": "derived_field_missing",
+                              "wire_type": _codec_wire_type_id(target, codec), "field": field_name},
+            ) from error
         if actual != expected:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_decode", "reason": "derived_field_mismatch",
+                              "wire_type": _codec_wire_type_id(target, codec), "field": field_name},
+            )
     return result
 
 

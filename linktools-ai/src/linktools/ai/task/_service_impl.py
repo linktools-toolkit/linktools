@@ -469,7 +469,18 @@ class DefaultTaskGraphService(TaskGraphService):
         )
         if submission.namespace != self._persistence.admissions.namespace:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH, safe_details={})
-        view = await self._persistence.admissions.admit_prepared(submission)
+        try:
+            view = await self._persistence.admissions.admit_prepared(submission)
+        except AIError as error:
+            if error.code in {ErrorCode.STORAGE_COMMIT_UNKNOWN, ErrorCode.STORAGE_RECOVERY_REQUIRED}:
+                cause = error.__cause__
+                _logger.warning(
+                    "Graph admission unconfirmed: graph=%r operation_id=%r code=%s cause_type=%s cause_code=%s",
+                    graph_id, error.operation_id, error.code.value,
+                    type(cause).__name__ if cause is not None else None,
+                    cause.code.value if isinstance(cause, AIError) else None,
+                )
+            raise
         # CANCELLED can be a pre-admission fence or an admitted terminal graph.
         durable_admitted = view.status is not TaskStatus.CANCELLED
         try:
@@ -479,10 +490,14 @@ class DefaultTaskGraphService(TaskGraphService):
             )
             if durable_admission is None:
                 if view.status is not TaskStatus.CANCELLED:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"reason": "admission_record_missing"},
+                    )
                 durable_ref = await self._persistence.admissions.get_submission_ref(graph_id, tenant_id=tenant_id)
                 if durable_ref is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"reason": "submission_cancel_fence_missing"},
+                    )
                 return TaskSubmissionResult(
                     durable_ref, False, TaskGraphResult(graph_id, TaskStatus.CANCELLED),
                 )
@@ -915,7 +930,11 @@ class DefaultTaskGraphService(TaskGraphService):
                     if node_state is None:
                         raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={})
                 if not _terminal(node_state.status):
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+                    raise AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "graph_recovery", "reason": "node_cancellation_not_terminal",
+                                      "node_status": node_state.status.value},
+                    )
                 settled_cancel = await self._record_success(
                     cancel_operation,
                     tenant_id,
@@ -995,7 +1014,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     raise
                 view = current
         if view.status is TaskStatus.RECOVERY_REQUIRED:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED, safe_details={})
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "graph_recovery", "reason": "graph_still_requires_recovery"},
+            )
 
         if view.status is TaskStatus.CANCELLED:
             await self._cleanup_graph_runtime(view, request.principal)
@@ -2440,7 +2462,13 @@ class DefaultTaskGraphService(TaskGraphService):
                 raise error
             raise AIError(
                 ErrorCode.INTERNAL_ERROR,
-                safe_details={"phase": "task_cancel_readback"},
+                safe_details={
+                    "phase": "task_cancel_readback",
+                    "reason": "readback_failed",
+                    "cancel_exception_type": type(error).__name__,
+                    "readback_exception_type": type(reload_error).__name__,
+                    **({"readback_code": reload_error.code.value} if isinstance(reload_error, AIError) else {}),
+                },
             ) from reload_error
         if view is None:
             await self._record_failure(
@@ -2516,7 +2544,7 @@ class DefaultTaskGraphService(TaskGraphService):
         await self._record_effect_unknown(operation, tenant_id)
         raise AIError(
             ErrorCode.INTERNAL_ERROR,
-            safe_details={"phase": "task_cancel"},
+            safe_details={"phase": "task_cancel", "exception_type": type(error).__name__},
         ) from error
 
     async def _raise_cancel_cleanup_error(
@@ -2853,7 +2881,7 @@ def _task_service_failure(
         )
     return AIError(
         ErrorCode.STORAGE_RECOVERY_REQUIRED,
-        safe_details=details,
+        safe_details={**details, "exception_type": type(error).__name__},
     )
 
 
