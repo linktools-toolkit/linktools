@@ -453,7 +453,10 @@ class _RecoveryCoordinator:
             or current.recovery_state is not ExecutionRecoveryState.ACTIVE
             or current.recovery.agent_run_id is None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "repository_instruction_commit", "reason": "active_recovery_owner_missing"},
+            )
         persisted_overlay = await self._port.load_repository_instructions(
             current.recovery.repository_instruction_overlay
         )
@@ -465,7 +468,10 @@ class _RecoveryCoordinator:
             current, next_overlay, producer_generation=producer_generation,
         )
         if committed.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "repository_instruction_commit", "reason": "committed_recovery_checkpoint_missing"},
+            )
         committed_overlay = await self._port.load_repository_instructions(
             committed.recovery.repository_instruction_overlay
         )
@@ -474,7 +480,10 @@ class _RecoveryCoordinator:
             committed_overlay is None
             or not _repository_instructions_contain(committed_overlay, next_overlay)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "repository_instruction_commit", "reason": "saved_instruction_overlay_mismatch"},
+            )
         _logger.info(
             "repository instructions extended: execution=%s step=%s tool_call=%s",
             execution.execution_id,
@@ -497,7 +506,10 @@ class _RecoveryCoordinator:
             execution.execution_id, tenant_id=self._port.tenant_id,
         )
         if current is None or current.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_pause", "reason": "active_execution_or_recovery_missing"},
+            )
         if current.status is ExecutionStatus.CANCELLING:
             raise asyncio.CancelledError
         if current.status in {
@@ -592,7 +604,10 @@ class _RecoveryCoordinator:
             producer_generation=producer_generation,
         )
         if committed.status is not ExecutionStatus.WAITING_DEFERRED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_pause", "reason": "waiting_state_not_committed"},
+            )
         _logger.info(
             "deferred execution checkpoint committed: execution=%s approvals=%s calls=%s",
             current.execution_id,
@@ -742,14 +757,20 @@ class _RecoveryCoordinator:
             if (producer_generation is None
                     or expected_revision != admitted_execution.revision
                     or execution.execution_id != admitted_execution.execution_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_reconciliation", "reason": "admitted_execution_identity_revision_or_generation_mismatch"},
+                )
             execution = await self._port._load_admitted_recovery_execution(
                 admitted_execution, producer_generation=producer_generation,
                 recovery_operation=recovery_operation,
             )
             expected_revision = execution.revision
         if execution.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_reconciliation", "reason": "recovery_checkpoint_missing"},
+            )
         if expected_revision is not None and execution.revision != expected_revision:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if not allow_active_recovery and not (
@@ -777,7 +798,10 @@ class _RecoveryCoordinator:
                     ExecutionRecoveryState.WAITING,
                 }
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_reconciliation", "reason": "recovery_required_checkpoint_state_invalid"},
+                )
             return False
         if (
             execution.status
@@ -942,7 +966,10 @@ class _RecoveryCoordinator:
             )
         elif execution.recovery_state is ExecutionRecoveryState.WAITING:
             if execution.status is not ExecutionStatus.WAITING_DEFERRED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_relaunch", "reason": "execution_not_waiting_deferred"},
+                )
             resume = await self.reconcile_waiting_deferred(
                 execution,
                 binding=resolved_binding,
@@ -957,14 +984,20 @@ class _RecoveryCoordinator:
             )
         elif execution.recovery_state is ExecutionRecoveryState.ACTIVE:
             if execution.status is not ExecutionStatus.STARTED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_relaunch", "reason": "active_checkpoint_execution_not_started"},
+                )
             await self._port._restore_recovery_idempotency(
                 execution,
                 identity,
                 expected_status=IdempotencyStatus.STARTED,
             )
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_relaunch", "reason": "unexpected_recovery_state"},
+            )
         request = ExecutionRequest(
             user_prompt=await self._port.restore_user_input(execution),
             principal=principal,
@@ -1039,7 +1072,10 @@ class _RecoveryCoordinator:
             )
             latest = await self._port.load_execution(execution_id, tenant_id=tenant_id)
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_recovery", "reason": "waiting_execution_readback_missing"},
+                )
             if not launched and (
                 latest.status is ExecutionStatus.CANCELLING
                 or self._deferred_attempt_advanced(current, latest)
@@ -1049,7 +1085,10 @@ class _RecoveryCoordinator:
         if current.status is ExecutionStatus.FINALIZING or _is_standalone_prepared_terminal(current):
             if (current.recovery is None or current.recovery.terminal_handoff is None
                     or current.recovery.handoff_phase is RecoveryHandoffPhase.NONE):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_recovery", "reason": "terminal_handoff_missing"},
+                )
             if recovery_operation is not None:
                 await self._port._admit_recovery_without_producer(current, recovery_operation)
             return await self._port._reconcile_handoff(current), False
@@ -1097,7 +1136,10 @@ class _RecoveryCoordinator:
             }
             or current.recovery.handoff_phase is not RecoveryHandoffPhase.NONE
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_recovery", "reason": "resumable_checkpoint_state_invalid"},
+            )
         cancel_operations = await self._port._pending_cancel_operations(
             execution_id,
             tenant_id=tenant_id,
@@ -1134,7 +1176,10 @@ class _RecoveryCoordinator:
             )
             latest = await self._port.load_execution(execution_id, tenant_id=tenant_id)
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_resume", "reason": "admitted_execution_readback_missing"},
+                )
             if (
                 recovery_operation is not None and not launched
                 and latest.status not in {ExecutionStatus.CANCELLED, ExecutionStatus.FAILED}
@@ -1164,7 +1209,10 @@ class _RecoveryCoordinator:
             tenant_id=tenant_id,
         )
         if latest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_resume", "reason": "resumed_execution_readback_missing"},
+            )
         if (
             recovery_operation is not None and not launched
             and latest.status not in {ExecutionStatus.CANCELLED, ExecutionStatus.FAILED}
@@ -1186,7 +1234,10 @@ class _RecoveryCoordinator:
             execution.execution_id, tenant_id=self._port.tenant_id,
         )
         if current is None or current.recovery is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_reconciliation", "reason": "execution_or_recovery_missing"},
+            )
         if current.status is ExecutionStatus.CANCELLING:
             return None
         if self._deferred_attempt_advanced(execution, current):
@@ -1197,7 +1248,10 @@ class _RecoveryCoordinator:
             or current.recovery_state is not ExecutionRecoveryState.WAITING
             or current.recovery.pending_tools is None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_reconciliation", "reason": "waiting_state_or_pending_tools_mismatch"},
+            )
         continuation = current.recovery.pending_tools
         resolved = await self._load_deferred_results(current, continuation)
         if resolved is None:
@@ -1207,7 +1261,10 @@ class _RecoveryCoordinator:
             continuation.source_agent_run_id, execution=current,
         )
         if checkpoint.output_retries_used is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_reconciliation", "reason": "output_retry_count_missing"},
+            )
         binding = await self._port.validate_recovery_inputs(current, binding=binding)
         try:
             resumed_execution = await self._port.claim_deferred_resume(
@@ -1246,7 +1303,10 @@ class _RecoveryCoordinator:
                 tenant_id=self._port.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_approval", "reason": "approval_record_missing"},
+                )
             if record.status is ApprovalStatus.PENDING:
                 return None
             arguments = await self._port.read_deferred_payload(
@@ -1268,7 +1328,10 @@ class _RecoveryCoordinator:
                     message=record.decision_message or "The tool call was denied."
                 )
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_approval", "reason": "unexpected_approval_state"},
+                )
             deferred_results.metadata[pending.tool_call_id] = dict(
                 record.resolution_metadata
             )
@@ -1285,13 +1348,22 @@ class _RecoveryCoordinator:
                 tenant_id=self._port.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_external_call", "reason": "external_call_record_missing"},
+                )
             if record.status is ExternalCallStatus.PENDING:
                 return None
             if record.status is not ExternalCallStatus.SUPPLIED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_external_call", "reason": "result_not_supplied"},
+                )
             if record.result_payload is None or record.resolution_kind is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_external_call", "reason": "result_payload_or_resolution_missing"},
+                )
             result = await self._port.read_deferred_payload(record.result_payload)
             if not settled_only:
                 await self._port.settle_external_tool_result(
@@ -1301,14 +1373,23 @@ class _RecoveryCoordinator:
                 deferred_results.calls[pending.tool_call_id] = result
             elif record.resolution_kind == "retry":
                 if not isinstance(result, str):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "deferred_external_call", "reason": "retry_result_not_text"},
+                    )
                 deferred_results.calls[pending.tool_call_id] = PydanticToolControlCapability.build_model_retry(result)
             elif record.resolution_kind == "failed":
                 if not isinstance(result, str):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "deferred_external_call", "reason": "failed_result_not_text"},
+                    )
                 deferred_results.calls[pending.tool_call_id] = PydanticToolControlCapability.build_tool_failed(result)
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_external_call", "reason": "unrecognized_resolution_kind"},
+                )
             deferred_results.metadata[pending.tool_call_id] = dict(
                 record.resolution_metadata
             )
@@ -1321,10 +1402,16 @@ class _RecoveryCoordinator:
     ) -> _DeferredResume:
         if (execution.recovery_state is not ExecutionRecoveryState.ACTIVE
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_resume", "reason": "active_checkpoint_or_pending_tools_missing"},
+            )
         resolved = await self._load_deferred_results(execution, execution.recovery.pending_tools)
         if resolved is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "deferred_resume", "reason": "resolved_results_missing"},
+            )
         return _DeferredResume(
             execution, history, resolved, producer_generation, binding, output_retries_used,
         )
@@ -1376,7 +1463,10 @@ class _RecoveryCoordinator:
             )
             for execution in page.items:
                 if execution.recovery_state is ExecutionRecoveryState.COMPLETED:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_reconciliation", "reason": "unresolved_execution_has_completed_checkpoint"},
+                    )
                 try:
                     await self.reconcile_execution(
                         execution, allow_active_recovery=allow_active_recovery,

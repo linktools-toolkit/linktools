@@ -49,8 +49,8 @@ _FIELDS = {
 _IDENTITIES = {"turn_session": "session_key", "turn_request": "request_key", "turn_execution": "execution_id"}
 
 
-def _integrity() -> AIError:
-    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+def _integrity(reason: str) -> AIError:
+    return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"phase": "turn_lease", "reason": reason})
 
 
 def _text(value: object) -> str:
@@ -97,7 +97,7 @@ class _TurnRecords:
         try:
             data = record.data
             if record.kind not in _KINDS or set(data) != _FIELDS[record.kind] or type(data["format"]) is not int or data["format"] != 1:
-                raise _integrity()
+                raise _integrity("lease_record_kind_fields_or_format_mismatch")
             for key in _FIELDS[record.kind] - {"format", "fence", "cancel_requested"}:
                 if record.kind == "turn_session" and key in {"execution_id", "request_key"} and data[key] is None:
                     continue
@@ -105,33 +105,33 @@ class _TurnRecords:
             expected = self.make(record.kind, data, state=record.state)
             if (record.key != expected.key or record.scope_key != expected.scope_key
                     or record.parent_key is not None or record.sort_key != expected.sort_key):
-                raise _integrity()
+                raise _integrity("lease_record_key_scope_or_sort_order_mismatch")
             if record.kind == "turn_session":
                 if record.state == "IDLE":
                     if (data["execution_id"] is not None or data["request_key"] is not None
                             or record.lease_owner is not None or record.lease_expires_at is not None):
-                        raise _integrity()
+                        raise _integrity("idle_session_has_execution_request_or_live_lease")
                 elif (record.state != "ACTIVE" or data["execution_id"] is None or data["request_key"] is None
                       or not record.lease_owner or record.lease_fence < 1 or record.lease_expires_at is None):
-                    raise _integrity()
+                    raise _integrity("active_session_missing_execution_request_or_live_lease")
             else:
                 if record.state not in {"ACTIVE", "RETIRED"} or (
                     record.lease_owner is not None or record.lease_fence != 0 or record.lease_expires_at is not None
                 ):
-                    raise _integrity()
+                    raise _integrity("non_session_record_has_lease_metadata")
             if record.kind == "turn_execution":
                 if (isinstance(data["fence"], bool) or not isinstance(data["fence"], int) or data["fence"] < 1
                         or not isinstance(data["cancel_requested"], bool)
                         or data["receipt_kind"] not in {"claim", "renew", "cancel", "release", "expire"}):
-                    raise _integrity()
+                    raise _integrity("execution_receipt_fence_cancel_flag_or_kind_invalid")
                 receipt_kind = data["receipt_kind"]
                 if (record.state == "ACTIVE" and receipt_kind not in {"claim", "renew", "cancel"}
                         or record.state == "RETIRED" and receipt_kind not in {"release", "expire"}
                         or receipt_kind == "cancel" and not data["cancel_requested"]
                         or receipt_kind == "claim" and (data["receipt_id"] != data["token"] or data["cancel_requested"])):
-                    raise _integrity()
+                    raise _integrity("execution_receipt_state_inconsistent_with_kind")
         except (KeyError, TypeError, ValueError) as error:
-            raise _integrity() from error
+            raise _integrity("lease_record_fields_invalid") from error
         return record
 
     def graph(self, execution: StoredRecord, request: StoredRecord, session: StoredRecord) -> _Graph:
@@ -142,7 +142,7 @@ class _TurnRecords:
                 or any(e[key] != r[key] for key in ("scope", "session_key", "request_key", "request_digest", "execution_id"))
                 or any(e[key] != s[key] for key in ("scope", "session_key", "request_key", "execution_id"))
                 or session.lease_owner != e["token"] or session.lease_fence != e["fence"]):
-            raise _integrity()
+            raise _integrity("lease_records_disagree_on_execution_request_scope_or_owner")
         return _Graph(execution, request, session)
 
 
@@ -171,7 +171,10 @@ class _ClockedRecordReader(Protocol):
 
 class _TurnGraphReadError(AIError):
     def __init__(self, anchor: StoredRecord) -> None:
-        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        super().__init__(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "turn_lease_read", "reason": "turn_lease_graph_not_available_for_anchor"},
+        )
         self.anchor = anchor
 
 
@@ -349,7 +352,7 @@ class StateTurnCoordination:
             for kind, key in keys.items():
                 record = found.get(key)
                 if record is None:
-                    raise _integrity()
+                    raise _integrity("claimed_lease_record_set_incomplete")
                 records[kind] = self._records.validate(record)
             return self._records.graph(records["turn_execution"], records["turn_request"], records["turn_session"])
         except AIError as error:
@@ -747,7 +750,7 @@ class StateTurnCoordination:
         for key, graph in sorted(graphs.items()):
             guarded, live = protected[key]
             if live:
-                raise _integrity()
+                raise _integrity("session_lease_still_live_during_expiration")
             retired = await self._retire(tx, replace(graph, session=guarded), receipt=token, kind="expire")
             if key == self._records.key(local_scope, "turn_session", session_key):
                 session = retired
@@ -930,7 +933,7 @@ def validate_turn_records(records: Sequence[StoredRecord], *, namespace: str, te
     owned = tuple(record for record in records if record.kind in _KINDS)
     values = {record.key: codec.validate(record) for record in owned}
     if len(values) != len(owned):
-        raise _integrity()
+        raise _integrity("duplicate_lease_record_keys")
     for record in values.values():
         if record.state != "ACTIVE":
             if record.kind == "turn_request":
@@ -940,17 +943,17 @@ def validate_turn_records(records: Sequence[StoredRecord], *, namespace: str, te
                     execution.data[key] != record.data[key]
                     for key in ("scope", "session_key", "request_key", "request_digest", "execution_id")
                 ):
-                    raise _integrity()
+                    raise _integrity("request_and_execution_receipts_disagree")
             continue
         scope = _text(record.data["scope"])
         execution = (record if record.kind == "turn_execution" else
                      values.get(codec.key(scope, "turn_execution", _text(record.data["execution_id"])) ))
         if execution is None:
-            raise _integrity()
+            raise _integrity("active_lease_execution_missing")
         request = values.get(codec.key(scope, "turn_request", _text(execution.data["request_key"])))
         session = values.get(codec.key(scope, "turn_session", _text(execution.data["session_key"])))
         if request is None or session is None:
-            raise _integrity()
+            raise _integrity("active_lease_request_or_session_missing")
         codec.graph(execution, request, session)
 
 

@@ -186,7 +186,10 @@ class PendingTurnCoordination:
         if coordination.lease is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if record.execution_id != coordination.execution_id or not self._is_pending(record):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_coordination", "reason": "published_execution_not_pending_or_wrong_id"},
+            )
         if self._cache is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,

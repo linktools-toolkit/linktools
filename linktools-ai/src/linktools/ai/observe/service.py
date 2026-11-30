@@ -180,7 +180,10 @@ class MetricsService:
             )
             existing = correlation.get(normalized_key)
             if existing is not None and existing != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "observation_enrichment", "reason": "execution_correlation_value_conflict"},
+                )
             correlation[normalized_key] = value
 
         raw_dimensions = dict(observation.dimensions)
@@ -188,7 +191,10 @@ class MetricsService:
         for key, value in raw_dimensions.items():
             existing = dimensions.get(key)
             if existing is not None and existing != value:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "observation_enrichment", "reason": "task_correlation_value_conflict"},
+                )
             dimensions[key] = value
 
         if correlation == raw and dimensions == raw_dimensions:

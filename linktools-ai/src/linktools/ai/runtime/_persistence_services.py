@@ -146,7 +146,10 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
     ) -> dict[str, Any]:
         self._bound_capture()
         if call.tool_call_id in self._tool_started_ns:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_timing", "reason": "duplicate_tool_start"},
+            )
         self._tool_started_ns[call.tool_call_id] = monotonic_ns()
         await self._bound_capture().recorder.record_tool_start(call, ctx.run_step)
         return args
@@ -164,7 +167,10 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         self._bound_capture()
         started_ns = self._tool_started_ns.pop(call.tool_call_id, None)
         if started_ns is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_timing", "reason": "completion_without_tool_start"},
+            )
         metadata = self._tool_request_metadata(call.tool_call_id)
         metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
         self._bound_capture().recorder.remember_tool_execution(
@@ -186,7 +192,10 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         self._bound_capture()
         started_ns = self._tool_started_ns.pop(call.tool_call_id, None)
         if started_ns is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "tool_timing", "reason": "failure_without_tool_start"},
+            ) from error
         metadata = self._tool_request_metadata(call.tool_call_id)
         metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
         if isinstance(error, AIError):

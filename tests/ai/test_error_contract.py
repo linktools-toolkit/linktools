@@ -385,6 +385,7 @@ async def test_tool_failure_requires_inline_byte_payload(payload: StoredPayload)
 
 @pytest.mark.parametrize("code", (
     ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN, ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.STORAGE_INTEGRITY_ERROR,
     ErrorCode.TOOL_EFFECT_UNKNOWN, ErrorCode.TASK_EFFECT_UNKNOWN,
 ))
 def test_fallback_codes_require_message_or_safe_details(code: ErrorCode) -> None:
@@ -405,6 +406,7 @@ def test_non_fallback_codes_allow_omitting_safe_details() -> None:
 
 @pytest.mark.parametrize("code", (
     ErrorCode.INTERNAL_ERROR, ErrorCode.STORAGE_COMMIT_UNKNOWN, ErrorCode.EXECUTION_START_UNKNOWN,
+    ErrorCode.STORAGE_INTEGRITY_ERROR,
     ErrorCode.TOOL_EFFECT_UNKNOWN, ErrorCode.TASK_EFFECT_UNKNOWN,
 ))
 def test_durable_errors_without_original_details_keep_their_code(code: ErrorCode) -> None:

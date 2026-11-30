@@ -477,7 +477,10 @@ def _encode_v1_task_node_fields(
         "failure_policy": value.failure_policy,
     }
     if value.output_type is not None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_output_type_not_durable"},
+        )
     if value.input_refs:
         fields["input_refs"] = [
             [
@@ -543,24 +546,42 @@ def _decode_v1_task_node(
     )
     keys = set(raw_fields)
     if not required.issubset(keys):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_required_fields_missing"},
+        )
     raw_refs = raw_fields.get("input_refs", [])
     if not isinstance(raw_refs, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_input_refs_not_list"},
+        )
     input_refs: dict[str, TaskResultRef | TaskNodeResultRef] = {}
     for item in raw_refs:
         if not isinstance(item, list) or len(item) != 2:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "task_node_input_ref_not_pair"},
+            )
         name, raw_reference = item
         if not isinstance(name, str) or not isinstance(raw_reference, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "task_node_input_ref_name_or_record_invalid"},
+            )
         if set(raw_reference) == {"node_id"}:
             if name in input_refs:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "duplicate_node_input_reference"},
+                )
             try:
                 input_refs[name] = TaskNodeResultRef(raw_reference["node_id"])
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "node_input_reference_invalid"},
+                ) from error
             continue
         _require_required_keys(
             raw_reference,
@@ -570,7 +591,10 @@ def _decode_v1_task_node(
         )
         try:
             if name in input_refs:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "duplicate_input_reference"},
+                )
             input_refs[name] = TaskResultRef(
                 cast(str, _decode_domain(raw_reference["namespace"], str, codec)),
                 cast(str, _decode_domain(raw_reference["tenant_id"], str, codec)),
@@ -579,7 +603,10 @@ def _decode_v1_task_node(
                 cast(str, _decode_domain(raw_reference["result_digest"], str, codec)),
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "task_input_reference_invalid"},
+            ) from error
     timeout_seconds = _decode_domain(
         raw_fields.get("timeout_seconds"), float | None, codec, persisted=persisted,
     )
@@ -589,7 +616,10 @@ def _decode_v1_task_node(
     )
     output_contract = raw_fields.get("output_contract")
     if output_contract is not None and not isinstance(output_contract, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_output_contract_not_object"},
+        )
     optional = frozenset(
         {
             "input_refs",
@@ -604,7 +634,10 @@ def _decode_v1_task_node(
         }
     )
     if keys - required - optional:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_unknown_fields"},
+        )
     effect_policy = raw_fields.get("effect_policy", "none")
     reconcile = raw_fields.get("reconcile", False)
     dependency_policy = raw_fields["dependency_policy"]
@@ -615,10 +648,16 @@ def _decode_v1_task_node(
         or not isinstance(dependency_policy, str)
         or not isinstance(failure_policy, str)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_policy_fields_invalid"},
+        )
     semantics = raw_fields["input_semantics"]
     if not isinstance(semantics, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_node_semantics_not_text"},
+        )
     if semantics not in {"json-v1", "agent-task-input-v1"}:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     node_type = AgentTaskNode if semantics == "agent-task-input-v1" else TaskNode
@@ -796,7 +835,10 @@ def _decode_v1_task_result(
     keys = frozenset(raw_fields)
     base = frozenset({"graph_id", "node_id", "result_digest"})
     if keys != base | {"execution_id"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "task_result_execution_fields_invalid"},
+        )
     execution_id = cast(
         str,
         _decode_domain(
@@ -931,7 +973,10 @@ def _decode_v1_stored_payload(
         )),
     )
     if encoding == "json" and payload.inline_json_text() != encoded:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "stored_json_payload_not_canonical"},
+        )
     return payload
 
 
@@ -978,7 +1023,10 @@ def _decode_v1_stored_user_input(
             cast(Mapping[str, JsonValue] | None, view),
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "stored_user_input_fields_invalid"},
+        ) from error
 
 
 _EXECUTION_OUTCOME_FIELDS = {
@@ -996,17 +1044,26 @@ _RESULT_OUTCOME_FIELDS = {
 def _execution_outcome_source(raw_fields: Mapping[str, object]) -> dict[str, object]:
     result = raw_fields.get("result")
     if not isinstance(result, Mapping) or result.get("$dataclass") != "result_record":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_result_discriminator_invalid"},
+        )
     result_fields = result.get("fields")
     if not isinstance(result_fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_result_fields_not_object"},
+        )
     try:
         return {
             **{name: raw_fields[source] for name, source in _EXECUTION_OUTCOME_FIELDS.items()},
             **{name: result_fields[source] for name, source in _RESULT_OUTCOME_FIELDS.items()},
         }
     except KeyError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_result_required_field_missing"},
+        ) from error
 
 
 def _execution_outcome_fields(raw_fields: Mapping[str, object]) -> Mapping[str, object] | None:
@@ -1080,10 +1137,16 @@ def decode_execution_terminal_details(payload: StoredPayload | None) -> Mapping[
     if payload is None:
         return {"safe_error_details": _encode_persisted_domain({}), "error_diagnostics": None}
     if not isinstance(payload, StoredPayload) or payload.kind != "inline" or payload.encoding != "json":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "terminal_details_not_inline_json"},
+        )
     details = payload.decode()
     if not isinstance(details, Mapping) or set(details) != {"safe_error_details", "error_diagnostics"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "terminal_detail_fields_invalid"},
+        )
     return details
 
 
@@ -1091,7 +1154,10 @@ def _execution_terminal_fields(raw_fields: Mapping[str, object], codec: "_Versio
     if "terminal_details" not in raw_fields:
         return raw_fields
     if "safe_error_details" in raw_fields or "error_diagnostics" in raw_fields:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "terminal_details_present_in_two_owners"},
+        )
     payload = _decode_domain(raw_fields["terminal_details"], StoredPayload | None, codec, persisted=persisted)
     details = decode_execution_terminal_details(payload)
     return {**{name: item for name, item in raw_fields.items() if name != "terminal_details"}, **details}
@@ -1101,19 +1167,34 @@ def _decode_v1_execution_record(
     raw_fields: Mapping[str, object], codec: "_VersionCodec", persisted: bool,
 ) -> ExecutionRecord:
     if "runtime_policy" in raw_fields or "runtime_overrides" in raw_fields:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "runtime_policy_not_separated_from_execution_record",
+            },
+        )
     raw_fields = _execution_terminal_fields(raw_fields, codec, persisted=persisted)
     outcome = _execution_outcome_fields(raw_fields)
     if outcome is not None and "execution_result" in outcome:
         if not persisted or outcome["execution_result"] is not True:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "invalid_external_execution_result_marker"},
+            )
         source = _execution_outcome_source(raw_fields)
         source_domain = _decode_domain(
             outcome.get("object_source_domain"), PersistenceDomain | None, codec, persisted=persisted,
         )
         if (set(outcome).intersection(source)
                 or source_domain not in {None, PersistenceDomain.EXECUTION}):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_result_overlaps_owner_or_wrong_domain",
+                },
+            )
         raw_fields = _replace_execution_outcome_fields(raw_fields, {
             **{name: item for name, item in outcome.items() if name != "execution_result"}, **source,
         })
@@ -1298,11 +1379,17 @@ def _require_required_keys(
 
 def _unwrap_tagged_list(value: object, tag: str) -> list[object]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "tagged_collection_not_object"},
+        )
     _require_required_keys(value, frozenset({tag}))
     items = value[tag]
     if not isinstance(items, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "tagged_collection_items_not_list"},
+        )
     return items
 
 
@@ -1389,7 +1476,10 @@ def _decode_record_sort(value: str) -> bytes:
 
 def decode_record(value: Mapping[str, JsonValue]) -> StoredRecord:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "record_envelope_not_object"},
+        )
     current_keys = frozenset(
         {
             "key",
@@ -1407,11 +1497,17 @@ def decode_record(value: Mapping[str, JsonValue]) -> StoredRecord:
     _require_required_keys(value, current_keys)
     lease = value["lease"]
     if not isinstance(lease, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "record_lease_not_object"},
+        )
     _require_required_keys(lease, frozenset({"owner", "fence", "expires_at"}))
     data = value["data"]
     if not isinstance(data, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "record_data_not_object"},
+        )
     try:
         record = StoredRecord(
             _record_key_wire(_string(value, "key")),
@@ -1429,7 +1525,10 @@ def decode_record(value: Mapping[str, JsonValue]) -> StoredRecord:
             payload_bytes=None if value.get("payload_bytes") is None else base64.b64decode(value["payload_bytes"], validate=True),
         )
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "record_fields_invalid"},
+        ) from error
     return record
 
 
@@ -1447,7 +1546,10 @@ def encode_fact(fact: StoredFact) -> dict[str, JsonValue]:
 
 def decode_fact(value: Mapping[str, JsonValue]) -> StoredFact:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "fact_envelope_not_object"},
+        )
     _require_required_keys(
         value,
         frozenset(
@@ -1456,7 +1558,10 @@ def decode_fact(value: Mapping[str, JsonValue]) -> StoredFact:
     )
     data = value["data"]
     if not isinstance(data, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "fact_data_not_object"},
+        )
     try:
         return StoredFact(
             _stream_key_wire(_string(value, "stream")),
@@ -1468,7 +1573,10 @@ def decode_fact(value: Mapping[str, JsonValue]) -> StoredFact:
             dict(data),
         )
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "fact_fields_invalid"},
+        ) from error
 
 
 def encode_operation(operation: StoredOperation) -> dict[str, JsonValue]:
@@ -1484,14 +1592,20 @@ def encode_operation(operation: StoredOperation) -> dict[str, JsonValue]:
 
 def decode_operation(value: Mapping[str, JsonValue]) -> StoredOperation:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "operation_envelope_not_object"},
+        )
     _require_required_keys(
         value,
         frozenset({"key", "stream", "sequence", "state", "compactable", "data"}),
     )
     data = value["data"]
     if not isinstance(data, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "operation_data_not_object"},
+        )
     try:
         return StoredOperation(
             _operation_key_wire(_string(value, "key")),
@@ -1502,7 +1616,10 @@ def decode_operation(value: Mapping[str, JsonValue]) -> StoredOperation:
             dict(data),
         )
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "operation_fields_invalid"},
+        ) from error
 
 
 def wire_type_id(value: DomainT | type[DomainT]) -> str:
@@ -1570,7 +1687,10 @@ def _decode_external(
         except AIError:
             raise
         except (TypeError, ValueError, KeyError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "external_contract_fields_invalid"},
+            ) from error
     if target in (ModelRequest, ModelResponse):
         try:
             raw = canonical_json_bytes([cast(JsonValue, value)])
@@ -1578,12 +1698,21 @@ def _decode_external(
         except AIError:
             raise
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "model_message_decode_failed"},
+            ) from error
         if len(messages) != 1 or not isinstance(messages[0], target):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "model_message_count_or_type_mismatch"},
+            )
         return messages[0]
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "external_wire_value_not_object"},
+        )
     if target in (IdempotencyTerminalUpdate, OperationTerminalUpdate):
         declared = _dataclass_fields(target)
         _require_required_keys(value, frozenset(declared))
@@ -1750,19 +1879,28 @@ def _execution_projection_fields(value: Mapping[str, JsonValue]) -> tuple[Mappin
     payload = envelope.value.get("payload")
     if (envelope.value.get("type") != "execution_record" or not isinstance(payload, Mapping)
             or payload.get("$dataclass") != "execution_record"):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_projection_discriminator_invalid"},
+        )
     _require_required_keys(payload, frozenset({"$dataclass", "schema", "fields"}))
     if type(payload["schema"]) is not int or payload["schema"] != envelope.version:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     source = payload["fields"]
     if not isinstance(source, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_projection_fields_not_object"},
+        )
     return source, codec
 
 
 def _execution_projection_field(source: Mapping[str, JsonValue], name: str, codec: _VersionCodec) -> object:
     if name in EXECUTION_POLICY_FIELDS and "runtime_policy" in source:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "runtime_policy_in_projection_not_expanded"},
+        )
     if name in {"safe_error_details", "error_diagnostics"}:
         source = _execution_terminal_fields(source, codec, persisted=True)
     target, _init = _dataclass_fields(ExecutionRecord)[name]
@@ -1770,13 +1908,19 @@ def _execution_projection_field(source: Mapping[str, JsonValue], name: str, code
         try:
             return _decode_domain(source[name], target, codec, persisted=True)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "execution_projection_field_decode_failed"},
+            ) from error
     declaration = next(field for field in fields(ExecutionRecord) if field.name == name)
     if declaration.default is not MISSING:
         return declaration.default
     if declaration.default_factory is not MISSING:
         return declaration.default_factory()
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(
+        ErrorCode.STORAGE_INTEGRITY_ERROR,
+        safe_details={"phase": "persistence_codec", "reason": "required_execution_projection_field_missing"},
+    )
 
 
 def execution_prepared_handoff_candidate(value: Mapping[str, JsonValue]) -> bool:
@@ -1811,11 +1955,20 @@ def _execution_prepared_handoff_fields(source: Mapping[str, JsonValue], codec: _
             if ((phase is RecoveryHandoffPhase.NONE and terminal is not None)
                     or (phase is RecoveryHandoffPhase.PREPARED and terminal is None)
                     or (phase is not RecoveryHandoffPhase.NONE and pending is not None)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "prepared_handoff_phase_or_terminal_inconsistent",
+                    },
+                )
             handoff = phase is RecoveryHandoffPhase.PREPARED
         return handoff
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "prepared_handoff_fields_invalid"},
+        ) from error
 
 
 def decode_execution_retention(value: Mapping[str, JsonValue]) -> ExecutionRetentionRecord:
@@ -1828,10 +1981,19 @@ def decode_execution_retention(value: Mapping[str, JsonValue]) -> ExecutionReten
             for field in fields(ExecutionRetentionRecord) if field.name != "recovery_handoff"
         }, recovery_handoff=handoff)
         if result.revision < 0 or not result.execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_retention_identity_or_revision_invalid",
+                },
+            )
         return result
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_retention_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_result(value: Mapping[str, JsonValue], *, codec: _VersionCodec | None = None) -> ExecutionResultRecord:
@@ -1843,7 +2005,10 @@ def decode_execution_result(value: Mapping[str, JsonValue], *, codec: _VersionCo
             for field in fields(ExecutionResultRecord)
         })
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_result_projection_decode_failed"},
+        ) from error
 
 
 def decode_tool_operation_metadata(value: Mapping[str, JsonValue]) -> ToolOperationMetadata:
@@ -1867,7 +2032,10 @@ def decode_tool_operation_metadata(value: Mapping[str, JsonValue]) -> ToolOperat
         status = _decode_domain(fields["status"], ToolOperationStatus, codec, persisted=True)
         return ToolOperationMetadata(*identities, status)
     except (ValueError, TypeError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "tool_operation_metadata_decode_failed"},
+        ) from error
 
 
 def decode_execution_observation(value: Mapping[str, JsonValue]) -> ExecutionObservationRecord:
@@ -1881,7 +2049,10 @@ def decode_execution_observation(value: Mapping[str, JsonValue]) -> ExecutionObs
             raise ValueError("invalid agent run sequence")
         return ExecutionObservationRecord(**values)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_observation_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_membership(value: Mapping[str, JsonValue]) -> ExecutionMembershipRecord:
@@ -1900,7 +2071,10 @@ def decode_execution_membership(value: Mapping[str, JsonValue]) -> ExecutionMemb
             raise ValueError("invalid execution membership")
         return ExecutionMembershipRecord(**values)
     except (AIError, TypeError, ValueError, AttributeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_membership_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_header(value: Mapping[str, JsonValue], *, tenant_id: str) -> ResourceRef:
@@ -1908,11 +2082,17 @@ def decode_execution_header(value: Mapping[str, JsonValue], *, tenant_id: str) -
     source, codec = _execution_projection_fields(value)
     identity = _execution_projection_field(source, "execution_id", codec)
     if not isinstance(identity, str) or not identity:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_header_id_missing_or_invalid"},
+        )
     try:
         return ResourceRef(ResourceKind.EXECUTION, identity, tenant_id)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_header_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_producer_authority(
@@ -1926,7 +2106,13 @@ def decode_execution_producer_authority(
         overrides = source.get("runtime_overrides", {})
         if (set(source).intersection(EXECUTION_POLICY_FIELDS) or not isinstance(overrides, Mapping)
                 or set(overrides) - set(EXECUTION_POLICY_FIELDS)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_producer_runtime_policy_overrides_invalid",
+                },
+            )
         for name in overrides:
             _execution_projection_field(overrides, name, codec)
     generation = _execution_projection_field(source, "producer_generation", codec)
@@ -1935,7 +2121,13 @@ def decode_execution_producer_authority(
     seal = _execution_projection_field(source, "history_seal_digest", codec)
     if (generation < 0 or claim is not None and (not claim or generation < 1)
             or seal is not None and (len(seal) != 64 or any(char not in "0123456789abcdef" for char in seal))):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "execution_producer_generation_claim_or_seal_invalid",
+            },
+        )
     return generation, status, seal
 
 
@@ -1947,7 +2139,10 @@ def decode_execution_producer_control(
     generation, status, seal = decode_execution_producer_authority(value)
     durable_trace = _execution_projection_field(source, "durable_trace", codec)
     if seal is not None and not durable_trace:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "non_durable_trace_has_producer_seal"},
+        )
     return generation, status, durable_trace, seal
 
 
@@ -1964,7 +2159,10 @@ def decode_execution_event_control(value: Mapping[str, JsonValue]) -> tuple[str,
             raise ValueError("invalid execution event control")
         return identity, sequence, revision
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_event_control_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_control(value: Mapping[str, JsonValue]) -> ExecutionControlRecord:
@@ -1983,7 +2181,10 @@ def decode_execution_control(value: Mapping[str, JsonValue]) -> ExecutionControl
         return ExecutionControlRecord(**values, status=status, producer_generation=generation,
                                       history_seal_digest=seal)
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_control_projection_decode_failed"},
+        ) from error
 
 
 def _validate_execution_view(view: ExecutionView, summary: Mapping[str, JsonValue]) -> None:
@@ -1991,23 +2192,44 @@ def _validate_execution_view(view: ExecutionView, summary: Mapping[str, JsonValu
     if view.budget_scope_id is not None and (
         not isinstance(view.budget_scope_id, str) or not view.budget_scope_id.strip()
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_view_budget_scope_invalid"},
+        )
     if view.revision < 0:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_view_revision_negative"},
+        )
     if summary["kind"] == "agent":
         if view.task_attempt != 0 or view.task_deadline_at is not None or view.task_next_attempt_at is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "agent_execution_view_has_task_attempt_fields"},
+            )
     else:
         if (view.session_id is not None or view.lineage_kind is not ExecutionLineageKind.RUN
                 or view.parent_execution_id is not None or view.parent_invocation_id is not None
                 or view.agent_run_seq != 0
                 or view.task_attempt < 0 or view.task_attempt > summary["max_attempts"]):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "task_execution_view_lineage_invalid"},
+            )
     if view.lineage_kind is ExecutionLineageKind.SUBAGENT:
         if not view.parent_execution_id or not view.parent_invocation_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "subagent_execution_view_parent_identity_missing",
+                },
+            )
     elif view.parent_execution_id is not None or view.parent_invocation_id is not None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "root_execution_view_has_parent_identity"},
+        )
 
 
 def decode_execution_view(value: Mapping[str, JsonValue], *, tenant_id: str) -> tuple[ResourceRef, ExecutionView]:
@@ -2020,21 +2242,36 @@ def decode_execution_view(value: Mapping[str, JsonValue], *, tenant_id: str) -> 
     summary = _execution_binding_summary(_execution_projection_field(source, "binding", codec))
     principal_id = _execution_projection_field(source, "principal_id", codec)
     if not isinstance(principal_id, str) or not principal_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_view_principal_identity_invalid"},
+        )
     result = source.get("result")
     terminal_at = None
     if result is not None:
         if (not isinstance(result, Mapping) or result.get("$dataclass") != "result_record"
                 or not isinstance(result.get("fields"), Mapping)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "execution_view_result_wrapper_invalid"},
+            )
         if type(result.get("schema")) is not int or result["schema"] != codec.version:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         result_fields = result["fields"]
         if "created_at" not in result_fields:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "execution_view_result_timestamp_missing"},
+            )
         terminal_at = _decode_domain(result_fields["created_at"], datetime, codec, persisted=True)
         if terminal_at.tzinfo is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_view_result_timestamp_not_timezone_aware",
+                },
+            )
     try:
         view = ExecutionView(**values,
             agent_id=summary["id"] if summary["kind"] == "agent" else None,
@@ -2044,7 +2281,10 @@ def decode_execution_view(value: Mapping[str, JsonValue], *, tenant_id: str) -> 
         _validate_execution_view(view, summary)
         return ResourceRef(ResourceKind.EXECUTION, view.execution_id, tenant_id, principal_id), view
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_view_projection_decode_failed"},
+        ) from error
 
 
 def decode_execution_metadata(value: Mapping[str, JsonValue], *, tenant_id: str) -> ExecutionMetadataRecord:
@@ -2057,7 +2297,10 @@ def decode_execution_metadata(value: Mapping[str, JsonValue], *, tenant_id: str)
     refs = (None if summary["kind"] == "task" else
             _decode_domain(summary["capability_refs"], tuple[CapabilityRef, ...], codec, persisted=True))
     if values["updated_at"].tzinfo is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_metadata_update_time_not_timezone_aware"},
+        )
     return ExecutionMetadataRecord(view=view, principal_id=header.owner_principal_id,
                                    capability_refs=refs, binding_digest=summary["binding_digest"], **values)
 
@@ -2080,7 +2323,10 @@ def execution_payload_slots(value: object) -> tuple[tuple[tuple[str, ...], Mappi
         return ()
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_payload_owner_fields_not_object"},
+        )
     result = []
     for path in _PAYLOAD_PATHS:
         item = fields
@@ -2090,24 +2336,60 @@ def execution_payload_slots(value: object) -> tuple[tuple[tuple[str, ...], Mappi
             expected = {"stored_user_input": "stored_user_input", "pending_tools": "pending_tool_continuation",
                         "terminal_handoff": "recovery_terminal_handoff", "result": "result_record"}.get(path[-1], "stored_payload")
             if not isinstance(item, Mapping) or item.get("$dataclass") != expected:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "execution_payload_slot_discriminator_mismatch",
+                    },
+                )
             if native_text_reference(item) is not None and path not in {("result", "fields", "output"), ("recovery", "fields", "terminal_handoff", "fields", "output")}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "native_text_reference_in_unsupported_execution_slot",
+                    },
+                )
             if native_user_input_reference(item) is not None and path != ("stored_user_input",):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "native_user_input_reference_in_unsupported_execution_slot",
+                    },
+                )
             if pending_operation_reference(item) is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "pending_operation_reference_outside_pending_arguments",
+                    },
+                )
             result.append((path, item))
             if path == ("recovery", "fields", "pending_tools") and "content" in item["fields"]:
                 arguments = item["fields"].get("arguments")
                 if not isinstance(arguments, Mapping) or set(arguments) != {str(index) for index in range(len(arguments))}:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "persistence_codec", "reason": "pending_arguments_index_map_invalid"},
+                    )
                 for index in range(len(arguments)):
                     argument = arguments[str(index)]
                     if not isinstance(argument, Mapping) or argument.get("$dataclass") != "stored_payload":
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "persistence_codec", "reason": "pending_argument_wrapper_invalid"},
+                        )
                     if native_text_reference(argument) is not None or native_user_input_reference(argument) is not None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "persistence_codec",
+                                "reason": "pending_argument_contains_unsupported_native_reference",
+                            },
+                        )
                     result.append(((*path, "fields", "arguments", str(index)), argument))
     return tuple(result)
 
@@ -2116,17 +2398,29 @@ def native_user_input_reference(value: Mapping) -> NativeUserInputReference | No
     """Recognize a projection only within the declared accepted-input slot."""
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_user_input_fields_not_object"},
+        )
     content = fields.get("content")
     if not isinstance(content, Mapping) or "$native_user_input" not in content:
         return None
     _validate_dataclass_wrapper(value, StoredUserInput, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "native_user_input_reference_has_inline_payload_fields",
+            },
+        )
     try:
         return NativeUserInputReference.from_json(content)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_user_input_reference_fields_invalid"},
+        ) from error
 
 
 def validate_native_user_input(reference: NativeUserInputReference, value: object) -> StoredUserInput:
@@ -2134,7 +2428,10 @@ def validate_native_user_input(reference: NativeUserInputReference, value: objec
 
     if (not isinstance(reference, NativeUserInputReference) or not isinstance(value, StoredUserInput)
             or native_graph_input_content(value) is None):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_user_input_projection_or_content_invalid"},
+        )
     return value
 
 
@@ -2152,36 +2449,54 @@ def restore_native_user_input(reference: NativeUserInputReference, raw: bytes) -
             raise ValueError("native input source is not a user prompt")
         return validate_native_user_input(reference, capture_native_graph_input(part.content, messages[0].metadata))
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_user_input_restore_failed"},
+        ) from error
 
 
 def native_text_reference(value: Mapping) -> NativeTextReference | None:
     """Recognize a projection only inside its declared result payload slot."""
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_text_fields_not_object"},
+        )
     content = fields.get("content")
     if not isinstance(content, Mapping) or "$native_text" not in content:
         return None
     _validate_dataclass_wrapper(value, StoredPayload, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_text_reference_has_inline_payload_fields"},
+        )
     try:
         return NativeTextReference.from_json(content)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_text_reference_fields_invalid"},
+        ) from error
 
 
 def validate_native_text_payload(reference: NativeTextReference, payload: object) -> StoredPayload:
     if (not isinstance(payload, StoredPayload) or payload.kind != "inline" or payload.encoding != "json"
             or not isinstance(reference, NativeTextReference)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_text_source_not_inline_json"},
+        )
     value = payload.decode()
     if ((reference.projection == "text" and not isinstance(value, str))
             or (reference.projection == "assistant-text-output" and
                 (not isinstance(value, dict) or set(value) != {"text"} or not isinstance(value["text"], str)))
             or (reference.projection == "tool-call-output" and not isinstance(value, dict))):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_text_payload_projection_mismatch"},
+        )
     return payload
 
 
@@ -2195,21 +2510,30 @@ def pending_operation_reference(value: Mapping) -> str | None:
     identity = content["$pending_operation"]
     if (set(fields) != {"content"} or set(content) != {"$pending_operation", "source"} or content.get("source") != "checkpoint"
             or not isinstance(identity, str) or not identity):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "pending_operation_reference_fields_invalid"},
+        )
     return identity
 
 
 def payload_reference(value: Mapping) -> tuple[str, str, str] | None:
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "payload_reference_owner_fields_not_object"},
+        )
     if "content" not in fields:
         return None
     target = {"stored_user_input": StoredUserInput, "stored_payload": StoredPayload,
               "pending_tool_continuation": PendingToolContinuation,
               "recovery_terminal_handoff": RecoveryTerminalHandoff, "result_record": ResultRecord}.get(value.get("$dataclass"))
     if target is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "payload_reference_owner_discriminator_unknown"},
+        )
     _validate_dataclass_wrapper(value, target, _CURRENT_CODEC, persisted=True)
     if (native_user_input_reference(value) is not None or native_text_reference(value) is not None
             or pending_operation_reference(value) is not None):
@@ -2219,7 +2543,10 @@ def payload_reference(value: Mapping) -> tuple[str, str, str] | None:
                 {"content", "output"} if target is ResultRecord else
                 {"content", "arguments"} if target is PendingToolContinuation else {"content"})
     if reference is None or set(fields) != expected:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "payload_reference_missing_or_conflicting_fields"},
+        )
     return reference
 
 
@@ -2248,14 +2575,23 @@ def runtime_policy_reference(value: object) -> tuple[str, str, str] | None:
         return None
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "runtime_policy_owner_fields_not_object"},
+        )
     reference = fields.get("runtime_policy")
     if reference is None:
         if "runtime_overrides" in fields:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "runtime_policy_overrides_without_reference"},
+            )
         return None
     if not isinstance(reference, Mapping) or "$runtime_policy" not in reference:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "runtime_policy_reference_marker_missing"},
+        )
     return _execution_content_reference(reference, "$runtime_policy")
 
 
@@ -2312,17 +2648,29 @@ def execution_payload_reference(value: object) -> tuple[str, str, str] | None:
 
 def _restore_pending_arguments(template: Mapping, arguments: Mapping, operations: Mapping = {}) -> dict:
     if not isinstance(arguments, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "pending_arguments_reference_map_not_object"},
+        )
     fields_value = dict(template["fields"])
     index = 0
     for name in ("approvals", "calls"):
         sequence = fields_value.get(name)
         if not isinstance(sequence, Mapping) or set(sequence) != {"$tuple"} or not isinstance(sequence["$tuple"], list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "pending_call_sequence_wrapper_invalid"},
+            )
         restored = []
         for call in sequence["$tuple"]:
             if not isinstance(call, Mapping) or call.get("$dataclass") != "pending_deferred_call" or str(index) not in arguments:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "pending_call_wrapper_or_argument_slot_missing",
+                    },
+                )
             argument = arguments[str(index)]
             identity = pending_operation_reference(argument)
             if identity is None:
@@ -2333,7 +2681,13 @@ def _restore_pending_arguments(template: Mapping, arguments: Mapping, operations
                 if (not isinstance(source, (ToolOperationRecord, PendingOperationSource)) or source.arguments_payload is None
                         or not isinstance(fields, Mapping) or set(fields) != {"operation_id", "metadata"}
                         or fields["operation_id"] != identity or source.tool_operation_id != identity):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "pending_argument_receipt_source_or_identity_invalid",
+                        },
+                    )
                 restored.append({**call, "fields": {
                     "operation_id": identity, "metadata": fields["metadata"],
                     "tool_call_id": source.tool_call_id, "tool_name": source.tool_name,
@@ -2343,7 +2697,10 @@ def _restore_pending_arguments(template: Mapping, arguments: Mapping, operations
             index += 1
         fields_value[name] = {"$tuple": restored}
     if set(arguments) != {str(position) for position in range(index)}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "pending_argument_reference_indexes_inconsistent"},
+        )
     return {**template, "fields": fields_value}
 
 
@@ -2353,34 +2710,70 @@ def _execution_payload_codec(codec: _VersionCodec, payloads: Mapping) -> _Versio
             content = raw.get("content")
             if isinstance(content, Mapping) and "$native_user_input" in content:
                 if original is not _decode_v1_stored_user_input:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "native_user_input_in_incompatible_payload_slot",
+                        },
+                    )
                 try:
                     reference = NativeUserInputReference.from_json(content)
                 except (TypeError, ValueError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "referenced_native_user_input_decode_failed",
+                        },
+                    ) from error
             elif isinstance(content, Mapping) and "$native_text" in content:
                 if original is not _decode_v1_stored_payload:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "native_text_in_incompatible_payload_slot",
+                        },
+                    )
                 try:
                     reference = NativeTextReference.from_json(content)
                 except (TypeError, ValueError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "persistence_codec", "reason": "referenced_native_text_decode_failed"},
+                    ) from error
             else:
                 reference = execution_payload_reference(content)
             if reference is None:
                 return original(raw, current, persisted)
             if set(raw) not in ({"content"}, {"content", "output"}, {"content", "arguments"}, {"content", "output", "terminal_details"}) or reference not in payloads:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "payload_reference_shape_or_source_invalid"},
+                )
             selected = payloads[reference]
             if isinstance(selected, Mapping) and selected.get("$dataclass") == "pending_tool_continuation":
                 if set(raw) != {"content", "arguments"}:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "pending_tool_continuation_requires_arguments",
+                        },
+                    )
                 restored = _restore_pending_arguments(selected, raw["arguments"], payloads)
                 return _decode_domain(restored, PendingToolContinuation, current, persisted=True)
             if isinstance(selected, Mapping) and selected.get("$dataclass") in {"result_record", "recovery_terminal_handoff"}:
                 expected = {"content", "output", "terminal_details"} if selected["$dataclass"] == "recovery_terminal_handoff" else {"content", "output"}
                 if set(raw) != expected:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "persistence_codec",
+                            "reason": "execution_terminal_reference_fields_invalid",
+                        },
+                    )
                 output = _decode_domain(raw["output"], StoredPayload | None, current, persisted=True)
                 restored = dict(selected)
                 fields_value = dict(restored["fields"])
@@ -2419,7 +2812,10 @@ def decode_execution_payload(value: Mapping, payloads: Mapping) -> object:
                "recovery_terminal_handoff": RecoveryTerminalHandoff, "result_record": ResultRecord}
     target = targets.get(value.get("$dataclass"))
     if target is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_payload_slot_unknown"},
+        )
     return _decode_domain(value, target, _execution_payload_codec(_CURRENT_CODEC, payloads), persisted=True)
 
 
@@ -2438,7 +2834,10 @@ def decode_execution_content(
     if timeline:
         return decode_execution_timeline(value, codec=current)
     if envelope.value.get("type") != "execution_record":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_content_envelope_type_mismatch"},
+        )
     return _decode_domain(envelope.value.get("payload"), ExecutionRecord, current, persisted=True)
 
 
@@ -2447,16 +2846,31 @@ def decode_execution_timeline(value: Mapping[str, JsonValue], *, codec: _Version
     envelope = decode_envelope(value)
     try:
         if envelope.version not in _VERSION_CODECS or envelope.value.get("type") != "execution_record":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_timeline_envelope_type_or_version_invalid",
+                },
+            )
         payload = envelope.value["payload"]
         if not isinstance(payload, Mapping) or payload.get("$dataclass") != "execution_record":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "execution_timeline_payload_discriminator_mismatch",
+                },
+            )
         _require_required_keys(payload, frozenset({"$dataclass", "schema", "fields"}))
         if type(payload["schema"]) is not int or payload["schema"] != envelope.version:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         source = payload["fields"]
         if not isinstance(source, Mapping) or "runtime_policy" in source or "runtime_overrides" in source:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "execution_timeline_fields_or_policy_invalid"},
+            )
         codec = codec or _VERSION_CODECS[envelope.version]
         source = _execution_terminal_fields(source, codec, persisted=True)
         values = {}
@@ -2472,10 +2886,19 @@ def decode_execution_timeline(value: Mapping[str, JsonValue], *, codec: _Version
             elif declaration.default_factory is not MISSING:
                 values[name] = declaration.default_factory()
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "execution_timeline_start_timestamp_missing",
+                    },
+                )
         return ExecutionTimelineRecord(**values)
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_timeline_projection_decode_failed"},
+        ) from error
 
 
 def encode_session_turn_commit(value: SessionTurnCommit) -> Mapping[str, JsonValue]:
@@ -2487,10 +2910,16 @@ def encode_session_turn_commit(value: SessionTurnCommit) -> Mapping[str, JsonVal
 def decode_session_turn_commit(value: object) -> SessionTurnCommit:
     """Decode terminal turn metadata with the same contract as domain values."""
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "session_turn_commit_not_object"},
+        )
     version = value.get("version")
     if isinstance(version, bool) or not isinstance(version, int) or version != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "session_turn_commit_version_invalid"},
+        )
     return decode_domain({
         "$dataclass": "session_turn_commit",
         "fields": {key: item for key, item in value.items() if key != "version"},
@@ -2513,11 +2942,17 @@ def _decode_enveloped_domain(
     actual_type = envelope.value.get("type")
     payload = envelope.value.get("payload")
     if not isinstance(actual_type, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "domain_envelope_type_not_text"},
+        )
     if actual_type not in codec.domain_types and actual_type not in codec.enum_types:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if actual_type != expected_type or payload is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "domain_envelope_type_mismatch_or_payload_missing"},
+        )
     if payload_transform is not None:
         payload = payload_transform(payload)
     return _decode_domain(payload, target, codec, persisted=True)
@@ -2536,7 +2971,10 @@ def _execution_binding_summary(binding: AgentBindingContract | TaskBindingContra
 def _execution_content_reference(value: Mapping, marker: str) -> tuple[str, str, str]:
     expected = {marker, "archive_scope", "content_scope"}
     if set(value) != expected:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "execution_content_reference_fields_invalid"},
+        )
     identity, scope, content_scope = value[marker], value["archive_scope"], value["content_scope"]
     validate_archive_group_id(scope)
     decode_archive_scope(content_scope)
@@ -2553,18 +2991,33 @@ def tool_payload_slots(value: object) -> Iterator[tuple[str, Mapping]]:
         return
     fields = value.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "tool_payload_owner_fields_not_object"},
+        )
     for name in _TOOL_PAYLOAD_SLOTS:
         payload = fields.get(name)
         if payload is not None:
             if not isinstance(payload, Mapping) or payload.get("$dataclass") != "stored_payload":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "tool_payload_slot_discriminator_mismatch"},
+                )
             if native_tool_result_reference(payload) is not None and name != "result_payload":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "native_tool_result_in_unsupported_slot"},
+                )
             if native_tool_arguments_reference(payload) is not None and name != "arguments_payload":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "native_tool_arguments_in_unsupported_slot"},
+                )
             if native_tool_error_reference(payload) is not None and name != "error_payload":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "native_tool_error_in_unsupported_slot"},
+                )
             yield name, payload
 
 
@@ -2572,51 +3025,87 @@ def native_tool_result_reference(payload: Mapping) -> NativeToolResultReference 
     """Recognize only the declared immutable tool receipt projection wrapper."""
     fields = payload.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_result_fields_not_object"},
+        )
     content = fields.get("content")
     if not isinstance(content, Mapping) or "$native_tool_result" not in content:
         return None
     _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "native_tool_result_reference_has_inline_payload_fields",
+            },
+        )
     try:
         return NativeToolResultReference.from_json(content)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_result_reference_fields_invalid"},
+        ) from error
 
 
 def native_tool_arguments_reference(payload: Mapping) -> NativeToolArgumentsReference | None:
     """Recognize only the declared immutable tool argument projection wrapper."""
     fields = payload.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_arguments_fields_not_object"},
+        )
     content = fields.get("content")
     if not isinstance(content, Mapping) or "$native_tool_arguments" not in content:
         return None
     _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "native_tool_arguments_reference_has_inline_payload_fields",
+            },
+        )
     try:
         return NativeToolArgumentsReference.from_json(content)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_arguments_reference_fields_invalid"},
+        ) from error
 
 
 def native_tool_error_reference(payload: Mapping) -> NativeToolErrorReference | None:
     """Recognize the fixed event source only in a declared tool failure slot."""
     fields = payload.get("fields")
     if not isinstance(fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_error_fields_not_object"},
+        )
     content = fields.get("content")
     if not isinstance(content, Mapping) or "$native_tool_error" not in content:
         return None
     _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "persistence_codec",
+                "reason": "native_tool_error_reference_has_inline_payload_fields",
+            },
+        )
     try:
         return NativeToolErrorReference.from_json(content)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "native_tool_error_reference_fields_invalid"},
+        ) from error
 
 
 def tool_payload_reference(payload: Mapping) -> tuple[str, str, str] | None:
@@ -2639,7 +3128,10 @@ def map_tool_payload_slots(value: Mapping, mapper: Callable[[Mapping], JsonValue
 def encode_agent_binding_content(binding: AgentBindingContract) -> bytes:
     """Use the canonical complete contract shared by execution and capture owners."""
     if not isinstance(binding, AgentBindingContract):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "agent_binding_contract_type_mismatch"},
+        )
     return canonical_json_bytes(_encode_persisted_domain(binding))
 
 
@@ -2648,7 +3140,10 @@ def decode_agent_binding_content(raw: bytes) -> AgentBindingContract:
     try:
         return _decode_domain(json.loads(raw), AgentBindingContract, _CURRENT_CODEC, persisted=True)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "agent_binding_contract_decode_failed"},
+        ) from error
 
 
 def agent_binding_content_summary(binding: AgentBindingContract) -> dict[str, JsonValue]:
@@ -2681,9 +3176,15 @@ def iter_runtime_object_dependencies(
     try:
         manifest = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "object_dependency_manifest_decode_failed"},
+        ) from error
     if not isinstance(manifest, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "object_dependency_manifest_not_object"},
+        )
 
     if reference.key.startswith("v1/asset-snapshot/"):
         if (
@@ -2691,20 +3192,38 @@ def iter_runtime_object_dependencies(
             or manifest.get("format_version") != 1
             or not isinstance(manifest.get("entries"), list)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "persistence_codec",
+                    "reason": "asset_snapshot_manifest_kind_version_or_entries_invalid",
+                },
+            )
         for item in cast(list[object], manifest["entries"]):
             if not isinstance(item, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "asset_snapshot_entry_not_object"},
+                )
             content = item.get("content")
             if not isinstance(content, Mapping) or not {
                 "key",
                 "digest",
                 "size",
             }.issubset(content):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "asset_snapshot_content_reference_fields_missing",
+                    },
+                )
             size = content["size"]
             if isinstance(size, bool) or not isinstance(size, int) or size < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "asset_snapshot_content_size_invalid"},
+                )
             try:
                 nested = ObjectRef(
                     reference.store_id,
@@ -2713,7 +3232,10 @@ def iter_runtime_object_dependencies(
                     size,
                 )
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "asset_snapshot_object_reference_invalid"},
+                ) from error
             yield default_domain, nested
         return
 
@@ -2741,7 +3263,10 @@ def _iter_runtime_object_refs(
         if dataclass_name == codec.wire_ids.get(TaskNode):
             fields = value.get("fields")
             if not isinstance(fields, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "task_node_object_owner_fields_not_object"},
+                )
             task_input = _decode_domain(fields.get("input"), object, codec, persisted="schema" in value)
             prompt = task_input.get("prompt") if isinstance(task_input, Mapping) else None
             if (fields.get("input_semantics") == "agent-task-input-v1"
@@ -2762,7 +3287,10 @@ def _iter_runtime_object_refs(
         if dataclass_name == codec.wire_ids.get(ExecutionRecord):
             fields_value = value.get("fields")
             if not isinstance(fields_value, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "execution_object_owner_fields_not_object"},
+                )
             def skip_content(payload: Mapping) -> JsonValue:
                 return None if payload_reference(payload) is not None or native_text_reference(payload) is not None or native_user_input_reference(payload) is not None or pending_operation_reference(payload) is not None else payload
             fields_value = map_execution_payload_slots(value, skip_content)["fields"]
@@ -2783,14 +3311,26 @@ def _iter_runtime_object_refs(
                         persisted=True,
                     )
                     if not isinstance(binding, AgentBindingContract):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "persistence_codec",
+                                "reason": "execution_object_owner_agent_binding_invalid",
+                            },
+                        )
                     continue
                 yield from _iter_runtime_object_refs(item, domain, codec)
             return
         if dataclass_name == codec.wire_ids.get(PendingDeferredCall):
             fields_value = value.get("fields")
             if not isinstance(fields_value, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "pending_call_object_owner_fields_not_object",
+                    },
+                )
             for key, item in fields_value.items():
                 yield from _iter_runtime_object_refs(
                     item, PersistenceDomain.CHECKPOINT if key == "arguments_payload" else domain, codec,
@@ -2837,7 +3377,10 @@ def _iter_runtime_object_refs(
                         yield from _iter_runtime_object_refs(item, domain, codec)
                 return
         if {"kind", "digest", "size"}.issubset(value):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "invalid_untyped_runtime_object_reference"},
+            )
         for item in value.values():
             yield from _iter_runtime_object_refs(item, domain, codec)
         return
@@ -2858,9 +3401,15 @@ def _decode_runtime_domain(
     except AIError:
         raise
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "runtime_domain_decode_failed"},
+        ) from error
     if not isinstance(result, PersistenceDomain):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "decoded_value_is_not_runtime_domain"},
+        )
     return result
 
 
@@ -2873,7 +3422,10 @@ def _decode_domain(
 ) -> object:
     if target is str or target is bool or target is int or target is float:
         if value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "null_value_for_required_primitive"},
+            )
         if target is float:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise TypeError("scalar value has the wrong type")
@@ -2881,7 +3433,10 @@ def _decode_domain(
             try:
                 number = value if isinstance(value, float) else float(value)
             except OverflowError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "primitive_number_overflow"},
+                ) from error
             return _require_finite_wire_float(number)
         if not isinstance(value, target) or (target is int and isinstance(value, bool)):
             raise TypeError("scalar value has the wrong type")
@@ -2932,11 +3487,17 @@ def _decode_domain(
                 continue
         if diagnostic_error is not None:
             raise diagnostic_error
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "no_union_member_accepts_value"},
+        )
     if value is None:
         if target is type(None):
             return None
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "null_value_for_non_nullable_target"},
+        )
     if origin in (list,):
         item_type = arguments[0] if arguments else Any
         if not isinstance(value, list):
@@ -2958,7 +3519,10 @@ def _decode_domain(
                 for item in items
             )
         if len(items) != len(arguments):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "fixed_tuple_length_mismatch"},
+            )
         return tuple(
             _decode_domain(item, item_type, codec, persisted=persisted)
             for item, item_type in zip(items, arguments, strict=True)
@@ -2993,17 +3557,29 @@ def _decode_domain(
         return _decode_enum(value, target, codec)
     if target is datetime:
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "datetime_wrapper_not_object"},
+            )
         _require_required_keys(value, frozenset({"$datetime"}))
         raw = value["$datetime"]
         if not isinstance(raw, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "datetime_wire_value_not_text"},
+            )
         try:
             result = datetime.fromisoformat(raw)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "datetime_wire_value_not_isoformat"},
+            ) from error
         if result.tzinfo is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "datetime_wire_value_has_no_timezone"},
+            )
         if result.isoformat() != raw:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -3012,15 +3588,24 @@ def _decode_domain(
         return result
     if target is bytes:
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "bytes_wrapper_not_object"},
+            )
         _require_required_keys(value, frozenset({"$bytes"}))
         raw = value["$bytes"]
         if not isinstance(raw, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "bytes_wire_value_not_text"},
+            )
         try:
             result = base64.b64decode(raw, validate=True)
         except (ValueError, binascii.Error) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "bytes_wire_value_not_base64"},
+            ) from error
         canonical = base64.b64encode(result).decode("ascii")
         if canonical != raw:
             raise AIError(
@@ -3058,14 +3643,23 @@ def _decode_enum(
     if expected_wire_id is None:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "enum_wrapper_not_object"},
+        )
     _require_required_keys(value, frozenset({"$enum", "value"}))
     wire_id = value["$enum"]
     if not isinstance(wire_id, str) or wire_id != expected_wire_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "enum_discriminator_mismatch"},
+        )
     raw = value["value"]
     if raw is not None and type(raw) not in (str, bool, int, float):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "enum_wire_value_not_scalar"},
+        )
     if type(raw) is float:
         _require_finite_wire_float(raw)
     try:
@@ -3100,7 +3694,10 @@ def _validate_dataclass_wrapper(
     persisted: bool = False,
 ) -> tuple[str, Mapping[str, object]]:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "dataclass_wrapper_not_object"},
+        )
     if persisted:
         _require_required_keys(
             value, frozenset({"$dataclass", "schema", "fields"})
@@ -3110,20 +3707,32 @@ def _validate_dataclass_wrapper(
 
     wire_id = value.get("$dataclass")
     if not isinstance(wire_id, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "dataclass_discriminator_not_text"},
+        )
     expected_target = codec.domain_types.get(wire_id)
     if expected_target is None:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if codec.wire_ids.get(target) != wire_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "dataclass_discriminator_mismatch"},
+        )
     raw_fields = value.get("fields")
     if not isinstance(raw_fields, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "dataclass_fields_not_object"},
+        )
 
     if persisted:
         schema = value["schema"]
         if isinstance(schema, bool) or not isinstance(schema, int) or schema < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "dataclass_schema_version_invalid"},
+            )
         if schema != codec.version:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
 
@@ -3143,12 +3752,21 @@ def _decode_dataclass(
         try:
             decoded = decoder(raw_fields, codec, persisted)
             if not isinstance(decoded, target):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "persistence_codec",
+                        "reason": "custom_dataclass_decoder_returned_wrong_type",
+                    },
+                )
             return decoded
         except AIError:
             raise
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "custom_dataclass_decode_failed"},
+            ) from error
 
     return _decode_dataclass_fields(raw_fields, target, codec, persisted=persisted)
 
@@ -3232,14 +3850,20 @@ def _decode_any(
     if isinstance(value, Mapping):
         matched = set(value.keys()).intersection(_RESERVED_WIRE_TAGS)
         if len(matched) > 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "multiple_reserved_wire_tags"},
+            )
         if len(matched) == 0:
             if any(
                 isinstance(key, str) and key.startswith("$")
                 for key in value
             ):
                 raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "recognized_wire_tag_missing"},
+            )
         tag = next(iter(matched))
         if tag == "$datetime":
             return _decode_domain(value, datetime, codec)
@@ -3248,12 +3872,18 @@ def _decode_any(
         if tag == "$enum":
             name = value["$enum"]
             if not isinstance(name, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "untyped_enum_discriminator_not_text"},
+                )
             return _decode_enum(value, _enum_type(name, codec), codec)
         if tag == "$dataclass":
             name = value["$dataclass"]
             if not isinstance(name, str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_codec", "reason": "untyped_dataclass_discriminator_not_text"},
+                )
             target = codec.domain_types.get(name)
             if target is None:
                 raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
@@ -3311,7 +3941,10 @@ def _canonical_wire_bytes(value: object) -> bytes:
     try:
         return canonical_json_bytes(cast(JsonValue, value))
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "wire_value_not_canonical_json"},
+        ) from error
 
 
 def _decode_frozenset_items(
@@ -3333,15 +3966,24 @@ def _decode_frozenset_items(
         )
         item_wire = _canonical_wire_bytes(item)
         if previous_wire is not None and previous_wire >= item_wire:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "frozenset_items_not_strictly_ordered"},
+            )
         previous_wire = item_wire
         decoded_items.append(decoded_item)
     try:
         result = frozenset(decoded_items)
     except TypeError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "frozenset_decoded_item_not_hashable"},
+        ) from error
     if len(result) != len(decoded_items):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "duplicated_decoded_frozenset_items"},
+        )
     return result
 
 
@@ -3358,10 +4000,16 @@ def _decode_mapping_items(
     previous_wire: bytes | None = None
     for pair in pairs:
         if not isinstance(pair, list) or len(pair) != 2:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "mapping_item_not_pair"},
+            )
         key_wire = _canonical_wire_bytes(pair[0])
         if previous_wire is not None and previous_wire >= key_wire:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "mapping_keys_not_strictly_ordered"},
+            )
         previous_wire = key_wire
         decoded_key = _decode_domain(
             pair[0],
@@ -3372,9 +4020,15 @@ def _decode_mapping_items(
         try:
             hash(decoded_key)
         except TypeError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "mapping_decoded_key_not_hashable"},
+            ) from error
         if decoded_key in result:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_codec", "reason": "duplicate_decoded_mapping_key"},
+            )
         result[decoded_key] = _decode_domain(
             pair[1],
             item_type,
@@ -3492,7 +4146,10 @@ def _decode_step_envelope(value: Mapping[str, JsonValue]) -> object:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     kind = envelope.value.get("type")
     if not isinstance(kind, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "step_envelope_type_not_text"},
+        )
     targets = {
         "agent_run_record": AgentRunRecord,
         "step_event": StepEvent,
@@ -3504,10 +4161,16 @@ def _decode_step_envelope(value: Mapping[str, JsonValue]) -> object:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     expected = _codec_wire_type_id(target, codec)
     if kind != expected:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "step_envelope_type_mismatch"},
+        )
     payload = envelope.value["payload"]
     if payload is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_codec", "reason": "step_envelope_payload_missing"},
+        )
     return _decode_domain(payload, target, codec, persisted=True)
 
 

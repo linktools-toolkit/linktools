@@ -2433,7 +2433,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
             async def rollback(transaction, prepared):
                 assert await finish(transaction, prepared)
                 injected.append(True)
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
             with monkeypatch.context() as fault:
                 fault.setattr(store, "_finish_in_group", rollback)
@@ -2485,7 +2485,7 @@ async def test_terminal_transaction_rollback_keeps_session_cursor_unchanged(
         result = await original(self, *args, **kwargs)
         if not injected:
             injected = True
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
         return result
 
     monkeypatch.setattr(

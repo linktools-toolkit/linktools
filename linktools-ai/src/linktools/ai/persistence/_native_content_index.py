@@ -205,7 +205,10 @@ async def flush_owners(context: "SqlStorageContext", session: "AsyncSession", *,
         ))
         if wire is not None:
             if not isinstance(wire, dict) or not isinstance(wire.get("archive_scope_id"), str):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "native_content_index", "reason": "owner_archive_scope_invalid"},
+                )
             group_id = wire["archive_scope_id"]
     targets: dict[bytes, set[str]] = {}
     for roots in pending.values():

@@ -450,7 +450,7 @@ async def test_standalone_runtime_close_propagates_owned_subscription_failure() 
     bundle.tree.release.clear()
     stream = bundle.execution_run.watch(include_model_interactions=True)
     await anext(stream)
-    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     async def fail_close():
         raise failure
     bundle.runtime.history.subscriptions[0].close = fail_close

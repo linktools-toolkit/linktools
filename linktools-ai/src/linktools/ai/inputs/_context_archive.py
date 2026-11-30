@@ -31,7 +31,10 @@ class PreparedExecutionContext:
     async def publish(self) -> None:
         scope = active_state_scope()
         if scope is None or not scope.writable or scope.group is not self.archive.store.storage_group:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_context_archive", "reason": "publication_scope_not_writable_or_mismatched"},
+            )
         await self.archive.store.mutate(lambda tx: self.archive.publish(tx, self.records))
 
 
@@ -130,7 +133,10 @@ class ExecutionContextArchive:
                 components[name] = None
                 continue
             if not isinstance(mapping, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "context_metadata_not_object"},
+                )
             fields: list[tuple[str, int]] = []
             for key in sorted(mapping):
                 fields.append((key, len(values)))
@@ -171,31 +177,52 @@ class ExecutionContextArchive:
         try:
             if (reference.source_domain is not PersistenceDomain.EXECUTION
                     or reference.payload.kind != "inline" or reference.payload.encoding != "json"):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "instruction_reference_domain_or_encoding_invalid"},
+                )
             value = reference.payload.decode()
             if not isinstance(value, Mapping) or value.get("kind") != "execution-context" or value.get("version") != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "instruction_context_envelope_invalid"},
+                )
             item = value["repository_instructions"]
             if item is None:
                 return None
             archive = await self._open()
             if (not isinstance(item, Mapping) or item.get("archive_scope") != archive.scope_id
                     or item.get("content_scope") != archive.content_scope):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "instruction_archive_scope_mismatch"},
+                )
             bodies = await archive.read_contents((item["content_id"],), codec="json")
             instructions = json.loads(bodies[0])
             if not isinstance(instructions, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "stored_instructions_not_object"},
+                )
             return await self.decode_repository_instructions(instructions)
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_context_archive", "reason": "instruction_context_fields_invalid"},
+            ) from error
 
     async def load(self, reference: RuntimePayloadRef) -> ExecutionInputContext:
         if reference.payload.kind != "inline":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_context_archive", "reason": "context_reference_not_inline"},
+            )
         value = reference.payload.decode()
         if not isinstance(value, Mapping) or value.get("kind") != "execution-context" or value.get("version") != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_context_archive", "reason": "context_envelope_invalid"},
+            )
         archive = await self._open()
         try:
             wire = value["history"]
@@ -216,7 +243,10 @@ class ExecutionContextArchive:
                     maps[name] = None
                     continue
                 if not isinstance(fields, Mapping):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_context_archive", "reason": "context_fields_not_object"},
+                    )
                 items = []
                 for key, item in fields.items():
                     items.append((key, len(references)))
@@ -229,7 +259,10 @@ class ExecutionContextArchive:
             skill_indices = []
             skills = value["preload_skills"]
             if not isinstance(skills, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "skill_references_not_array"},
+                )
             for skill in skills:
                 skill_indices.append(len(references))
                 references.append(skill)
@@ -237,7 +270,10 @@ class ExecutionContextArchive:
             for item in references:
                 if (not isinstance(item, Mapping) or item.get("archive_scope") != archive.scope_id
                         or item.get("content_scope") != archive.content_scope):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_context_archive", "reason": "context_archive_scope_mismatch"},
+                    )
                 ids.append(item["content_id"])
             bodies = tuple(json.loads(raw) for raw in await archive.read_contents(ids, codec="json"))
             fields = {name: None if items is None else {key: bodies[index] for key, index in items}
@@ -249,10 +285,16 @@ class ExecutionContextArchive:
                 unavailable_reason=value["unavailable_reason"],
                 preload_skills=tuple(bodies[index] for index in skill_indices))
             if result.digest != value["semantic_digest"]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_context_archive", "reason": "context_semantic_digest_mismatch"},
+                )
             return result
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_context_archive", "reason": "context_fields_invalid"},
+            ) from error
 
 
 __all__ = ["ExecutionContextArchive", "PreparedExecutionContext"]

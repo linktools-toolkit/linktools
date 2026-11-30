@@ -113,7 +113,7 @@ async def test_checkpoint_recovery_holds_admission_through_producer_launch() -> 
 async def test_explicit_recovery_releases_admission_when_producer_commit_fails() -> None:
     admission = _TurnAdmission()
     port = _port(admission)
-    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
     async def commit(*args, **kwargs):
         assert admission.active

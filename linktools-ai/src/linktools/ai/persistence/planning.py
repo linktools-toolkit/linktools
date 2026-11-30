@@ -172,29 +172,50 @@ def _decode_payload(record: StoredRecord | None) -> tuple[list[PlanItem], int]:
         or not isinstance(record.storage_revision, int)
         or record.storage_revision < 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "planning_state", "reason": "planning_record_kind_or_revision_invalid"},
+        )
     data = record.data
     if not isinstance(data, Mapping) or set(data) != {"version", "items"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "planning_state", "reason": "planning_payload_fields_invalid"},
+        )
     version = data["version"]
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "planning_state", "reason": "planning_payload_version_invalid"},
+        )
     if version != _VERSION:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     raw_items = data["items"]
     if not isinstance(raw_items, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "planning_state", "reason": "planning_items_not_array"},
+        )
     try:
         decoded_items: list[PlanItem] = []
         for item in raw_items:
             if not isinstance(item, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "planning_state", "reason": "planning_item_not_object"},
+                )
             if set(item) != {"content", "status"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "planning_state", "reason": "planning_item_fields_invalid"},
+                )
             decoded_items.append(PlanItem(item["content"], item["status"]))
         items = _validated_items(decoded_items)
     except (KeyError, TypeError, ValueError, AIError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "planning_state", "reason": "planning_item_decode_failed"},
+        ) from error
     return items, record.storage_revision
 
 

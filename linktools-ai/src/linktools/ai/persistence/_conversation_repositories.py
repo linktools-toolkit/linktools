@@ -105,7 +105,10 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
             if existing != record:
                 raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
             if head is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "new_transcript_head_missing"},
+                )
             return existing
         if head is not None:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -163,7 +166,10 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         """Read one branch's local canonical message count."""
         record = await transaction.get_record(self._key("transcript_head", (history_id,)))
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "local_transcript_head_missing"},
+            )
         head = await self._decode(record, TranscriptHeadRecord)
         return head.message_count
 
@@ -205,14 +211,20 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         history = await self._decode_history(record)
         stored_head = records.get(head_key)
         if stored_head is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "stored_transcript_head_missing"},
+            )
         head = await self._decode(stored_head, TranscriptHeadRecord)
         if (
             stored_head.kind != "transcript_head"
             or head.owner_domain is not TranscriptOwnerDomain.CONVERSATION
             or head.owner_id != history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "transcript_head_owner_mismatch"},
+            )
         return history, head
 
     async def get_index_node_in_transaction(
@@ -225,13 +237,19 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
             self._key("conversation_index_node", (node_id,))
         )
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "history_index_node_missing"},
+            )
         node = _decode_enveloped_domain(
             record.data,
             ConversationHistoryIndexNodeRecord,
         )
         if node.node_id != node_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "history_index_node_identity_mismatch"},
+            )
         return node
 
     async def get_index_node(
@@ -262,13 +280,19 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
         visited: set[str] = set()
         while cursor is not None and len(roots) < max_roots:
             if cursor in visited:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "history_forest_cycle"},
+                )
             visited.add(cursor)
             node = await self.get_index_node_in_transaction(transaction, cursor)
             roots.append(node)
             cursor = node.next_forest_id
         if cursor is not None and max_roots > 2:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "history_forest_root_limit_exceeded"},
+            )
         return tuple(roots)
 
     async def get_forest_roots(
@@ -320,7 +344,10 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
             or source.lease_fence != 0
             or source.lease_expires_at is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "fork_projection_source_row_mismatch"},
+            )
         return StoredRecord(
             self._key("context_projection", (child_history_id,)),
             None,
@@ -405,7 +432,10 @@ class ConversationHistoryRepositoryImpl(_RepositoryBase):
                 if existing_projection is None:
                     await transaction.insert_record(projection)
                 elif existing_projection.data != projection.data:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "conversation_repository", "reason": "existing_projection_data_mismatch"},
+                    )
 
             if current is None:
                 created = await self.create_in_transaction(transaction, child)
@@ -526,10 +556,16 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or fact.data.get("version") != 1
             or not isinstance(fact.data.get("execution_id"), str)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_turn_fact_invalid"},
+            )
         execution_id = str(fact.data["execution_id"])
         if fact.subject_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_turn_execution_identity_mismatch"},
+            )
         return SessionTurnRef(session_id, fact.sequence, execution_id)
 
     def _decode_timeline_commit(
@@ -544,10 +580,16 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or record.sort_key != record.key
             or record.state is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_commit_row_metadata_mismatch"},
+            )
         value = decode_session_turn_commit(record.data)
         if value.session_id != session_id or value.turn_seq != turn_seq:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_commit_turn_identity_mismatch"},
+            )
         return value
 
     def _list_generation_key(self, owner_principal_id: str | None = None) -> bytes:
@@ -625,7 +667,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                     self._key("session", (record.session_id,))
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "conversation_repository", "reason": "session_mutation_row_missing"},
+                    )
                 return await self._decode(current, SessionRecord), True
             await transaction.insert_records(
                 (
@@ -716,7 +761,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             child_history_id = target.history_id
             if child_history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "fork_created_history_identity_missing"},
+                )
             source_history_key = self._key("conversation_history", (source.history_id,))
             target_key = self._key("session", (target.session_id,))
             child_history_key = self._key("conversation_history", (child_history_id,))
@@ -741,13 +789,19 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             if (
                 source_history.session_id != source.session_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "fork_source_history_session_mismatch"},
+                )
             target_stored = related.get(target_key)
             child_stored = related.get(child_history_key)
             source_head_stored = related.get(source_head_key)
             source_projection_stored = related.get(source_projection_key)
             if source_head_stored is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "fork_source_transcript_head_missing"},
+                )
             source_head = _decode_enveloped_domain(
                 source_head_stored.data,
                 TranscriptHeadRecord,
@@ -767,7 +821,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 committed_total < source_history.inherited_message_count
                 or committed_total > physical_total
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "fork_committed_message_count_invalid"},
+                )
             local_messages = (
                 committed_total - source_history.inherited_message_count
             )
@@ -802,7 +859,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             )
             if source.active_execution_id is not None:
                 if turn_head < 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "conversation_repository", "reason": "fork_turn_head_invalid"},
+                    )
                 timeline_cutoff = turn_head - 1
             else:
                 timeline_cutoff = turn_head
@@ -890,7 +950,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
     ) -> tuple[SessionRecord, bool]:
         target_history_id = target.history_id
         if target_history_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "fork_replay_history_identity_missing"},
+            )
         source_key = self._key("session", (source_session_id,))
         target_key = self._key("session", (target.session_id,))
         child_key = self._key("conversation_history", (target_history_id,))
@@ -908,7 +971,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or child_stored is None
             or head_stored is None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "fork_replay_records_missing"},
+            )
         source = await self._decode(source_stored, SessionRecord)
         existing_target = await self._decode(target_stored, SessionRecord)
         child = await self._decode_history(child_stored)
@@ -922,7 +988,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             or child.session_id != target.session_id
             or child.parent_history_id != source.history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "fork_replay_session_or_history_mismatch"},
+            )
         head = _decode_enveloped_domain(
             head_stored.data,
             TranscriptHeadRecord,
@@ -931,7 +1000,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             head.owner_domain is not TranscriptOwnerDomain.CONVERSATION
             or head.owner_id != target_history_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "fork_replay_transcript_owner_mismatch"},
+            )
         _logger.info(
             "session fork replayed: source=%s target=%s",
             source_session_id,
@@ -975,7 +1047,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         if tuple(fact.sequence for fact in selected) != tuple(
             range(start_turn_seq, end_turn_seq)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_turn_sequence_gap"},
+            )
         return tuple(
             self._decode_timeline_turn(session_id, fact) for fact in selected
         )
@@ -1035,14 +1110,23 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             if not turns and allow_unadmitted:
                 return None
             if len(turns) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "commit_timeline_turn_cardinality_invalid"},
+                )
             turn = self._decode_timeline_turn(session_id, turns[0])
         else:
             turn = admitted_turn
             if turn.session_id != session_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "commit_timeline_session_identity_mismatch"},
+                )
         if turn.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "commit_timeline_execution_identity_mismatch"},
+            )
         commit_key = self._timeline_commit_key(session_id, turn.turn_seq)
         existing = await transaction.get_record(commit_key)
         if existing is not None:
@@ -1050,15 +1134,24 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
                 session_id, turn.turn_seq, existing
             )
             if committed.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "committed_timeline_execution_mismatch"},
+                )
             if (
                 committed.end_message_index != end_message_index
                 or committed.start_message_index != start_message_index
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_repository", "reason": "committed_timeline_message_range_mismatch"},
+                )
             return committed
         if start_message_index < 0 or end_message_index < start_message_index:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "timeline_message_range_invalid"},
+            )
         committed = SessionTurnCommit(
             session_id,
             turn.turn_seq,
@@ -1388,7 +1481,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             else:
                 if expected_session is not None:
                     if value.session_id != expected_session.session_id:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "conversation_repository", "reason": "session_mutation_identity_mismatch"},
+                        )
                     if value.owner_principal_id != expected_session.owner_principal_id:
                         raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                     if value.agent_id != expected_session.agent_id:
@@ -1561,16 +1657,25 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
         if not turns and allow_unadmitted:
             return None
         if len(turns) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "pending_turn_cardinality_invalid"},
+            )
         turn = self._decode_timeline_turn(session_id, turns[0])
         record = await transaction.get_record(self._timeline_commit_key(session_id, turn.turn_seq))
         if turn.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "pending_turn_execution_identity_mismatch"},
+            )
         if record is None:
             raise AIError(ErrorCode.SESSION_TURN_PENDING if allow_pending else ErrorCode.STORAGE_RECOVERY_REQUIRED)
         committed = self._decode_timeline_commit(session_id, turn.turn_seq, record)
         if committed.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "pending_commit_execution_mismatch"},
+            )
         return committed
 
     async def _record_admitted_turn(
@@ -1605,7 +1710,10 @@ class SessionRepositoryImpl(_ResourceRepository[SessionRecord]):
             raise AIError(ErrorCode.SESSION_BUSY)
         if (successful != (next_cursor is not None)
                 or not successful and (start_message_index != 0 or end_message_index != 0)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "conversation_repository", "reason": "pending_commit_cursor_or_message_range_invalid"},
+            )
         final = replace(current,
                         continuation=next_cursor if successful else current.continuation,
                         history_quality="complete" if successful else current.history_quality,
@@ -1722,7 +1830,10 @@ def _ensure_session_history(value: SessionRecord, tenant_id: str) -> SessionReco
 
 def _new_session_history(value: SessionRecord) -> ConversationHistoryRecord:
     if value.history_id is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "conversation_repository", "reason": "new_session_history_identity_missing"},
+        )
     return ConversationHistoryRecord(
         history_id=value.history_id,
         session_id=value.session_id,

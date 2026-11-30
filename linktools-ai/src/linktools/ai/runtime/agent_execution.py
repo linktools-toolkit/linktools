@@ -172,7 +172,10 @@ class AgentExecutionPort(Generic[AppT]):
             or recovery_operation.execution_id != execution.execution_id
             or recovery_operation.resource_id != execution.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_execution_recovery", "reason": "execution_binding_or_recovery_authority_mismatch"},
+            )
         return await self._service.runtime_backend().recover_execution(
             execution.execution_id, tenant_id=recovery_operation.tenant_id,
             expected_revision=execution.revision, recovery_operation=recovery_operation,

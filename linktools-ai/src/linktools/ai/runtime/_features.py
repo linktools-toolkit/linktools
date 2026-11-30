@@ -98,12 +98,18 @@ class RuntimeFeaturesResolution(Generic[AppT]):
         if not isinstance(self.instructions, RepositoryInstructions):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if (self._asset_reader is None) != (self.source_revision is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_feature_source", "reason": "asset_reader_revision_presence_mismatch"},
+            )
         if (
             self.source_revision is not None
             and not isinstance(self.source_revision, StorageRevision)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_feature_source", "reason": "invalid_source_revision_type"},
+            )
         object.__setattr__(self, "contributions", contributions)
 
     @property

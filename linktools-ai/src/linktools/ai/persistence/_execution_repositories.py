@@ -122,7 +122,10 @@ class IdempotencyRepositoryImpl(_ResourceRepository[IdempotencyRecord]):
 
     def _require_resource_kind(self, record: IdempotencyRecord) -> None:
         if record.resource_kind is not self._resource_kind:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "idempotency_resource_kind_mismatch"},
+            )
 
     def _identity_key(self, scope: str, key: str) -> tuple[str, str]:
         validate_key = (validate_execution_request_key if self._resource_kind is ResourceKind.EXECUTION
@@ -436,7 +439,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         header = decode_execution_header(record.data, tenant_id=self._tenant_id)
         if (record.kind != "execution" or record.key != self._key("execution", (identity,))
                 or header.id != identity):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "execution_header_identity_mismatch"},
+            )
         return header
 
     async def get_observation(self, execution_id: str, *, tenant_id: str) -> ExecutionObservationRecord | None:
@@ -496,7 +502,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             self._decode_header(record, header.id)
             _owner, view = decode_execution_view(record.data, tenant_id=tenant_id)
             if view.parent_execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "child_view_parent_mismatch"},
+                )
             values.append(view)
         return tuple(values)
 
@@ -541,7 +550,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             for row in rows.values():
                 value = decode_execution_membership(row.data)
                 if row.kind != "execution" or keys.get(value.execution_id) != row.key:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "execution_bulk_row_identity_mismatch"},
+                    )
                 values[value.execution_id] = value
             return values
         from ._sql import SqlStateStore
@@ -589,7 +601,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                     continue
                 value = decode_execution_content(record.data, payloads, timeline=True)
                 if record.kind != "execution" or record.key != key or value.execution_id != execution_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "execution_single_row_identity_mismatch"},
+                    )
                 values[execution_id] = value
             return values
         return await read(None)
@@ -706,7 +721,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         self._decode_header(stored, execution_id)
         fields = decode_envelope(stored.data).value["payload"]["fields"]
         if type(fields.get("revision")) is not int:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "observed_execution_revision_invalid"},
+            )
         if fields["revision"] != expected_revision or next_record.execution_id != execution_id or next_record.revision != expected_revision + 1:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         candidate = await self._projected_content(stored, next_record)
@@ -804,7 +822,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                     continue
                 value = decoded[key]
                 if value.execution_id != execution_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "execution_result_identity_mismatch"},
+                    )
                 values[execution_id] = value
             return values
         return await read(None)
@@ -1185,7 +1206,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             tenant_id=tenant_id,
         )
         if len(values) > 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "duplicate_terminal_idempotency"},
+            )
         return values[0] if values else None
 
     @staticmethod
@@ -1202,7 +1226,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             from ._execution_authority import InitialExecutionAuthority
             if isinstance(authority, InitialExecutionAuthority):
                 if authority.control_id is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "new_execution_control_already_assigned"},
+                    )
                 authority.control_id = await transaction.insert_execution_with_authority(
                     authority.proof, execution, expiry=authority.expiry,
                     **({"receipt_values": authority.receipt_values} if authority.receipt_values is not None else {}),
@@ -1324,7 +1351,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         if reservation.budget is not None and (
             reservation.execution.budget_scope_id != "execution:" + reservation.execution.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "execution_budget_scope_mismatch"},
+            )
 
         async def mutate(
             transaction: StateTransaction,
@@ -1352,7 +1382,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                     winner_records = await transaction.get_records((winner_key,))
                 winner_record = winner_records.get(winner_key)
                 if winner_record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "admission_winner_record_missing"},
+                    )
                 existing_value = await self._decode(winner_record, ExecutionRecord)
                 _logger.debug(
                     "execution start reservation replayed: execution=%s",
@@ -1362,7 +1395,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                     existing_value, existing_idempotency, False
                 )
             if execution_key in records:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "admission_execution_key_already_present"},
+                )
             if reservation.execution.parent_execution_id is not None and _under_native_parent is None:
                 if reservation.parent_producer_generation is None:
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -1381,7 +1417,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             if input_context_write is not None:
                 archive, prepared = input_context_write
                 if archive.store.storage_group is not self._store.storage_group:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "admission_archive_group_mismatch"},
+                    )
                 await archive.store.mutate(lambda tx: archive.publish(tx, prepared))
             execution = reservation.execution
             idempotency = reservation.idempotency
@@ -1438,7 +1477,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             transaction, execution.parent_execution_id, tenant_id=self._tenant_id,
         )
         if parent is None or parent.root_execution_id != execution.root_execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "subagent_parent_or_root_mismatch"},
+            )
         if parent.status is ExecutionStatus.CANCELLING:
             raise AIError(ErrorCode.EXECUTION_CANCELLED)
         if parent.status is not ExecutionStatus.STARTED:
@@ -1522,7 +1564,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 state=idempotency.status.value,
             )
         if idempotency_record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "claim_start_idempotency_record_missing"},
+            )
         if not idempotency_created:
             idempotency = await self._idempotency._decode(
                 idempotency_record,
@@ -1764,7 +1809,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             recovery=recovery,
         )
         if updated.agent_run_seq != expected_agent_run_seq:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "deferred_wait_run_sequence_mismatch"},
+            )
         return updated
 
     async def claim_deferred_resume_in_transaction(
@@ -1981,7 +2029,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             task_updates: dict[str, object] = {}
             if task_state is not None:
                 if not isinstance(stored_value.binding, TaskBindingContract):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "task_terminal_binding_type_mismatch"},
+                    )
                 (
                     task_attempt,
                     task_deadline_at,
@@ -2083,13 +2134,19 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             )
             records = await transaction.list_records(RecordQuery(scope_key=scope, kind="idempotency"))
             if len(records) > 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "duplicate_terminal_idempotency_rows"},
+                )
             if not records:
                 return None
             identity = await self._idempotency._decode(records[0], IdempotencyRecord)
         elif (identity.resource_kind is not ResourceKind.EXECUTION
               or identity.resource_id != commit.execution.execution_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "terminal_idempotency_resource_mismatch"},
+            )
         next_status = (
             IdempotencyStatus.COMPLETED
             if commit.execution.status is ExecutionStatus.SUCCEEDED
@@ -2184,7 +2241,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 assert id_key is not None
                 id_record = stored_records.get(id_key)
                 if id_record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "terminal_commit_idempotency_record_missing"},
+                    )
                 id_value = await self._idempotency._decode(
                     id_record,
                     IdempotencyRecord,
@@ -2194,7 +2254,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                         or id_value.scope != commit.idempotency.scope
                         or id_value.idempotency_key != commit.idempotency.idempotency_key
                         or id_value.request_digest != commit.idempotency.request_digest):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "terminal_commit_idempotency_identity_mismatch"},
+                    )
                 if id_value.status is not commit.idempotency.expected_status:
                     raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
             operation_record = None
@@ -2203,7 +2266,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 operation_key_value = operation_key(self._namespace, self._tenant_id, self._domain.value, commit.operation.operation_id)
                 operation_record = await transaction.get_operation(operation_key_value)
                 if operation_record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_repository", "reason": "terminal_commit_operation_record_missing"},
+                    )
                 current_operation = _decode_operation(operation_record, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
                 if current_operation.status is not commit.operation.expected_status:
                     raise AIError(ErrorCode.EXECUTION_RESULT_CONFLICT)
@@ -2339,7 +2405,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         result_source: NativeTextReference | None = None,
     ) -> ExecutionTerminalCommitResult:
         if commit.execution.durable_trace:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "closed_terminal_has_durable_trace"},
+            )
         return await self._commit_terminal(commit, pending_events=pending_events, transaction=transaction, result_source=result_source)
 
     async def pending_turn_result_in_transaction(
@@ -2401,7 +2470,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 or commit.terminal_event_type != terminal_states[commit.execution.status][0]
                 or commit.operation is not None
                 or (commit.result.output is not None) != (commit.execution.status is ExecutionStatus.SUCCEEDED)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "pending_turn_publication_contract_mismatch"},
+            )
         for name in ("session_id", "binding_digest", "principal_id", "principal_kind", "stored_user_input", "binding",
                      "parent_execution_id", "parent_invocation_id", "root_execution_id", "previous_execution_id",
                      "fork_base_execution_id", "lineage_kind", "created_at", "mode", "planning", "thinking",
@@ -2409,7 +2481,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                      "requires_task_invocation_capture", "budget_scope_id", "native_step_source", "restart_checkpoints", "durable_trace", "tool_effects", "session_context",
                      "conversation"):
             if getattr(reservation.execution, name) != getattr(commit.execution, name):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "pending_turn_execution_field_mismatch"},
+                )
         events = (ExecutionEventAppend(ExecutionEventType.EXECUTION_STARTED, {}), *audit_events,
                   ExecutionEventAppend(commit.terminal_event_type, commit.terminal_event_payload))
         if any(event.event_type not in {ExecutionEventType.MODEL_REQUEST_STARTED,
@@ -2417,7 +2492,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                                         ExecutionEventType.ASSISTANT_PART_COMPLETED,
                                         ExecutionEventType.TOOL_CALL_STARTED,
                                         ExecutionEventType.TOOL_CALL_FINISHED} for event in audit_events):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "pending_turn_audit_event_type_invalid"},
+            )
         # Pending turns opt out of the post-terminal dependency admission window.
         final = replace(commit.execution, result=commit.result, event_seq=len(events), retention_closed=True,
                         revision=commit.expected_revision + len(audit_events) + 1).finalize_terminal(commit.result)
@@ -2629,7 +2707,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             record = ((await self._refresh_records((key,))).get(key) if fresh else
                       await self._store.read_record(key))
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "execution_history_record_missing"},
+                )
             self._decode_header(record, execution_id)
             generation, status, _seal = decode_execution_producer_authority(record.data)
             if generation != expected_producer_generation:
@@ -2673,7 +2754,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 return
             seal = await self._get_history_seal_in_transaction(transaction, execution_id)
             if seal is None or seal.seal_digest != seal_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "execution_history_seal_missing_or_mismatched"},
+                )
         await self.read_content(lambda _group: self._store.read(read))
 
     async def get_history_seal(
@@ -2704,10 +2788,16 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         if record is None:
             return None
         if record.kind != "execution_history_seal":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_seal_record_kind_mismatch"},
+            )
         value = await self._decode(record, ExecutionHistorySealRecord)
         if value.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_seal_execution_identity_mismatch"},
+            )
         return value
 
     async def require_execution_producer_in_transaction(
@@ -2722,10 +2812,16 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         key = self._key("execution", (execution_id,))
         record = await transaction.get_record(key)
         if record is None or record.kind != "execution":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_producer_record_missing_or_wrong_kind"},
+            )
         execution = decode_execution_control(record.data)
         if execution.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_producer_execution_identity_mismatch"},
+            )
         if execution.producer_generation != expected_producer_generation:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if execution.status is ExecutionStatus.CANCELLING and not allow_cancelling:
@@ -2747,10 +2843,16 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         key = self._key("execution", (execution_id,))
         record = await transaction.get_record(key)
         if record is None or record.kind != "execution":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_writer_record_missing_or_wrong_kind"},
+            )
         execution = decode_execution_control(record.data)
         if execution.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "history_writer_execution_identity_mismatch"},
+            )
         if execution.history_seal_digest is not None or execution.status in {
             ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
         }:
@@ -2770,7 +2872,10 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         if current is not None:
             existing = await self._decode(current, ExecutionHistorySealRecord)
             if existing != seal:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_repository", "reason": "existing_history_seal_mismatch"},
+                )
             return existing
         await transaction.insert_record(
             await self._stored_content(
@@ -2855,7 +2960,10 @@ class EventRepositoryImpl(_RepositoryBase):
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         identity, event_seq, revision = decode_execution_event_control(current.data)
         if current.kind != "execution" or identity != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_repository", "reason": "append_execution_row_identity_mismatch"},
+            )
         if expected_event_seq is not None and event_seq != expected_event_seq:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         now = await transaction.now()

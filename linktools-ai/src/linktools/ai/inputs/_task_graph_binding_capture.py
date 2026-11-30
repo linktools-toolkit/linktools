@@ -205,10 +205,16 @@ def task_declaration_semantics(
         return semantic
     config = declaration.get("config")
     if not isinstance(config, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "task_config_not_object"},
+        )
     binding_payload = config.get("binding_contract")
     if not isinstance(binding_payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "agent_binding_payload_not_object"},
+        )
     binding = AgentBindingContract.from_payload(binding_payload)
     semantic["config"] = {
         "agent_id": config.get("agent_id"),
@@ -316,7 +322,10 @@ def _validate_required_declarations(
     for node in graph.nodes:
         task_ref = node.task
         if task_ref is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "required_task_declaration_missing"},
+            )
         identity = (task_ref.id, task_ref.revision)
         captured = capture.tasks.get(identity)
         current = tasks.get(identity)
@@ -395,17 +404,29 @@ def _freeze_declarations(
     identity_of: Callable[[object], tuple[str, int]],
 ) -> dict[tuple[str, int], Mapping[str, JsonValue]]:
     if not isinstance(values, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_collection_not_object"},
+        )
     declarations: dict[tuple[str, int], Mapping[str, JsonValue]] = {}
     for identity, value in values.items():
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_not_object"},
+            )
         try:
             declaration = ImmutableJsonMapping(value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_not_json"},
+            ) from error
         if identity_of(declaration) != identity or identity in declarations:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_graph_binding_capture", "reason": "declaration_identity_mismatch_or_duplicate"},
+            )
         declarations[identity] = declaration
     return dict(sorted(declarations.items()))
 

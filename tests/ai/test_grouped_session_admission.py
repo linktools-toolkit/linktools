@@ -204,7 +204,7 @@ async def test_failed_native_insert_rolls_back_early_session_claim(tmp_path, pri
         before = await turns.get_session("session")
         calls_before = model_calls
         attempts = []
-        blocked = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        blocked = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
         engine = turns._context.engine.sync_engine
 
         def reject_insert(_connection, _cursor, statement, *_args):

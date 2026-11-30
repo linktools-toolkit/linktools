@@ -28,7 +28,10 @@ def _merge_repository_instructions(
         return initial
     initial_sources = {document.source for document in initial.documents}
     if any(document.source in initial_sources for document in overlay.documents):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_instruction_merge", "reason": "overlay_duplicates_initial_source"},
+        )
     return RepositoryInstructions((*initial.documents, *overlay.documents))
 
 
@@ -107,14 +110,23 @@ def _validate_repository_instruction_overlay(
     overlay: RepositoryInstructions | None,
 ) -> None:
     if execution.recovery is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_instruction_restore", "reason": "execution_recovery_record_missing"},
+        )
     reference = execution.recovery.repository_instruction_overlay
     if reference is None:
         if overlay is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "repository_instruction_restore", "reason": "overlay_reference_missing"},
+            )
         return
     if overlay is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_instruction_restore", "reason": "referenced_overlay_missing"},
+        )
     RepositoryInstructionPayload.from_reference(reference, source_domain=PersistenceDomain.CHECKPOINT)
 
 

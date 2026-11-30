@@ -590,7 +590,10 @@ class SessionManager(Generic[HandleT]):
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 contract = existing.request_digest_contract
                 if contract not in (None, _SESSION_FORK_REQUEST_CONTRACT):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_fork", "reason": "fork_request_contract_mismatch"},
+                    )
             target_cwd = (
                 source.cwd
                 if request.cwd is None
@@ -681,7 +684,10 @@ class SessionManager(Generic[HandleT]):
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             contract = existing.request_digest_contract
             if contract not in (None, _SESSION_UPDATE_REQUEST_CONTRACT):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_update", "reason": "update_request_contract_mismatch"},
+                )
         requested_cwd = (
             current.cwd
             if request.cwd is None
@@ -772,7 +778,10 @@ class SessionManager(Generic[HandleT]):
                     session_id, tenant_id=request.principal.tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_close", "reason": "close_receipt_missing"},
+                    )
                 self._check_display_authority(current, authority)
         digest = canonical_sha256(
             {
@@ -795,7 +804,10 @@ class SessionManager(Generic[HandleT]):
                 session_id, tenant_id=request.principal.tenant_id
             )
             if closed is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_close", "reason": "closed_session_readback_missing"},
+                )
             self._check_display_authority(closed, authority)
             self._validate_close_replay(
                 operation,
@@ -853,7 +865,10 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if latest is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "session_close", "reason": "closing_session_readback_missing"},
+                        )
                     self._check_display_authority(latest, authority)
                     if (
                         latest.status is SessionStatus.OPEN
@@ -899,7 +914,10 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "session_close", "reason": "close_receipt_missing"},
+                        )
                     self._check_display_authority(current, authority)
                     if current.status is SessionStatus.OPEN:
                         raise
@@ -908,7 +926,10 @@ class SessionManager(Generic[HandleT]):
                         SessionStatus.CLEANUP_REQUIRED,
                         SessionStatus.CLOSED,
                     }:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "session_close", "reason": "close_session_status_invalid"},
+                        )
             while True:
                 current = await self.reconcile_admission(current)
                 self._check_display_authority(current, authority)
@@ -937,7 +958,10 @@ class SessionManager(Generic[HandleT]):
                         tenant_id=request.principal.tenant_id,
                     )
                     if current is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "session_close", "reason": "close_receipt_missing"},
+                        )
                     self._check_display_authority(current, authority)
                     if current.status is SessionStatus.CLOSING:
                         await self._conversation.sessions.transition_status(
@@ -953,7 +977,10 @@ class SessionManager(Generic[HandleT]):
                     tenant_id=request.principal.tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_close", "reason": "close_receipt_missing"},
+                    )
                 self._check_display_authority(current, authority)
                 break
             if current.status in {
@@ -1015,7 +1042,10 @@ class SessionManager(Generic[HandleT]):
                 tenant_id=tenant_id,
             )
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_close_idle_session", "reason": "idle_session_readback_missing"},
+                )
             self._check_display_authority(
                 latest, ResourceRef(ResourceKind.SESSION, session_id, tenant_id,
                                     current.owner_principal_id),
@@ -1117,7 +1147,10 @@ class SessionManager(Generic[HandleT]):
     async def _wait_for_no_active(self, session_id: str, tenant_id: str) -> None:
         record = await self._read_session(session_id, tenant_id=tenant_id)
         if record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_wait_for_no_active", "reason": "session_missing_during_active_wait"},
+            )
         execution = await self._active_admitted_execution(record)
         if execution is None:
             if record.active_execution_id is not None:
@@ -1133,7 +1166,10 @@ class SessionManager(Generic[HandleT]):
         )
         current = await self._read_session(session_id, tenant_id=tenant_id)
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_wait_for_no_active", "reason": "session_readback_missing"},
+            )
         await self.reconcile_admission(current)
 
     async def read_authorized(
@@ -1187,7 +1223,10 @@ class SessionManager(Generic[HandleT]):
             active_execution = await self._active_admitted_execution(record)
             active = None if active_execution is None else active_execution.execution_id
         if active is not None and not isinstance(active, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_project_view", "reason": "active_execution_id_invalid"},
+            )
         return SessionView(
             record.session_id,
             record.agent_id,
@@ -1218,7 +1257,10 @@ class SessionManager(Generic[HandleT]):
         execution_id = record.active_execution_id
         if execution_id is None:
             if execution is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_validate_admission", "reason": "unbound_session_has_execution"},
+                )
             return None
         if (
             execution is None
@@ -1226,7 +1268,10 @@ class SessionManager(Generic[HandleT]):
             or execution.session_id != record.session_id
             or execution.parent_execution_id is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_validate_admission", "reason": "active_execution_binding_mismatch"},
+            )
         if execution.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -1357,14 +1402,20 @@ class SessionManager(Generic[HandleT]):
         ):
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if existing.request_digest_contract is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_begin_close_operation", "reason": "close_request_contract_unexpected"},
+            )
         if existing.status is OperationStatus.PENDING:
             if (
                 existing.result_ref is not None
                 or existing.result_digest is not None
                 or existing.error_code is not None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_begin_close_operation", "reason": "close_pending_receipt_has_result"},
+                )
             return existing
         if existing.status is OperationStatus.SUCCEEDED:
             self._validate_succeeded_close_operation(
@@ -1375,7 +1426,10 @@ class SessionManager(Generic[HandleT]):
                 result_digest=existing.result_digest,
             )
             return existing
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_begin_close_operation", "reason": "close_receipt_status_invalid"},
+        )
 
     async def _complete_close_operation(
         self,
@@ -1416,7 +1470,10 @@ class SessionManager(Generic[HandleT]):
                 operation.operation_id, tenant_id=tenant_id
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_complete_close_operation", "reason": "close_receipt_missing"},
+                ) from error
             self._validate_close_operation_identity(
                 current,
                 operation,
@@ -1438,9 +1495,15 @@ class SessionManager(Generic[HandleT]):
                     or current.result_digest is not None
                     or current.error_code is not None
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_complete_close_operation", "reason": "close_running_receipt_has_result"},
+                    )
                 raise
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_complete_close_operation", "reason": "close_update_readback_failed"},
+            )
 
     @staticmethod
     def _validate_close_operation_identity(
@@ -1474,7 +1537,10 @@ class SessionManager(Generic[HandleT]):
             or current.sequence != expected.sequence
             or current.created_at != expected.created_at
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_validate_close_operation_identity", "reason": "close_receipt_identity_mismatch"},
+            )
 
     @staticmethod
     def _validate_succeeded_close_operation(
@@ -1502,7 +1568,10 @@ class SessionManager(Generic[HandleT]):
             or operation.error_code is not None
             or not operation.compactable
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_validate_succeeded_close_operation", "reason": "completed_close_receipt_invalid"},
+            )
 
     @staticmethod
     def _validate_close_replay(
@@ -1516,7 +1585,10 @@ class SessionManager(Generic[HandleT]):
             session.status is not SessionStatus.CLOSED
             or session.active_execution_id is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_validate_close_replay", "reason": "replay_session_not_closed"},
+            )
         SessionManager._validate_close_operation_identity(
             operation,
             operation,

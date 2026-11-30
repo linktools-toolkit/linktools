@@ -271,7 +271,10 @@ class ExecutionTerminalSealPlan:
         for candidate, token in self.seal_tokens:
             if candidate == agent_run_id:
                 return token
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "step_archive", "reason": "terminal_seal_token_missing"},
+        )
 
 
 class _AgentRunDurabilityKind(str, Enum):
@@ -586,7 +589,10 @@ class StagingAgentRunStore(AgentRunStore):
         try:
             return self._payloads[agent_run_id][digest]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "staged_payload_missing"},
+            ) from error
 
     def stage_model_interaction(self, interaction: object) -> None:
         self._ensure_open()
@@ -603,7 +609,10 @@ class StagingAgentRunStore(AgentRunStore):
             or index >= len(values)
             or values[index].model_request_seq != interaction.model_request_seq
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "staged_interaction_sequence_missing"},
+            )
         previous = values[index]
         if previous == interaction:
             return
@@ -636,7 +645,10 @@ class StagingAgentRunStore(AgentRunStore):
             or interaction.status == "RUNNING"
             or stable_previous != stable_current
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "staged_interaction_transition_mismatch"},
+            )
         values[index] = interaction
         self._interaction_dirty.setdefault(interaction.agent_run_id, set()).add(interaction.model_request_seq)
 
@@ -649,10 +661,16 @@ class StagingAgentRunStore(AgentRunStore):
         key = (interaction.agent_run_id, interaction.model_request_seq)
         if (not values or key in self._prepared_interactions
                 or interaction.request_context is None or interaction.request_envelope_digest is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "interaction_preparation_context_missing"},
+            )
         index = interaction.model_request_seq - values[0].model_request_seq
         if index < 0 or index >= len(values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "prepared_interaction_index_outside_projection"},
+            )
         previous = values[index]
         expected = replace(
             previous,
@@ -662,7 +680,10 @@ class StagingAgentRunStore(AgentRunStore):
             attachments=interaction.attachments,
         )
         if previous.status != "RUNNING" or expected != interaction:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "prepared_interaction_transition_mismatch"},
+            )
         values[index] = interaction
         self._interaction_dirty.setdefault(interaction.agent_run_id, set()).add(interaction.model_request_seq)
         self._prepared_interactions.add(key)
@@ -773,7 +794,10 @@ class StagingAgentRunStore(AgentRunStore):
             return
         if (previous.agent_conversation_id, previous.parent_agent_run_id, previous.agent_id) != (
                 record.agent_conversation_id, record.parent_agent_run_id, record.agent_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "adopted_run_identity_mismatch"},
+            )
         self._runs[record.agent_run_id] = record
         self._native_run_ids.add(record.agent_run_id)
 
@@ -833,7 +857,10 @@ class StagingAgentRunStore(AgentRunStore):
         base = self._checkpoint_bases.get(agent_run_id, 0)
         values = self._checkpoints.get(agent_run_id, [])
         if not base <= checkpoint_offset <= base + len(values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_trim_offset_outside_retained_range"},
+            )
         del values[:checkpoint_offset - base]
         self._checkpoint_bases[agent_run_id] = checkpoint_offset
 
@@ -866,7 +893,10 @@ class StagingAgentRunStore(AgentRunStore):
         events = self._events.get(agent_run_id, ())
         checkpoints = self._checkpoints.get(agent_run_id, ())
         if offset.checkpoints < self._checkpoint_bases.get(agent_run_id, 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "projection_offset_precedes_retained_checkpoints"},
+            )
         interactions = self._interactions.get(agent_run_id, ())
         dirty = self._interaction_dirty.get(agent_run_id, ())
         captured_interactions = tuple(
@@ -883,7 +913,10 @@ class StagingAgentRunStore(AgentRunStore):
         if transcript is not None:
             target_message_index = len(transcript.messages)
             if target_message_index < offset.transcript_messages:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "transcript_offset_exceeds_target"},
+                )
             transcript = StagedTranscript(
                 transcript.messages[offset.transcript_messages:],
                 transcript.pending,
@@ -944,7 +977,10 @@ class InMemoryStepArchive(StagingAgentRunStore):
             for interaction in interactions:
                 index = interaction.model_request_seq - first_sequence
                 if index < 0 or index > count:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "projection_sync_offset_outside_retained_range"},
+                    )
                 previous_interaction = pending_updates.get(index)
                 if previous_interaction is None and index < len(interaction_values):
                     previous_interaction = interaction_values[index]
@@ -1018,7 +1054,10 @@ class InMemoryStepArchive(StagingAgentRunStore):
         checkpoint = self._latest_checkpoints.get(agent_run_id)
         total = 0 if checkpoint is None else len(checkpoint.value.messages)
         if end > total:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "message_range_exceeds_transcript"},
+            )
         if checkpoint is not None:
             for message in checkpoint.value.messages[start:end]:
                 yield message
@@ -1042,7 +1081,10 @@ class InMemoryStepArchive(StagingAgentRunStore):
         *, prepared: PreparedArchive | None = None,
     ) -> tuple[ModelInteractionRecord, ...]:
         if len(interactions) != len(resolved):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "relocated_interaction_count_mismatch"},
+            )
 
         def inline_context(messages: Sequence[ModelMessage]) -> ContextProjection:
             return ContextProjection(
@@ -1065,10 +1107,16 @@ class InMemoryStepArchive(StagingAgentRunStore):
             strict=True,
         ):
             if (interaction.client_requests is None) != (client_requests is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_client_request_presence_mismatch"},
+                )
             if ((interaction.stream_attempts is None) != (stream_responses is None)
                 or stream_responses is not None and len(stream_responses) != len(interaction.stream_attempts)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_stream_response_count_mismatch"},
+                )
             values.append(
                 replace(
                     interaction,
@@ -1130,14 +1178,20 @@ class InMemoryStepArchive(StagingAgentRunStore):
                 include_interrupted=True,
             )
             if checkpoint is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "request_context_checkpoint_missing"},
+                )
 
         def resolve(projection: ContextProjection) -> tuple[ModelMessage, ...]:
             values: list[ModelMessage] = []
             for item in projection.items:
                 if isinstance(item, TranscriptSpanRef):
                     if checkpoint is None or item.start < 0 or item.end > len(checkpoint.messages):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "context_span_checkpoint_or_bounds_invalid"},
+                        )
                     values.extend(checkpoint.messages[item.start : item.end])
                     continue
                 payload = item.content.payload
@@ -1148,13 +1202,19 @@ class InMemoryStepArchive(StagingAgentRunStore):
                     )
                 raw = payload.decode()
                 if not isinstance(raw, bytes):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "referenced_message_bytes_invalid"},
+                    )
                 values.extend(decode_model_messages(raw))
             return tuple(values)
 
         envelope = None if interaction.request_envelope is None else interaction.request_envelope.payload.decode()
         if envelope is not None and not isinstance(envelope, bytes):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "request_envelope_bytes_invalid"},
+            )
         response = (
             None
             if interaction.response_context is None
@@ -1403,7 +1463,10 @@ class StateStepArchive(AgentRunStore):
             if reference is not None:
                 source = sources.get(reference.run_id)
                 if source is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "run_projection_source_missing"},
+                    )
                 record = replace(record, data=_encode_step(reference.project(source)))
             result.append(record)
         return tuple(result)
@@ -1461,7 +1524,10 @@ class StateStepArchive(AgentRunStore):
         if repository.state_store is self._store:
             return transaction
         if active_state_transaction(self._store, writable=True) is not transaction:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "execution_transaction_not_active"},
+            )
         core_transaction = active_state_transaction(repository.state_store, writable=True)
         if core_transaction is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -1481,7 +1547,10 @@ class StateStepArchive(AgentRunStore):
         values = await self.execution_history_heads((agent_run_id,))
         head = values.get(agent_run_id)
         if head is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "execution_history_head_missing"},
+            )
         return (
             head.event_count,
             head.checkpoint_count,
@@ -1496,7 +1565,10 @@ class StateStepArchive(AgentRunStore):
         values = await self.execution_history_heads((agent_run_id,))
         head = values.get(agent_run_id)
         if head is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "execution_history_head_record_missing"},
+            )
         return head
 
     async def execution_history_heads(
@@ -1505,7 +1577,10 @@ class StateStepArchive(AgentRunStore):
     ) -> Mapping[str, ExecutionRunSealHead]:
         require_no_run_history_lock("StateStepArchive.execution_history_heads")
         if self._runtime_domain is not PersistenceDomain.TRACE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "batch_history_heads_requires_trace"},
+            )
         unique_agent_run_ids = tuple(dict.fromkeys(agent_run_ids))
         if not unique_agent_run_ids:
             return {}
@@ -1559,11 +1634,17 @@ class StateStepArchive(AgentRunStore):
                     or checkpoint_count
                     or interaction_count
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "orphan_execution_history_state"},
+                    )
                 result[agent_run_id] = ExecutionRunSealHead(agent_run_id, 0, 0, 0, "empty")
                 continue
             if agent_run_record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "execution_history_agent_run_missing"},
+                )
             head = self._history.decode_head(head_record)
             projection_digest = "empty"
             if projection_record is not None:
@@ -1597,7 +1678,10 @@ class StateStepArchive(AgentRunStore):
         *, prepared: PreparedArchive,
     ) -> tuple[ModelInteractionRecord, ...]:
         if len(interactions) != len(resolved):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "relocated_interaction_count_mismatch"},
+            )
 
         async def archived_context(messages: Sequence[ModelMessage]) -> ContextProjection:
             return await self._history.prepare_model_projection(messages, prepared)
@@ -1609,10 +1693,16 @@ class StateStepArchive(AgentRunStore):
             strict=True,
         ):
             if (interaction.client_requests is None) != (client_requests is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_client_request_presence_mismatch"},
+                )
             if ((interaction.stream_attempts is None) != (stream_responses is None)
                 or stream_responses is not None and len(stream_responses) != len(interaction.stream_attempts)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_stream_response_count_mismatch"},
+                )
             values.append(
                 replace(
                     interaction,
@@ -2020,7 +2110,10 @@ class StateStepArchive(AgentRunStore):
                 interaction.agent_run_id != run.agent_run_id
                 or interaction.model_request_seq in model_request_seqs
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "interaction_owner_or_sequence_conflict"},
+                )
             model_request_seqs.add(interaction.model_request_seq)
             for projection in (
                 *((interaction.request_context,) if interaction.request_context is not None else ()),
@@ -2035,7 +2128,10 @@ class StateStepArchive(AgentRunStore):
                 for item in projection.items:
                     if isinstance(item, StagedContextSpan):
                         if item.end > local_message_count:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "step_archive", "reason": "local_context_span_exceeds_message_count"},
+                            )
                     elif isinstance(item, TranscriptSpanRef):
                         external_refs.extend(
                             TranscriptMessageRef(
@@ -2068,7 +2164,10 @@ class StateStepArchive(AgentRunStore):
                     after_model_request_seq=first - 1, limit=last - first + 1,
                 )
                 if any(not isinstance(value, ModelInteractionRecord) for value in existing):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "stored_interaction_projection_type_invalid"},
+                    )
                 stored_interactions = {value.model_request_seq: value for value in existing}
             # A confirmed DTO is not proof that its stored bytes remain intact.
             # Preserve content verification for hot and cold replay alike.
@@ -2105,7 +2204,10 @@ class StateStepArchive(AgentRunStore):
             for item in projection.items:
                 if isinstance(item, StagedContextSpan):
                     if item.end > len(local_messages):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "context_span_exceeds_local_messages"},
+                        )
                     messages.extend(local_messages[item.start:item.end])
                 elif isinstance(item, StagedContextInline):
                     messages.extend(decode_model_messages(payload(item.payload_digest)))
@@ -2114,7 +2216,10 @@ class StateStepArchive(AgentRunStore):
                         item.source_domain, item.owner_id, index,
                     )].message for index in range(item.start, item.end))
                 else:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "context_span_kind_unsupported"},
+                    )
             result = await self._history.prepare_model_projection(messages, prepared,
                 baseline=stored if stored is not None else previous_projection if extend else None)
             if extend:
@@ -2259,7 +2364,10 @@ class StateStepArchive(AgentRunStore):
             "StateStepArchive.relocate_conversation_checkpoint"
         )
         if self._runtime_domain is not PersistenceDomain.CONVERSATION:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_relocation_requires_conversation"},
+            )
         existing_run = await self.get_agent_run(agent_run_id=run.agent_run_id)
         return await self._relocate_conversation_checkpoint(run, checkpoint, existing_run)
 
@@ -2276,7 +2384,10 @@ class StateStepArchive(AgentRunStore):
         ):
             return None
         if self._runtime_domain is not PersistenceDomain.CONVERSATION:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "preparation_key_lookup_requires_conversation"},
+            )
         content = await self._history.content_archive(create=True)
         if content.store.storage_group is not self._store.storage_group:
             return None
@@ -2299,17 +2410,26 @@ class StateStepArchive(AgentRunStore):
         self._ensure_open()
         require_no_run_history_lock("StateStepArchive.prepare_conversation_checkpoint")
         if observed_records is not None and active_state_scope() is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "captured_preparation_inside_state_scope"},
+            )
         if (
             type(self).relocate_conversation_checkpoint is not StateStepArchive.relocate_conversation_checkpoint
             or type(self).prepare_checkpoints is not StateStepArchive.prepare_checkpoints
         ):
             if observed_records is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "captured_preparation_requires_sql_store"},
+                )
             relocated = await self.relocate_conversation_checkpoint(run, checkpoint)
             return relocated, await self.prepare_checkpoints(run, (relocated,))
         if self._runtime_domain is not PersistenceDomain.CONVERSATION:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_preparation_requires_conversation"},
+            )
         run_key = self._agent_run_key(run.agent_run_id)
         head_key = self._history.head_key(self._history_id(run))
         requests = (None if observed_records is not None
@@ -2329,7 +2449,10 @@ class StateStepArchive(AgentRunStore):
                         or any(not isinstance(key, bytes) or not 1 <= len(key) <= RECORD_KEY_MAX_BYTES
                                or (record is not None and record.key != key)
                                for values in observed_records.values() for key, record in values.items())):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "captured_preparation_store_set_mismatch"},
+                    )
                 captured = {store: {key: value for key, value in values.items() if value is not None}
                             for store, values in observed_records.items()}
                 content_keys = tuple(key for key in observed_records[content.store]
@@ -2389,13 +2512,19 @@ class StateStepArchive(AgentRunStore):
         before = 0
         if existing_run is not None:
             if existing_run != run:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_run_record_mismatch"},
+                )
             observed = await self.latest_checkpoint(
                 agent_run_id=run.agent_run_id,
                 include_interrupted=True,
             )
             if not _conversation_relocated_checkpoint_matches(checkpoint, observed):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "relocated_checkpoint_projection_mismatch"},
+                )
             before = len(checkpoint.messages)
         return replace(
             checkpoint,
@@ -2658,16 +2787,25 @@ class StateStepArchive(AgentRunStore):
         else:
             run_record = records.get(run_key)
             if run_record is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "checkpoint_run_has_no_transcript_head"},
+                )
             head = self._history.empty_head(owner_id)
 
         if observed_message_count is not None:
             if observed_message_count < head.message_count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "observed_transcript_shorter_than_head"},
+                )
             head = replace(head, message_count=observed_message_count)
         first_before = checkpoints[0].transcript_message_count_before
         if first_before is None or first_before > head.message_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "first_checkpoint_offset_exceeds_head"},
+            )
         archive_base = (head.message_count - first_before
                         if self._runtime_domain is PersistenceDomain.CONVERSATION else 0)
         target_message_count = head.message_count
@@ -2694,7 +2832,10 @@ class StateStepArchive(AgentRunStore):
                 or before > len(incoming)
                 or archive_base + before > target_message_count
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "checkpoint_offset_outside_incoming_messages"},
+                )
             delta = incoming[max(before, target_message_count - archive_base):]
             projection_messages = (
                 message_archive.concatenate(baseline_snapshot, incoming)
@@ -2797,9 +2938,15 @@ class StateStepArchive(AgentRunStore):
         del transaction, run
         values = tuple(checkpoints)
         if any(not isinstance(checkpoint, PreparedAgentRunCheckpoint) for checkpoint in values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "unprepared_checkpoint"},
+            )
         if values and any(checkpoint.owner_id != values[0].owner_id for checkpoint in values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_batch_owner_mismatch"},
+            )
         return values
 
     async def _execution_history_guard_in_transaction(
@@ -2816,10 +2963,16 @@ class StateStepArchive(AgentRunStore):
             if self._runtime_domain is PersistenceDomain.TRACE:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             if execution_guard is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "execution_guard_without_repository"},
+                )
             return None
         if not execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "execution_history_owner_missing"},
+            )
         core_transaction = self._execution_transaction(transaction)
         if execution_guard is not None:
             execution, record = execution_guard
@@ -2967,7 +3120,10 @@ class StateStepArchive(AgentRunStore):
             )
         values = tuple(checkpoints)
         if any(not isinstance(value, PreparedAgentRunCheckpoint) for value in values):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "prepared_projection_checkpoint_type_invalid"},
+            )
         async def commit(transaction: StateTransaction) -> None:
             if archive is not None:
                 await self._history.publish_archive(archive)
@@ -3197,7 +3353,10 @@ class StateStepArchive(AgentRunStore):
         execution_guard: tuple[ExecutionControlRecord | ExecutionRecord, StoredRecord] | None = None,
     ) -> int:
         if not isinstance(checkpoint, PreparedAgentRunCheckpoint):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "materialized_checkpoint_not_prepared"},
+            )
         execution_guard = await self._execution_history_guard_in_transaction(
             transaction,
             execution_id,
@@ -3382,7 +3541,10 @@ class StateStepArchive(AgentRunStore):
             if not matches:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
         if head_record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "run_transcript_head_missing"},
+            )
         self._history.decode_head(head_record)
         if not trace_owned and self._native_runs is not None and not is_native_run_reference(owner_record.data):
             reference = self._native_runs.encode(run, source_receipt=source_receipt)
@@ -3525,7 +3687,10 @@ class StateStepArchive(AgentRunStore):
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         checkpoint = _decode_step(values[0].data)
         if not isinstance(checkpoint, StoredAgentRunCheckpoint):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "committed_session_checkpoint_type_invalid"},
+            )
         inherited = await self._history.inherited_message_count(history_id, tenant_id=tenant_id)
         return inherited + checkpoint.transcript_message_count
 
@@ -3582,7 +3747,10 @@ class StateStepArchive(AgentRunStore):
     ) -> StoredAgentRunCheckpoint:
         self._ensure_open()
         if isinstance(checkpoint_sequence, bool) or not isinstance(checkpoint_sequence, int) or checkpoint_sequence < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_sequence_out_of_range"},
+            )
         values = await self._store.read(lambda transaction: transaction.list_facts(FactQuery(
             self._stream(agent_run_id, "checkpoint"), after_sequence=checkpoint_sequence - 1, limit=1,
         )))
@@ -3591,7 +3759,10 @@ class StateStepArchive(AgentRunStore):
         stored = _decode_step(values[0].data)
         if (not isinstance(stored, StoredAgentRunCheckpoint) or stored.agent_run_id != agent_run_id
                 or stored.state != values[0].state):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "checkpoint_fact_identity_mismatch"},
+            )
         return stored
 
     async def confirm_session_context(
@@ -3601,12 +3772,18 @@ class StateStepArchive(AgentRunStore):
         """Publish a prepared context only after its Session/fact commit is confirmed."""
         self._ensure_open()
         if active_state_scope() is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "session_confirmation_inside_state_scope"},
+            )
         if (self._runtime_domain is not PersistenceDomain.CONVERSATION
                 or prepared.stored.state != "complete"
                 or isinstance(checkpoint_sequence, bool) or not isinstance(checkpoint_sequence, int)
                 or checkpoint_sequence < 1):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "session_confirmation_context_invalid"},
+            )
         if self._context_cache is None:
             return
         blocks = prepared.stored.projection.items
@@ -3615,7 +3792,10 @@ class StateStepArchive(AgentRunStore):
         block = blocks[0]
         frozen = MessageArchive().snapshot(prepared.context_messages)
         if frozen.encoded_digest() != (block.raw_digest, block.raw_size):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "confirmed_request_block_bytes_mismatch"},
+            )
         archive = await self._history.content_archive()
         frontier = (() if isinstance(block.root, NativeMessageRoot) else
                     archive.prepared_frontier(block.root, prepared.archive if archive_records is None else archive_records))
@@ -3697,7 +3877,10 @@ class StateStepArchive(AgentRunStore):
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         if (isinstance(checkpoint_sequence, bool) or not isinstance(checkpoint_sequence, int)
                 or checkpoint_sequence < 1):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "session_context_checkpoint_sequence_invalid"},
+            )
         key = None
         cached_bytes = None
         if include_content and self._context_cache is not None:
@@ -3714,7 +3897,10 @@ class StateStepArchive(AgentRunStore):
             if stored.state != "complete":
                 raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if stored.projection_digest != projection_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "stored_session_projection_digest_mismatch"},
+                )
             load = None
             if include_content and (not use_cache or cached_bytes is None):
                 load = await self._history.capture_projected_contexts(agent_run_id, (stored.projection,))
@@ -3753,7 +3939,10 @@ class StateStepArchive(AgentRunStore):
                 return None
             stored = _decode_step(values[0].data)
             if not isinstance(stored, StoredAgentRunCheckpoint):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "captured_session_checkpoint_type_invalid"},
+                )
             records = await self._store.read(lambda transaction: self.read_run_records(
                 transaction, (run_key,), registrations=registrations))
             record = records.get(run_key)
@@ -3819,13 +4008,19 @@ class StateStepArchive(AgentRunStore):
                 return None
             latest = _decode_step(values[0].data)
             if not isinstance(latest, StoredAgentRunCheckpoint):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "latest_checkpoint_type_invalid"},
+                )
             records = await self._store.read(lambda transaction: self.read_run_records(
                 transaction, (run_key,), registrations=registrations))
             record = records.get(run_key)
             run = None if record is None else _decode_step(record.data)
             if run is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "checkpoint_run_record_missing"},
+                )
             owner_id = (
                 self._history_id(run)
                 if self._runtime_domain is PersistenceDomain.CONVERSATION
@@ -3952,7 +4147,10 @@ class StateStepArchive(AgentRunStore):
                 if isinstance(value, StepEvent):
                     run = _decode_step(owner_record.data)
                     if not isinstance(run, AgentRunRecord):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "sealed_run_record_type_invalid"},
+                        )
                     await self.index_history_events_in_transaction(transaction, run, ((sequence, value),))
                 await transaction.insert_fact(fact)
 
@@ -4008,7 +4206,10 @@ class StateStepArchive(AgentRunStore):
                 )
                 previous = derived.get(key)
                 if previous is not None and previous.data != record.data:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "history_association_duplicate_conflict"},
+                    )
                 derived[key] = record
         return derived
 
@@ -4021,7 +4222,10 @@ class StateStepArchive(AgentRunStore):
                 or record.parent_key != self._agent_run_key(agent_run_id)
                 or set(record.data) != {"sequence"} or isinstance(sequence, bool)
                 or not isinstance(sequence, int) or sequence < 1):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "history_coverage_record_invalid"},
+            )
         return sequence
 
     async def index_history_events_in_transaction(
@@ -4042,10 +4246,16 @@ class StateStepArchive(AgentRunStore):
             if previous is None:
                 inserts.append(record)
             elif previous.data != record.data:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "stored_history_association_conflict"},
+                )
         sequences = tuple(sequence for sequence, _ in events)
         if sequences != tuple(range(coverage + 1, coverage + 1 + len(events))):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "history_event_index_sequence_gap"},
+            )
         if coverage_record is None:
             inserts.append(StoredRecord(
                 coverage_key, None, self._agent_run_key(run.agent_run_id), "history_association",
@@ -4067,12 +4277,18 @@ class StateStepArchive(AgentRunStore):
             self._stream(agent_run_id, "event"), after_sequence=0, limit=event_high_water,
         )) if event_high_water else ()
         if len(facts) != event_high_water:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "captured_event_count_mismatch"},
+            )
         events: list[tuple[int, StepEvent]] = []
         for sequence, fact in enumerate(facts, 1):
             event = _decode_step(fact.data)
             if fact.sequence != sequence or not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "captured_event_sequence_or_owner_mismatch"},
+                )
             events.append((sequence, event))
         return events
 
@@ -4100,7 +4316,10 @@ class StateStepArchive(AgentRunStore):
             records = await transaction.get_records((*keys, coverage_key))
             coverage = self._history_association_coverage(agent_run_id, records.get(coverage_key))
             if coverage < event_high_water:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "event_association_coverage_below_high_water"},
+                )
 
             async def resolve(
                 index_keys: Sequence[bytes], indexed: Mapping[bytes, StoredRecord] | None = None,
@@ -4114,7 +4333,10 @@ class StateStepArchive(AgentRunStore):
                         continue
                     sequence = record.data.get("sequence")
                     if record.kind != "history_association" or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "history_association_sequence_invalid"},
+                        )
                     if sequence > event_high_water:
                         continue
                     locators.append((key, record, sequence))
@@ -4124,13 +4346,19 @@ class StateStepArchive(AgentRunStore):
                     for sequence, fact in facts.items():
                         event = _decode_step(fact.data)
                         if not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "step_archive", "reason": "selected_event_owner_or_type_mismatch"},
+                            )
                         selected[sequence] = event
                     del facts, fact
                 for key, record, sequence in locators:
                     event = selected[sequence]
                     if self._history_association_records(agent_run_id, ((sequence, event),)).get(key) != record:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "reconstructed_history_association_mismatch"},
+                        )
 
             await resolve(keys, records)
             requests = tuple(dict.fromkeys(
@@ -4173,7 +4401,10 @@ class StateStepArchive(AgentRunStore):
         if isinstance(transaction, FactReader):
             facts = await self.read_event_facts(transaction, FactQuery(self._stream(agent_run_id, "event")), sequences=ordered)
             if [fact.sequence for fact in facts] != list(ordered):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "selected_history_sequence_mismatch"},
+                )
             return {fact.sequence: fact for fact in facts}
         selected: dict[int, StoredFact] = {}
         offset = 0
@@ -4186,7 +4417,10 @@ class StateStepArchive(AgentRunStore):
                 after_sequence=ordered[offset] - 1, limit=end - offset,
             ))
             if [fact.sequence for fact in facts] != list(ordered[offset:end]):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "selected_history_page_sequence_mismatch"},
+                )
             selected.update((fact.sequence, fact) for fact in facts)
             offset = end
         return selected
@@ -4221,7 +4455,10 @@ class StateStepArchive(AgentRunStore):
                 return False
             request = event.metadata.get("linktools.ai.model_request_seq")
             if request is not None and (not request.isdigit() or int(request) < 1):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "association_request_sequence_invalid"},
+                )
             return not (
                 model_request_seq is not None and (request is None or int(request) != model_request_seq)
                 or step_index is not None and event.step_index != step_index
@@ -4237,7 +4474,10 @@ class StateStepArchive(AgentRunStore):
             ))
             for key, record in expected.items():
                 if record.sort_key.startswith(b"trace:") and records.get(key) != record:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "captured_trace_association_mismatch"},
+                    )
             result: list[tuple[int, StepEvent]] = []
             for sequence, event in events:
                 if matches(sequence, event):
@@ -4251,7 +4491,10 @@ class StateStepArchive(AgentRunStore):
             )
             coverage = self._history_association_coverage(agent_run_id, coverage_record)
             if coverage < event_high_water:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "trace_association_coverage_below_high_water"},
+                )
             if filtered:
                 return await scan_captured(transaction)
             records = await transaction.list_records(RecordQuery(
@@ -4263,7 +4506,10 @@ class StateStepArchive(AgentRunStore):
             for record in records:
                 sequence = record.data.get("sequence")
                 if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "trace_association_sequence_invalid"},
+                    )
                 if sequence > event_high_water:
                     return await scan_captured(transaction)
                 sequences.append(sequence)
@@ -4289,7 +4535,10 @@ class StateStepArchive(AgentRunStore):
                     if (not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id
                             or record.sort_key != f"trace:{event.timestamp.astimezone(timezone.utc).isoformat(timespec='microseconds')}:{sequence:020d}".encode("ascii")
                             or not matches(sequence, event)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "trace_association_event_or_sort_key_mismatch"},
+                        )
                     result.append((sequence, event))
                 del selected, fact
                 start = window_end
@@ -4384,12 +4633,18 @@ class StateStepArchive(AgentRunStore):
                 interaction_count = sequences.get(self._stream(run_id, "interaction"), 0)
                 if owner is None:
                     if head_record is not None or event_count or interaction_count:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "step_archive", "reason": "orphan_run_history_records"},
+                        )
                     captured[run_id] = AgentRunHistoryCapture(None, 0, 0, 0)
                     continue
                 run = _decode_step(owner.data)
                 if not isinstance(run, AgentRunRecord) or run.agent_run_id != run_id or head_record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "step_archive", "reason": "run_history_record_or_head_invalid"},
+                    )
                 head = self._history.decode_head(head_record)
                 pending_parts, pending_keys = (
                     await self._history.capture_pending_in_transaction(transaction, head)
@@ -4430,7 +4685,10 @@ class StateStepArchive(AgentRunStore):
         for sequence, fact in enumerate(facts, start + 1):
             event = _decode_step(fact.data)
             if fact.sequence != sequence or not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "step_archive", "reason": "event_range_sequence_or_owner_mismatch"},
+                )
             events.append(event)
         if len(events) != end - start:
             raise AIError(ErrorCode.CURSOR_INVALID)

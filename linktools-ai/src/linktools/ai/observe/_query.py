@@ -92,7 +92,10 @@ def _validated_sample(
     try:
         return validate_metric_value(definition.metric_type, sample)
     except AIError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "metric_query", "reason": "measurement_value_does_not_match_metric"},
+        ) from error
 
 
 def _empty_value(aggregation: MetricAggregation) -> int | float | None:
@@ -256,9 +259,15 @@ async def execute_query(
             limit=_SCAN_PAGE_SIZE,
         )
         if len(page.items) > _SCAN_PAGE_SIZE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "metric_query", "reason": "scan_page_limit_exceeded"},
+            )
         if not page.items and page.next_cursor is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "metric_query", "reason": "scan_cursor_without_page_items"},
+            )
 
         for observation in page.items:
             scanned_count += 1
@@ -326,7 +335,10 @@ async def execute_query(
         if next_cursor is None:
             break
         if next_cursor == cursor:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "metric_query", "reason": "scan_cursor_did_not_advance"},
+            )
         cursor = next_cursor
 
     result_unit = _result_unit(definition, aggregation)
@@ -450,7 +462,10 @@ def _pushdown_result(
     for row in result.rows:
         key = (row.group, row.bucket_index)
         if key in by_partition:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "metric_query", "reason": "duplicate_aggregate_partition"},
+            )
         by_partition[key] = row
         if query.group_by:
             actual_groups.add(row.group)
@@ -524,17 +539,26 @@ def _pushdown_value(
         MetricAggregation.PERCENTILE,
     }:
         if row.selected_value is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "metric_query", "reason": "selected_aggregate_value_missing"},
+            )
         return row.selected_value
     if row.sample_sum is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "metric_query", "reason": "aggregate_sample_sum_missing"},
+        )
     if aggregation is MetricAggregation.SUM:
         return row.sample_sum
     if aggregation is MetricAggregation.MEAN:
         return row.sample_sum / row.sample_count
     if aggregation is MetricAggregation.RATE:
         return row.sample_sum / seconds
-    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    raise AIError(
+        ErrorCode.STORAGE_INTEGRITY_ERROR,
+        safe_details={"phase": "metric_query", "reason": "unexpected_aggregation_for_sample_sum"},
+    )
 
 
 def _result_unit(

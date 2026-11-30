@@ -64,7 +64,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             value for value in values if isinstance(value, ModelInteractionRecord)
         )
         if any(record.agent_run_id != records[0].agent_run_id for record in records):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "batch_run_mismatch"},
+            )
         return await super().capture_model_interactions(
             records, include_client_requests=include_client_requests, include_content=include_content,
         )
@@ -143,12 +146,18 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             stored_run = records.get(run_key) if run_key is not None else None
             run = None if stored_run is None else _decode_step(stored_run.data)
             if run is not None and not isinstance(run, AgentRunRecord):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "run_record_type_invalid"},
+                )
             result: list[object] = []
             for key in keys:
                 record = records.get(key)
                 if record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "model_interaction_store", "reason": "interaction_record_missing"},
+                    )
                 result.append(self._decode_interaction_record(record))
             return run, result
 
@@ -165,7 +174,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         assert isinstance(self._store, SqlStateStore)
         address = run_counter_address(self._stream(agent_run_id, "interaction"), store_key=self._store.store_key)
         if address is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "sql_run_address_missing"},
+            )
         owner, column = address
         metadata = cast(SqlStateStorageGroup, self._store.storage_group).metadata
         admissions = metadata.tables["ai_step_run_admissions"]
@@ -194,10 +206,16 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         # Rows beyond the captured watermark are not part of the public page.
         for index, key in enumerate(expected):
             if index >= len(rows) or rows[index]["key"] != key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "interaction_key_missing"},
+                )
             row = rows[index]
             if row["store_key"] != self._store.store_key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "interaction_store_mismatch"},
+                )
             result.append(self._decode_interaction_record(_record_from_row(row)))
         return result
 
@@ -220,7 +238,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
     def _decode_interaction_record(self, record: StoredRecord) -> ModelInteractionRecord:
         value = _decode_step(record.data)
         if not isinstance(value, ModelInteractionRecord):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "interaction_record_type_invalid"},
+            )
         value.validate_storage_domain(self.runtime_domain)
         if (
             record.key != self._interaction_key(value.agent_run_id, value.model_request_seq)
@@ -233,7 +254,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             or record.lease_fence != 0
             or record.lease_expires_at is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "interaction_metadata_mismatch"},
+            )
         return value
 
     async def interrupt_model_interactions(
@@ -258,7 +282,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
                 return
             run = _decode_step(owner.data)
             if not isinstance(run, AgentRunRecord) or run.agent_run_id != agent_run_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "mutation_run_identity_mismatch"},
+                )
             records = await transaction.list_records(
                 RecordQuery(
                     parent_key=owner.key,
@@ -375,7 +402,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             or sequences != tuple(sorted(sequences))
             or len(set(sequences)) != len(sequences)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "batch_run_or_order_mismatch"},
+            )
 
         sequence_key = self._stream(run.agent_run_id, "interaction")
         durable_count = (await transaction.get_sequences((sequence_key,))).get(
@@ -393,11 +423,17 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             previous = stored.get(key)
             if value.model_request_seq > durable_count:
                 if previous is not None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "model_interaction_store", "reason": "retained_interaction_missing"},
+                    )
                 fresh.append(self._stored_interaction(value))
                 continue
             if previous is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "fresh_sequence_already_present"},
+                )
             previous_value = self._decode_interaction_record(previous)
             previous_value.validate_successor(value)
             if previous_value != value:
@@ -419,7 +455,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         if fresh_sequences != tuple(
             range(durable_count + 1, durable_count + len(fresh) + 1)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_store", "reason": "fresh_sequence_not_contiguous"},
+            )
         if not fresh and not replacements:
             return 0
         if not owner_already_guarded:
@@ -432,7 +471,10 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         if fresh:
             final = await transaction.reserve_sequence(sequence_key, len(fresh))
             if final != fresh_sequences[-1]:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "model_interaction_store", "reason": "counter_readback_mismatch"},
+                )
             await transaction.insert_records(tuple(fresh))
         if replacements:
             await transaction.replace_records(tuple(replacements))

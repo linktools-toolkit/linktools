@@ -102,7 +102,10 @@ class DefaultExternalService:
             )
             record = await self._calls.get(call_id, tenant_id=principal.tenant_id)
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "external_call_list", "reason": "linked_execution_missing"},
+                )
             arguments = await _decode_json_payload(self._objects, item.arguments_payload)
             views.append(
                 ExternalCallView(
@@ -187,7 +190,10 @@ class DefaultExternalService:
                     frontier, self._calls.state_store, settle, read_exact=read_exact,
                 )
         if updated is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "external_call_settlement", "reason": "supplied_result_readback_missing"},
+            )
         _logger.info(
             "external result resolved: execution=%s call=%s kind=%s",
             execution_id,
@@ -217,7 +223,10 @@ class DefaultExternalService:
             if record.resolution_kind != "succeeded":
                 return False
             if record.result_payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "external_call_replay", "reason": "succeeded_receipt_result_missing"},
+                )
             stored = await _decode_json_payload(self._objects, record.result_payload)
             return tool_return_content_matches(resolution.value, stored)
         if isinstance(resolution, (ExternalCallRetry, ExternalCallFailed)):
@@ -254,7 +263,10 @@ class DefaultExternalService:
             return None
         if (execution.recovery_state is not ExecutionRecoveryState.WAITING
                 or execution.recovery is None or execution.recovery.pending_tools is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "external_call_execution", "reason": "pending_checkpoint_missing"},
+            )
         return execution
 
     async def _resolution_payload(
@@ -307,20 +319,32 @@ async def _decode_json_payload(objects: ObjectStore, payload: StoredPayload) -> 
         ))
     if payload.kind == "inline":
         if payload.encoding not in {"json", "base64"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "external_call_payload", "reason": "inline_payload_encoding_invalid"},
+            )
         try:
             value = payload.decode()
             return normalize_json_value(json.loads(value) if payload.encoding == "base64" else value)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "external_call_payload", "reason": "inline_payload_decode_failed"},
+            ) from error
     if payload.ref is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "external_call_payload", "reason": "object_reference_missing"},
+        )
     raw = await read_runtime_object(objects, payload.ref)
     try:
         value = json.loads(raw.decode("utf-8"))
         return normalize_json_value(value)
     except (UnicodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "external_call_payload", "reason": "object_payload_decode_failed"},
+        ) from error
 
 
 async def _reconcile(

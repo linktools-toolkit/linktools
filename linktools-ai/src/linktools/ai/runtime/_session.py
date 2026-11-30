@@ -441,7 +441,10 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                         if pending is not None:
                             if (pending.session_id != session_id or pending.parent_execution_id is not None
                                     or active is not None and active != pending.execution_id):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "session_observation", "reason": "pending_execution_owner_or_state_mismatch"},
+                                )
                             active = pending.execution_id
                     if channel.changed.is_set():
                         continue
@@ -518,7 +521,10 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
                     raise AIError(ErrorCode.AUTHORIZATION_DENIED)
                 record = await sessions.get_in_transaction(transaction, session_id, tenant_id=principal.tenant_id)
                 if record.session_id != session_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_observation", "reason": "execution_session_owner_mismatch"},
+                    )
                 return record, stored.storage_revision
             return await sessions.state_store.read(read)
 
@@ -526,10 +532,16 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             async def read(transaction):
                 stored = await transaction.get_record(executions.execution_record_key(execution_id))
                 if stored is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_observation", "reason": "stored_session_missing"},
+                    )
                 record = await executions.get_in_transaction(transaction, execution_id, tenant_id=principal.tenant_id)
                 if record is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_observation", "reason": "active_execution_missing"},
+                    )
                 return record, stored.storage_revision
             return await executions.state_store.read(read)
 
@@ -539,7 +551,10 @@ class RuntimeSessionService(SessionManager[ExecutionHandle]):
             await self._runtime_authorization.authorize(principal, AuthorizationAction.SESSION_READ, header)
             local, epoch = observe(session_id, tenant_id=principal.tenant_id)
             if local is not None and (local.session_id != session_id or local.parent_execution_id is not None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_observation", "reason": "local_execution_owner_or_lineage_mismatch"},
+                )
             execution, execution_revision = (
                 (None, None) if first.active_execution_id is None
                 else await read_execution(first.active_execution_id)

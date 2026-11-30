@@ -61,7 +61,10 @@ class AgentBindingContract:
 
     def __post_init__(self) -> None:
         if not isinstance(self.agent_spec, AgentSpec) or self.output_mode not in ("text", "structured"):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "agent_spec_or_output_mode_invalid"},
+            )
         if self.agent_spec.tool_retries is None or self.agent_spec.output_retries is None:
             raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "agent retry limits must be resolved")
         try:
@@ -72,7 +75,10 @@ class AgentBindingContract:
                 self._agent_spec_extensions
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "model_contract_or_output_schema_not_json"},
+            ) from error
         object.__setattr__(self, "model_contract", model_contract)
         object.__setattr__(self, "output_schema", output_schema)
         object.__setattr__(self, "_wire_extensions", wire_extensions)
@@ -85,11 +91,17 @@ class AgentBindingContract:
             any(not isinstance(ref, CapabilityRef) or ref.kind != "capability" for ref in self.selected)
             or len({ref.id for ref in self.selected}) != len(self.selected)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "selected_capability_refs_invalid_or_duplicate"},
+            )
         object.__setattr__(self, "selected", tuple(self.selected))
         subagents = tuple(sorted(self.subagents, key=lambda item: item.id))
         if subagents != self.subagents or len({item.id for item in subagents}) != len(subagents):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "subagent_refs_unsorted_or_duplicate"},
+            )
         child_bindings = tuple(
             sorted(
                 self.subagent_bindings,
@@ -112,7 +124,10 @@ class AgentBindingContract:
                 != tuple((item.id, item.revision) for item in self.subagents)
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "child_bindings_invalid_or_subagent_identity_mismatch"},
+            )
         object.__setattr__(
             self,
             "_binding_digest",
@@ -185,14 +200,20 @@ class AgentBindingContract:
     @classmethod
     def from_payload(cls, value: object) -> "AgentBindingContract":
         if not isinstance(value, Mapping) or not _BINDING_FIELDS.issubset(value):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "agent_binding_fields_missing"},
+            )
         version = value["version"]
         if (
             isinstance(version, bool)
             or not isinstance(version, int)
             or version < 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "agent_binding_version_invalid"},
+            )
         if version != _BINDING_VERSION:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         selected = value["selected"]
@@ -202,7 +223,10 @@ class AgentBindingContract:
             not isinstance(selected, list)
             or not isinstance(subagents, list)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "selected_capability_or_subagent_refs_not_array"},
+            )
         try:
             agent_spec_payload = _require_mapping(value["agent_spec"])
             agent_spec_codec = AgentSpecCodec()
@@ -238,7 +262,10 @@ class AgentBindingContract:
         except AIError:
             raise
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "agent_binding_field_decode_failed"},
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,7 +290,10 @@ class AgentBinding:
             or self.output_binding.mode != self.binding_contract.output_mode
             or self.output_binding.schema_definition != dict(self.binding_contract.output_schema)
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "compiled_agent_or_output_mismatch"},
+            )
 
     @property
     def binding_digest(self) -> str:
@@ -291,7 +321,10 @@ def _decode_subagent_bindings(
     value: object,
 ) -> "tuple[AgentBindingContract, ...]":
     if not isinstance(value, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "agent_binding", "reason": "child_bindings_not_array"},
+        )
     return tuple(
         AgentBindingContract.from_payload(item)
         for item in value
@@ -300,7 +333,10 @@ def _decode_subagent_bindings(
 
 def _require_mapping(value: object) -> "dict[str, object]":
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "agent_binding", "reason": "binding_field_not_object"},
+        )
     return dict(value)
 
 

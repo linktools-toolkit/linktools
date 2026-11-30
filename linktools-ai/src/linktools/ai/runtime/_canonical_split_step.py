@@ -1163,7 +1163,10 @@ class _CanonicalSplitStep:
             )
         snapshot = await checkpoint()
         if snapshot.state != "complete" or snapshot.idempotency_key != source.pin.checkpoint_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_recovery", "reason": "terminal_checkpoint_state_or_identity_mismatch"},
+            )
         validated = await self._validate_resume(key, snapshot)
         granted, instructions = await self._regrant(key, source=source, lease_seconds=lease_seconds)
         return ("resumed", validated, instructions) if granted else ("not_acquired", None, None)
@@ -1176,7 +1179,10 @@ class _CanonicalSplitStep:
 
         checkpoint = NativeCheckpoint.decode(snapshot)
         if checkpoint.run_id != key.turn_id or checkpoint.conversation_id != key.session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_resume", "reason": "checkpoint_run_or_conversation_mismatch"},
+            )
         messages = tuple(native_checkpoint_messages(checkpoint.messages, restore=True))
         last = messages[-1] if messages else None
         if (not isinstance(last, ModelResponse) or last.text is None

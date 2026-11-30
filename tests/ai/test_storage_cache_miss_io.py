@@ -55,7 +55,7 @@ class _ObservedOverlay(StorageOverlay):
 class _Validator:
     def validate_value(self, key: AssetKey, value: bytes, info: AssetInfo) -> None:
         if hashlib.sha256(value).hexdigest() != info.digest or len(value) != info.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
 
 async def _fixture():
@@ -303,7 +303,7 @@ async def test_one_invalid_origin_does_not_poison_other_inflight_keys() -> None:
     class RejectOne:
         def validate_value(self, key, value, info):
             if key == bad:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     overlay.validator = RejectOne()
     batch = asyncio.create_task(store.get_many((bad, good)))
     await backend.started.get()

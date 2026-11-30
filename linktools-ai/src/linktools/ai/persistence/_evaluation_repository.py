@@ -266,7 +266,10 @@ class EvaluationRepositoryImpl(RepositoryBase):
                 if stored is None:
                     if await transaction.get_record(self._key("evaluation_tombstone", (reservation.resource_id,))) is not None:
                         raise AIError(ErrorCode.EVALUATION_EVIDENCE_UNAVAILABLE)
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "evaluation_repository", "reason": "evaluation_write_row_missing"},
+                    )
                 existing_record = await self._decode(stored, EvaluationRecord)
                 self._require_content(existing_record, datetime.now(timezone.utc))
                 return existing_record
@@ -334,7 +337,10 @@ class EvaluationRepositoryImpl(RepositoryBase):
                     changed.idempotency_key != value.idempotency_key or
                     changed.manifest_digest != value.manifest_digest or
                     changed.owned_input_captures != value.owned_input_captures):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "evaluation_repository", "reason": "evaluation_immutable_definition_changed"},
+                )
             changed = replace(changed, revision=value.revision + 1,
                               updated_at=datetime.now(timezone.utc))
             await replace_checked(transaction, projected_record(self, current, changed),
@@ -456,7 +462,10 @@ class EvaluationRepositoryImpl(RepositoryBase):
         seen = {record.experiment_id}
         while source_id is not None:
             if source_id in seen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "evaluation_repository", "reason": "evaluation_source_cycle"},
+                )
             seen.add(source_id)
             row = await transaction.get_record(self._key("evaluation", (source_id,)))
             if row is None:

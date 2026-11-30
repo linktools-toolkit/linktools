@@ -148,7 +148,10 @@ def _text_tuple(value: object, *, field: str) -> tuple[str, ...]:
 
 def _validate_envelope_version(value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "envelope_version_not_integer"},
+        )
     if value != 1:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
 
@@ -159,7 +162,10 @@ def decode_definition_envelope(
     root = _mapping(payload, field="definition envelope")
     _validate_envelope_version(root.get("version"))
     if root.get("namespace") != expected_namespace:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "metric_definition_namespace_mismatch"},
+        )
     data = _mapping(root.get("definition"), field="definition")
     source_data = _mapping(data.get("source"), field="metric source")
     try:
@@ -206,9 +212,15 @@ def decode_definition_envelope(
     except AIError as error:
         if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
             raise
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "metric_definition_contract_rejected"},
+        ) from error
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "metric_definition_fields_invalid"},
+        ) from error
 
 
 def decode_observation_envelope(
@@ -217,7 +229,10 @@ def decode_observation_envelope(
     root = _mapping(payload, field="observation envelope")
     _validate_envelope_version(root.get("version"))
     if root.get("namespace") != expected_namespace:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "observation_namespace_mismatch"},
+        )
     data = _mapping(root.get("observation"), field="observation")
     try:
         occurred_at = datetime.fromisoformat(
@@ -270,9 +285,15 @@ def decode_observation_envelope(
     except AIError as error:
         if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
             raise
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "observation_contract_rejected"},
+        ) from error
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_codec", "reason": "observation_fields_invalid"},
+        ) from error
 
 
 __all__: list[str] = []

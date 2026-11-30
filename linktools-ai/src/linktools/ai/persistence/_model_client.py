@@ -87,7 +87,10 @@ async def capture_client_requests(
                 safe_details={"phase": "model_client_request_restore", "reason": "transcript_reference_requires_history_repository"},
             )
         if runtime_domain is not PersistenceDomain.TRACE:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_client", "reason": "client_request_capture_requires_trace"},
+            )
         archive = await history.content_archive()
         load_ranges = await archive.capture_ranges(roots, codec="model-client-body")
 
@@ -104,7 +107,10 @@ async def capture_client_requests(
                 encoded = archived[body.content]
             else:
                 if body.content.source_domain not in {None, runtime_domain}:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "model_client", "reason": "body_source_domain_mismatch"},
+                    )
                 payload = body.content.payload
                 if history is None:
                     if payload.kind != "inline":
@@ -115,9 +121,15 @@ async def capture_client_requests(
                     try:
                         encoded = payload.decode()
                     except (TypeError, ValueError) as error:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "model_client", "reason": "body_ref_invalid"},
+                        ) from error
                     if not isinstance(encoded, bytes):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "model_client", "reason": "body_bytes_invalid"},
+                        )
                 else:
                     encoded = await history.read_payload(payload)
             return decode_payload_bytes(

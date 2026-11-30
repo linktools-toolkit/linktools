@@ -39,7 +39,10 @@ def restore_native_tool_result_payload(reference: NativeToolResultReference, raw
             raise ValueError("native tool receipt size mismatch")
         return result
     except (TypeError, ValueError, IndexError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "native_tool_result", "reason": "result_payload_invalid"},
+        ) from error
 
 
 def prepare_native_tool_result(

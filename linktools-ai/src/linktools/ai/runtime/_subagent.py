@@ -69,6 +69,7 @@ class SubagentDispatcher:
         failure = next(iter(self._background_failures.values()))
         return AIError(
             failure.code,
+            str(failure),
             category=failure.category,
             retryable=failure.retryable,
             operation_id=failure.operation_id,
@@ -115,7 +116,10 @@ class SubagentDispatcher:
                 },
             )
         if frozen_children and set(frozen_children) != set(allowed):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_projection", "reason": "configured_child_set_mismatch"},
+            )
 
         async def dispatch(
             ref: SubagentRef,
@@ -152,10 +156,16 @@ class SubagentDispatcher:
         agent_id = args.get("subagent_id")
         task = args.get("task")
         if not isinstance(agent_id, str) or not isinstance(task, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_recovery", "reason": "saved_agent_or_task_not_text"},
+            )
         frozen = binding.subagent_binding_map.get(agent_id)
         if frozen is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_recovery", "reason": "frozen_child_binding_missing"},
+            )
         files = normalize_input_files(args.get("files", ()))
         invocation_id = original.tool_call_id
         child = await self._execution._load_native_child(
@@ -205,7 +215,10 @@ class SubagentDispatcher:
             async def launch(ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str):
                 child_binding = frozen.get(ref.id)
                 if child_binding is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "subagent_launch", "reason": "child_binding_missing"},
+                    )
                 return await self.dispatch(
                     parent_execution_id=key.turn_id, parent_producer_generation=generation,
                     root_execution_id=key.turn_id, memory_scope=context.deps.memory_scope,
@@ -316,7 +329,10 @@ class SubagentDispatcher:
             child_binding = self._compiler.bind_subagent(compiled_agent)
         else:
             if frozen_binding.agent_spec.id != ref.id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "subagent_dispatch", "reason": "frozen_child_agent_mismatch"},
+                )
             child_binding = (self._compiler.restore(frozen_binding) if self._restore_binding is None
                              else await self._restore_binding(frozen_binding))
             compiled_agent = child_binding.compiled_agent
@@ -364,7 +380,10 @@ class SubagentDispatcher:
             parent_invocation_id=invocation_id,
         )
         if replay is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_replay", "reason": "child_execution_missing"},
+            )
         return replay
 
     async def _wait_child(
@@ -459,7 +478,10 @@ class SubagentDispatcher:
                 ErrorCode.TOOL_EXECUTION_FAILED,
                 safe_details=details,
             )
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "subagent_result", "reason": "unexpected_child_execution_status"},
+        )
 
     async def cancel_native_children(
         self, repository: ExecutionRepositoryImpl, key: SessionTurnKey, admitted: Principal, actor: Principal,

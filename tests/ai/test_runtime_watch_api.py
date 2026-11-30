@@ -1346,7 +1346,7 @@ async def test_task_graph_durable_stream_integrity_error_remains_raw() -> None:
             async def values():
                 if False:
                     yield None
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
             return values()
 
@@ -1514,7 +1514,7 @@ async def test_task_graph_observer_preserves_cause_and_last_acknowledged_cursor(
 
 @pytest.mark.asyncio
 async def test_task_graph_watch_preserves_same_round_durable_failure() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
     class BrokenGraphService(_TaskGraphService):
         def stream_events(self, *args, **kwargs):
@@ -1544,7 +1544,7 @@ async def test_task_graph_watch_preserves_same_round_durable_failure() -> None:
 
 @pytest.mark.asyncio
 async def test_task_graph_watch_preserves_authoritative_failure_during_cleanup() -> None:
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     started = asyncio.Event()
 
     class BrokenGraphService(_TaskGraphService):

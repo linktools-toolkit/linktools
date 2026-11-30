@@ -544,12 +544,18 @@ def _execution_history_reader(
 ) -> StepExecutionHistoryReader:
     local_store = run_store.read_store(PersistenceDomain.TRACE, durable=False)
     if not isinstance(local_store, StagingAgentRunStore):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_history_setup", "reason": "local_staging_store_type_mismatch"},
+        )
     transient_store = TransientExecutionHistoryStore(local_store, run_store)
     history_store = run_store.read_store(PersistenceDomain.TRACE)
     if state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.TRANSIENT:
         if not isinstance(history_store, StagingAgentRunStore):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_history_setup", "reason": "transient_trace_store_not_staging"},
+            )
         history_store = TransientExecutionHistoryStore(history_store, run_store)
     return StepExecutionHistoryReader(
         namespace=namespace,

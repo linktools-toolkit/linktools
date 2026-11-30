@@ -393,7 +393,7 @@ async def test_same_source_lookup_authorizes_before_checking_receipt(tmp_path, m
         await runtime.agents.get().create_session("conversation")
 
         async def corrupt(*args, **kwargs):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
         monkeypatch.setattr(state.execution.idempotency, "get", corrupt)
         with pytest.raises(AIError) as error:

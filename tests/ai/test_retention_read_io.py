@@ -93,7 +93,7 @@ async def test_retention_failure_does_not_start_cleanup(
             async def fail(*args, **kwargs):
                 if failure == "cancel":
                     raise asyncio.CancelledError()
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
             monkeypatch.setattr(repository, "get_retention_in_transaction", fail)
         elif failure == "cas":
             from linktools.ai.persistence._sql import _SqlTransaction

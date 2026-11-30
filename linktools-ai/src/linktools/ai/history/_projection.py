@@ -401,7 +401,10 @@ class StepExecutionHistoryReader:
                                 or value.agent_run_id != run_id
                                 or value.model_request_seq < first
                                 or (run_seq, value.model_request_seq) in selected):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "history_capture", "reason": "model_interaction_identity_or_sequence_mismatch"},
+                            )
                         if value.model_request_seq <= last:
                             selected[(run_seq, value.model_request_seq)] = value
                     if any((run_seq, sequence) not in selected for sequence in range(first, last + 1)):
@@ -428,7 +431,10 @@ class StepExecutionHistoryReader:
                               include_client_requests=include_client_requests,
                           ))
                 if len(values) != len(run_keys):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_read_model_interactions", "reason": "staged_run_readback_incomplete"},
+                    )
                 resolved.update(zip(run_keys, values))
         return tuple(self._project_model_interaction(
             selected[key], execution_id, key[0], 0, resolved.get(key),
@@ -519,7 +525,10 @@ class StepExecutionHistoryReader:
                     return
                 for sequence, event in batch:
                     if source.capture.run is None or event.agent_conversation_id not in {None, source.capture.run.agent_conversation_id}:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_occurrences", "reason": "trace_event_conversation_mismatch"},
+                        )
                     after_timestamp, after_sequence = _event_timestamp(event), sequence
                     mapped = _trace_item(source.record, source.agent_run_seq, source.depth, sequence - 1, event)
                     if mapped is None or any(value is not None and mapped.payload.get(name) != value for name, value in filters.items()):
@@ -1064,12 +1073,18 @@ class StepExecutionHistoryReader:
                     agent_run_id=agent_run_id, after_model_request_seq=after_model_request_seq, limit=fetch_limit,
                 )
             if len(interactions) != fetch_limit:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_model_interactions", "reason": "model_interaction_page_incomplete"},
+                )
             for expected_sequence, interaction in enumerate(interactions, after_model_request_seq + 1):
                 if (not isinstance(interaction, (ModelInteractionRecord, StagedModelInteraction))
                         or interaction.agent_run_id != agent_run_id
                         or interaction.model_request_seq != expected_sequence):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_model_interactions", "reason": "model_interaction_sequence_mismatch"},
+                    )
                 page.append(
                     _InteractionOccurrence(
                         (*source.merge_prefix, interaction.model_request_seq),
@@ -1093,7 +1108,10 @@ class StepExecutionHistoryReader:
                         include_client_requests=include_client_requests, include_content=include_content,
                     ))
                 if len(resolved_values) != len(occurrence_group):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_model_interactions", "reason": "interaction_occurrence_readback_incomplete"},
+                    )
             else:
                 resolved_values = (None,) * len(occurrence_group)
             for occurrence, resolved_context in zip(
@@ -1165,11 +1183,17 @@ class StepExecutionHistoryReader:
         if view is not None:
             raw_attachments = view.get("attachments", [])
             if not isinstance(raw_attachments, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_attachment_facts", "reason": "attachment_items_not_list"},
+                )
             for occurrence in _attachment_occurrences(record.execution_id, raw_attachments):
                 fact = occurrence.item
                 if fact.fact != "accepted":
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_attachment_facts", "reason": "attachment_fact_not_accepted"},
+                    )
                 accepted_ids.add(fact.attachment_id)
                 if after_key is None or occurrence.key > after_key:
                     facts.append(occurrence)
@@ -1200,7 +1224,10 @@ class StepExecutionHistoryReader:
                         agent_run_id=agent_run_id, after_model_request_seq=after_sequence, limit=batch_limit,
                     )
                     if len(values) != batch_limit:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_attachment_facts", "reason": "attachment_interaction_batch_incomplete"},
+                        )
                     for value in values:
                         if (
                             not isinstance(
@@ -1209,7 +1236,10 @@ class StepExecutionHistoryReader:
                             or value.agent_run_id != agent_run_id
                             or value.model_request_seq != after_sequence + 1
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "history_attachment_facts", "reason": "attachment_interaction_sequence_mismatch"},
+                            )
                         after_sequence = value.model_request_seq
                         for occurrence in _attachment_occurrences(
                             record.execution_id,
@@ -1307,16 +1337,25 @@ class StepExecutionHistoryReader:
                     limit=batch_limit,
                 )
                 if len(values) != batch_limit:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_usage", "reason": "usage_interaction_batch_incomplete"},
+                    )
                 for raw in values:
                     if not isinstance(raw, (ModelInteractionRecord, StagedModelInteraction)):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_usage", "reason": "usage_interaction_type_invalid"},
+                        )
                     expected = after_sequence + 1
                     if (
                         raw.agent_run_id != agent_run_id
                         or raw.model_request_seq != expected
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_usage", "reason": "usage_interaction_sequence_mismatch"},
+                        )
                     after_sequence = raw.model_request_seq
                     logical_requests += 1
                     if raw.duration_ns is None:
@@ -1334,7 +1373,10 @@ class StepExecutionHistoryReader:
                     elif raw.status == "INTERRUPTED":
                         interrupted_requests += 1
                     else:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_usage", "reason": "interrupted_usage_status_invalid"},
+                        )
                     if raw.output_retry_index is not None:
                         output_correction_retries += 1
                     request_usage = raw.usage
@@ -1684,7 +1726,10 @@ class StepExecutionHistoryReader:
                         or any(index >= len(message.parts) or not isinstance(message.parts[index], ToolCallPart)
                                for index in replayed_indices)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_candidates", "reason": "replay_tool_call_indices_invalid"},
+                        )
                 projected = _history_parts(
                     message,
                     staged_keys=(
@@ -1742,7 +1787,10 @@ class StepExecutionHistoryReader:
                         or any(index >= len(message.parts) or not isinstance(message.parts[index], ToolCallPart)
                                for index in replayed_indices)
                     ):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_iter_history_source", "reason": "replay_tool_call_indices_invalid"},
+                        )
                     if value is None or value.part_index in replayed_indices:
                         continue
                     metadata = (
@@ -1760,7 +1808,10 @@ class StepExecutionHistoryReader:
                         original_sequences = tuple(sequence for sequence, request in responses.items()
                                                    if request == tool_request and sequence < message_index + 1)
                         if len(original_sequences) > 1:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "history_iter_history_source", "reason": "original_tool_call_sequence_ambiguous"},
+                            )
                         if original_sequences:
                             original_sequence = original_sequences[0]
                             original_response = original_responses.get(original_sequence)
@@ -1769,17 +1820,26 @@ class StepExecutionHistoryReader:
                                     agent_run_id=agent_run_id, start=original_sequence - 1, end=original_sequence,
                                 )]
                                 if len(original_messages) != 1 or not isinstance(original_messages[0], ModelResponse):
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                    raise AIError(
+                                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                        safe_details={"phase": "history_iter_history_source", "reason": "original_tool_call_message_missing"},
+                                    )
                                 original_response = original_messages[0]
                                 original_responses[original_sequence] = original_response
                             original_calls = [part for part in original_response.parts
                                               if isinstance(part, ToolCallPart) and part.tool_call_id == value.tool_call_id]
                             if (len(original_calls) != 1 or original_calls[0].tool_name != value.tool_name
                                     or original_calls[0].args_as_dict() != value.content):
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "history_iter_history_source", "reason": "original_tool_call_identity_mismatch"},
+                                )
                             continue
                     if origin_request is not None and tool_request is not None and origin_request != tool_request:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "history_iter_history_source", "reason": "tool_call_request_sequence_mismatch"},
+                        )
                     if origin_request is None:
                         origin_request = tool_request
                     origin_step = None if origin_request is None else request_steps.get(origin_request)
@@ -1835,7 +1895,10 @@ class StepExecutionHistoryReader:
                         if (operation.execution_id != source.record.execution_id
                                 or operation.tool_call_id in operations
                                 or requested.get(operation.tool_call_id) != operation.tool_operation_id):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "history_iter_history_source", "reason": "tool_operation_identity_mismatch"},
+                            )
                         operations[operation.tool_call_id] = operation
                 for occurrence in selected:
                     operation = operations.get(occurrence.item.tool_call_id)
@@ -1889,7 +1952,10 @@ class StepExecutionHistoryReader:
         if end > capture.transcript_message_count:
             pending = await store.read_pending_message(capture)
             if pending is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_message_range", "reason": "pending_message_source_missing"},
+                )
             yield pending
 
     async def transcript(
@@ -1944,7 +2010,10 @@ class StepExecutionHistoryReader:
         captured = await self._store_for(record).capture_history((agent_run_id,), include_pending=True)
         capture = captured.get(agent_run_id)
         if capture is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_transcript", "reason": "transcript_capture_missing"},
+            )
         run = capture.run
         if run is None:
             if cursor is not None:
@@ -2050,7 +2119,10 @@ class StepExecutionHistoryReader:
         for record, depth, sequence, run_id in candidates:
             capture = captured.get(run_id)
             if capture is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_capture_sources", "reason": "history_capture_missing"},
+                )
             run = capture.run
             if run is None:
                 if record.status is ExecutionStatus.SUCCEEDED and sequence == record.agent_run_seq:
@@ -2066,7 +2138,10 @@ class StepExecutionHistoryReader:
             ))
         for record, _depth in entries:
             if record.agent_run_seq < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_capture_sources", "reason": "agent_run_sequence_invalid"},
+                )
             if record.agent_run_seq == 0 and record.status is ExecutionStatus.SUCCEEDED:
                 raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
         sources.sort(key=lambda value: value.merge_prefix)
@@ -2080,14 +2155,20 @@ class StepExecutionHistoryReader:
                 selected.parent_execution_id is None
                 or selected.root_execution_id == selected.execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_history_tree", "reason": "subagent_lineage_invalid"},
+                )
             return [(selected, 1)]
         if (
             selected.parent_execution_id is not None
             or selected.lineage_kind.value
             not in {"RUN", "RETRY", "FORK", "SESSION_RESUME"}
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_history_tree", "reason": "root_lineage_invalid"},
+            )
 
         result: list[tuple[ExecutionRecord | ExecutionView, int]] = [(selected, 0)]
         visited = {selected.execution_id}
@@ -2101,7 +2182,10 @@ class StepExecutionHistoryReader:
                 or child.parent_execution_id != selected.execution_id
                 or child.root_execution_id != selected.root_execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_history_tree", "reason": "child_lineage_invalid"},
+                )
             visited.add(child.execution_id)
             result.append((child, 1))
         return result
@@ -2116,14 +2200,20 @@ class StepExecutionHistoryReader:
                 selected.parent_execution_id is None
                 or selected.root_execution_id == selected.execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_recursive_history_tree", "reason": "subagent_lineage_invalid"},
+                )
             return [(selected, 1)]
         if (
             selected.parent_execution_id is not None
             or selected.lineage_kind.value
             not in {"RUN", "RETRY", "FORK", "SESSION_RESUME"}
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_recursive_history_tree", "reason": "root_lineage_invalid"},
+            )
 
         result: list[tuple[ExecutionRecord | ExecutionView, int]] = [(selected, 0)]
         if not include_children:
@@ -2142,7 +2232,10 @@ class StepExecutionHistoryReader:
                     or child.parent_execution_id != parent.execution_id
                     or child.root_execution_id != selected.root_execution_id
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_recursive_history_tree", "reason": "child_lineage_invalid"},
+                    )
                 visited.add(child.execution_id)
                 result.append((child, depth + 1))
                 pending.append((child, depth + 1))
@@ -2219,7 +2312,10 @@ class StepSessionHistoryReader:
         if history_store is not None:
             history_id = continuation_history_id
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_history", "reason": "continuation_history_id_missing"},
+                )
             physical_total = await history_store.session_message_count(
                 history_id,
                 tenant_id=tenant_id,
@@ -2246,7 +2342,10 @@ class StepSessionHistoryReader:
                     or not isinstance(continuation_message_count, int)
                     or continuation_message_count < 0
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_history", "reason": "continuation_message_count_invalid"},
+                    )
                 if continuation_message_count > physical_total:
                     raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
                 total_messages = continuation_message_count
@@ -2269,7 +2368,10 @@ class StepSessionHistoryReader:
             if run is None:
                 raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if run.agent_run_id != continuation_agent_run_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_history", "reason": "continuation_run_identity_mismatch"},
+                )
             checkpoint = await self._store.latest_checkpoint(
                 agent_run_id=continuation_agent_run_id,
                 include_interrupted=True,
@@ -2280,7 +2382,10 @@ class StepSessionHistoryReader:
                 checkpoint.agent_run_id != continuation_agent_run_id
                 or checkpoint.agent_conversation_id != run.agent_conversation_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_history", "reason": "continuation_checkpoint_identity_mismatch"},
+                )
             if checkpoint.state != "complete":
                 raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             total_messages = len(checkpoint.messages)
@@ -2379,12 +2484,18 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     duration_ns = event.metadata.get(DURATION_NS_METADATA_KEY)
     if duration_ns is not None:
         if not duration_ns.isdigit():
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_trace_payload", "reason": "trace_duration_invalid"},
+            )
         payload["duration_ns"] = int(duration_ns)
     message_seq = event.metadata.get(MESSAGE_SEQ_METADATA_KEY)
     if message_seq is not None:
         if event.event_type != "MODEL_REQUEST_SUCCEEDED" or not message_seq.isdigit() or int(message_seq) < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_trace_payload", "reason": "trace_response_message_sequence_invalid"},
+            )
         payload["message_seq"] = int(message_seq)
     model_request_seq = _event_model_request_seq(event)
     request_purpose = event.metadata.get(REQUEST_PURPOSE_METADATA_KEY)
@@ -2395,7 +2506,10 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     retry_value = event.metadata.get(OUTPUT_RETRY_INDEX_METADATA_KEY)
     if retry_value is not None:
         if not retry_value.isdigit() or int(retry_value) < 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_trace_payload", "reason": "trace_retry_count_invalid"},
+            )
         payload["output_retry_index"] = int(retry_value)
     if kind == "MODEL_RESPONSE":
         payload["token_usage"] = (
@@ -2482,7 +2596,10 @@ def _event_model_request_seq(event: StepEvent) -> "int | None":
     if raw is None:
         return None
     if not raw.isdigit() or int(raw) < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_event_model_request_seq", "reason": "event_model_request_sequence_invalid"},
+        )
     return int(raw)
 
 
@@ -2510,7 +2627,10 @@ def _metadata_token(
     if raw is None:
         return None
     if not raw.isdigit():
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_metadata_token", "reason": "metadata_token_not_numeric"},
+        )
     return int(raw)
 
 
@@ -2522,7 +2642,10 @@ def _validate_agent_run(
         or run.agent_conversation_id != agent_conversation_id
         or run.metadata.get("agent_run_seq") != str(sequence)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_validate_agent_run", "reason": "agent_run_identity_mismatch"},
+        )
 
 
 def _event_timestamp(event: StepEvent) -> datetime:
@@ -2646,7 +2769,10 @@ def _attachment_occurrences(
     counts: dict[tuple[str, str], int] = {}
     for raw in attachments:
         if not isinstance(raw, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_attachment_occurrences", "reason": "attachment_occurrence_not_mapping"},
+            )
         fact = _project_attachment_fact(
             execution_id, raw, agent_run_seq=agent_run_seq,
             model_request_seq=model_request_seq, step_index=step_index,
@@ -2692,7 +2818,10 @@ def _project_attachment_fact(
             ),
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_project_attachment_fact", "reason": "attachment_fact_invalid"},
+        ) from error
 
 
 def _model_interaction_filter_digest(
@@ -2808,7 +2937,10 @@ def _model_interaction_cursor(
 ) -> str:
     normalized = _normalize_usage_cutoffs(cutoffs)
     if normalized is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_model_interaction_cursor", "reason": "model_interaction_cursor_position_invalid"},
+        )
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -2936,7 +3068,10 @@ def _history_cursor(
 ) -> str:
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_history_cursor", "reason": "history_cursor_source_duplicate"},
+        )
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -3038,7 +3173,10 @@ def _trace_cursor(
 ) -> str:
     normalized = tuple(sorted(cutoffs, key=lambda item: (item[0], item[1])))
     if len({(item[0], item[1]) for item in normalized}) != len(normalized):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_trace_cursor", "reason": "trace_cursor_source_duplicate"},
+        )
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,
@@ -3132,7 +3270,10 @@ def _transcript_cursor(
         or message_index > high_water
         or item_offset < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_transcript_cursor", "reason": "transcript_cursor_position_invalid"},
+        )
     return encode_runtime_cursor(
         signer,
         tenant_id=tenant_id,

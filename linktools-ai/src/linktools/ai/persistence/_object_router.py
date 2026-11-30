@@ -95,7 +95,10 @@ class _RuntimeObjectRouter:
     async def read_archive_object(self, domain: PersistenceDomain, reference: ObjectRef) -> bytes:
         """Read reserved archive keys using the same bounded source validation."""
         if not reference.key.startswith("v1/archive/"):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_router", "reason": "archive_object_key_invalid"},
+            )
         if self._closing:
             raise AIError(ErrorCode.STORAGE_CLOSED)
         store = self.archive_object_store(domain)
@@ -172,7 +175,10 @@ class _RuntimeObjectRouter:
             or current.size != reference.size
             or current.digest != reference.digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_router", "reason": "object_reference_mismatch"},
+            )
 
     async def _read_origin(self, store: ObjectStore, reference: ObjectRef) -> bytes:
         return await read_object(

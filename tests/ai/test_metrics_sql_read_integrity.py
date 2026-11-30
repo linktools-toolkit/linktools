@@ -146,6 +146,8 @@ async def test_pushdown_rejects_corrupt_records_before_filters(
             with pytest.raises(AIError) as caught:
                 await metrics.query(query)
             assert caught.value.code is expected
+            if damage == "digest":
+                assert caught.value.safe_details["reason"] == "observation_payload_digest_mismatch"
         # The pooled connection remains usable after a callback error.
         async with engine.begin() as connection:
             await connection.execute(update(table).values(

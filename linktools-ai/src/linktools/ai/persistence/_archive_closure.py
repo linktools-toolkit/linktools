@@ -55,7 +55,10 @@ def _context_payload(value: Mapping[str, object]) -> tuple[Mapping[str, object],
         "kind", "version", "history", "semantic_digest", "replace_history_system_prompt",
         "unavailable_reason", "repository_instructions", "session_metadata", "memory", "preload_skills",
     }):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "archive_closure", "reason": "context_manifest_invalid"},
+        )
     _context_history(manifest)
     return wire, payload
 
@@ -67,7 +70,10 @@ def _context_history(manifest: Mapping[str, object]) -> ArchiveRoot | NativeMess
             return NativeMessageRoot.from_json(history)
         return ArchiveRoot.from_json(history)
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "archive_closure", "reason": "context_history_decode_failed"},
+        ) from error
 
 
 def _context_references(manifest: Mapping[str, object]) -> Iterator[tuple[str, str, str]]:
@@ -75,17 +81,26 @@ def _context_references(manifest: Mapping[str, object]) -> Iterator[tuple[str, s
     values = [] if instructions is None else [instructions]
     skills = manifest["preload_skills"]
     if not isinstance(skills, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "archive_closure", "reason": "preload_skills_not_list"},
+        )
     values.extend(skills)
     for name in ("session_metadata", "memory"):
         mapping = manifest.get(name)
         if mapping is not None:
             if not isinstance(mapping, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "context_reference_group_not_mapping"},
+                )
             values.extend(mapping.values())
     for value in values:
         if not isinstance(value, Mapping) or set(value) != {"archive_scope", "content_scope", "content_id"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "context_reference_shape_invalid"},
+            )
         scope, content_scope, identity = value["archive_scope"], value["content_scope"], value["content_id"]
         validate_archive_group_id(scope)
         decode_archive_scope(content_scope)
@@ -185,24 +200,39 @@ def iter_native_message_roots(value: object) -> Iterator[NativeMessageRoot]:
             fields = value.get("fields")
             slot = _NATIVE_ROOT_SLOTS[kind]
             if not isinstance(fields, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_root_fields_invalid"},
+                )
             if slot not in fields and kind == "loaded_model_context":
                 return
             if slot not in fields:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_root_slot_missing"},
+                )
             root = fields[slot]
             if root is None and kind == "loaded_model_context":
                 return
             if not isinstance(root, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_root_not_mapping"},
+                )
             if root.get("$dataclass") == "native_message_root":
                 try:
                     yield (_decode_enveloped_domain(encode_envelope({"type": "native_message_root", "payload": root}), NativeMessageRoot)
                            if "schema" in root else decode_domain(root, NativeMessageRoot))
                 except (KeyError, TypeError, ValueError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "native_root_decode_failed"},
+                    ) from error
             elif root.get("$dataclass") != "archive_root":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_root_type_invalid"},
+                )
             return
         for item in value.values():
             yield from iter_native_message_roots(item)
@@ -242,7 +272,10 @@ def rekey_native_event_references(
                     return payload
                 store = reference.store_key if stores is None else stores.get((reference.group_id, reference.store_key))
                 if reference.group_id not in groups or store is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "native_root_target_unavailable"},
+                    )
                 moved = replace(reference, group_id=groups[reference.group_id], store_key=store)
                 return {**payload, "fields": {**payload["fields"], "content": moved.to_json()}}
             value = map_tool_payload_slots(value, rewrite)
@@ -263,7 +296,10 @@ def require_known_retention(value: object, *, state: object = None) -> None:
         if kind == "execution_record":
             fields = value.get("fields")
             if not isinstance(fields, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "retention_record_fields_invalid"},
+                )
             holds = fields.get("dependency_hold_ids", {"$tuple": []})
             if not isinstance(holds, Mapping) or holds != {"$tuple": []}:
                 # The dependency owner, not this scanner, decides when a hold
@@ -301,7 +337,10 @@ class _SequenceClosure:
     def _mark_structure(self, scope: str, identity: str, active: set[str], *, forest: bool = True) -> None:
         key = scope, identity, forest
         if identity in active:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_sequence_cycle"},
+            )
         if key in self._structural:
             return
         active.add(identity)
@@ -309,7 +348,10 @@ class _SequenceClosure:
         for child in (node.left, node.right):
             if child is not None:
                 if self._node(scope, child).tree_count != (node.tree_count - 1) // 2:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_child_count_mismatch"},
+                    )
                 self._mark_structure(scope, child, active, forest=self._historical_links)
         if forest and node.next_forest is not None:
             self._mark_structure(scope, node.next_forest, active)
@@ -321,7 +363,10 @@ class _SequenceClosure:
         key = scope, identity
         node = self._node(scope, identity)
         if not 0 <= start < end <= node.tree_count:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_tree_range_invalid"},
+            )
         if key in self._complete:
             return
         if start == 0:
@@ -346,7 +391,10 @@ class _SequenceClosure:
             if node.next_forest is not None:
                 count, weight, next_equal = self._forest(scope, node.next_forest)
                 if node.tree_count > weight or next_equal:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_forest_weight_mismatch"},
+                    )
                 total += count
                 equal = node.tree_count == weight
             self._forest_info[key] = total, node.tree_count, equal
@@ -366,7 +414,10 @@ class _SequenceClosure:
         for span in slices:
             self._mark_structure(scope, span.first, set())
             if self._forest(scope, span.first)[0] != span.count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_slice_count_mismatch"},
+                )
             if span.start == 0 and span.end == span.count:
                 self._mark_full_forest(scope, span.first)
                 continue
@@ -398,25 +449,40 @@ class ArchiveClosure(_SequenceClosure):
         self._retained: set[bytes] = set()
         for record in records:
             if record.kind not in {"archive_content", "archive_sequence"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_record_kind_invalid"},
+                )
             namespace, tenant_id = archive_scope_parts(record.scope_key)
             scope = archive_scope_token(record.scope_key)
             try:
                 sort = record.sort_key.decode("utf-8")
             except UnicodeError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_record_sort_key_invalid"},
+                ) from error
             identity = scope, record.kind, sort
             if record.key != record_key(namespace, tenant_id, "archive", record.kind, (sort,)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_record_key_mismatch"},
+                )
             if identity in self._records:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_record_duplicate"},
+                )
             self._records[identity] = record
 
     def _record(self, scope: str, kind: str, identity: str) -> StoredRecord:
         try:
             return self._records[scope, kind, identity]
         except KeyError as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_record_missing"},
+            ) from error
 
     def _node(self, scope: str, identity: str) -> ImmutableSequenceNode:
         key = scope, identity
@@ -424,7 +490,10 @@ class ArchiveClosure(_SequenceClosure):
             record = self._record(scope, "archive_sequence", identity)
             node = ImmutableSequenceNode.from_json(record.data)
             if node.identity != identity:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_node_identity_mismatch"},
+                )
             self._nodes[key] = node
         return self._nodes[key]
 
@@ -437,20 +506,32 @@ class ArchiveClosure(_SequenceClosure):
     def mark_content(self, scope_id: str, content_scope: str, identity: str) -> None:
         self._has_roots = True
         if scope_id != self.scope_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_content_scope_mismatch"},
+            )
         record = self._record(content_scope, "archive_content", identity)
         content = ContentRecord.from_record(record)
         if content.identity != identity:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_content_identity_mismatch"},
+            )
         if any(reference.store_id != "runtime" or reference.key != f"v1/archive/{scope_id}/{content_scope}/{reference.digest}"
                for reference in content.object_refs()):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_object_locator_mismatch"},
+            )
         self._retained.add(record.key)
 
     def mark(self, root: ArchiveRoot) -> None:
         self._has_roots = True
         if root.scope_id != self.scope_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "archive_root_scope_mismatch"},
+            )
         self._mark_slices(root.content_scope, root.slices)
 
     def binding_contents(self) -> dict[tuple[str, str, str], ContentRecord]:
@@ -498,19 +579,31 @@ class NativeMessageClosure(_SequenceClosure):
                 "store_key", "sha256", "message_sha256", "tree_count",
                 "left_sha256", "right_sha256", "next_sha256",
             }.issubset(row):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_row_fields_missing"},
+                )
             try:
                 validate_native_store_key(row["store_key"])
             except (TypeError, ValueError, AIError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_store_key_invalid"},
+                ) from error
             for field in ("sha256", "message_sha256"):
                 value = row[field]
                 if (not isinstance(value, str) or len(value) != 64
                         or any(char not in "0123456789abcdef" for char in value)):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "native_sequence_digest_invalid"},
+                    )
             key = row["store_key"], row["sha256"]
             if key in self._rows:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_duplicate"},
+                )
             self._rows[key] = row
 
     def _node(self, scope: bytes, identity: str) -> ImmutableSequenceNode:
@@ -518,14 +611,23 @@ class NativeMessageClosure(_SequenceClosure):
         if key not in self._nodes:
             row = self._rows.get(key)
             if row is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_row_missing"},
+                )
             try:
                 node = ImmutableSequenceNode(row["message_sha256"], row["tree_count"],
                                              row["left_sha256"], row["right_sha256"], row["next_sha256"])
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_decode_failed"},
+                ) from error
             if node.identity != identity:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_sequence_identity_mismatch"},
+                )
             self._nodes[key] = node
         return self._nodes[key]
 
@@ -539,7 +641,10 @@ class NativeMessageClosure(_SequenceClosure):
         try:
             self._mark_slices(store_key, slices)
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "native_root_mark_decode_failed"},
+            ) from error
 
 
     def message_identities(self, store_key: bytes, slices: Sequence[NativeMessageSlice]) -> tuple[str, ...]:
@@ -580,28 +685,46 @@ class NativeMessageClosure(_SequenceClosure):
         try:
             root = row["sequence_root"]
             if type(row["pruned"]) is not bool:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "snapshot_pruned_flag_invalid"},
+                )
             if row["pruned"]:
                 if root is not None or row["messages"] != "{}":
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "pruned_snapshot_contains_messages"},
+                    )
                 return
             descriptor = json.loads(row["messages"])
             if not isinstance(descriptor, dict) or set(descriptor) != {"stored_messages", "checkpoint"}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "snapshot_descriptor_shape_invalid"},
+                )
             checkpoint = descriptor["checkpoint"]
             if checkpoint is not None:
                 if (not isinstance(checkpoint, dict)
                         or set(checkpoint) != {"output_retries_used"}
                         or type(checkpoint["output_retries_used"]) is not int
                         or checkpoint["output_retries_used"] < 0):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "snapshot_checkpoint_retry_count_invalid"},
+                    )
             count = descriptor["stored_messages"]
             if type(count) is not int or count < 0 or (root is None) != (count == 0):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "snapshot_message_count_mismatch"},
+                )
             if count:
                 self.mark(row["store_key"], (NativeMessageSlice(root, count, 0, count),))
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "snapshot_descriptor_decode_failed"},
+            ) from error
 
 
 def validate_native_message_content(
@@ -613,18 +736,27 @@ def validate_native_message_content(
         validate_native_store_key(row["store_key"])
         content = ContentRecord.from_native_row(row)
         if content.codec != "model-message" or content.raw_digest != row["sha256"]:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "native_message_codec_or_digest_mismatch"},
+            )
         if group_id is not None:
             validate_archive_group_id(group_id)
             prefix = f"v1/archive/{group_id}/"
             for reference in content.object_refs():
                 if reference.store_id != "runtime" or not reference.key.startswith(prefix):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "native_message_object_prefix_mismatch"},
+                    )
                 token, separator, digest = reference.key[len(prefix):].rpartition("/")
                 decode_archive_scope(token)
                 if (not separator or digest != reference.digest
                         or content_scope is not None and token != content_scope):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "native_message_object_locator_mismatch"},
+                    )
         if content.payload is None:
             if verify_inline:
                 decode_payload_bytes(content.body, codec=content.compression,
@@ -632,12 +764,21 @@ def validate_native_message_content(
         elif content.payload.encoding == "json-attachments":
             if (content.compression != "raw" or content.payload.digest != content.raw_digest
                     or content.payload.size != content.raw_size):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "native_message_payload_metadata_mismatch"},
+                )
         else:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "native_message_attachment_encoding_invalid"},
+            )
         return content
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "archive_closure", "reason": "native_message_decode_failed"},
+        ) from error
 
 
 def rekey_native_message_roots(
@@ -647,10 +788,16 @@ def rekey_native_message_roots(
     """Rewrite declared native root slots; leave business payloads opaque."""
     def rewrite(root: NativeMessageRoot) -> NativeMessageRoot:
         if root.group_id not in groups:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "native_root_rewrite_group_missing"},
+            )
         store = root.store_key if stores is None else stores.get((root.group_id, root.store_key))
         if store is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "archive_closure", "reason": "native_root_rewrite_store_missing"},
+            )
         return NativeMessageRoot(groups[root.group_id], store, root.slices)
 
     if isinstance(value, dict):
@@ -689,7 +836,10 @@ def rekey_native_message_roots(
                             return ref
                         parts = ref.key[len("v1/archive/"):].split("/", 1)
                         if len(parts) != 2 or parts[0] not in groups:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "archive_closure", "reason": "archive_file_rekey_locator_invalid"},
+                            )
                         return ObjectRef(ref.store_id, f"v1/archive/{groups[parts[0]]}/{parts[1]}", ref.digest, ref.size)
                     reference = reference.map_object_refs(rekey_file)
                 content = reference.to_json()
@@ -724,14 +874,20 @@ def rekey_archive_roots(value: JsonValue, scopes: Mapping[str, str]) -> JsonValu
                 if reference is None:
                     return payload
                 if reference[0] not in scopes:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_payload_scope_unmapped"},
+                    )
                 return {**payload, "fields": {**payload["fields"], "content": {**payload["fields"]["content"],
                     "archive_scope": scopes[reference[0]]}}}
             value = map_execution_payload_slots(value, rekey_payload)
             policy = runtime_policy_reference(value)
             if policy is not None:
                 if policy[0] not in scopes:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_policy_scope_unmapped"},
+                    )
                 value = {**value, "fields": {**value["fields"], "runtime_policy": {
                     **value["fields"]["runtime_policy"], "archive_scope": scopes[policy[0]]}}}
 
@@ -741,19 +897,28 @@ def rekey_archive_roots(value: JsonValue, scopes: Mapping[str, str]) -> JsonValu
                 if reference is None:
                     return payload
                 if reference[0] not in scopes:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_tool_scope_unmapped"},
+                    )
                 return {**payload, "fields": {**payload["fields"], "content": {**payload["fields"]["content"],
                     "archive_scope": scopes[reference[0]]}}}
             value = map_tool_payload_slots(value, rekey_tool)
         reference = binding_reference(value) or task_binding_content_reference(value)
         if reference is not None:
             if reference[0] not in scopes:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_referenced_scope_unmapped"},
+                )
             return {**value, "archive_scope": scopes[reference[0]]}
         if value.get("$dataclass") == "archive_root":
             fields = value.get("fields")
             if not isinstance(fields, dict) or fields.get("scope_id") not in scopes:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "archive_closure", "reason": "archive_root_scope_unmapped"},
+                )
             return {**value, "fields": {**fields, "scope_id": scopes[fields["scope_id"]]}}
         context = _context_payload(value)
         result = {key: rekey_archive_roots(item, scopes) for key, item in value.items()}
@@ -764,7 +929,10 @@ def rekey_archive_roots(value: JsonValue, scopes: Mapping[str, str]) -> JsonValu
             def rewrite(reference: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
                 scope = reference.get("archive_scope")
                 if not isinstance(scope, str) or scope not in scopes:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "archive_closure", "reason": "archive_record_scope_unmapped"},
+                    )
                 return {**reference, "archive_scope": scopes[scope]}
 
             # Validate the closed set of reference-bearing slots before rewriting.

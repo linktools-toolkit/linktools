@@ -61,7 +61,10 @@ class _ExecutionModelObservation:
         sequence = event.event.durable_seq
         if sequence is not None:
             if sequence <= self.sequences.get(event.execution_id, 0):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_observation", "reason": "event_sequence_repeated_or_regressed"},
+                )
             self.sequences[event.execution_id] = sequence
         inner = replace(event, cursor=encode_execution_watch_cursor(
             self.owner.namespace, self.principal.tenant_id, self.execution_id,

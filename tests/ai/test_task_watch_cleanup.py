@@ -24,7 +24,7 @@ async def test_watch_closes_independent_streams_after_model_cleanup_failure(
     cleanup_error = (asyncio.CancelledError("subscription cancelled") if cleanup_cancel
                      else RuntimeError("subscription close failed"))
     primary_error = (asyncio.CancelledError("reader cancelled") if primary == "cancel"
-                     else AIError(ErrorCode.STORAGE_INTEGRITY_ERROR))
+                     else AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"))
     fail_read = asyncio.Event()
     closed = []
     reported = []

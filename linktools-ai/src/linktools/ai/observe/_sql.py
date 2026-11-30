@@ -279,7 +279,10 @@ class SqlMetricStore:
                 try:
                     _decode_observation_record(namespace, row)
                 except (TypeError, ValueError, RecursionError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "observation_sql", "reason": "observation_query_record_invalid"},
+                    ) from error
         finally:
             await result.close()
         return scanned_count
@@ -319,7 +322,10 @@ class SqlMetricStore:
                 ))
             ).mappings().first()
             if row is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "observation_sql", "reason": "metric_definition_row_missing_after_write"},
+                )
             return row
 
         row = await self._context.run_mutation(
@@ -392,7 +398,10 @@ class SqlMetricStore:
             or definition.revision != row["revision"]
             or definition.observation_kind != row["observation_kind"]
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "observation_sql", "reason": "metric_definition_columns_mismatch_payload"},
+            )
         return definition
 
     async def put_observations(
@@ -454,13 +463,19 @@ class SqlMetricStore:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 _validate_observation_identity(namespace, row)
                 if row["observation_id"] != observation.observation_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "observation_sql", "reason": "observation_write_identity_mismatch"},
+                    )
                 if (
                     row["kind"] != observation.kind
                     or _utc_database_datetime(cast(datetime, row["occurred_at"]))
                     != observation.occurred_at
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "observation_sql", "reason": "observation_write_kind_or_timestamp_mismatch"},
+                    )
             pruned = False
             for row in existing.values():
                 if self._decode_observation_row(namespace, row) is None:
@@ -489,7 +504,10 @@ class SqlMetricStore:
         if row is None:
             return None
         if row["observation_id"] != observation_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "observation_sql", "reason": "observation_read_identity_mismatch"},
+            )
         return self._decode_observation_row(namespace, row)
 
     def _decode_observation_row(
@@ -504,7 +522,10 @@ class SqlMetricStore:
                 or row["payload_json"] is not None
                 or row["active_occurred_at"] is not None
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "observation_sql", "reason": "pruned_observation_has_invalid_metadata_or_active_payload"},
+                )
             return None
         return _decode_observation_record(namespace, row)
 
@@ -685,10 +706,11 @@ def _sqlite_record_error(
             },
         )
     except AIError as error:
-        # Return typed failures to SQL; SQLite otherwise erases their code.
-        return error.code.value
+        # SQLite erases exceptions raised by UDFs; return only the local diagnostic.
+        reason = error.safe_details.get("reason")
+        return f"{error.code.value}:{reason}" if isinstance(reason, str) else error.code.value
     except (TypeError, ValueError, RecursionError):
-        return ErrorCode.STORAGE_INTEGRITY_ERROR.value
+        return f"{ErrorCode.STORAGE_INTEGRITY_ERROR.value}:observation_verifier_input_invalid"
     return None
 
 
@@ -701,14 +723,20 @@ def _validate_observation_identity(
         validate_resource_id(cast(str, row["observation_id"]))
         _identifier(row["kind"], name="observation kind")
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "observation_namespace_id_or_kind_invalid"},
+        ) from error
     if (
         row["namespace"] != namespace
         or not isinstance(row["payload_digest"], str)
         or _SHA256.fullmatch(row["payload_digest"]) is None
         or not isinstance(row["occurred_at"], datetime)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "observation_namespace_digest_or_timestamp_invalid"},
+        )
 
 
 def _decode_observation_record(
@@ -724,13 +752,22 @@ def _decode_observation_record(
                 parse_constant=_reject_json_constant,
             )
         except (TypeError, ValueError, RecursionError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "observation_sql", "reason": "observation_payload_json_invalid"},
+            ) from error
     try:
         expected_payload = canonical_sha256(payload)
     except (TypeError, ValueError, RecursionError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "observation_payload_not_hashable_as_json"},
+        ) from error
     if row["payload_digest"] != expected_payload:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "observation_payload_digest_mismatch"},
+        )
     observation = decode_observation_envelope(
         payload, expected_namespace=namespace
     )
@@ -743,7 +780,10 @@ def _decode_observation_record(
         or _utc_database_datetime(cast("datetime", row["occurred_at"]))
         != observation.occurred_at
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "active_observation_columns_mismatch_payload"},
+        )
     return observation
 
 

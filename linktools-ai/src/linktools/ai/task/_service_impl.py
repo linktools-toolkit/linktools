@@ -662,7 +662,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=tenant_id,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_arm_committed_graph_if_runnable", "reason": "graph_state_missing"},
+            )
         if state.status not in {TaskStatus.PENDING, TaskStatus.RUNNING}:
             if _terminal(state.status):
                 await self._observe_metric_history(state, tenant_id=tenant_id)
@@ -686,7 +689,10 @@ class DefaultTaskGraphService(TaskGraphService):
             return
         current = await self._persistence.tasks.get_graph(graph_id, tenant_id=tenant_id)
         if current is None or current.graph_id != graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_arm_committed_graph_if_runnable", "reason": "graph_readback_identity_mismatch"},
+            )
         if current.status in {TaskStatus.PENDING, TaskStatus.RUNNING}:
             await self._arm_graph(admission.launch())
         elif _terminal(current.status):
@@ -708,7 +714,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=launch.principal.tenant_id,
                 )
                 if admission is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_recover_pending", "reason": "pending_graph_admission_missing"},
+                    )
                 self._require_budget_owner(admission.budget)
                 state = await self._persistence.tasks.scheduler_state(
                     launch.graph_id,
@@ -841,7 +850,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if refreshed is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_recover", "reason": "graph_refresh_missing"},
+                    )
                 view = refreshed
             if _terminal(view.status):
                 for cancel_operation in cancel_operations:
@@ -871,7 +883,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_recover", "reason": "graph_state_missing"},
+                )
             view = TaskGraphView(
                 graph_state.graph_id,
                 graph_state.status,
@@ -880,7 +895,10 @@ class DefaultTaskGraphService(TaskGraphService):
             for cancel_operation in node_cancel_operations:
                 execution_id = cancel_operation.execution_id
                 if execution_id is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_recover", "reason": "bound_node_execution_missing"},
+                    )
                 node_state = next(
                     (
                         selected
@@ -890,14 +908,20 @@ class DefaultTaskGraphService(TaskGraphService):
                     None,
                 )
                 if node_state is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_recover", "reason": "bound_node_state_missing"},
+                    )
                 if not _terminal(node_state.status) and self._launcher is not None:
                     admission = await self._persistence.admissions.get(
                         graph_id,
                         tenant_id=tenant_id,
                     )
                     if admission is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_recover", "reason": "graph_admission_missing"},
+                        )
                     if (isinstance(self._launcher, LocalTaskGraphLauncher)
                             and cancel_operation.status in {OperationStatus.RUNNING, OperationStatus.EFFECT_UNKNOWN}):
                         await self._launcher.cancel_node(
@@ -913,7 +937,10 @@ class DefaultTaskGraphService(TaskGraphService):
                         tenant_id=tenant_id,
                     )
                     if graph_state is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_recover", "reason": "graph_state_missing"},
+                        )
                     view = TaskGraphView(
                         graph_state.graph_id,
                         graph_state.status,
@@ -928,7 +955,10 @@ class DefaultTaskGraphService(TaskGraphService):
                         None,
                     )
                     if node_state is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "task_recover", "reason": "bound_node_state_missing"},
+                        )
                 if not _terminal(node_state.status):
                     raise AIError(
                         ErrorCode.STORAGE_RECOVERY_REQUIRED,
@@ -989,7 +1019,10 @@ class DefaultTaskGraphService(TaskGraphService):
         else:
             current = await self._persistence.tasks.get_graph(graph_id, tenant_id=tenant_id)
             if current is None or current.graph_id != graph_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_recover", "reason": "graph_readback_identity_mismatch"},
+                )
             view = current
 
         if view.status is TaskStatus.RECOVERY_REQUIRED:
@@ -1032,7 +1065,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
         elif not _terminal(view.status):
             if admission is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_recover", "reason": "graph_admission_missing"},
+                )
             launch = admission.launch()
             if self._preflight is not None:
                 state = await self._persistence.tasks.scheduler_state(
@@ -1096,7 +1132,10 @@ class DefaultTaskGraphService(TaskGraphService):
             or admission.graph_id != graph_id
             or admission.principal.tenant_id != tenant_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_validated_recovery_admission", "reason": "recovery_admission_identity_mismatch"},
+            )
         self._require_budget_owner(admission.budget)
         if self._preflight is not None:
             await self._preflight.load_admission(admission)
@@ -1138,7 +1177,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=principal.tenant_id,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_recovery_nodes", "reason": "graph_state_missing"},
+            )
         return tuple(TaskNodeInfo.from_node(node) for node in state.nodes)
 
     async def resume(
@@ -1235,14 +1277,20 @@ class DefaultTaskGraphService(TaskGraphService):
             or operation.execution_id != node_id
             or operation.operation_kind is not OperationKind.TASK_NODE
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resume", "reason": "resume_operation_identity_mismatch"},
+            )
         if operation.status is OperationStatus.SUCCEEDED:
             view = await self._persistence.tasks.get_graph(
                 graph_id,
                 tenant_id=tenant_id,
             )
             if view is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_resume", "reason": "node_view_missing"},
+                )
             await self._arm_committed_graph_if_runnable(
                 graph_id,
                 tenant_id=tenant_id,
@@ -1251,20 +1299,29 @@ class DefaultTaskGraphService(TaskGraphService):
         if operation.status is OperationStatus.FAILED:
             raise _stable_operation_error(operation.error_code)
         if operation.status is not OperationStatus.RUNNING:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resume", "reason": "resume_operation_status_invalid"},
+            )
 
         latest = await self._persistence.tasks.graph_state(
             graph_id,
             tenant_id=tenant_id,
         )
         if latest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resume", "reason": "node_readback_missing"},
+            )
         state = next(
             (item for item in latest.node_states if item.node_id == node_id),
             None,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resume", "reason": "graph_state_missing"},
+            )
         if state.execution_id != request.wait_id:
             await self._record_failure(
                 operation,
@@ -1286,7 +1343,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if view is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_resume", "reason": "node_view_missing"},
+                )
         elif state.status is TaskStatus.WAITING:
             if self._launcher is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -1308,7 +1368,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     raise
                 view = await self._persistence.tasks.get_graph(graph_id, tenant_id=tenant_id)
                 if view is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_resume", "reason": "node_view_missing"},
+                    ) from error
         else:
             raise AIError(ErrorCode.TASK_NOT_READY)
 
@@ -1471,14 +1534,20 @@ class DefaultTaskGraphService(TaskGraphService):
             or operation.execution_id != node_id
             or operation.operation_kind is not OperationKind.TASK_NODE
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resolve_effect", "reason": "effect_operation_identity_mismatch"},
+            )
         if operation.status is OperationStatus.SUCCEEDED:
             view = await self._persistence.tasks.get_graph(
                 graph_id,
                 tenant_id=tenant_id,
             )
             if view is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_resolve_effect", "reason": "node_view_missing"},
+                )
             await self._arm_committed_graph_if_runnable(
                 graph_id,
                 tenant_id=tenant_id,
@@ -1487,14 +1556,20 @@ class DefaultTaskGraphService(TaskGraphService):
         if operation.status is OperationStatus.FAILED:
             raise _stable_operation_error(operation.error_code)
         if operation.status is not OperationStatus.RUNNING:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resolve_effect", "reason": "effect_operation_status_invalid"},
+            )
 
         latest = await self._persistence.tasks.graph_state(
             graph_id,
             tenant_id=tenant_id,
         )
         if latest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_resolve_effect", "reason": "node_readback_missing"},
+            )
         state = next(
             (item for item in latest.node_states if item.node_id == node_id),
             None,
@@ -1613,7 +1688,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_claim_recover_operation", "reason": "recovery_operation_readback_missing"},
+                    ) from error
                 operation = current
         if operation.status is OperationStatus.FAILED:
             raise _stable_operation_error(operation.error_code)
@@ -1622,7 +1700,10 @@ class DefaultTaskGraphService(TaskGraphService):
             OperationStatus.EFFECT_UNKNOWN,
             OperationStatus.SUCCEEDED,
         }:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_claim_recover_operation", "reason": "recovery_operation_status_invalid"},
+            )
         return operation
 
     async def _pending_cancel_operations(
@@ -1663,7 +1744,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     OperationStatus.EFFECT_UNKNOWN,
                 }
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_pending_cancel_operations", "reason": "pending_cancel_operation_mismatch"},
+                )
         return result
 
     async def inspect(
@@ -1682,7 +1766,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=principal.tenant_id,
         )
         if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_inspect", "reason": "graph_view_missing"},
+            )
         return view
 
     async def state(
@@ -1701,7 +1788,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=principal.tenant_id,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_state", "reason": "graph_state_missing"},
+            )
         return state
 
     async def result_header(
@@ -1720,7 +1810,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=principal.tenant_id,
         )
         if result_header is None or result_header[0].graph_id != graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_result_header", "reason": "result_header_identity_mismatch"},
+            )
         return result_header
 
     async def result_node_states(
@@ -1741,7 +1834,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=principal.tenant_id,
         )
         if tuple(state.node_id for state in states) != node_ids:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_result_node_states", "reason": "result_node_order_mismatch"},
+            )
         return states
 
     async def list_events(
@@ -1769,14 +1865,20 @@ class DefaultTaskGraphService(TaskGraphService):
         if after_event_seq == 0 and (
             not page.items or page.items[0].event_type.value != "GRAPH_ADMITTED"
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_list_events", "reason": "graph_admission_event_missing"},
+            )
         if after_event_seq > 0 and not page.items:
             latest = await self._persistence.tasks.latest_event(
                 graph_id,
                 tenant_id=tenant_id,
             )
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_list_events", "reason": "graph_event_readback_missing"},
+                )
         return page
 
     def stream_events(
@@ -1838,7 +1940,10 @@ class DefaultTaskGraphService(TaskGraphService):
             if cursor == 0 and (
                 not page.items or page.items[0].event_type.value != "GRAPH_ADMITTED"
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_observe_graph_events_authorized", "reason": "graph_admission_event_missing"},
+                )
             if page.items:
                 pending_wait_error = None
                 fallback_backoff = 1.0
@@ -1853,7 +1958,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if latest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_observe_graph_events_authorized", "reason": "graph_event_readback_missing"},
+                )
             if (
                 latest.node_id is None
                 and _observation_boundary(latest.status)
@@ -1943,7 +2051,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if state is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_consume", "reason": "graph_state_missing"},
+                    )
                 if _terminal(state.status):
                     await self._release_graph_dependencies(state, tenant_id=tenant_id)
                     return state
@@ -2041,19 +2152,28 @@ class DefaultTaskGraphService(TaskGraphService):
             or operation.resource_id != graph_id
             or operation.execution_id != execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_execution_cancellation", "reason": "cancellation_operation_identity_mismatch"},
+            )
         graph_state = await self._persistence.tasks.graph_state(
             graph_id,
             tenant_id=tenant_id,
         )
         if graph_state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_execution_cancellation", "reason": "graph_state_missing"},
+            )
         state = next(
             (item for item in graph_state.node_states if item.node_id == node_id),
             None,
         )
         if state is None or state.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_settle_execution_cancellation", "reason": "cancellation_node_binding_mismatch"},
+            )
         view = TaskGraphView(
             graph_state.graph_id,
             graph_state.status,
@@ -2083,13 +2203,19 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_execution_cancellation", "reason": "graph_state_missing"},
+                )
             state = next(
                 (item for item in graph_state.node_states if item.node_id == node_id),
                 None,
             )
             if state is None or state.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_execution_cancellation", "reason": "cancellation_node_binding_mismatch"},
+                )
 
         if self._launcher is not None and (
             state.status
@@ -2104,7 +2230,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if admission is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_execution_cancellation", "reason": "graph_admission_missing"},
+                )
             await self._launcher.cancel_node(
                 admission.launch(),
                 node_id,
@@ -2116,13 +2245,19 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if graph_state is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_execution_cancellation", "reason": "graph_state_missing"},
+                )
             state = next(
                 (item for item in graph_state.node_states if item.node_id == node_id),
                 None,
             )
             if state is None or state.execution_id != execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_settle_execution_cancellation", "reason": "cancellation_node_binding_mismatch"},
+                )
             view = TaskGraphView(
                 graph_state.graph_id,
                 graph_state.status,
@@ -2242,7 +2377,10 @@ class DefaultTaskGraphService(TaskGraphService):
             or operation.tenant_id != tenant_id
             or operation.execution_id != execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_claim_cancel_operation", "reason": "cancellation_operation_identity_mismatch"},
+            )
         if operation.status is OperationStatus.PENDING:
             running = replace(
                 operation,
@@ -2264,7 +2402,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if current is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_claim_cancel_operation", "reason": "cancellation_operation_readback_missing"},
+                    ) from error
                 if current.request_digest != request_digest:
                     raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT) from error
                 if current.status is OperationStatus.PENDING:
@@ -2281,7 +2422,10 @@ class DefaultTaskGraphService(TaskGraphService):
             OperationStatus.EFFECT_UNKNOWN,
         }:
             return False, operation
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_claim_cancel_operation", "reason": "cancellation_operation_status_invalid"},
+        )
 
     async def _cancel_finalizer(
         self,
@@ -2323,9 +2467,15 @@ class DefaultTaskGraphService(TaskGraphService):
                     operation,
                     graph_id,
                     request,
-                    AIError(ErrorCode.STORAGE_INTEGRITY_ERROR),
+                    AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_cancel_finalizer", "reason": "cancel_claim_state_invalid"},
+                    ),
                 )
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_finalizer", "reason": "graph_view_missing"},
+            )
         if operation.status is OperationStatus.SUCCEEDED:
             await self._release_graph_dependencies(view, tenant_id=tenant_id)
             return view
@@ -2347,7 +2497,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if reloaded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_cancel_finalizer", "reason": "graph_readback_missing"},
+                    )
                 view = reloaded
             except BaseException as error:  # noqa: BLE001
                 return await self._settle_cancel_error(
@@ -2373,7 +2526,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if reloaded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_cancel_finalizer", "reason": "graph_readback_missing"},
+                    )
                 view = reloaded
             except BaseException as error:  # noqa: BLE001
                 if isinstance(error, asyncio.CancelledError):
@@ -2406,7 +2562,10 @@ class DefaultTaskGraphService(TaskGraphService):
                     tenant_id=tenant_id,
                 )
                 if reloaded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_cancel_finalizer", "reason": "graph_readback_missing"},
+                    )
                 view = reloaded
             except BaseException as error:  # noqa: BLE001
                 return await self._settle_cancel_error(
@@ -2580,11 +2739,17 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=tenant_id,
         )
         if admission is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cleanup_graph_runtime", "reason": "graph_admission_missing"},
+            )
         try:
             launch = admission.launch()
             if launch.principal.tenant_id != tenant_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_cleanup_graph_runtime", "reason": "graph_launch_tenant_mismatch"},
+                )
             if cancel_authority is not None and isinstance(self._launcher, LocalTaskGraphLauncher):
                 await self._launcher.settle_cancel(
                     launch, invoke_effects=invoke_effects, cancel_authority=cancel_authority,
@@ -2635,13 +2800,19 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_record_success", "reason": "success_operation_readback_missing"},
+                )
             if current.status is OperationStatus.SUCCEEDED:
                 if (
                     current.result_ref != completed.result_ref
                     or current.result_digest != completed.result_digest
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_record_success", "reason": "operation_result_identity_mismatch"},
+                    )
                 return current
             if current.status is OperationStatus.FAILED:
                 raise _stable_operation_error(current.error_code)
@@ -2674,7 +2845,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_record_failure", "reason": "failed_operation_readback_missing"},
+                )
             if current.status is OperationStatus.FAILED:
                 return current
             raise
@@ -2707,7 +2881,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
             if current is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_record_effect_unknown", "reason": "unknown_effect_operation_readback_missing"},
+                )
             if current.status in {
                 OperationStatus.EFFECT_UNKNOWN,
                 OperationStatus.SUCCEEDED,
@@ -2755,7 +2932,10 @@ class DefaultTaskGraphService(TaskGraphService):
             tenant_id=tenant_id,
         )
         if state is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_result", "reason": "graph_state_missing"},
+            )
         return _state_result(state)
 
     def _detach_finalizer(
@@ -2827,6 +3007,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if failure is not None:
             raise AIError(
                 failure.code,
+                str(failure),
                 category=failure.category,
                 retryable=failure.retryable,
                 operation_id=failure.operation_id,
@@ -2854,7 +3035,10 @@ def _validate_event_page(
     expected = after_event_seq
     for event in page.items:
         if event.graph_id != graph_id or event.event_seq != expected + 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_validate_event_page", "reason": "event_graph_or_sequence_mismatch"},
+            )
         expected = event.event_seq
 
 
@@ -2940,11 +3124,17 @@ def _node_result(
 
 def _stable_operation_error(error_code: "str | None") -> AIError:
     if error_code is None:
-        return AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        return AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_stable_operation_error", "reason": "operation_error_code_missing"},
+        )
     try:
         return AIError.from_durable(ErrorCode(error_code), phase="graph_operation_replay")
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_stable_operation_error", "reason": "operation_error_code_invalid"},
+        ) from error
 
 
 __all__ = ["DefaultTaskGraphService", "TaskPersistence"]

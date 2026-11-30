@@ -97,7 +97,7 @@ async def test_readonly_optional_reader_distinguishes_unsupported_empty_and_erro
     content = (_digest("body"),)
     assert await supported.read_archive_frontiers(scope_key=_digest("scope"), requests=request, content_keys=content) == {}
     assert source.calls == [(_digest("scope"), request, content)]
-    for error in (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), asyncio.CancelledError()):
+    for error in (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"), asyncio.CancelledError()):
         failing = _ReadOnlyStateTransaction(cast(StateTransaction, _OptionalReader(error)))
         with pytest.raises(type(error)) as caught:
             await failing.read_archive_frontiers(scope_key=_digest("scope"), requests=request)

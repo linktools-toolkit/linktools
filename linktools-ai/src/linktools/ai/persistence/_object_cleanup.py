@@ -305,7 +305,10 @@ async def _retain_ordinary_bindings(group, closure: ArchiveClosure) -> None:
             for row in rows:
                 content_scope = scopes.get(row["scope_key"])
                 if content_scope is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_cleanup", "reason": "ordinary_content_scope_missing"},
+                    )
                 closure.mark_content(closure.scope_id, content_scope, "execution-binding:" + row["binding_key"].hex())
             if len(rows) < 128:
                 return
@@ -367,7 +370,10 @@ async def _purge_unreferenced_objects(
                     break
                 cursor = RecordScanCursor(page[-1].kind, page[-1].key)
             if scope in archive_closures:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "duplicate_archive_closure"},
+                )
             archive_closures[scope] = ArchiveClosure(scope, records)
             archive_stores[scope] = archive
             if isinstance(group, SqlStateStorageGroup):
@@ -380,7 +386,10 @@ async def _purge_unreferenced_objects(
         names = await inspect_native_message_tables(group.context, group.metadata)
         if not names:
             async for _ in scan_ordinary_message_roots(group):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "ordinary_message_root_route_missing"},
+                )
             continue
         tables = native_message_sql_tables()
         async with group.context.sessions() as session:
@@ -412,7 +421,10 @@ async def _purge_unreferenced_objects(
         native_groups[group] = closure, bodies, domain, None if opened is None else opened[0], sequence_ids
         if opened is not None:
             if opened[0] in native_closures:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "duplicate_native_closure"},
+                )
             native_closures[opened[0]] = closure
 
     candidate_locations = {(id(source_for(domain, reference)), reference.key) for domain, reference in candidates}
@@ -451,10 +463,16 @@ async def _purge_unreferenced_objects(
             stat = await read_metadata(candidate_source, reference.key)
             if stat is not None:
                 if stat.digest != reference.digest or stat.size != reference.size:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_cleanup", "reason": "native_object_stat_mismatch"},
+                    )
                 source = candidate_source
         if source is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_cleanup", "reason": "native_object_source_missing"},
+            )
         encoded = await read_object(source, reference.key,
                                     expected_digest=reference.digest, expected_size=reference.size)
         protected.add(reference.key)
@@ -482,7 +500,10 @@ async def _purge_unreferenced_objects(
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     native = SqlStepStore.for_state_store(owner_store, namespace=parts[1], tenant_id=parts[2])
                     if native is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "object_cleanup", "reason": "native_template_store_missing"},
+                        )
                     key = event_reference.run_id, event_reference.replay_key
                     events = await owner_store.read(lambda tx: native.read_fixed_events((key,), transaction=tx))
                     fields = value["fields"]
@@ -490,7 +511,10 @@ async def _purge_unreferenced_objects(
                         operation_id=fields["tool_operation_id"], tool_name=fields["tool_name"],
                         tool_call_id=fields["tool_call_id"], fence=record.lease_fence, error_code=fields["error_code"])
                 except (ValueError, TypeError, KeyError, IndexError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "object_cleanup", "reason": "native_template_invalid"},
+                    ) from error
                 continue
             reference = ((native_user_input_reference(payload) or native_text_reference(payload))
                          if is_execution else (native_tool_arguments_reference(payload) or native_tool_result_reference(payload)))
@@ -506,16 +530,25 @@ async def _purge_unreferenced_objects(
                     raise ValueError("invalid typed owner address")
                 expected_store = native_store_key(parts[1], parts[2])
             except (ValueError, TypeError, IndexError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "native_template_refs_invalid"},
+                ) from error
             if root.store_key != expected_store:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             closure, bodies = owner[:2]
             identities = closure.message_identities(root.store_key, root.slices)
             if len(identities) != 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "native_template_identity_ambiguous"},
+                )
             row = bodies.get((root.store_key, identities[0]))
             if row is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "native_template_row_missing"},
+                )
             content = validate_native_message_content(row, group_id=root.group_id,
                 content_scope=archive_content_scope(parts[1], parts[2]))
             encoded = (content.body if content.payload is None else
@@ -554,17 +587,26 @@ async def _purge_unreferenced_objects(
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             closure = native_closures.get(root.group_id)
             if closure is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "run_owner_closure_missing"},
+                )
             closure.mark(root.store_key, root.slices)
         for root in iter_archive_roots(value) if archive_owner else ():
             closure = archive_closures.get(root.scope_id)
             if closure is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "native_owner_closure_missing"},
+                )
             closure.mark(root)
         for scope, content_scope, identity in iter_archive_content_refs(value) if archive_owner else ():
             closure = archive_closures.get(scope)
             if closure is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "message_owner_closure_missing"},
+                )
             closure.mark_content(scope, content_scope, identity)
         for source_domain, reference in iter_runtime_object_refs(value, default_domain=domain):
             await visit(reference, source_domain)
@@ -642,17 +684,26 @@ async def _purge_unreferenced_objects(
     # Verify the entire retained native closure before any destructive work.
     for closure, bodies, domain, group_id, sequence_ids in native_groups.values():
         if not closure.retained_messages.issubset(bodies):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "object_cleanup", "reason": "retained_message_body_missing"},
+            )
         for identity in closure.retained_messages:
             content = validate_native_message_content(bodies[identity], group_id=group_id)
             if content.payload is None:
                 continue
             if group_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "retained_object_group_missing"},
+                )
 
             encoded = await read_attachment_payload(content.payload, read_object=read_native_object)
             if len(encoded) != content.payload.size or hashlib.sha256(encoded).hexdigest() != content.payload.digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "object_cleanup", "reason": "retained_object_bytes_mismatch"},
+                )
             decode_payload_bytes(encoded, codec=content.compression,
                                  raw_digest=content.raw_digest, raw_size=content.raw_size)
 

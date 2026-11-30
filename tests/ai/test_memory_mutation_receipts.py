@@ -55,6 +55,7 @@ def test_memory_receipt_preserves_integrity_errors(payload: str) -> None:
     with pytest.raises(AIError) as raised:
         _MutationReceipt.decode(payload)
     assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details == {"phase": "memory_store", "reason": "operation_receipt_payload_invalid"}
 
 
 @pytest.mark.asyncio

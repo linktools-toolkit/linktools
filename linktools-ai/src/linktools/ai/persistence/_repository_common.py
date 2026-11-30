@@ -318,7 +318,10 @@ class _RepositoryBase:
         if isinstance(value, ToolOperationRecord):
             if (record.subject_id != value.tool_call_id
                     or record.key != self._key("tool_operation", (value.tool_operation_id,))):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "repository_common", "reason": "tool_operation_identity_mismatch"},
+                )
             return replace(value, owner=record.lease_owner, fence=record.lease_fence)
         if isinstance(value, TaskNodeView):
             return replace(
@@ -368,7 +371,10 @@ class _ResourceRepository(_RepositoryBase, Generic[ValueT]):
 
     def _validate_record_identity(self, record: StoredRecord, value: ValueT) -> None:
         if record.kind != self._kind or record.key != self._key(self._kind, self._identity(value)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "repository_common", "reason": "stored_record_kind_or_key_mismatch"},
+            )
 
     async def create(self, value: ValueT) -> ValueT:
         _require_tenant(value, self._tenant_id)
@@ -1035,7 +1041,10 @@ def _require_session_identity(
         current.history_id,
         current.created_at,
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_common", "reason": "session_immutable_identity_changed"},
+        )
 
 
 async def _append_operation(
@@ -1045,7 +1054,10 @@ async def _append_operation(
 ) -> tuple[OperationLedgerRecord, bool]:
     operation, replayed = await _reserve_operation(transaction, repository, value)
     if operation is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_common", "reason": "durable_operation_missing"},
+        )
     if replayed:
         return operation, True
     await _insert_operation(
@@ -1121,11 +1133,17 @@ def _decode_operation(
             (candidate.resource_kind.value, candidate.resource_id),
         )
     except (AIError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_common", "reason": "operation_payload_decode_failed"},
+        ) from error
     if (candidate.tenant_id != tenant_id or value.key != expected_key
             or value.stream_key != expected_stream or value.state != candidate.status.value
             or value.compactable != candidate.compactable):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "repository_common", "reason": "operation_projection_mismatch"},
+        )
     return _operation_record(candidate, value.sequence)  # type: ignore[arg-type]
 
 

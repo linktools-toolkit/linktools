@@ -37,11 +37,17 @@ class SkillResource:
     @classmethod
     def from_payload(cls, value: object) -> "SkillResource":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "resource_reference_not_object"},
+            )
         try:
             return cls(value["path"], AssetVersionRef.from_payload(value["asset"]), value.get("executable_bits", 0))
         except (KeyError, TypeError, ValueError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "resource_reference_fields_invalid"},
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,13 +87,19 @@ class SkillSourceRef:
     @classmethod
     def from_payload(cls, value: object) -> "SkillSourceRef":
         if not isinstance(value, Mapping) or not isinstance(value.get("resources", []), list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "source_envelope_or_resources_invalid"},
+            )
         try:
             return cls(value["source_id"], value["root"],
                        tuple(sorted((SkillResource.from_payload(item) for item in value.get("resources", [])), key=lambda item: item.path)),
                        None if value.get("declaration") is None else SkillResource.from_payload(value["declaration"]))
         except (KeyError, TypeError, ValueError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "source_reference_fields_invalid"},
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,13 +129,19 @@ class SkillInput:
     @classmethod
     def from_payload(cls, value: object) -> "SkillInput":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_source_binding_not_object"},
+            )
         if type(value.get("version")) is not int or value["version"] != 1:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         try:
             return cls(CapabilityRef.from_payload(value["skill"]), SkillSourceRef.from_payload(value["source"]))
         except (KeyError, TypeError, ValueError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_source_binding_fields_invalid"},
+            ) from error
 
     async def read(self, sources: "SkillSourceRegistry") -> bytes:
         source = sources.resolve(self.source.source_id)
@@ -152,16 +170,28 @@ class SkillReadReceipt:
 
     def __post_init__(self) -> None:
         if not isinstance(self.skill, CapabilityRef) or self.skill.kind != "skill":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_reference_kind_invalid"},
+            )
         if (not isinstance(self.content_digest, str) or len(self.content_digest) != 64
                 or any(char not in "0123456789abcdef" for char in self.content_digest)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_content_digest_invalid"},
+            )
         if self.source_id is not None and (not isinstance(self.source_id, str) or not self.source_id.strip()):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_source_id_invalid"},
+            )
         if self.path is not None:
             _require_resource_path(self.path)
         if self.asset is not None and (not isinstance(self.asset, AssetVersionRef) or self.source_id is None or self.path is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "asset_reference_support_fields_invalid"},
+            )
 
     @property
     def identity_verified(self) -> bool:
@@ -175,7 +205,10 @@ class SkillReadReceipt:
     @classmethod
     def from_payload(cls, value: object) -> "SkillReadReceipt":
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_load_receipt_not_object"},
+            )
         if type(value.get("version")) is not int or value["version"] != 1:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         try:
@@ -183,7 +216,10 @@ class SkillReadReceipt:
                        value["source_id"], value["path"],
                        None if value["asset"] is None else AssetVersionRef.from_payload(value["asset"]))
         except (KeyError, TypeError, ValueError, AIError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_load_receipt_fields_invalid"},
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +247,10 @@ class SkillSourceView:
     def __post_init__(self) -> None:
         resources = tuple(sorted(self.resources))
         if resources != self.resources or len(resources) != len(set(resources)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_source_codec", "reason": "skill_resources_unsorted_or_duplicate"},
+            )
         for path in resources:
             _require_resource_path(path)
 
@@ -327,7 +366,10 @@ def _validate_resource_mode(mode: object) -> None:
         or mode < 0
         or mode & ~0o111
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "skill_source_codec", "reason": "skill_resource_executable_mask_invalid"},
+        )
 
 
 class SkillSourceRegistry:

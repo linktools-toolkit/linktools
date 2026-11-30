@@ -96,7 +96,10 @@ class NativeRunReferences:
                        store_key: bytes, expected_store_key: bytes) -> AgentRunRecord:
         """Project an immutable registration without a second whole-run identity."""
         if store_key != expected_store_key:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_run_reference", "reason": "source_store_mismatch"},
+            )
         return RunRegistrationReference.from_data(data).project(source)
 
     def remember_prepared(self, transaction: StateTransaction, record: StoredRecord, run: AgentRunRecord,
@@ -109,7 +112,10 @@ class NativeRunReferences:
                     if source_receipt is not None or registration is None
                     else RunRegistrationReference.capture(registration, run).to_data())
         if expected != record.data:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "native_run_reference", "reason": "prepared_projection_mismatch"},
+            )
         self._projections.setdefault(transaction, {})[record.key] = (record.data, _encode_step_envelope(run))
 
     async def read_physical(self, transaction: StateTransaction, keys: Sequence[bytes]) -> Mapping[bytes, StoredRecord]:
@@ -285,14 +291,20 @@ class NativeRunReferences:
                     if actual_run != expected_run:
                         raise ValueError("lifecycle source differs from its provisional registration")
                 except (TypeError, ValueError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_run_reference", "reason": "run_record_invalid"},
+                    ) from error
             if is_native_run_reference(record.data):
                 try:
                     source = {column.name: row["native_" + column.name] for column in self._runs.c}
                     source["metadata"] = json.loads(source["metadata"])
                     native = _RUN_ADAPTER.validate_python(source)
                 except (TypeError, ValueError, KeyError) as error:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "native_run_reference", "reason": "interaction_record_invalid"},
+                    ) from error
                 run = self.project(record.data, native, store_key=row["native_store_key"])
                 data = _encode_step_envelope(run)
                 projected[record.key] = (record.data, data)

@@ -147,7 +147,7 @@ async def test_public_wait_receipt_preserves_authorization_and_worker_failure(tm
             receipt_reads = []
             authorizations = []
             original_receipt = service._retained_publication
-            failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
             async def wait_terminal(*args, **kwargs):
                 waiting.set()
@@ -239,7 +239,7 @@ async def test_wait_started_after_publication_preserves_read_guards(
 
             monkeypatch.setattr(service.manager, "authorize_loaded_execution", authorize)
             if blocker == "worker_failure":
-                failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                failure = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
                 monkeypatch.setattr(backend, "worker_failure", lambda *args, **kwargs: failure)
 
             if blocker == "source_unavailable":

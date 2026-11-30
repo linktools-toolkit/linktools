@@ -695,7 +695,10 @@ class DefaultExecutionService(TaskExecutionService):
             if (identity.resource_kind is not ResourceKind.EXECUTION
                     or identity.scope != scope or identity.idempotency_key != key
                     or (pending is not None and pending.execution.execution_id != identity.resource_id)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_admission", "reason": "identity_scope_key_or_owner_mismatch"},
+                )
             if identity.status in {IdempotencyStatus.RESERVED, IdempotencyStatus.START_UNKNOWN}:
                 raise AIError(
                     ErrorCode.EXECUTION_START_UNKNOWN,
@@ -707,9 +710,15 @@ class DefaultExecutionService(TaskExecutionService):
                     fallback = (ErrorCode.EXECUTION_START_PERSISTENCE_FAILED
                                 if identity.status is IdempotencyStatus.FAILED else ErrorCode.EXECUTION_CANCELLED)
                     raise _stable_idempotency_error(identity.error_code, fallback)
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_admission", "reason": "execution_missing_for_identity"},
+                )
             if identity.resource_id != record.execution_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_admission", "reason": "execution_id_mismatch"},
+                )
         if record is None:
             return None
         await self._authorization.authorize(
@@ -734,9 +743,15 @@ class DefaultExecutionService(TaskExecutionService):
                 identity, record, tenant_id=principal.tenant_id,
             )
             if not _terminal_idempotency_matches(identity, record):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_admission", "reason": "terminal_idempotency_mismatch"},
+                )
         if record.stored_user_input is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_admission", "reason": "stored_user_input_missing"},
+            )
         if self._input_materializer is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         prompt = await self._input_materializer.restore(record.stored_user_input)
@@ -757,7 +772,10 @@ class DefaultExecutionService(TaskExecutionService):
         else:
             payload = stored.payload.decode()
             if not isinstance(payload, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_input", "reason": "stored_text_payload_invalid"},
+                )
             prompt = decode_user_content_payload(payload)
         return replace(request, user_prompt=prompt, files=(), tool_response_ref=execution.tool_response_ref,
                        tool_effects=execution.tool_effects, session_context=execution.session_context)
@@ -771,7 +789,10 @@ class DefaultExecutionService(TaskExecutionService):
         if binding_contract is None:
             return self._catalog.binding(binding_digest)
         if binding_contract.binding_digest != binding_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_binding", "reason": "contract_digest_mismatch"},
+            )
         binding = resolved_binding if resolved_binding is not None else (
             self._compiler.restore(binding_contract) if self._restore_binding is None
             else await self._restore_binding(binding_contract)
@@ -780,7 +801,10 @@ class DefaultExecutionService(TaskExecutionService):
             binding.binding_digest != binding_digest
             or binding.binding_contract != binding_contract
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_binding", "reason": "resolved_binding_mismatch"},
+            )
         return binding
 
     def _validate_replayed_execution(
@@ -805,7 +829,10 @@ class DefaultExecutionService(TaskExecutionService):
             or execution.planning is not request.planning
             or execution.thinking != request.thinking
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_replay", "reason": "captured_execution_request_mismatch"},
+            )
 
     async def _validate_start_replay(
         self, execution: ExecutionRecord, binding: AgentBinding, request: ExecutionRequest, *,
@@ -934,7 +961,10 @@ class DefaultExecutionService(TaskExecutionService):
             await self._state.budgets.read(execution.budget_scope_id)
         if existing.status is IdempotencyStatus.COMPLETED:
             if not _terminal_idempotency_matches(existing, execution):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_replay", "reason": "terminal_idempotency_mismatch"},
+                )
             return ExecutionHandle(execution.execution_id)
         if (
             existing.status is IdempotencyStatus.STARTED
@@ -960,7 +990,10 @@ class DefaultExecutionService(TaskExecutionService):
                 prepare_local_stream=True,
             )
             return ExecutionHandle(execution.execution_id)
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_replay", "reason": "unrecognized_idempotency_or_execution_state"},
+        )
 
     def _legacy_sessions(self) -> SessionRepository:
         if self._sessions is None:
@@ -1097,7 +1130,10 @@ class DefaultExecutionService(TaskExecutionService):
         # retained tool operation. Closing retention here invalidates that proof.
         result = await self._result_from_execution(child, tenant_id=principal.tenant_id)
         if (result.execution_id, result.status) != (child.execution_id, child.status):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_result", "reason": "result_owner_or_status_mismatch"},
+            )
         return child, result
 
     async def replay_subagent(
@@ -1129,7 +1165,10 @@ class DefaultExecutionService(TaskExecutionService):
             tenant_id=principal.tenant_id,
         )
         if execution is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_replay", "reason": "execution_missing"},
+            )
         binding = await self._binding(execution.binding_digest, execution.binding)
         if binding.compiled_agent.spec.id != agent_id:
             raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
@@ -1139,7 +1178,10 @@ class DefaultExecutionService(TaskExecutionService):
             or execution.root_execution_id != root_execution_id
             or execution.parent_invocation_id != parent_invocation_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "subagent_replay", "reason": "child_lineage_mismatch"},
+            )
         request = ExecutionRequest(
             user_prompt=user_prompt,
             principal=principal,
@@ -1380,7 +1422,10 @@ class DefaultExecutionService(TaskExecutionService):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         elif lineage_kind is ExecutionLineageKind.SUBAGENT:
             if parent_execution_id is None or not parent_invocation_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "subagent_admission", "reason": "parent_execution_or_invocation_missing"},
+                )
             if self._runtime_bridge.pending_promote is not None:
                 await self._runtime_bridge.pending_promote(parent_execution_id)
             parent = await self._state.executions.get(
@@ -1390,7 +1435,10 @@ class DefaultExecutionService(TaskExecutionService):
             if parent is None or parent.root_execution_id != (
                 root_execution_id or parent.root_execution_id
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "subagent_admission", "reason": "parent_missing_or_root_mismatch"},
+                )
             if request.budget is not None:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
             budget_scope_id = parent.budget_scope_id
@@ -1414,7 +1462,10 @@ class DefaultExecutionService(TaskExecutionService):
             if session is None:
                 raise AIError(ErrorCode.SESSION_NOT_FOUND)
             if session.session_id != session_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_admission", "reason": "session_id_mismatch"},
+                )
 
             if session.history_quality == "unavailable":
                 raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
@@ -1530,7 +1581,10 @@ class DefaultExecutionService(TaskExecutionService):
                     pending is None
                     or pending.status is not ExecutionStatus.PENDING_START
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "reserved_execution_missing_or_not_pending"},
+                    )
                 request = await self._request_for_execution(request, pending)
                 await self._prepare_and_launch(
                     request,
@@ -1561,7 +1615,10 @@ class DefaultExecutionService(TaskExecutionService):
             if replay is not None:
                 return replay
             if started is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_start_replay", "reason": "execution_missing"},
+                )
             if existing.status is IdempotencyStatus.STARTED and started.status in {
                 ExecutionStatus.WAITING_DEFERRED,
                 ExecutionStatus.FINALIZING,
@@ -1574,7 +1631,10 @@ class DefaultExecutionService(TaskExecutionService):
                 )
                 return ExecutionHandle(existing.resource_id)
             if started.status is not ExecutionStatus.STARTED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_start_replay", "reason": "execution_not_started"},
+                )
             request = await self._request_for_execution(request, started)
             await self._launch_started(
                 request,
@@ -1641,7 +1701,10 @@ class DefaultExecutionService(TaskExecutionService):
         elif instruction_resolver is not None and graph_task is None:
             if lineage_kind is ExecutionLineageKind.SUBAGENT:
                 if parent is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "subagent_instructions", "reason": "parent_execution_missing"},
+                    )
                 repository_instructions = parent.repository_instructions
                 if parent.input_context is not None:
                     port = self._runtime_bridge.port
@@ -1659,7 +1722,10 @@ class DefaultExecutionService(TaskExecutionService):
                             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
                         inherited = await port.load_repository_instructions(repository_instructions)
                         if inherited is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "subagent_instructions", "reason": "inherited_instructions_missing"},
+                            )
                         documents.update((document.source, document) for document in inherited.documents)
                     for path in dict.fromkeys((
                         *((".",) if repository_instructions is None else ()),
@@ -1683,7 +1749,10 @@ class DefaultExecutionService(TaskExecutionService):
                             tenant_id=request.principal.tenant_id,
                         )
                         if session is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_instructions", "reason": "session_readback_missing"},
+                            )
                     instruction_path = "." if session.cwd is None else session.cwd
                 instruction_paths = dict.fromkeys((
                     instruction_path,
@@ -1816,7 +1885,10 @@ class DefaultExecutionService(TaskExecutionService):
         elif identity.status is not IdempotencyStatus.COMPLETED:
             return None
         if execution is None or not _terminal_idempotency_matches(identity, execution):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_terminal_replay", "reason": "execution_receipt_missing_or_mismatched"},
+            )
         await self._acquire_start_dependency_hold(execution, dependency_hold_id)
         return ExecutionHandle(identity.resource_id)
 
@@ -2168,7 +2240,10 @@ class DefaultExecutionService(TaskExecutionService):
                     safe_details={"phase": "execution_reservation", "reason": "reserved_start_unknown"},
                 )
             else:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_reservation", "reason": "execution_and_idempotency_states_incompatible"},
+                )
             return ExecutionHandle(reservation.execution.execution_id)
         execution_id = reservation.execution.execution_id
         if reservation.execution.status is ExecutionStatus.STARTED:
@@ -2261,7 +2336,10 @@ class DefaultExecutionService(TaskExecutionService):
                     )
                 raise
             if started is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_start", "reason": "start_record_missing"},
+                )
             await self._launch_started(
                 launch_request,
                 started,
@@ -2304,13 +2382,19 @@ class DefaultExecutionService(TaskExecutionService):
         capture_metric: Callable[[_TerminalMetricDelivery], None] | None = None,
     ) -> ExecutionRecord:
         if error.code not in {ErrorCode.SESSION_BUSY, ErrorCode.SESSION_CONFLICT}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_rejection", "reason": "unexpected_rejection_error_code"},
+            )
         current = await self.load_execution(
             execution.execution_id,
             tenant_id=self._state.executions.tenant_id,
         )
         if current is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_rejection", "reason": "execution_missing"},
+            )
         idempotency = await self._state.idempotency.get(
             identity.scope,
             identity.idempotency_key,
@@ -2324,7 +2408,10 @@ class DefaultExecutionService(TaskExecutionService):
             or idempotency.resource_id != current.execution_id
             or idempotency.request_digest != identity.request_digest
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_rejection", "reason": "idempotency_identity_missing_or_mismatched"},
+            )
         metric_delivery: _TerminalMetricDelivery | None = None
         cancellation: asyncio.CancelledError | None = None
 
@@ -2342,13 +2429,19 @@ class DefaultExecutionService(TaskExecutionService):
                 or current.error_code != error.code.value
                 or idempotency.status is not IdempotencyStatus.FAILED
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_rejection", "reason": "terminal_execution_or_identity_mismatch"},
+                )
             terminal = current
         else:
             if current.status is not ExecutionStatus.PENDING_START:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if idempotency.status is not IdempotencyStatus.RESERVED:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_rejection", "reason": "idempotency_not_reserved"},
+                )
             now = datetime.now(timezone.utc)
             diagnostics = error.diagnostics or ErrorDiagnostics.from_exception(error)
             terminal = _next_execution(
@@ -2528,7 +2621,10 @@ class DefaultExecutionService(TaskExecutionService):
             tenant_id=self._state.executions.tenant_id,
         )
         if launch_record is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_launch", "reason": "launch_record_missing"},
+            )
         if launch_record.status in {
             ExecutionStatus.SUCCEEDED,
             ExecutionStatus.FAILED,
@@ -2545,7 +2641,10 @@ class DefaultExecutionService(TaskExecutionService):
                 safe_details={"phase": "execution_launch", "reason": "launch_record_start_unknown"},
             )
         if launch_record.status is not ExecutionStatus.STARTED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_launch", "reason": "launch_record_not_started"},
+            )
         if launch_record.budget_scope_id is not None and (not confirmed_start or request.budget is None):
             usage = await self._state.budgets.read(launch_record.budget_scope_id)
             request = replace(request, budget=usage.limits)
@@ -2601,7 +2700,10 @@ class DefaultExecutionService(TaskExecutionService):
                     tenant_id=self._state.executions.tenant_id,
                 )
                 if identity is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_launch", "reason": "idempotency_missing_after_launch_failure"},
+                    )
                 await self._state.executions.mark_start_unknown(
                     ExecutionStartUnknownCommit(
                         execution.execution_id,
@@ -2777,7 +2879,10 @@ class DefaultExecutionService(TaskExecutionService):
         input_context = None
         if previous.context_imported:
             if previous.input_context is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_retry", "reason": "imported_input_context_missing"},
+                )
             if self._context_archive is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             input_context = await self._context_archive.load(previous.input_context)
@@ -2987,6 +3092,7 @@ class DefaultExecutionService(TaskExecutionService):
         if failure is not None:
             raise AIError(
                 failure.code,
+                str(failure),
                 category=failure.category,
                 retryable=failure.retryable,
                 operation_id=failure.operation_id,

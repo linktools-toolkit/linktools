@@ -62,7 +62,10 @@ def _capture_record_payload(record: StoredRecord) -> Mapping[str, JsonValue]:
             or set(payload) - {"namespace", "tenant_id", "key", "value", "source_digest"}
             or not isinstance(payload["key"], str) or not 1 <= len(payload["key"]) <= 512 or not payload["key"].isascii()
             or payload["key"].encode("ascii") != record.sort_key):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "capture_record_envelope_or_key_invalid"},
+        )
     return payload
 
 
@@ -91,7 +94,10 @@ async def read_capture_value(store: StateStore, *, namespace: str, tenant_id: st
         if record is None:
             return None, False
         if capture_record_scope(record) != (namespace, tenant_id):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "capture_record_scope_mismatch"},
+            )
         value = capture_record_value(record)
         if not capture_binding_references(key, value):
             return record, False
@@ -112,10 +118,16 @@ async def read_capture_value(store: StateStore, *, namespace: str, tenant_id: st
             raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
                           safe_details={"reason": "capture_archive_not_enlisted"})
         if await group.open_archive(create=False) is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "capture_archive_not_available"},
+            )
         record, requires_archive = await group.read_many((store,), capture)
         if requires_archive:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "capture_requires_archive"},
+            )
     return None if record is None else await restore_capture_value(record, read_object=read_object)
 
 
@@ -169,7 +181,10 @@ def capture_record_digest(record: StoredRecord) -> str:
         return canonical_sha256(value)
     if (not isinstance(digest, str) or len(digest) != 64
             or any(character not in "0123456789abcdef" for character in digest)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "capture_source_digest_invalid"},
+        )
     return digest
 
 
@@ -321,13 +336,19 @@ async def restore_capture_value(record: StoredRecord, *,
             return value
         payload = decode_domain(value, StoredPayload)
         if payload.encoding != "json-attachments" or payload.value["format"] != format:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "capture_attachment_format_mismatch"},
+            )
         content = json.loads(await read_attachment_payload(payload, read_object=read_object))
         return encode_domain(content) if encoded else content
     value = capture_record_value(record)
     key = capture_record_key(record)
     if capture_binding_references(key, value):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "unresolved_capture_binding_reference"},
+        )
     value = await _transform_capture_attachments(key, value, transform)
     return value
 
@@ -337,7 +358,10 @@ def capture_record_scope(record: StoredRecord) -> tuple[str, str]:
     payload = decode_envelope(record.data).value["payload"]
     namespace, tenant_id = payload["namespace"], payload["tenant_id"]
     if not isinstance(namespace, str) or not namespace or not isinstance(tenant_id, str) or not tenant_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "capture_scope_fields_invalid"},
+        )
     return namespace, tenant_id
 
 
@@ -349,7 +373,10 @@ def map_capture_references(record: StoredRecord, transform: Callable[[JsonValue]
         if isinstance(content, Mapping) and content.get("$dataclass") == "stored_payload":
             payload = decode_domain(content, StoredPayload)
             if payload.encoding != "json-attachments" or payload.value["format"] != format:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capture_record", "reason": "attachment_format_mismatch"},
+                )
             return transform(content)
         return content
 
@@ -426,7 +453,10 @@ def capture_state_closure(records: Sequence[StoredRecord], *,
                 if key in captures:
                     pending.append((key, None))
                 elif require_bindings:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "capture_record", "reason": "required_capture_bindings_missing"},
+                    )
     for value in owners:
         pending.extend(iter_input_capture_dependencies(value, namespace="", tenant_id="", validate_scope=False))
     retained = set()
@@ -436,7 +466,10 @@ def capture_state_closure(records: Sequence[StoredRecord], *,
             key, digest = input_capture_expiry_key(key), None
         record = captures.get(key)
         if record is None or (digest is not None and capture_record_digest(record) != digest):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "capture_dependency_missing_or_digest_mismatch"},
+            )
         if key in retained:
             continue
         retained.add(key)
@@ -449,7 +482,10 @@ def task_binding_content_reference(value: object) -> tuple[str, str, str] | None
     if not isinstance(value, Mapping) or "$task_graph_binding" not in value:
         return None
     if set(value) != {"$task_graph_binding", "archive_scope", "content_scope"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "task_binding_reference_shape_invalid"},
+        )
     scope, content_scope, identity = value["archive_scope"], value["content_scope"], value["$task_graph_binding"]
     validate_archive_group_id(scope)
     decode_archive_scope(content_scope)
@@ -484,7 +520,10 @@ async def read_task_binding_value(store: StateStore, value: JsonValue, *,
         return value
     opened = store.storage_group.opened_archive or await store.storage_group.open_archive()
     if opened is None or reference[:2] != (opened[0], archive_content_scope(namespace, tenant_id)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "task_binding_archive_scope_mismatch"},
+        )
     archive = ContentArchive(opened[1], opened[0], namespace=namespace, tenant_id=tenant_id, object_store=None)
     raw, = await archive.read_contents((reference[2],), codec=TASK_BINDING_CODEC)
     return _expand_task_binding_value(value, raw)
@@ -493,14 +532,23 @@ async def read_task_binding_value(store: StateStore, value: JsonValue, *,
 def _expand_task_binding_value(value: Mapping[str, JsonValue], raw: bytes) -> JsonValue:
     # A retained declaration is the sole source, not an override for inline data.
     if "tasks" in value or "expanders" in value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "task_binding_declarations_present_with_reference"},
+        )
     try:
         declarations = json.loads(raw)
         if not isinstance(declarations, Mapping) or set(declarations) != {"tasks", "expanders"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "task_binding_declarations_shape_invalid"},
+            )
         return {**{key: item for key, item in value.items() if key != "declarations"}, **declarations}
     except (UnicodeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "task_binding_body_decode_failed"},
+        ) from error
 
 
 def expand_snapshot_capture(record: StoredRecord, contents: Mapping[tuple[str, str, str], ContentRecord], *,
@@ -517,7 +565,10 @@ def expand_snapshot_capture(record: StoredRecord, contents: Mapping[tuple[str, s
             if (reference[1] != archive_content_scope(namespace, tenant_id) or content is None
                     or content.codec != BINDING_CODEC or content.identity != reference[2]
                     or content.payload is not None or content.body is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capture_record", "reason": "snapshot_agent_binding_content_mismatch"},
+                )
             if reserve is not None:
                 reserve(content.raw_size * counts[reference])
             raws[reference] = decode_payload_bytes(content.body, codec=content.compression,
@@ -534,7 +585,10 @@ def expand_snapshot_capture(record: StoredRecord, contents: Mapping[tuple[str, s
     if (reference[1] != archive_content_scope(namespace, tenant_id) or content is None
             or content.codec != TASK_BINDING_CODEC or content.identity != reference[2]
             or content.payload is not None or content.body is None):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "snapshot_task_binding_content_mismatch"},
+        )
     if reserve is not None:
         reserve(content.raw_size)
     encoded = content.body
@@ -562,7 +616,10 @@ def snapshot_capture_size(record: StoredRecord, contents: Mapping[tuple[str, str
             content = contents.get(reference)
             if (content is None or content.codec != BINDING_CODEC or content.identity != reference[2]
                     or content.payload is not None or content.body is None):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capture_record", "reason": "agent_binding_content_size_metadata_invalid"},
+                )
             total += content.raw_size * count
         return total
     if record.kind != "task_graph_binding_capture":
@@ -573,7 +630,10 @@ def snapshot_capture_size(record: StoredRecord, contents: Mapping[tuple[str, str
         return 0
     content = contents.get(reference)
     if content is None or content.codec != TASK_BINDING_CODEC or content.payload is not None or content.body is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "task_binding_content_size_metadata_invalid"},
+        )
     return content.raw_size
 
 
@@ -583,10 +643,16 @@ def validate_capture_record(record: StoredRecord, *, namespace: str, tenant_id: 
         expected = capture_record(namespace, tenant_id, capture_record_key(record), value, storage_revision=record.storage_revision,
                                   source_digest=decode_envelope(record.data).value["payload"].get("source_digest"))
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "capture_record_decode_failed"},
+        ) from error
     capture_record_digest(record)
     if record != expected or capture_record_scope(record) != (namespace, tenant_id):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "capture_record_identity_or_scope_mismatch"},
+        )
     if record.kind == "input_capture":
         validate_input_capture_payload(capture_record_key(record), value, namespace=namespace, tenant_id=tenant_id)
     else:
@@ -595,10 +661,16 @@ def validate_capture_record(record: StoredRecord, *, namespace: str, tenant_id: 
 
 def validate_task_binding_payload(key: str, value: JsonValue, *, namespace: str, tenant_id: str) -> None:
     if not isinstance(value, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "graph_binding_payload_not_mapping"},
+        )
     version = value.get("format_version")
     if type(version) is not int or version < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "graph_binding_version_invalid"},
+        )
     if version != TASK_GRAPH_BINDING_CAPTURE_FORMAT_VERSION:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if (set(value) != TASK_GRAPH_BINDING_CAPTURE_MANIFEST_KEYS
@@ -606,7 +678,10 @@ def validate_task_binding_payload(key: str, value: JsonValue, *, namespace: str,
             or value.get("namespace") != namespace or value.get("tenant_id") != tenant_id
             or not isinstance(value.get("graph_id"), str) or not isinstance(value.get("request_digest"), str)
             or task_graph_binding_capture_key(namespace, tenant_id, value["graph_id"], value["request_digest"]) != key):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "graph_binding_manifest_or_identity_invalid"},
+        )
     read_task_graph_binding_capture_declarations(value["tasks"], value["expanders"])
 
 
@@ -639,24 +714,36 @@ def iter_input_capture_dependencies(value: JsonValue, *, namespace: str, tenant_
             cls, _kind = _CAPTURE_TYPES[wire_id]
             reference = decode_domain(value, cls)
             if validate_scope and (reference.namespace != namespace or reference.tenant_id != tenant_id):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capture_record", "reason": "result_capture_dependency_scope_mismatch"},
+                )
             yield input_capture_state_dependency(reference)
             return
         if wire_id == "task_dependency_capture":
             captured = decode_domain(value, TaskDependencyCapture)
             if captured.body_digest is not None:
                 if validate_scope and (captured.source_ref.namespace != namespace or captured.source_ref.tenant_id != tenant_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "capture_record", "reason": "invocation_capture_dependency_scope_mismatch"},
+                    )
                 yield input_capture_key(captured.source_ref.namespace, captured.source_ref.tenant_id, "result", captured.body_digest), captured.body_digest
             return
         if wire_id == "evaluation_record":
             # Reservations own cleanup, not content that must already exist.
             fields = value.get("fields")
             if not isinstance(fields, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "capture_record", "reason": "dependency_capture_fields_invalid"},
+                )
             for reference in decode_domain(fields.get("owned_input_captures"), tuple[TaskInvocationInputRef, ...]):
                 if validate_scope and (reference.namespace != namespace or reference.tenant_id != tenant_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "capture_record", "reason": "declaration_capture_dependency_scope_mismatch"},
+                    )
             value = {name: item for name, item in fields.items() if name != "owned_input_captures"}
         for item in value.values():
             yield from iter_input_capture_dependencies(item, namespace=namespace, tenant_id=tenant_id, validate_scope=validate_scope)
@@ -664,11 +751,17 @@ def iter_input_capture_dependencies(value: JsonValue, *, namespace: str, tenant_
 
 def validate_input_capture_payload(key: str, value: JsonValue, *, namespace: str, tenant_id: str) -> None:
     if not isinstance(key, str) or not key.startswith("v1/input-capture/") or len(key.split("/")) != 4:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "input_capture_key_invalid"},
+        )
     kind = key.split("/")[2]
     if kind in {"agent", "task", "graph", "template"}:
         if not isinstance(value, Mapping) or value.get("namespace") != namespace or value.get("tenant_id") != tenant_id or value.get("kind") != kind or value.get("version") != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "input_capture_payload_identity_or_version_mismatch"},
+            )
     elif kind == "expired":
         if (not isinstance(value, Mapping) or not {"namespace", "tenant_id", "capture_key", "expired_at"}.issubset(value)
                 or set(value) - {"namespace", "tenant_id", "capture_key", "expired_at", "principal", "cleanup_objects"}
@@ -677,14 +770,23 @@ def validate_input_capture_payload(key: str, value: JsonValue, *, namespace: str
                 or not value["capture_key"].startswith("v1/input-capture/")
                 or value["capture_key"].startswith("v1/input-capture/expired/")
                 or input_capture_expiry_key(value["capture_key"]) != key):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "input_capture_expiry_payload_invalid"},
+            )
         try:
             if datetime.fromisoformat(value["expired_at"]).tzinfo is None:
                 raise ValueError("capture expiry must be timezone-aware")
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "capture_record", "reason": "input_capture_expiry_timestamp_invalid"},
+            ) from error
     elif kind not in {"result", "invocation", "declaration"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "capture_record", "reason": "input_capture_kind_invalid"},
+        )
 
 
 from ._runtime_identity import task_graph_binding_capture_key

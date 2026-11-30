@@ -178,7 +178,10 @@ class CapabilityContribution(Generic[AppT]):
         value: MCPServerSpec,
     ) -> "CapabilityContribution[object]":
         if not isinstance(contract, Mapping) or not isinstance(value, MCPServerSpec):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "mcp_contribution_restore", "reason": "mcp_contract_or_declaration_invalid"},
+            )
         MCPServerSpecCodec().decode_binding_payload(contract, declaration=value)
         return _ContractContribution("mcp", value.id, value, contract)
 

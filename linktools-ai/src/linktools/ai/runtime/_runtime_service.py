@@ -697,7 +697,10 @@ class Runtime(Generic[AppT]):
             compiled_agent.spec.id != agent_id
             or compiled_agent.spec.revision != agent_revision
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "resolved_agent_id_or_revision_mismatch"},
+            )
         return compiled_agent
 
     async def _resolve_agent_binding(self, binding: AgentBinding) -> AgentBinding:

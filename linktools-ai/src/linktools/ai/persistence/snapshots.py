@@ -185,14 +185,26 @@ class _StateSnapshotReader:
             if fact.kind == "step_event":
                 counts[fact.stream_key] = counts.get(fact.stream_key, 0) + 1
                 if fact.sequence != counts[fact.stream_key]:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "trace_event_sequence_has_gap_or_duplicate",
+                        },
+                    )
         if set(counts) - set(streams):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "trace_event_stream_not_in_prefix"},
+            )
         for offset in range(0, len(streams), 128):
             batch = streams[offset:offset + 128]
             high_water = await self._store.read(lambda tx: tx.get_sequences(batch))
             if any(high_water.get(key, 0) != counts.get(key, 0) for key in batch):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_snapshot", "reason": "trace_event_high_water_differs_from_count"},
+                )
 
     async def get_operation(self, key: bytes) -> StoredOperation | None:
         return await self._store.read(lambda tx: tx.get_operation(key))
@@ -257,7 +269,13 @@ class _StateSnapshotReader:
                     elif row["turn_slot_kind"] == STANDALONE:
                         proof, _ = rows.parse_standalone_control_receipt(row, decode_time=_utc)
                     else:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "storage_snapshot",
+                                "reason": "native_control_receipt_route_unrecognized",
+                            },
+                        )
                     record = execution_receipt_snapshot_record(
                         row, proof, namespace=namespace, tenant_id=tenant_id, split_session=split,
                     )
@@ -751,7 +769,13 @@ class RuntimeSnapshotOperations:
                             ordinary_sessions = captured_ordinary
                             if captured_ordinary["turns"]:
                                 if opened is None:
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                    raise AIError(
+                                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                        safe_details={
+                                            "phase": "storage_snapshot",
+                                            "reason": "session_turn_transcript_archive_missing",
+                                        },
+                                    )
                                 ordinary_binding_archive = opened[0]
                             if has_waiting_turns(captured_ordinary):
                                 waiting_owner = store
@@ -888,19 +912,43 @@ class RuntimeSnapshotOperations:
                     for value in physical.records:
                         visible = records.get(value.key)
                         if visible is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "projected_record_missing_from_snapshot",
+                                },
+                            )
                         if value.data != visible.data:
                             if validator.validate(visible, value.data) != value:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={
+                                        "phase": "storage_snapshot",
+                                        "reason": "projected_record_does_not_match_visible_record",
+                                    },
+                                )
                             capture_budget.accept(encode_record(value))
                             raw_records.append(value)
                     for value in physical.facts:
                         visible = facts.get((value.stream_key, value.sequence))
                         if visible is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "projected_fact_missing_from_snapshot",
+                                },
+                            )
                         if value.data != visible.data:
                             if validator.validate(visible, value.data) != value:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={
+                                        "phase": "storage_snapshot",
+                                        "reason": "projected_fact_does_not_match_visible_fact",
+                                    },
+                                )
                             capture_budget.accept(encode_fact(value))
                             raw_facts.append(value)
                     if raw_records or raw_facts:
@@ -912,7 +960,13 @@ class RuntimeSnapshotOperations:
                         await _capture_snapshot_reader(_StateSnapshotReader(archive), budget=capture_budget, page_size=1000, records_only=True)))
                     if roots or scope in native_checkpoints:
                         if not isinstance(store, SqlStateStore) or any(root.group_id != scope for root in roots):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "native_message_root_has_wrong_store_or_scope",
+                                },
+                            )
                         for root in roots:
                             _validate_native_partition(root.store_key, self._resources.namespace, self._resources.tenant_id)
                         sequences, messages = await _read_native_messages(store, roots, budget=capture_budget)
@@ -920,7 +974,13 @@ class RuntimeSnapshotOperations:
                                          and PersistenceDomain.EXECUTION in {item[0] for item in members} else domain)
                         native_rows[scope] = native_domain, sequences, messages
                 elif roots:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "native_message_roots_without_open_archive",
+                        },
+                    )
 
             # Capture each physical group's roots and sources in the same read
             # view. Independent groups cannot share a database transaction.
@@ -941,7 +1001,13 @@ class RuntimeSnapshotOperations:
                 for identity in missing[start:start + 128]:
                     registration = registrations.get(identity)
                     if registration is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "storage_snapshot",
+                                "reason": "referenced_run_registration_missing",
+                            },
+                        )
                     _retain_run_registration(run_registrations, registration)
                     capture_budget.accept(_run_json(registration))
         for reference in references:
@@ -987,7 +1053,10 @@ async def _export_snapshot(
     native_roots: dict[str, list[object]] = {}
     async for archive in source.archives:
         if archive.scope_id in archive_closures:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "duplicate_archive_scope_in_snapshot"},
+            )
         records: list[StoredRecord] = []
         cursor = None
         while True:
@@ -1251,7 +1320,10 @@ async def _export_snapshot(
     for group_id, roots in native_roots.items():
         owner = (source.native_rows or {}).get(group_id)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "retained_native_rows_missing"},
+            )
         domain, sequences, messages = owner
         closure = NativeMessageClosure(sequences)
         for root in roots:
@@ -1259,11 +1331,17 @@ async def _export_snapshot(
         retained_sequences = [row for row in sequences if (row["store_key"], row["sha256"]) in closure.retained_sequences]
         retained_messages = [row for row in messages if (row["store_key"], row["sha256"]) in closure.retained_messages]
         if {(row["store_key"], row["sha256"]) for row in retained_messages} != closure.retained_messages:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "retained_message_rows_incomplete"},
+            )
         for row in retained_messages:
             captured = (source.native_payloads or {}).get(group_id)
             if captured is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_snapshot", "reason": "retained_native_checkpoint_payload_missing"},
+                )
             encoded = captured[(row["store_key"], row["sha256"])]
             content = ContentRecord.from_native_row(row)
             if content.payload is not None and content.payload.encoding == "json-attachments":
@@ -1322,9 +1400,15 @@ def parse_storage_snapshot_manifest(payload: bytes) -> dict[str, object]:
     try:
         manifest = json.loads(payload.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_manifest_not_utf8_json"},
+        ) from error
     if not isinstance(manifest, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_manifest_not_object"},
+        )
     if manifest.get("kind") != "runtime-storage-snapshot":
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     format_version = manifest.get("format_version")
@@ -1333,11 +1417,17 @@ def parse_storage_snapshot_manifest(payload: bytes) -> dict[str, object]:
         or not isinstance(format_version, int)
         or format_version < 1
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_format_version_invalid"},
+        )
     if format_version not in (1, 4) or (format_version == 4) != ("ordinary_sessions" in manifest):
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if not isinstance(manifest.get("domains"), dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_domains_not_object"},
+        )
     return manifest
 
 
@@ -1367,7 +1457,10 @@ async def restore_snapshot(
     namespace = manifest.get("namespace")
     tenant_id = manifest.get("tenant_id")
     if not isinstance(namespace, str) or not isinstance(tenant_id, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_namespace_or_tenant_invalid"},
+        )
     namespace = validate_persistence_namespace(namespace)
     tenant_id = validate_tenant_id(tenant_id)
 
@@ -1377,7 +1470,10 @@ async def restore_snapshot(
 
     raw_split_pairs = manifest.get("split_step_terminals")
     if "split_step_terminals" in manifest and raw_split_pairs is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "split_terminal_entries_explicitly_null"},
+        )
     ordinary_sessions = (
         decode_ordinary_snapshot(
             manifest["ordinary_sessions"], tenant_id=tenant_id, paired_split=raw_split_pairs is not None,
@@ -1386,32 +1482,59 @@ async def restore_snapshot(
     if ordinary_sessions is not None and (
         not ordinary_sessions["sessions"] or PersistenceDomain.CONVERSATION.value not in manifest["domains"]
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "storage_snapshot",
+                "reason": "ordinary_sessions_missing_or_without_conversation_domain",
+            },
+        )
     ordinary_binding_archive = manifest.get("ordinary_binding_archive")
     if ordinary_sessions is None and "ordinary_binding_archive" in manifest:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "ordinary_binding_archive_without_sessions"},
+        )
     run_registrations = _decode_run_registrations(manifest.get("run_registrations", []))
     raw_domains = manifest["domains"]
     raw_objects = manifest.get("objects", [])
     if not isinstance(raw_objects, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_objects_not_list"},
+        )
 
     raw_archives = manifest.get("archives", [])
     if not isinstance(raw_archives, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "archive_closures_not_list"},
+        )
     archive_closures: dict[str, ArchiveClosure] = {}
     archive_domains: dict[str, PersistenceDomain] = {}
     entry_count = len(raw_objects) + len(run_registrations)
     for item in raw_archives:
         if not isinstance(item, dict) or set(item) != {"scope_id", "domain", "records"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_fields_invalid"},
+            )
         scope, records = item["scope_id"], item["records"]
         if not isinstance(scope, str) or not scope or scope in archive_closures or not isinstance(records, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "archive_closure_scope_duplicate_or_fields_invalid",
+                },
+            )
         try:
             archive_domains[scope] = PersistenceDomain(item["domain"])
         except (ValueError, TypeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_domain_invalid"},
+            ) from error
         archive_closures[scope] = ArchiveClosure(scope, tuple(decode_record(record) for record in records))
         entry_count += len(records)
     if entry_count > limits.max_entries:
@@ -1424,7 +1547,10 @@ async def restore_snapshot(
     )
     raw_native = manifest.get("native_messages", [])
     if not isinstance(raw_native, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_not_list"},
+        )
     native_closures = {}
     native_entries = {}
     for entry in raw_native:
@@ -1432,11 +1558,17 @@ async def restore_snapshot(
                 or not isinstance(entry["group_id"], str) or not entry["group_id"]
                 or entry["group_id"] in native_entries
                 or not isinstance(entry["sequences"], list) or not isinstance(entry["messages"], list)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_fields_invalid"},
+            )
         try:
             PersistenceDomain(entry["domain"])
         except (ValueError, TypeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_domain_invalid"},
+            ) from error
         entry_count += len(entry["sequences"]) + len(entry["messages"])
         if entry_count > limits.max_entries:
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
@@ -1464,24 +1596,42 @@ async def restore_snapshot(
         _validate_native_partition(transcript_root.store_key, namespace, tenant_id)
         closure = native_closures.get(transcript_root.group_id)
         if closure is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_missing_archive_closure"},
+            )
         closure.mark(transcript_root.store_key, transcript_root.slices)
     raw_checkpoints = manifest.get("native_checkpoints", [])
     if not isinstance(raw_checkpoints, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_groups_not_list"},
+        )
     native_checkpoints = {}
     for entry in raw_checkpoints:
         if not isinstance(entry, dict) or not isinstance(entry.get("group_id"), str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_group_fields_invalid"},
+            )
         group_id = entry["group_id"]
         if group_id in native_checkpoints or group_id not in native_entries:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "native_checkpoint_group_duplicate_or_without_message_group",
+                },
+            )
         from ._step_store import SqlStepStore
         try:
             backup = _decode_checkpoint_registration_refs(entry, run_registrations)
             SqlStepStore.validate_backup(backup)
         except (TypeError, ValueError, KeyError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_bundle_decode_failed"},
+            ) from error
         _validate_native_partition(backup.store_key, namespace, tenant_id)
         native_checkpoints[group_id] = backup
         entry_count += len(backup.runs) + len(backup.events) + len(backup.snapshots)
@@ -1496,15 +1646,30 @@ async def restore_snapshot(
     local_ordinary_roots = tuple(root for root in ordinary_roots
                                  if paired_split is None or root.group_id != paired_split.source_group)
     if any(root.group_id != ordinary_binding_archive for root in local_ordinary_roots):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "storage_snapshot",
+                "reason": "ordinary_session_transcript_outside_binding_archive",
+            },
+        )
     if paired_split is not None and set(ordinary_roots) - set(local_ordinary_roots) != set(paired_split.projected_roots):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "storage_snapshot",
+                "reason": "split_projected_roots_differ_from_nonlocal_transcript_roots",
+            },
+        )
     waiting_checkpoint_group = (
         require_waiting_checkpoints(ordinary_sessions, native_checkpoints)
         if ordinary_sessions is not None else None
     )
     if waiting_checkpoint_group is not None and PersistenceDomain.CHECKPOINT.value not in raw_domains:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "waiting_checkpoint_has_no_checkpoint_domain"},
+        )
     object_bytes = 0
     expected_objects: set[tuple[str, str, str, int]] = set()
     if ordinary_sessions is not None:
@@ -1536,18 +1701,33 @@ async def restore_snapshot(
     ] = {}
     for raw_object in raw_objects:
         if not isinstance(raw_object, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_entry_not_object"},
+            )
         try:
             domain = PersistenceDomain(raw_object["domain"])
             source = _object_ref_from_payload(raw_object["source"])
             content_ref = _object_ref_from_payload(raw_object["content"])
         except (KeyError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_reference_fields_invalid"},
+            ) from error
         if source.digest != content_ref.digest or source.size != content_ref.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
+                },
+            )
         identity = (domain.value, source.key, source.digest, source.size)
         if identity in actual_objects:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "duplicate_snapshot_object_source_identity"},
+            )
         actual_objects.add(identity)
         decoded = (domain, source, content_ref)
         decoded_objects.append(decoded)
@@ -1569,7 +1749,13 @@ async def restore_snapshot(
                 expected_objects.add(identity)
                 decoded = decoded_by_identity.get(identity)
                 if decoded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "snapshot_attachment_not_in_object_catalog",
+                        },
+                    )
                 content_ref = decoded[2]
                 return await read_object(object_store, content_ref.key,
                                          expected_digest=content_ref.digest, expected_size=content_ref.size)
@@ -1593,7 +1779,13 @@ async def restore_snapshot(
                         or not isinstance(message.parts[0].content, str)):
                     raise ValueError("Graph input does not reference a singleton scalar prompt")
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "native_graph_input_is_not_singleton_scalar_prompt",
+                    },
+                ) from error
         for transcript_root, output_ref in structured_turns.get(group_id, ()):
             try:
                 _, messages = decode_model_message_payloads(tuple(
@@ -1602,7 +1794,13 @@ async def restore_snapshot(
                 ))
                 canonical_structured_output(messages, output_ref)
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "structured_turn_output_does_not_match_transcript",
+                    },
+                ) from error
 
     semantic_domains = {}
     binding_contents = {key: content for closure in archive_closures.values()
@@ -1613,7 +1811,10 @@ async def restore_snapshot(
         try:
             domain = PersistenceDomain(domain_name)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_domain_discriminator_invalid"},
+            ) from error
         expected_domain_fields = {
             "records",
             "facts",
@@ -1624,7 +1825,10 @@ async def restore_snapshot(
             not isinstance(raw_domain, Mapping)
             or set(raw_domain) != expected_domain_fields
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_domain_fields_invalid"},
+            )
         raw_records = raw_domain["records"]
         raw_facts = raw_domain["facts"]
         raw_operations = raw_domain["operations"]
@@ -1638,7 +1842,10 @@ async def restore_snapshot(
                 raw_sequences,
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_domain_sections_not_lists"},
+            )
         entry_count += sum(
             len(value)
             for value in (
@@ -1684,13 +1891,25 @@ async def restore_snapshot(
             for reference in iter_native_event_references(projected):
                 _validate_native_partition(reference.store_key, namespace, tenant_id)
                 if reference.group_id not in native_checkpoints:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "record_native_reference_missing_checkpoint_group",
+                        },
+                    )
                 required_checkpoint_groups.add(reference.group_id)
             for native_root in iter_native_message_roots(projected):
                 _validate_native_partition(native_root.store_key, namespace, tenant_id)
                 closure = native_closures.get(native_root.group_id)
                 if closure is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "execution_native_reference_missing_archive_closure",
+                        },
+                    )
                 closure.mark(native_root.store_key, native_root.slices)
         decoded_domains[domain] = (
             records,
@@ -1707,7 +1926,13 @@ async def restore_snapshot(
                     source = execution.native_step_source
                     if (source is None or source.group_id not in native_checkpoints
                             or source.store_key != native_checkpoints[source.group_id].store_key):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "storage_snapshot",
+                                "reason": "runtime_binding_source_is_missing_or_wrong_partition",
+                            },
+                        )
                     required_checkpoint_groups.add(source.group_id)
         live_records = tuple(capture_retention_value(record) if record.kind in CAPTURE_RECORD_KINDS else
                              encode_record(record) if record.kind in {"execution", "tool_operation"} else encoded
@@ -1735,16 +1960,25 @@ async def restore_snapshot(
                      for value in (*facts, *operations)),
         namespace=namespace, tenant_id=tenant_id, require_bindings=True)
     if required_checkpoint_groups != set(native_checkpoints):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_group_closure_mismatch"},
+        )
     referenced_runs = {reference.run_id
                        for domain, (records, _, _, _) in decoded_domains.items() for record in records
                        if (reference := _snapshot_run_reference(record, domain)) is not None}
     referenced_runs.update(row["run_id"] for backup in native_checkpoints.values() for row in backup.runs)
     if referenced_runs != set(run_registrations):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "run_registration_reference_closure_mismatch"},
+        )
     raw_projections = manifest.get("native_projections", [])
     if not isinstance(raw_projections, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_projections_not_list"},
+        )
     native_record_projections, native_fact_projections = {}, {}
     seen_projection_groups = set()
     _trace_records, trace_events, _trace_operations, _trace_sequences = decoded_domains.get(
@@ -1754,7 +1988,13 @@ async def restore_snapshot(
         if (not isinstance(entry, dict) or set(entry) != {"group_id", "records", "facts"}
                 or entry["group_id"] not in native_checkpoints or entry["group_id"] in seen_projection_groups
                 or entry["records"] != [] or not isinstance(entry["facts"], list)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "native_projection_group_fields_or_identity_invalid",
+                },
+            )
         seen_projection_groups.add(entry["group_id"])
         validator = NativeBackupProjections(native_checkpoints[entry["group_id"]], namespace=namespace, tenant_id=tenant_id)
         entry_count += len(entry["records"]) + len(entry["facts"])
@@ -1766,7 +2006,13 @@ async def restore_snapshot(
             visible = trace_facts.get(key)
             if (visible is None or key in native_fact_projections
                     or validator.validate(visible, raw.data) != raw):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "native_fact_projection_missing_duplicate_or_mismatched",
+                    },
+                )
             native_fact_projections[key] = raw
     pending_objects = list(expected_objects)
     while pending_objects:
@@ -1805,7 +2051,13 @@ async def restore_snapshot(
     ordinary_binding_payloads = {}
     for scope, closure in archive_closures.items():
         if not closure.has_roots or closure.unreachable_records:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "archive_closure_contains_unreachable_records_or_has_no_roots",
+                },
+            )
         domain = archive_domains[scope]
         for record in closure.retained_records:
             if record.kind != "archive_content":
@@ -1816,7 +2068,13 @@ async def restore_snapshot(
                 expected_objects.add(identity)
                 decoded = decoded_by_identity.get(identity)
                 if decoded is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "retained_archive_attachment_not_in_object_catalog",
+                        },
+                    )
                 content_ref = decoded[2]
                 return await read_object(object_store, content_ref.key, expected_digest=content_ref.digest, expected_size=content_ref.size)
             encoded = await _read_content_payload(content, resolve)
@@ -1835,14 +2093,23 @@ async def restore_snapshot(
             identity = archive_content_identity("execution-binding", row["binding_key"].hex())
             binding = ordinary_binding_payloads.get(identity)
             if binding is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_snapshot", "reason": "ordinary_session_turn_binding_missing"},
+                )
             request = {**row["request_json"], "binding": binding}
             frontier = request.pop("instruction_frontier", None)
             if len(canonical_json_bytes(request)) + max(
                 len(canonical_json_bytes(row["result_json"])),
                 0 if frontier is None else len(canonical_json_bytes(frontier)),
             ) > 64 * 1024:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "ordinary_session_turn_exceeds_row_payload_limits",
+                    },
+                )
 
     for group_id, entry in native_entries.items():
         closure = native_closures[group_id]
@@ -1850,13 +2117,25 @@ async def restore_snapshot(
         message_keys = [(row["store_key"], row["sha256"]) for row in entry["messages"]]
         if (len(sequence_keys) != len(set(sequence_keys)) or len(message_keys) != len(set(message_keys))
                 or set(sequence_keys) != closure.retained_sequences or set(message_keys) != closure.retained_messages):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "retained_native_messages_or_sequences_missing_or_duplicate",
+                },
+            )
 
     async def read_capture_attachment(reference: ObjectRef) -> bytes:
         identity = PersistenceDomain.TASK.value, reference.key, reference.digest, reference.size
         decoded = decoded_by_identity.get(identity)
         if decoded is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "native_capture_attachment_not_in_object_catalog",
+                },
+            )
         _domain, _source, content = decoded
         return await read_object(object_store, content.key, expected_digest=content.digest, expected_size=content.size)
 
@@ -1865,7 +2144,13 @@ async def restore_snapshot(
             await restore_capture_value(record, read_object=read_capture_attachment)
 
     if actual_objects != expected_objects:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "storage_snapshot",
+                "reason": "snapshot_object_catalog_does_not_match_dependencies",
+            },
+        )
 
     target = Path(root).expanduser().resolve(strict=False)
     if target.exists() and any(target.iterdir()):
@@ -2006,7 +2291,13 @@ async def restore_snapshot(
                             for reference in content.object_refs():
                                 prefix = f"v1/archive/{source_scope}/"
                                 if not reference.key.startswith(prefix):
-                                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                    raise AIError(
+                                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                        safe_details={
+                                            "phase": "storage_snapshot",
+                                            "reason": "archive_content_has_wrong_key_prefix",
+                                        },
+                                    )
                                 key = f"v1/archive/{target_scope}/" + reference.key[len(prefix):]
                                 source_domain = archive_domains[source_scope]
                                 content_ref = decoded_by_identity[(source_domain.value, reference.key, reference.digest, reference.size)][2]
@@ -2023,7 +2314,13 @@ async def restore_snapshot(
                                 imported = replace(record, data=content.to_json())
                         previous = archive_records.get(imported.key)
                         if previous is not None and previous != imported:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "duplicate_imported_archive_owner_data_mismatch",
+                                },
+                            )
                         archive_records[imported.key] = imported
             native_rows = []
             for source_group in native_groups:
@@ -2041,7 +2338,13 @@ async def restore_snapshot(
                     for reference in content.object_refs():
                         prefix = f"v1/archive/{source_group}/"
                         if not reference.key.startswith(prefix):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "runtime_object_has_unexpected_key_prefix",
+                                },
+                            )
                         key = f"v1/archive/{target_scope}/" + reference.key[len(prefix):]
                         content_ref = decoded_by_identity[(entry["domain"], reference.key, reference.digest, reference.size)][2]
                         destination = resources.archive_object_store(domain)
@@ -2063,7 +2366,13 @@ async def restore_snapshot(
                     parts = reference.key[len("v1/archive/"):].split("/", 1)
                     mapping = {**scope_mapping, **(native_mapping if native_groups else {})}
                     if len(parts) != 2 or parts[0] not in mapping:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={
+                                "phase": "storage_snapshot",
+                                "reason": "snapshot_archive_reference_has_no_destination_group",
+                            },
+                        )
                     key = f"v1/archive/{mapping[parts[0]]}/{parts[1]}"
                     content_ref = decoded_by_identity[(source_domain.value, reference.key, reference.digest, reference.size)][2]
                     destination = resources.archive_object_store(source_domain)
@@ -2107,7 +2416,13 @@ async def restore_snapshot(
                             if key not in existing:
                                 missing.append(record)
                             elif existing[key].data != record.data or existing[key].kind != record.kind:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={
+                                        "phase": "storage_snapshot",
+                                        "reason": "retained_record_already_exists_with_different_data_or_kind",
+                                    },
+                                )
                         if missing:
                             await archive_tx.insert_records(missing)
                     await archive_store.mutate(retain)
@@ -2124,7 +2439,13 @@ async def restore_snapshot(
                     for backup in domain_checkpoints.values():
                         previous_backup = restored_native_backups.get((target_scope, backup.store_key))
                         if previous_backup is not None and previous_backup != backup:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={
+                                    "phase": "storage_snapshot",
+                                    "reason": "checkpoint_destination_receives_conflicting_backups",
+                                },
+                            )
                         if previous_backup is None:
                             await transaction.run_sql(store.context, lambda session: native_restore.restore_backup(session, backup))
                     if paired_split is not None and domain is PersistenceDomain.EXECUTION:
@@ -2198,7 +2519,13 @@ async def restore_snapshot(
                                   and owner.turn_token is None and owner.turn_receipt is None):
                                 await session.execute(update(control).where(*identity).values(**values))
                             else:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={
+                                        "phase": "storage_snapshot",
+                                        "reason": "restore_turn_slot_owner_missing_conflicting_or_claimed",
+                                    },
+                                )
                     state_records = tuple(row for row in records if row.kind not in TURN_SNAPSHOT_KINDS)
                 else:
                     restore_turn_rows = None
@@ -2256,54 +2583,96 @@ def snapshot_manifest_usage(
     domains = manifest.get("domains")
     objects = manifest.get("objects")
     if not isinstance(domains, Mapping) or not isinstance(objects, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_catalog_domains_or_objects_invalid"},
+        )
     registrations = _decode_run_registrations(manifest.get("run_registrations", []))
     entries = len(objects) + len(registrations)
     object_bytes = 0
     for raw_domain in domains.values():
         if not isinstance(raw_domain, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_domain_not_object"},
+            )
         for name in ("records", "facts", "operations", "sequences"):
             values = raw_domain.get(name)
             if not isinstance(values, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_domain_rows_not_list"},
+                )
             entries += len(values)
     for name, fields in (("archives", ("records",)), ("native_messages", ("sequences", "messages")),
                          ("native_checkpoints", ("run_refs", "events", "snapshots")),
                          ("native_projections", ("records", "facts"))):
         groups = manifest.get(name, [])
         if not isinstance(groups, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_archive_groups_not_list"},
+            )
         for group in groups:
             if not isinstance(group, Mapping):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_archive_group_not_object"},
+                )
             for field in fields:
                 rows = group.get(field)
                 if not isinstance(rows, list):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_archive_rows_not_list"},
+                    )
                 entries += len(rows)
     if "ordinary_sessions" in manifest:
         ordinary = manifest["ordinary_sessions"]
         if not isinstance(ordinary, Mapping) or set(ordinary) != {"sessions", "turns"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_ordinary_session_fields_invalid"},
+            )
         for rows in ordinary.values():
             if not isinstance(rows, list):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "snapshot_usage_ordinary_session_rows_not_list",
+                    },
+                )
             entries += len(rows)
     for raw_object in objects:
         if not isinstance(raw_object, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_usage_object_entry_not_object"},
+            )
         source = _object_ref_from_payload(raw_object.get("source"))
         content = _object_ref_from_payload(raw_object.get("content"))
         if source.digest != content.digest or source.size != content.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
+                },
+            )
         object_bytes += content.size
     for group in manifest.get("native_messages", []):
         for row in group["messages"]:
             try:
                 content = ContentRecord.from_native_row(decode_native_message_row(row))
             except (KeyError, TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "snapshot_usage_native_message_content_invalid",
+                    },
+                ) from error
             object_bytes += content.raw_size
     binding_contents = {}
     for group in manifest.get("archives", []):
@@ -2314,7 +2683,13 @@ def snapshot_manifest_usage(
         if records:
             scope = group.get("scope_id")
             if not isinstance(scope, str) or not scope:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "snapshot_usage_ordinary_binding_scope_missing",
+                    },
+                )
             binding_contents.update(ArchiveClosure(scope, records).binding_contents())
     for raw_domain in domains.values():
         for row in raw_domain["records"]:
@@ -2332,16 +2707,25 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
     objects = manifest.get("objects")
     if (not isinstance(archives, list) or not isinstance(native, list)
             or not isinstance(domains, Mapping) or not isinstance(objects, list)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_identity_catalog_shape_invalid"},
+        )
     neutral = "0" * 32
     groups = {}
     for entry in archives:
         if not isinstance(entry, Mapping) or not isinstance(entry.get("scope_id"), str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_identity_archive_scope_invalid"},
+            )
         groups[entry["scope_id"]] = neutral
     for entry in native:
         if not isinstance(entry, Mapping) or not isinstance(entry.get("group_id"), str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_identity_native_group_invalid"},
+            )
         groups[entry["group_id"]] = neutral
 
     def reference(value: object) -> dict[str, object]:
@@ -2350,7 +2734,13 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
         if key.startswith("v1/archive/"):
             parts = key[len("v1/archive/"):].rsplit("/", 2)
             if len(parts) != 3 or parts[0] not in groups:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "snapshot_identity_archive_reference_group_missing",
+                    },
+                )
             key = f"v1/archive/{neutral}/{parts[1]}/{parts[2]}"
         return dict(_object_ref_payload(replace(ref, key=key)))
 
@@ -2370,7 +2760,13 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
         try:
             domain = PersistenceDomain(domain_name)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_identity_record_reference_decode_failed",
+                },
+            ) from error
         reference_values = {**values, "records": [capture_retention_value(decode_record(row))
                             if row.get("kind") in CAPTURE_RECORD_KINDS else row for row in values["records"]]}
         for _, ref in iter_runtime_object_refs(reference_values, default_domain=domain):
@@ -2378,7 +2774,10 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
     for entry in archives:
         rows = entry.get("records")
         if not isinstance(rows, list):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_identity_native_rows_not_list"},
+            )
         for row in rows:
             record = decode_record(row)
             if record.kind == "archive_content":
@@ -2403,18 +2802,33 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
             key = row["store_key"], row["sha256"]
             message = {"store_key": encode_native_store_key(key[0]), "sha256": key[1], "message": body}
             if key in native_messages and native_messages[key] != message:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "snapshot_identity_duplicate_message_size_or_digest_disagrees",
+                    },
+                )
             native_messages[key] = message
             for ref in parsed.object_refs():
                 native_objects.add((ref.key, ref.digest, ref.size))
     normalized_objects = []
     for raw in objects:
         if not isinstance(raw, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_identity_object_entry_not_object"},
+            )
         source = reference(raw.get("source"))
         target = _object_ref_from_payload(raw.get("content"))
         if (source["digest"], source["size"]) != (target.digest, target.size):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
+                },
+            )
         original = _object_ref_from_payload(raw.get("source"))
         identity = original.key, original.digest, original.size
         if identity in native_objects and identity not in nonnative_objects:
@@ -2435,7 +2849,13 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
     checkpoint_values = []
     for entry in manifest.get("native_checkpoints", []):
         if not isinstance(entry, Mapping) or entry.get("group_id") not in groups:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_identity_checkpoint_group_not_declared",
+                },
+            )
         backup = _decode_checkpoint_registration_refs(entry, run_registrations)
         checkpoint_values.append(backup.to_json())
     return canonical_sha256({
@@ -2467,13 +2887,19 @@ def _run_json(run: RunRecord) -> dict[str, object]:
 def _retain_run_registration(values: dict[str, RunRecord], run: RunRecord) -> None:
     previous = values.get(run.run_id)
     if previous is not None and previous != run:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "duplicate_run_registration_has_different_data"},
+        )
     values[run.run_id] = run
 
 
 def _decode_run_registrations(raw: object) -> dict[str, RunRecord]:
     if not isinstance(raw, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "run_registrations_not_list"},
+        )
     result = {}
     try:
         for value in raw:
@@ -2482,7 +2908,10 @@ def _decode_run_registrations(raw: object) -> dict[str, RunRecord]:
                 raise ValueError("duplicate or noncanonical run registration")
             result[run.run_id] = run
     except (ValueError, TypeError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "run_registration_decode_failed"},
+        ) from error
     return result
 
 
@@ -2490,13 +2919,19 @@ def _run_from_native_row(row: Mapping[str, object]) -> RunRecord:
     try:
         return _RUN_REGISTRATION_ADAPTER.validate_python(dict(row, metadata=json.loads(row["metadata"])))
     except (ValueError, TypeError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_run_row_decode_failed"},
+        ) from error
 
 
 def _trace_owned_run(record: StoredRecord) -> AgentRunRecord:
     run = _decode_step_envelope(record.data)
     if not isinstance(run, AgentRunRecord):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "registration_target_is_not_agent_run"},
+        )
     return run
 
 
@@ -2523,7 +2958,10 @@ def _expand_run_reference(
         return record
     source = runs.get(reference.run_id)
     if source is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "referenced_run_registration_missing"},
+        )
     return replace(record, data=_encode_step_envelope(reference.project(source)))
 
 
@@ -2531,7 +2969,13 @@ def _encode_checkpoint_registration_refs(backup: NativeStepBackup, runs: Mapping
     result = backup.to_json()
     for row in backup.runs:
         if runs.get(row["run_id"]) != _run_from_native_row(row):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "checkpoint_run_differs_from_canonical_registration",
+                },
+            )
     result["run_refs"] = [{"run_id": row["run_id"], "managed_start_key": row["managed_start_key"]}
                           for row in result["runs"]]
     del result["runs"]
@@ -2546,7 +2990,10 @@ def _decode_checkpoint_registration_refs(entry: Mapping[str, object], runs: Mapp
             or any(not isinstance(item, Mapping) or set(item) != {"run_id", "managed_start_key"}
                    or not isinstance(item["run_id"], str) for item in identifiers)
             or len({item["run_id"] for item in identifiers}) != len(identifiers)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "checkpoint_run_registration_refs_invalid"},
+        )
     try:
         store_key = decode_native_store_key(value["store_key"])
         rows = []
@@ -2560,14 +3007,23 @@ def _decode_checkpoint_registration_refs(entry: Mapping[str, object], runs: Mapp
         value["runs"] = rows
         return NativeStepBackup.from_json(value)
     except (ValueError, TypeError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "storage_snapshot",
+                "reason": "checkpoint_run_registration_reference_restore_failed",
+            },
+        ) from error
 
 
 def _validate_native_partition(store_key: bytes, namespace: str, tenant_id: str) -> None:
     from ._step_store import SqlStepStore
 
     if store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_store_key_does_not_match_scope"},
+        )
 
 
 def _validate_native_checkpoint_payloads(
@@ -2579,7 +3035,10 @@ def _validate_native_checkpoint_payloads(
     try:
         SqlStepStore.validate_backup_payloads(backup, closure, payloads)
     except (TypeError, ValueError, KeyError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_payload_decode_failed"},
+        ) from error
 
 
 def _expand_snapshot_native_content(
@@ -2602,12 +3061,24 @@ def _expand_snapshot_native_content(
             _validate_native_partition(event_reference.store_key, namespace, tenant_id)
             backup = (event_backups or {}).get(event_reference.group_id)
             if backup is None or backup.store_key != event_reference.store_key:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "native_event_checkpoint_missing_or_wrong_store",
+                    },
+                )
             try:
                 matching = [row for row in backup.events if row["run_id"] == event_reference.run_id
                             and decode_native_replay_key(row["idempotency_key"]) == event_reference.replay_key]
                 if len(matching) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={
+                            "phase": "storage_snapshot",
+                            "reason": "native_event_reference_does_not_resolve_uniquely",
+                        },
+                    )
                 run = next((row for row in backup.runs if row["run_id"] == event_reference.run_id), None)
                 event = SqlStepStore.decode_started_row(matching[0], expected_store_key=backup.store_key, run=run)
                 fields = value["fields"]
@@ -2615,7 +3086,13 @@ def _expand_snapshot_native_content(
                     operation_id=fields["tool_operation_id"], tool_name=fields["tool_name"],
                     tool_call_id=fields["tool_call_id"], fence=record.lease_fence, error_code=fields["error_code"])
             except (ValueError, TypeError, KeyError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={
+                        "phase": "storage_snapshot",
+                        "reason": "native_event_reference_projection_decode_failed",
+                    },
+                ) from error
             continue
         reference = ((native_user_input_reference(payload) or native_text_reference(payload)) if is_execution
                      else (native_tool_arguments_reference(payload) or native_tool_result_reference(payload)))
@@ -2629,16 +3106,28 @@ def _expand_snapshot_native_content(
         _validate_native_partition(root.store_key, namespace, tenant_id)
         owner = rows.get(root.group_id)
         if owner is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_message_content_owner_missing"},
+            )
         identities = NativeMessageClosure(owner[0]).message_identities(root.store_key, root.slices)
         if len(identities) != 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "native_message_owner_is_not_unique"},
+            )
         key = root.store_key, identities[0]
         bodies = {(row["store_key"], row["sha256"]): row for row in owner[1]}
         row = bodies.get(key)
         encoded = payloads.get(root.group_id, {}).get(key)
         if row is None or encoded is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "native_message_content_row_or_encoded_payload_missing",
+                },
+            )
         content = validate_native_message_content(row, group_id=root.group_id,
             content_scope=archive_content_scope(namespace, tenant_id))
         _validate_archive_content(content, encoded)
@@ -2741,7 +3230,10 @@ async def _read_native_messages(
                     table.c.store_locator == native_store_locator(partition),
                     table.c.store_key == partition, table.c.sha256.in_(batch)).order_by(table.c.sha256))
                 if len(rows) != len(batch):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "storage_snapshot", "reason": "ordinary_turn_binding_rows_incomplete"},
+                    )
                 for row in rows:
                     budget.accept(encode_native_message_row(row))
                     messages.append(dict(row))
@@ -2788,10 +3280,16 @@ def _mark_ordinary_bindings(
 
     if not rows["turns"]:
         if scope is not None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "ordinary_binding_scope_present_without_turns"},
+            )
         return set()
     if not isinstance(scope, str) or scope not in closures:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "ordinary_binding_scope_not_declared"},
+        )
     closure = closures[scope]
     content_scope = archive_content_scope(namespace, tenant_id)
     identities = set()
@@ -2809,12 +3307,18 @@ def _mark_archive_value(closures: Mapping[str, ArchiveClosure], value: object) -
     for root in iter_archive_roots(value):
         closure = closures.get(root.scope_id)
         if closure is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "archive_chunk_scope_not_declared"},
+            )
         closure.mark(root)
     for scope, content_scope, identity in iter_archive_content_refs(value):
         closure = closures.get(scope)
         if closure is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "archive_payload_scope_not_declared"},
+            )
         closure.mark_content(scope, content_scope, identity)
 
 
@@ -2828,33 +3332,54 @@ async def _read_content_payload(
 
 def _validate_archive_content(content: ContentRecord, encoded: object) -> None:
     if not isinstance(encoded, bytes):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "archive_content_is_not_bytes"},
+        )
     decode_payload_bytes(encoded, codec=content.compression,
                          raw_digest=content.raw_digest, raw_size=content.raw_size)
 
 
 def _decode_snapshot_stream_key(value: object) -> bytes:
     if not isinstance(value, str) or not 2 <= len(value) <= 2 * STREAM_KEY_MAX_BYTES:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_stream_key_length_or_type_invalid"},
+        )
     try:
         decoded = bytes.fromhex(value)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_stream_key_not_hex"},
+        ) from error
     if decoded.hex() != value:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_stream_key_not_canonical_hex"},
+        )
     try:
         return validate_stream_key(decoded)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_stream_key_binary_format_invalid"},
+        ) from error
 
 
 def _decode_snapshot_sequences(value: object) -> Mapping[bytes, int]:
     if not isinstance(value, list):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "snapshot_sequence_entries_not_list"},
+        )
     sequences: dict[bytes, int] = {}
     for raw in value:
         if not isinstance(raw, Mapping) or set(raw) != {"stream_key", "value"}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_sequence_entry_fields_invalid"},
+            )
         key = _decode_snapshot_stream_key(raw["stream_key"])
         sequence = raw["value"]
         if (
@@ -2863,7 +3388,13 @@ def _decode_snapshot_sequences(value: object) -> Mapping[bytes, int]:
             or not isinstance(sequence, int)
             or sequence < 1
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_sequence_key_duplicate_or_value_invalid",
+                },
+            )
         sequences[key] = sequence
     return sequences
 
@@ -2882,7 +3413,10 @@ async def _insert_snapshot_values(
     if sequences:
         restored = await transaction.reserve_sequences(sequences)
         if dict(restored) != dict(sequences):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "restored_sequence_high_water_mismatch"},
+            )
 
 
 async def _snapshot_chunk(value: bytes) -> AsyncIterator[bytes]:

@@ -205,7 +205,10 @@ class AgentTaskRunner(Generic[AppT]):
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             usage = await self._budgets.read(admission.budget_scope_id)
             if usage.limits != admission.budget:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_start_execution", "reason": "execution_budget_limits_mismatch"},
+                )
         execution = await self.execution_port.start(
             prompt,
             files=files,
@@ -236,7 +239,10 @@ class AgentTaskRunner(Generic[AppT]):
             invocation.graph_id, tenant_id=invocation.principal.tenant_id,
         )
         if admission is None or admission.graph_id != invocation.graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_read_admission", "reason": "graph_admission_identity_mismatch"},
+            )
         return admission
 
     async def _get_execution(
@@ -278,7 +284,10 @@ class AgentTaskRunner(Generic[AppT]):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         config = declaration.get("config")
         if not isinstance(config, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_resolve_recovery_binding", "reason": "recovery_binding_config_invalid"},
+            )
         binding = AgentBindingContract.from_payload(config.get("binding_contract"))
         if node.output_contract is not None:
             try:
@@ -481,14 +490,20 @@ class AgentTaskRunner(Generic[AppT]):
                 prompt = task_input.prompt
             else:
                 if not isinstance(task_input.stored_prompt, StoredUserInput):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_run", "reason": "captured_prompt_type_invalid"},
+                    )
                 prompt = await self._node_executor().restore_prepared_agent_prompt(task_input.stored_prompt)
                 files = ()
             prompt = _append_captured_files(prompt, task_input)
         else:
             callback = self._build_input
             if callback is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_run", "reason": "execution_handoff_callback_missing"},
+                )
             input_identity = _agent_task_input_identity(
                 invocation,
                 task_input,
@@ -499,9 +514,15 @@ class AgentTaskRunner(Generic[AppT]):
             admission = await self._read_admission(invocation)
             prepared = await self._node_executor().get_prepared_agent_input(invocation, admission=admission)
             if prepared is not None and prepared.input_identity != input_identity:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_run", "reason": "prepared_input_identity_mismatch"},
+                )
             if invocation.execution_id is not None and prepared is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_run", "reason": "bound_execution_prepared_input_missing"},
+                )
             if prepared is not None:
                 prompt = await self._node_executor().restore_prepared_agent_prompt(
                     prepared.stored_user_input
@@ -525,7 +546,10 @@ class AgentTaskRunner(Generic[AppT]):
                     expected_digest != prepared.final_input_digest
                     or expected_identity != prepared.request_identity
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_run", "reason": "prepared_input_digest_or_request_mismatch"},
+                    )
             else:
                 context = AgentTaskInputContext(
                     invocation,
@@ -587,7 +611,10 @@ class AgentTaskRunner(Generic[AppT]):
                     or prepared.final_input_digest != final_input_digest
                     or prepared.request_identity != request_identity
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_run", "reason": "prepared_input_digest_or_request_mismatch"},
+                    )
                 prompt = await self._node_executor().restore_prepared_agent_prompt(
                     prepared.stored_user_input
                 )
@@ -626,7 +653,10 @@ class AgentTaskRunner(Generic[AppT]):
         except (TypeError, ValueError) as error:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
         if request_identity is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_run", "reason": "request_identity_missing"},
+            )
         execution, execution_id = await self._start_and_handoff(
             invocation,
             control,
@@ -676,7 +706,10 @@ class AgentTaskRunner(Generic[AppT]):
                     lease.recovery_operation_id, tenant_id=lease.tenant_id,
                 )
                 if operation is None or lease.recovery_actor is None:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "graph_start_and_handoff", "reason": "recovery_operation_or_actor_missing"},
+                    )
                 capture_confirmed = await self.execution_port.recover_bound_graph_turn(
                     invocation.execution_id, task_invocation=invocation,
                     recovery_operation=operation, principal=lease.recovery_actor,
@@ -713,7 +746,10 @@ class AgentTaskRunner(Generic[AppT]):
         if current is None:
             await control.bind_execution(execution_id)
         elif current != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_start_and_handoff", "reason": "bound_execution_identity_mismatch"},
+            )
         await control.handoff_execution(execution_id)
         capture_confirmed = capture_confirmed or (
             isinstance(execution, Execution) and execution.task_invocation_captured
@@ -920,10 +956,16 @@ def _append_captured_files(prompt: CanonicalUserInput, task_input: AgentTaskInpu
     if payload is None:
         return prompt
     if not isinstance(payload, Mapping):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_append_captured_files", "reason": "captured_input_payload_not_mapping"},
+        )
     files = decode_task_prompt_draft(payload)
     if isinstance(files, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_append_captured_files", "reason": "captured_files_not_collection"},
+        )
     return merge_captured_input_files(prompt, files)
 
 
@@ -955,7 +997,10 @@ def _agent_task_input_identity(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_agent_task_input_identity", "reason": "task_input_identity_encode_failed"},
+        ) from error
 
 
 def _prepared_agent_input_digest(
@@ -970,7 +1015,10 @@ def _prepared_agent_input_digest(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_prepared_agent_input_digest", "reason": "prepared_input_digest_encode_failed"},
+        ) from error
 
 
 def _agent_task_request_identity(
@@ -1004,7 +1052,10 @@ def _agent_task_request_identity(
             }
         )
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_agent_task_request_identity", "reason": "task_request_identity_encode_failed"},
+        ) from error
 
 
 def _agent_task_result(result: object, execution_id: str) -> TaskNodeRunResult:
@@ -1028,5 +1079,8 @@ def _agent_task_result(result: object, execution_id: str) -> TaskNodeRunResult:
     try:
         output = normalize_json_value(output)
     except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_agent_task_result", "reason": "task_result_encode_failed"},
+        ) from error
     return TaskNodeRunResult(canonical_sha256(output), execution_id)

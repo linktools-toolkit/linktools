@@ -336,7 +336,10 @@ class AgentExecutor:
             except UnicodeDecodeError as error:
                 raise AIError(ErrorCode.ASSET_CODEC_UNKNOWN) from error
             if captured.model_content != definition.model_content:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "preload_skill_capture", "reason": "skill_model_content_mismatch"},
+                )
             inputs.append(item.to_payload())
         return tuple(inputs)
 
@@ -915,7 +918,10 @@ class AgentExecutor:
                     def record_deferred_step(step_index: int) -> None:
                         nonlocal deferred_step_index
                         if deferred_step_index is not None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "deferred_step_capture", "reason": "duplicate_deferred_step"},
+                            )
                         deferred_step_index = step_index
 
                     interaction_high_water = await scope.run_store.model_interaction_count(
@@ -1024,7 +1030,10 @@ class AgentExecutor:
                         output = final_result.output
                         if isinstance(output, DeferredToolRequests):
                             if deferred_step_index is None:
-                                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "deferred_step_capture", "reason": "deferred_requests_missing_step"},
+                                )
                             _validate_deferred_requests(output)
                             return output
                         run = await scope.run_store.get_agent_run(agent_run_id=scope.agent_run_id)
@@ -1063,7 +1072,10 @@ class AgentExecutor:
                             or unresolved
                             or run.agent_conversation_id != scope.agent_conversation_id
                         ):
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_checkpoint", "reason": "run_checkpoint_or_conversation_mismatch"},
+                            )
                         if binding.output_binding.mode == "text":
                             if not isinstance(output, AssistantTextOutput):
                                 raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)

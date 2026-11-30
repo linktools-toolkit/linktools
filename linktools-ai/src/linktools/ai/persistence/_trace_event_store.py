@@ -41,14 +41,20 @@ def _utf8(value: str | None) -> bytes | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "trace_event_store", "reason": "trace_text_invalid"},
+        )
     return value.encode("utf-8")
 
 
 def _identity(value: str | None) -> bytes | None:
     result = _utf8(value)
     if result is not None and len(result) > 128:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "trace_event_store", "reason": "trace_identity_too_long"},
+        )
     return result
 
 
@@ -60,13 +66,22 @@ def _request_number(value: str | None) -> bytes | None:
     if value is None:
         return None
     if not value.isdigit():
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "trace_event_store", "reason": "request_number_not_decimal"},
+        )
     try:
         number = int(value)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "trace_event_store", "reason": "request_number_invalid"},
+        ) from error
     if not 1 <= number < 10 ** 128:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "trace_event_store", "reason": "request_number_out_of_range"},
+        )
     return number.to_bytes((number.bit_length() + 7) // 8, "big")
 
 
@@ -109,20 +124,29 @@ class SqlTraceEventStore:
     def run_id(self, stream: bytes) -> str:
         parts = decode_key_components(stream, STREAM_KEY_MAX_BYTES)
         if len(parts) != 6 or parts[:5] != ("stream", self.namespace, self.tenant_id, "trace", "event"):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "event_stream_key_mismatch"},
+            )
         return parts[5]
 
     def row_values(self, fact: StoredFact, event: StepEvent) -> dict[str, object]:
         if (self.run_id(fact.stream_key) != event.agent_run_id or fact.kind != "step_event"
                 or fact.state != event.event_type or fact.subject_id is not None
                 or fact.owner_key != record_key(self.namespace, self.tenant_id, "trace", "agent_run", (event.agent_run_id,))):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "event_fact_identity_mismatch"},
+            )
         payload = copy.deepcopy(dict(fact.data))
         inline = payload["value"]["type"] == "step_event"
         response = event.event_type == "MODEL_REQUEST_SUCCEEDED"
         if payload["value"]["type"] == "step_event":
             if _decode_step_envelope(fact.data) != event:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "trace_event_store", "reason": "event_fact_payload_mismatch"},
+                )
             fields = payload["value"]["payload"]["fields"]
             payload = {"type": "step_event", **{key: value for key, value in fields.items()
                                                    if key not in _PROMOTED}, "metadata": {
@@ -131,7 +155,10 @@ class SqlTraceEventStore:
                 and not (response and key == _MESSAGE)
             }}
         elif payload["value"]["type"] != "native_event_reference":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "native_event_payload_type_invalid"},
+            )
         message_identity = _identity(event.metadata.get(_MESSAGE))
         return dict(store_key=self.state.store_key, run_id=_identity(event.agent_run_id), sequence=fact.sequence,
                     event_index=event.event_index, kind=event.event_type, step_index=event.step_index,
@@ -208,7 +235,10 @@ class SqlTraceEventStore:
                               record_key(self.namespace, self.tenant_id, "trace", "agent_run", (run_id,)),
                               "step_event", None, row["kind"], payload)
         except (KeyError, TypeError, ValueError, UnicodeError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "event_row_fields_invalid"},
+            ) from error
 
     async def _rows(self, transaction: StateTransaction, statement: "Select") -> tuple[Mapping[str, object], ...]:
         if not isinstance(transaction, SqlStateRowReader):
@@ -317,12 +347,18 @@ class SqlTraceEventStore:
         for row in await self._rows(transaction, statement):
             if row["counter_owner"] is not None and (row["counter_owner"] != owner
                     or row["counter_locator"] != locator):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "trace_event_store", "reason": "trace_counter_address_mismatch"},
+                )
             value = row["counter_value"]
             if value is None:
                 value = 0
             if isinstance(value, bool) or not isinstance(value, int) or value < high_water or value < 0:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "trace_event_store", "reason": "trace_counter_below_high_water"},
+                )
             if row["sequence"] is not None:
                 facts.append(self.row_to_fact(row))
         return tuple(facts)
@@ -335,13 +371,19 @@ class SqlTraceEventStore:
         from sqlalchemy import and_, literal, or_, select, true, union, union_all
 
         if self.run_id(event_stream) != run_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "history_event_stream_mismatch"},
+            )
         table = self.table
         t = table.c
         counters = self._admissions
         address = run_counter_address(event_stream)
         if address is None or address[1] != "event_high_water":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "history_counter_address_invalid"},
+            )
         counter_owner = address[0]
         messages = tuple(dict.fromkeys(map(_identity, message_identities)))
         tools = tuple(dict.fromkeys(map(_identity, tool_call_ids)))
@@ -379,13 +421,22 @@ class SqlTraceEventStore:
                 value = row["counter_value"]
                 if row["counter_owner"] is not None and (row["counter_owner"] != counter_owner
                         or row["counter_locator"] != sha256(counter_owner).hexdigest()):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "trace_event_store", "reason": "history_counter_owner_mismatch"},
+                    )
                 if value is None:
                     value = 0
                 elif type(value) is not int or value < 0:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "trace_event_store", "reason": "history_counter_invalid"},
+                    )
                 if value < high_water:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "trace_event_store", "reason": "history_counter_below_high_water"},
+                    )
                 if row["sequence"] is not None:
                     fact = self.row_to_fact(row)
                     found[fact.sequence] = fact
@@ -397,13 +448,19 @@ class SqlTraceEventStore:
         if (len(facts) != len(events) or any(event.agent_run_id != events[0].agent_run_id for event in events)
                 or tuple(fact.sequence for fact in facts) != tuple(range(facts[0].sequence, facts[0].sequence + len(facts)))
                 or await transaction.get_sequence(facts[0].stream_key) != facts[-1].sequence):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "trace_event_store", "reason": "event_batch_identity_or_sequence_mismatch"},
+            )
         # The run CAS serializes role-conflict validation with the publication.
         roles = {}
         for fact, event in zip(facts, events, strict=True):
             for role in history_identities(event):
                 if role in roles and roles[role] != fact.sequence:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "trace_event_store", "reason": "event_history_role_conflict"},
+                    )
                 roles[role] = fact.sequence
         run_id = events[0].agent_run_id
         existing = await self.select(transaction, run_id, high_water=facts[0].sequence - 1, history=True,
@@ -413,7 +470,10 @@ class SqlTraceEventStore:
         for fact in existing:
             event = _decode_step_envelope(fact.data)
             if any(role in roles for role in history_identities(event)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "trace_event_store", "reason": "event_history_role_already_written"},
+                )
         await self.restore(transaction, tuple(self.row_values(fact, event) for fact, event in zip(facts, events, strict=True)))
 
     async def restore(self, transaction: StateTransaction, rows: Sequence[Mapping[str, object]]) -> None:

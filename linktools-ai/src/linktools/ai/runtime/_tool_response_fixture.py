@@ -29,12 +29,18 @@ async def _load_tool_response_fixture(
         raise TypeError("saved fixture ref must be AssetVersionRef")
     values = await fixture.reader.read_versions((saved_ref,))
     if len(values) != 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "tool_response_fixture", "reason": "expected_one_fixture_value"},
+        )
     try:
         payload = json.loads(values[0], object_pairs_hook=_unique_object)
         return _decode_manifest(normalize_json_value(payload))
     except (ValueError, TypeError, UnicodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "tool_response_fixture", "reason": "fixture_value_decode_failed"},
+        ) from error
 
 
 @dataclass(frozen=True, slots=True)

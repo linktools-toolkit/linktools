@@ -487,7 +487,10 @@ class Evaluations:
         now = _now()
         while True:
             if record.experiment_id in seen:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "evaluation_engine", "reason": "duplicate_experiment_identity"},
+                )
             seen.add(record.experiment_id)
             require_evaluation_content(record, now=now)
             source = record.manifest.source_experiment_id
@@ -895,7 +898,10 @@ class Evaluations:
             await self._check_record(source_record, principal, AuthorizationAction.EVALUATION_EVIDENCE_READ)
         require_evaluation_content(source_record, now=_now())
         if bundle.ref != evidence_ref or bundle.digest != evidence_ref.digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "evaluation_engine", "reason": "evidence_reference_or_digest_mismatch"},
+            )
         for attachment in bundle.attachments:
             if isinstance(attachment, AssetVersionRef):
                 await self._asset(attachment)
@@ -907,7 +913,10 @@ class Evaluations:
                 if stat is None:
                     raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE, "retained evidence attachment is unavailable")
                 if stat.digest != reference.digest or stat.size != reference.size:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "evaluation_engine", "reason": "attachment_digest_or_size_mismatch"},
+                    )
         return bundle
 
     async def read_evidence_attachment(
@@ -1271,7 +1280,10 @@ class Evaluations:
         trials, _ = await self._trials(record, principal, trial_ids=trial_ids)
         by_id = {item.trial.trial_id: item for item in trials}
         if set(by_id) != set(trial_ids):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "evaluation_engine", "reason": "requested_trial_missing_or_mismatched"},
+            )
         values = tuple(by_id[trial_id] for trial_id in trial_ids)
         source_records = {record.experiment_id: record}
         evidence_sources: set[str] = set()
@@ -1280,7 +1292,10 @@ class Evaluations:
                 evidence = await self._read_evidence(trial.evidence_ref, principal=principal,
                                                      source_records=source_records)
                 if evidence.trial != trial.trial:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "evaluation_engine", "reason": "evidence_trial_mismatch"},
+                    )
                 evidence_sources.add(evidence.trial.target_experiment_id)
         await self.get_dataset(record.manifest.dataset, principal=principal)
         await self._recheck_content(record.experiment_id, principal, evidence_sources)
@@ -1743,7 +1758,10 @@ class Evaluations:
         record = await self._record(identity, context.principal, allow_expired=True)
         intent = next(item for item in record.intents if item.slot_id == slot)
         if intent.submission.graph.graph_id != context.graph_id or intent.scorer_slot_id is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "evaluation_engine", "reason": "score_submission_graph_or_scorer_slot_mismatch"},
+            )
         state = await self._read_graph(context.graph_id, principal=context.principal)
         await self._collect_score(record, intent, state)
         return {"recorded": True}
@@ -1766,7 +1784,10 @@ class Evaluations:
         scorer = next(item for item in record.manifest.scorers if item.slot_id == intent.scorer_slot_id)
         source = next((item for item in record.evidence if item.trial == intent.trial), None)
         if source is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "evaluation_engine", "reason": "score_source_missing"},
+            )
         evidence = await self._project_evidence(await self.read_evidence(source.evidence_ref,
             principal=record.manifest.principal), scorer)
         score = None
@@ -1795,7 +1816,10 @@ class Evaluations:
             existing = next((item for item in value.scores if item.trial == result.trial and item.scorer_slot_id == result.scorer_slot_id), None)
             if existing is not None:
                 if existing != result:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "evaluation_engine", "reason": "recorded_score_result_conflict"},
+                    )
                 return value
             return replace(value, scores=(*value.scores, result))
         await self._state.update(record.experiment_id, append)
@@ -2178,7 +2202,10 @@ class EvaluationRun:
                             )[0]
                         continue
                     if item.cursor is None:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "evaluation_engine", "reason": "observation_cursor_missing"},
+                        )
                     next_cursors = {**cursors, graph_id: item.cursor}
                     next_cursor = encode_evaluation_watch_cursor(
                         owner._namespace, self._principal.tenant_id, self.experiment_id,

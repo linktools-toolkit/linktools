@@ -22,11 +22,17 @@ def model_interaction_update_ranges(
         return ()
     current = {value.agent_run_seq: value.model_request_seq for value in boundary.cutoffs}
     if any(run not in current or after > current[run] for run, after in afters.items()):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "model_interaction_replay", "reason": "requested_range_exceeds_observed_cutoff"},
+        )
     ranges = []
     for cutoff in boundary.cutoffs:
         if cutoff.execution_id != execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "model_interaction_replay", "reason": "cutoff_execution_owner_mismatch"},
+            )
         after = afters.get(cutoff.agent_run_seq, 0)
         count = min(remaining, cutoff.model_request_seq - after)
         if count > 0:

@@ -131,11 +131,17 @@ class CapabilityLoadEntry:
             or not isinstance(self.size, int)
             or self.size < 0
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "retained_asset_materialization", "reason": "asset_entry_key_digest_or_size_invalid"},
+            )
         try:
             metadata = ImmutableJsonMapping(self.metadata)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "retained_asset_materialization", "reason": "asset_entry_metadata_not_json"},
+            ) from error
         object.__setattr__(self, "metadata", metadata)
 
 
@@ -172,7 +178,10 @@ class CapabilityLoadContext:
                 for entry in self._entries
             )
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "retained_asset_materialization", "reason": "materialized_asset_identity_or_version_mismatch"},
+            )
 
     @classmethod
     async def read_current(

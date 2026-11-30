@@ -353,16 +353,25 @@ class SubagentRef:
 
     def __post_init__(self) -> None:
         if self.kind != "agent":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_spec_contract", "reason": "agent_kind_mismatch"},
+            )
         try:
             validate_logical_id(self.id)
             _validate_revision(self.revision)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_spec_contract", "reason": "agent_identity_or_revision_invalid"},
+            ) from error
         if self.description is not None and (
             not isinstance(self.description, str) or not 1 <= len(self.description) <= 1024
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_spec_contract", "reason": "agent_description_invalid"},
+            )
 
     def to_payload(self) -> "dict[str, object]":
         payload: dict[str, object] = {
@@ -381,7 +390,10 @@ class SubagentRef:
             or not {"kind", "id"}.issubset(value)
             or value.get("kind") != "agent"
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_spec_contract", "reason": "agent_envelope_invalid"},
+            )
         identity = value.get("id")
         description = value.get("description")
         revision = value.get("revision", 1)
@@ -393,7 +405,10 @@ class SubagentRef:
                 revision=revision,
             )
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_spec_contract", "reason": "agent_fields_invalid"},
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)

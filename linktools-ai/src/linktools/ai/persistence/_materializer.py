@@ -391,7 +391,10 @@ def _repositories(
             ),
         )
     except KeyError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "materializer", "reason": "domain_repository_missing"},
+        ) from error
 
 
 def _unique(values: tuple[RepositoryBase, ...]) -> tuple[RepositoryBase, ...]:

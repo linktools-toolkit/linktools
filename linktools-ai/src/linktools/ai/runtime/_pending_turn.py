@@ -115,7 +115,10 @@ class _PendingExecutionTurn:
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
             if status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED,
                               ToolOperationStatus.EFFECT_UNKNOWN, ToolOperationStatus.PENDING}:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "pending_tool_settlement", "reason": "invalid_terminal_status"},
+                )
             self.tool_operations[operation_id] = replace(
                 current, status=status, owner=None if status is ToolOperationStatus.PENDING else owner,
                 result_payload=result_payload, error_code=error_code, error_payload=error_payload,
@@ -169,7 +172,10 @@ class _PendingExecutionTurn:
         if not self.committing or self.committed is not None:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if committed.execution.status not in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "pending_turn_confirmation", "reason": "execution_not_terminal"},
+            )
         self.committed = committed
         self.execution = committed.execution
 
@@ -230,7 +236,10 @@ class _PendingExecutionTurns:
                 or execution.status is not ExecutionStatus.PENDING_START
                 or execution.revision != 0 or execution.event_seq != 0
                 or execution.agent_run_seq != 0):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "pending_turn_admission", "reason": "reservation_owner_or_initial_state_mismatch"},
+            )
         session_key = None if session is None else (tenant_id, session.session_id)
         if session is not None:
             if session.status is not SessionStatus.OPEN:

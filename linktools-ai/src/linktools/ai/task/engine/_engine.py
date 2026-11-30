@@ -721,7 +721,10 @@ class TaskEngine(Generic[AppT]):
             or admission.graph_id != graph_id
             or admission.principal.tenant_id != principal.tenant_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_activate_graph", "reason": "graph_activation_admission_identity_mismatch"},
+            )
         task_runtime = runtime._require_task_node_runtime()
         graph = TaskGraph(
             graph_id,
@@ -926,7 +929,10 @@ class TaskEngine(Generic[AppT]):
         launches = tuple(page.items)
         for launch in launches:
             if launch.principal.tenant_id != resolved_principal.tenant_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "graph_recover_pending_tasks", "reason": "pending_graph_launch_tenant_mismatch"},
+                )
             recovery_nodes = await self._graph_service.recovery_nodes(
                 launch.graph_id,
                 principal=resolved_principal,
@@ -966,7 +972,10 @@ class TaskEngine(Generic[AppT]):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         admission = await admissions.get(graph_id, tenant_id=resolved.tenant_id)
         if admission is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_budget_usage", "reason": "graph_admission_missing"},
+            )
         if admission.budget_scope_id is None:
             return None
         budgets = self._budgets
@@ -974,7 +983,10 @@ class TaskEngine(Generic[AppT]):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         usage = await budgets.read(admission.budget_scope_id)
         if usage.limits != admission.budget:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_budget_usage", "reason": "graph_budget_limits_mismatch"},
+            )
         return usage
 
 

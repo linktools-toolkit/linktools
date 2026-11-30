@@ -282,7 +282,10 @@ class TaskNodeContext(Generic[AppT]):
         value = await self._dependency_reader(dependency)
         normalized = normalize_json_value(value)
         if canonical_sha256(normalized) != dependency.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_read_dependency", "reason": "dependency_result_digest_mismatch"},
+            )
         return normalized
 
 

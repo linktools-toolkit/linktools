@@ -246,7 +246,10 @@ class ConversationService(AbstractCapability[AgentContext[AppT]]):
                     or await execution_run_store.transcript_message_count_for_run(run)
                     != len(checkpoint.messages)
                 ):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "conversation_history", "reason": "checkpoint_run_or_transcript_mismatch"},
+                    )
                 return list(
                     checkpoint.messages
                     if checkpoint.context_messages is None

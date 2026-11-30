@@ -228,7 +228,10 @@ class InputCaptures:
         if value is None:
             return None
         if digest is not None and canonical_sha256(value) != digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "captured_content_digest_mismatch"},
+            )
         return value
 
     async def _authorize(self, principal: Principal, kind: ResourceKind, id: str, action: AuthorizationAction,
@@ -289,12 +292,18 @@ class InputCaptures:
         if value is None:
             raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         if not isinstance(value, Mapping) or value.get("kind") != kind or value.get("namespace") != self._namespace or value.get("tenant_id") != principal.tenant_id or not isinstance(value.get("payload"), Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "capture_envelope_or_scope_mismatch"},
+            )
         if value.get("version") != 1:
             raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
         owner = value.get("principal")
         if not isinstance(owner, Mapping) or not isinstance(owner.get("principal_id"), str) or owner.get("tenant_id") != principal.tenant_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "capture_owner_metadata_invalid"},
+            )
         await self._authorize(principal, ResourceKind.TASK_GRAPH if graph else ResourceKind.EXECUTION,
                               reference.capture_id, AuthorizationAction.TASK_CAPTURE_GRAPH if graph else AuthorizationAction.EXECUTION_CAPTURE_INPUT,
                               owner["principal_id"])
@@ -304,7 +313,10 @@ class InputCaptures:
                 if expires_at.tzinfo is None:
                     raise ValueError("capture expiry must be aware")
             except (ValueError, TypeError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "input_capture", "reason": "capture_expiry_invalid"},
+                ) from error
             if expires_at <= datetime.now(timezone.utc):
                 raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         required = {
@@ -312,7 +324,10 @@ class InputCaptures:
             "task": {"contract"}, "graph": {"source_graph_id", "mode", "template"}, "template": {"template"},
         }[kind]
         if not required.issubset(value["payload"]):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "capture_payload_fields_missing"},
+            )
         return value["payload"]
 
     async def canonicalize_files(self, files: Sequence[str]) -> tuple[str, ...]:
@@ -358,7 +373,10 @@ class InputCaptures:
                             or not isinstance(value.get("principal"), Mapping)
                             or value["principal"].get("principal_id") != principal.principal_id
                             or value["principal"].get("tenant_id") != principal.tenant_id):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "input_capture", "reason": "expiry_capture_scope_or_owner_mismatch"},
+                        )
                     if kind == "expired":
                         key = value["capture_key"]
                         if value.get("cleanup_objects") is not None and key not in candidates:
@@ -373,7 +391,10 @@ class InputCaptures:
                         if expires_at.tzinfo is None:
                             raise ValueError("capture expiry must be aware")
                     except (ValueError, TypeError) as error:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "input_capture", "reason": "expiry_timestamp_invalid"},
+                        ) from error
                     if expires_at > now:
                         continue
                     key = capture_record_key(record)
@@ -452,7 +473,10 @@ class InputCaptures:
                         or not isinstance(value.get("principal"), Mapping)
                         or not isinstance(value["principal"].get("principal_id"), str)
                         or value["principal"].get("tenant_id") != principal.tenant_id):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "input_capture", "reason": "task_record_envelope_or_scope_mismatch"},
+                    )
                 await self._authorize(principal, ResourceKind.EVALUATION, reference.capture_id,
                                       AuthorizationAction.EVALUATION_PURGE, value["principal"]["principal_id"])
             candidates.append(key)
@@ -466,7 +490,10 @@ class InputCaptures:
             raise ValueError("capture expiry time must be timezone-aware")
         for key in keys:
             if not key.startswith("v1/input-capture/task/"):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "input_capture", "reason": "expiry_task_record_key_invalid"},
+                )
             await self._authorize(principal, ResourceKind.EVALUATION, key,
                                   AuthorizationAction.EVALUATION_PURGE, principal.principal_id)
             if await self._get(key) is not None:
@@ -480,7 +507,10 @@ class InputCaptures:
         state = await self._tasks.tasks.graph_state(invocation.graph_id, tenant_id=invocation.principal.tenant_id)
         node = next((node for node in state.nodes if node.node_id == invocation.node.node_id), None) if state is not None else None
         if node is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "task_invocation_node_missing"},
+            )
         value = {"graph_id": invocation.graph_id, "node": encode_domain(node),
                  "dependency_states": encode_domain({name: invocation.dependency_states[name] for name in node.dependencies})}
         await self._put(self._key(invocation.principal.tenant_id, "invocation", execution_id), value)
@@ -497,7 +527,10 @@ class InputCaptures:
         if value is None:
             return None
         if not isinstance(value, Mapping) or not isinstance(value.get("graph_id"), str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "task_invocation_graph_id_invalid"},
+            )
         return value["graph_id"], decode_domain(value.get("node"), TaskNode)
 
     async def record_graph(self, graph: TaskGraph, admission: TaskGraphAdmission) -> None:
@@ -514,12 +547,18 @@ class InputCaptures:
             return payload.decode()
         else:
             if payload.ref is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "input_capture", "reason": "capture_payload_reference_missing"},
+                )
             raw = await read_runtime_object(self._objects(domain), payload.ref)
         try:
             return raw.decode("utf-8") if text else json.loads(raw)
         except (UnicodeDecodeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "capture_payload_bytes_not_decodable"},
+            ) from error
 
     async def _capture_dependencies(self, node: TaskNode, graph_id: str,
                                     states: Mapping[str, TaskDependencyState], principal: Principal) -> tuple[TaskDependencyCapture, ...]:
@@ -554,7 +593,10 @@ class InputCaptures:
             await self._authorize(principal, ResourceKind.EXECUTION, record.execution_id, AuthorizationAction.EXECUTION_CAPTURE_INPUT, source.principal_id)
             result = await self._execution.result(record.execution_id, principal=principal)
             if canonical_sha256(result.output) != state.result_digest:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "input_capture", "reason": "dependency_result_digest_mismatch"},
+                )
             await self._put(self._key(principal.tenant_id, "result", state.result_digest), result.output)
             captured.append(TaskDependencyCapture(name, state, TaskResultRef(self._namespace, principal.tenant_id, source_graph, source_node, state.result_digest), record.execution_id, state.result_digest))
         if node.input_capture is not None:
@@ -675,7 +717,10 @@ class InputCaptures:
             bindings = await TaskGraphBindingCaptureStore(self._namespace, self._state_store).load(admission)
             declaration = bindings.tasks.get((node.task.id, node.task.revision))
             if declaration is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "input_capture", "reason": "node_declaration_missing"},
+                )
             previous = None if node.input_capture is None else await self.read_task(node.input_capture, principal=principal)
             task_input = TaskInvocationInputContract(execution_id, node.task,
                 node.input if previous is None else previous.input,
@@ -702,7 +747,10 @@ class InputCaptures:
             return AgentInputCaptureRef(self._namespace, principal.tenant_id, identity, digest, execution_id)
         normalized = await self._payload(record.stored_user_input.payload, PersistenceDomain.EXECUTION)
         if not isinstance(normalized, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "captured_input_not_object"},
+            )
         if task_input is None:
             task_input = TaskInvocationInputContract(execution_id, TaskRef(record.binding.id, record.binding.revision), normalized, normalized, encode_domain(record.binding))
         else:
@@ -726,7 +774,10 @@ class InputCaptures:
             payload["input_context"] = context
         source = payload["source_execution_id"]
         if source != reference.source_execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "agent_source_execution_mismatch"},
+            )
         prompt = decode_task_prompt_draft(payload["prompt"])
         if not isinstance(prompt, str) and payload.get("input_view") is not None:
             prompt = MaterializedUserContent(prompt, payload["input_view"])
@@ -743,17 +794,26 @@ class InputCaptures:
         payload = await self._read(reference, "task", principal)
         contract = decode_domain(payload["contract"], TaskInvocationInputContract)
         if contract.source_execution_id != reference.source_execution_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "task_source_execution_mismatch"},
+            )
         return contract
 
     async def read_execution_input(self, execution_id: str, *, principal: Principal) -> Mapping[str, JsonValue]:
         await self._execution.inspect(execution_id, principal=principal)
         record = await self._execution_repositories.executions.get(execution_id, tenant_id=principal.tenant_id)
         if record is None or record.stored_user_input.codec != "task-input-v1":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "task_execution_record_or_codec_invalid"},
+            )
         body = await self._payload(record.stored_user_input.payload, PersistenceDomain.EXECUTION)
         if not isinstance(body, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "task_execution_input_not_object"},
+            )
         return body
 
     async def read_execution_prompt(self, execution_id: str, *, principal: Principal) -> CanonicalUserInput:
@@ -761,7 +821,10 @@ class InputCaptures:
         await self._execution.inspect(execution_id, principal=principal)
         record = await self._execution_repositories.executions.get(execution_id, tenant_id=principal.tenant_id)
         if record is None or not isinstance(record.binding, AgentBindingContract):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "execution_record_or_agent_binding_invalid"},
+            )
         return await self._materializer.restore(record.stored_user_input)
 
     async def read_dependency(self, reference: TaskInvocationInputRef, name: str, *, principal: Principal) -> JsonValue:
@@ -814,7 +877,10 @@ class InputCaptures:
             return
         prompt = value.get("prompt")
         if not isinstance(prompt, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "captured_prompt_not_object"},
+            )
         original = decode_task_prompt_draft(prompt)
         if value.get("files") or (not isinstance(original, str)
                 and any(isinstance(item, WorkspaceFileInput) for item in original)):
@@ -1056,7 +1122,10 @@ class InputCaptures:
         kind = "graph" if isinstance(reference, TaskGraphCaptureRef) else "template"
         payload = await self._read(reference, kind, principal)
         if kind == "graph" and payload["source_graph_id"] != reference.source_graph_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "source_graph_id_mismatch"},
+            )
         return decode_domain(payload["template"], TaskGraphTemplate)
 
 

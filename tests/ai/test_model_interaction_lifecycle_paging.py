@@ -117,7 +117,7 @@ class _HistoryStore:
             run = await self.get_agent_run(agent_run_id=run_id)
             count = await self.model_interaction_count(agent_run_id=run_id)
             if run is None and count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
             result[run_id] = AgentRunHistoryCapture(run, 0, 0, count)
         return result
 

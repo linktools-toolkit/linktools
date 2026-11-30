@@ -181,7 +181,10 @@ def encode_graph_watch_cursor(
         or not isinstance(graph_event_seq, int)
         or graph_event_seq < 0
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "graph_watch_cursor_encode", "reason": "graph_event_sequence_invalid"},
+        )
     normalized = _graph_execution_event_seqs(execution_event_seqs)
     return encode_runtime_cursor(
         _signer(namespace, "task-graph-watch"),

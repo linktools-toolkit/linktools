@@ -130,7 +130,10 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
                 or record.agent_run_id != turn_id or record.producer_generation != frontier.generation
                 for identity in selected
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "deferred_tool_cancellation", "reason": "selected_receipts_missing_duplicated_or_mismatched"},
+                )
 
             async def withdraw(repository, ids, *, prefix, stamp):
                 identities = tuple(

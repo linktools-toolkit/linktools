@@ -174,7 +174,7 @@ async def test_evaluation_cleanup_error_preserves_evaluation_cursor_and_primary_
     owner = ObservationFixture([intent("target")])
     stream = run(owner).watch()
     await anext(stream)
-    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    cause = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     owner.record_error = cause
     owner.cleanup_error = ObservationError("stream", cursor="graph-cursor", safe_details={"phase": "cleanup"})
     with pytest.raises(AIError) as error:
@@ -277,7 +277,7 @@ async def test_evaluation_wait_preserves_outcome_when_live_stream_cleanup_is_int
     release = asyncio.Event()
     pending = asyncio.Event()
     completed = SimpleNamespace(completion="complete")
-    contract_error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+    contract_error = AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
     observer = None
 
     async def inspect(experiment_id: str, principal: Principal) -> SimpleNamespace:

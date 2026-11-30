@@ -83,11 +83,17 @@ def project_ordinary_multipart_prompt(value: StoredUserInput) -> dict[str, JsonV
         content = content.get("content")
     if (value.codec != "user-content-v1" or not isinstance(content, Mapping)
             or not isinstance(items := content.get("items"), list)):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_project_ordinary_multipart_prompt", "reason": "multipart_prompt_envelope_invalid"},
+        )
     text_items: list[JsonValue] = []
     for item in items:
         if not isinstance(item, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_project_ordinary_multipart_prompt", "reason": "multipart_prompt_item_not_mapping"},
+            )
         kind = item.get("kind")
         if kind == "text":
             text = item.get("text")
@@ -99,7 +105,10 @@ def project_ordinary_multipart_prompt(value: StoredUserInput) -> dict[str, JsonV
         else:
             continue
         if not isinstance(text, str):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_project_ordinary_multipart_prompt", "reason": "multipart_prompt_text_invalid"},
+            )
         text_items.append({"kind": "text", "text": text})
     return {"kind": "items", "items": text_items}
 
@@ -160,7 +169,10 @@ async def _turn_view(
             output = canonical_structured_output(messages, output_ref)
         else:
             if not messages or not isinstance(messages[-1], ModelResponse) or messages[-1].text is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_turn_view", "reason": "terminal_response_text_missing"},
+                )
             output = {"text": messages[-1].text}
         activity = project_ordinary_turn_activity(
             messages, output=output, output_ref=output_ref, local_tool_feedback=local_tool_feedback,
@@ -377,7 +389,10 @@ class _OrdinarySessionHistory:
                     and turn["session_key"] == row["session_key"]):
                 owner = turn["owner_principal_id"]
                 if not isinstance(owner, str) or not owner:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_session", "reason": "session_owner_missing"},
+                    )
                 resource = ResourceRef(ResourceKind.EXECUTION, view["turn_id"], self._tenant_id, owner)
                 try:
                     await policy.authorize(principal, AuthorizationAction.EXECUTION_READ, resource)
@@ -467,7 +482,10 @@ class _OrdinarySessionHistory:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             payload = _trace_payload(event, agent_run_seq=1, depth=0)
             if payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_turn_trace", "reason": "turn_trace_payload_missing"},
+                )
             items.append(SessionTurnTraceItem(turn_id, ordinal, payload))
         next_cursor = None
         if len(events) > limit:
@@ -509,7 +527,10 @@ class _OrdinarySessionHistory:
         )
         if run is None:
             if rows:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_turn_model_interactions", "reason": "interaction_rows_without_run"},
+                )
             return Page((), None)
         if run.agent_run_id != turn_id or run.agent_conversation_id != session_id:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -518,7 +539,10 @@ class _OrdinarySessionHistory:
             if (not isinstance(value, ModelInteractionRecord) or value.agent_run_id != turn_id
                     or value.model_request_seq <= previous
                     or model_request_seq is not None and value.model_request_seq != model_request_seq):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_turn_model_interactions", "reason": "invalid_turn_model_interaction_order_or_identity"},
+                )
             previous = value.model_request_seq
         selected = rows[:limit]
         resolved = (await source.resolve_model_interactions(selected) if include_content else [None] * len(selected))
@@ -564,7 +588,10 @@ class _OrdinarySessionHistory:
         if for_execution:
             owner = row["owner_principal_id"]
             if not isinstance(owner, str) or not owner:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_read_turn_result", "reason": "turn_result_owner_missing"},
+                )
             await self._authorization.authorize(
                 principal, AuthorizationAction.EXECUTION_READ,
                 ResourceRef(ResourceKind.EXECUTION, key.turn_id, self._tenant_id, owner),

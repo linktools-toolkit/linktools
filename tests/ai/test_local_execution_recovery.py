@@ -268,7 +268,7 @@ async def test_prepare_start_persists_exact_binding_and_execution_policy(
     (
         (ValueError("business"), False),
         (AIError(ErrorCode.OUTPUT_VALIDATION_FAILED), False),
-        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR), True),
+        (AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure"), True),
         (AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE), True),
         (AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE), True),
         (AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY), True),

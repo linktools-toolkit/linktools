@@ -570,11 +570,17 @@ class History:
     ) -> ExecutionResult:
         if record.status is ExecutionStatus.RECOVERY_REQUIRED:
             if record.error_code is None or record.error_diagnostics is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_result_from_record", "reason": "recovery_record_error_invalid"},
+                )
             try:
                 code = ErrorCode(record.error_code)
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_result_from_record", "reason": "recovery_error_code_unknown"},
+                ) from error
             raise AIError.from_durable(code, phase="execution_result_read", safe_details=record.safe_error_details)
         if record.status not in {
             ExecutionStatus.SUCCEEDED,
@@ -587,7 +593,10 @@ class History:
         stored = (record.result if type(executions) is ExecutionRepositoryImpl else
                   await executions.get_result(record.execution_id, tenant_id=principal.tenant_id))
         if stored is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_result_from_record", "reason": "terminal_result_missing"},
+            )
         if not record.retention_closed and record.conversation and record.session_id is not None:
             sessions, _ = self._require_session_reader()
             await sessions.state_store.read(
@@ -599,7 +608,10 @@ class History:
 
         if record.status is not ExecutionStatus.SUCCEEDED:
             if stored.output is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_result_from_record", "reason": "failed_result_contains_output"},
+                )
             error_code = _terminal_error_code(record)
             try:
                 return ExecutionResult(
@@ -612,10 +624,16 @@ class History:
                     record.error_diagnostics,
                 )
             except ValueError as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_result_from_record", "reason": "terminal_result_invalid"},
+                ) from error
 
         if stored.output is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_result_from_record", "reason": "successful_result_output_missing"},
+            )
         output = await self._read_payload(stored.output)
         return ExecutionResult(
             record.execution_id,
@@ -664,10 +682,16 @@ class History:
             principal=principal,
         )
         if execution.status is not ExecutionStatus.SUCCEEDED:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_task_result", "reason": "task_execution_not_succeeded"},
+            )
         output = execution.output
         if canonical_sha256(output) != record.result_digest:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_task_result", "reason": "task_output_digest_mismatch"},
+            )
         if expected_digest is not None and record.result_digest != expected_digest:
             raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         return output
@@ -870,7 +894,10 @@ class History:
                 or event.event_seq != expected
                 or event.event_seq > high_water
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_list_execution_events", "reason": "execution_event_identity_or_sequence_mismatch"},
+                )
             projected.append(
                 ExecutionEvent(
                     event.execution_id,
@@ -882,7 +909,10 @@ class History:
                 )
             )
         if len(projected) != page_limit:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_list_execution_events", "reason": "execution_event_page_incomplete"},
+            )
         next_after = after_event_seq + len(projected)
         next_cursor = (
             None
@@ -953,7 +983,10 @@ class History:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_usage", "reason": "usage_execution_missing"},
+                )
             seen.add(current_id)
             if explicit_ids is None or current_id in explicit_ids:
                 values.append(
@@ -969,7 +1002,10 @@ class History:
             )
             for child in children:
                 if child.parent_execution_id != current_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_usage", "reason": "usage_child_parent_mismatch"},
+                    )
                 if child.execution_id not in seen:
                     pending.append(child.execution_id)
         if explicit_ids is not None and not explicit_ids.issubset(seen):
@@ -1017,7 +1053,10 @@ class History:
                 tenant_id=principal.tenant_id,
             )
             if record is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "history_graph_usage", "reason": "graph_usage_execution_missing"},
+                )
             seen.add(current_id)
             if explicit_ids is None or current_id in explicit_ids:
                 values.append(
@@ -1033,7 +1072,10 @@ class History:
             )
             for child in children:
                 if child.parent_execution_id != current_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "history_graph_usage", "reason": "graph_usage_child_parent_mismatch"},
+                    )
                 if child.execution_id not in seen:
                     pending.append(child.execution_id)
         if explicit_ids is not None and not explicit_ids.issubset(seen):
@@ -1128,7 +1170,10 @@ class History:
         if record is None:
             return None
         if record.session_id != session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_lookup_session", "reason": "session_identity_mismatch"},
+            )
         if record.owner_principal_id != principal.principal_id:
             return None
         header = ResourceRef(
@@ -1139,7 +1184,10 @@ class History:
         if current is None:
             return None
         if current.session_id != session_id:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_lookup_session", "reason": "session_readback_identity_mismatch"},
+            )
         if current.owner_principal_id != header.owner_principal_id:
             raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         return await self._observed_session_view(current, principal)
@@ -1218,7 +1266,10 @@ class History:
             if continuation.message_count is not None and high_water > continuation.message_count:
                 raise AIError(ErrorCode.CURSOR_INVALID)
         if isinstance(high_water, bool) or not isinstance(high_water, int) or high_water < 0:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_messages", "reason": "message_high_water_invalid"},
+            )
         end = min(start + limit, high_water)
         if start == end:
             return Page((), None)
@@ -1715,7 +1766,10 @@ class History:
                 details["error_code"] = state.error_code
             raise AIError(ErrorCode.TASK_NODE_FAILED, safe_details=details)
         if state.status is not TaskStatus.SUCCEEDED or state.result_digest is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_task_result_record", "reason": "task_success_digest_missing"},
+            )
         tasks, _authorization = self._require_task_reader()
         records = await tasks.get_results(
             graph_id,
@@ -1728,7 +1782,10 @@ class History:
             or record.result_digest != state.result_digest
             or record.execution_id != state.execution_id
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_task_result_record", "reason": "task_result_identity_mismatch"},
+            )
         return record
 
     async def _read_payload(
@@ -1758,7 +1815,10 @@ class History:
         except AIError:
             raise
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_read_payload", "reason": "stored_payload_decode_failed"},
+            ) from error
 
     async def _authorized_record(
         self,
@@ -1836,7 +1896,10 @@ async def _open_runtime_history(
     history_store = selected_state.run_store.read_store(PersistenceDomain.TRACE)
     if selected_state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.TRANSIENT:
         if not isinstance(history_store, StagingAgentRunStore):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_open_runtime_history", "reason": "staging_history_store_required"},
+            )
         history_store = TransientExecutionHistoryStore(history_store, selected_state.run_store)
     reader = StepExecutionHistoryReader(
         namespace=resolved_namespace,
@@ -1905,16 +1968,28 @@ async def _open_runtime_history(
 def _terminal_error_code(record: ExecutionRecord) -> str:
     if record.status is ExecutionStatus.CANCELLED:
         if record.error_code != ErrorCode.EXECUTION_CANCELLED.value:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "history_terminal_error_code", "reason": "cancelled_execution_error_code_mismatch"},
+            )
         return record.error_code
     if record.status is not ExecutionStatus.FAILED or record.error_code is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_terminal_error_code", "reason": "failed_execution_error_code_missing"},
+        )
     try:
         code = ErrorCode(record.error_code)
     except ValueError as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_terminal_error_code", "reason": "failed_execution_error_code_invalid"},
+        ) from error
     if code is ErrorCode.EXECUTION_CANCELLED:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_terminal_error_code", "reason": "failed_execution_has_cancelled_code"},
+        )
     return code.value
 
 

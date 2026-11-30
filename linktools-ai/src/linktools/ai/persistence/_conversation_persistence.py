@@ -89,7 +89,10 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_history", "reason": "conversation_history_identity_missing"},
+                )
             async for message in archive.iter_session_messages(
                 history_id,
                 tenant_id=tenant_id,
@@ -112,7 +115,10 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_history", "reason": "committed_history_identity_missing"},
+                )
             return await archive.committed_session_message_count(history_id,
                 agent_run_id=agent_run_id, tenant_id=tenant_id)
         if isinstance(archive, InMemoryStepArchive):
@@ -132,7 +138,10 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_history", "reason": "message_count_history_identity_missing"},
+                )
             return await archive.session_message_count(
                 history_id,
                 tenant_id=tenant_id,
@@ -178,7 +187,10 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if history_id is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_history", "reason": "message_range_history_identity_missing"},
+                )
             source = (
                 archive.iter_session_message_range(
                     history_id, tenant_id=tenant_id, start=start, end=end,
@@ -217,7 +229,10 @@ class ConversationPersistence:
         archive = self.archive
         if isinstance(archive, StateStepArchive):
             if checkpoint_sequence is None or projection_digest is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "conversation_history", "reason": "committed_context_checkpoint_metadata_missing"},
+                )
             return await archive.load_committed_session_model_context(
                 agent_run_id=agent_run_id,
                 checkpoint_sequence=checkpoint_sequence,

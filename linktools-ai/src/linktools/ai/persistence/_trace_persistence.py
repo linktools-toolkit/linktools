@@ -370,7 +370,10 @@ class TracePersistence:
         for capture in captures:
             if (capture.run.agent_run_id != buffer.key[0]
                     or capture.producer_generation != buffer.key[2]):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "trace_persistence", "reason": "pending_capture_run_or_generation_mismatch"},
+                )
         if self._resolve_run is not None:
             captures = tuple(replace(capture, run=self._resolve_run(capture.run)) for capture in captures)
         for previous, current in zip(captures, captures[1:]):
@@ -502,7 +505,10 @@ class TracePersistence:
                 selected = await self._read_pending_locked(buffer)
                 ids = () if selected is None else selected[1]
                 if buffer.terminal_ids is not None and buffer.terminal_ids != ids:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "trace_persistence", "reason": "terminal_payload_ids_mismatch"},
+                    )
                 buffer.terminal_ids = ids
                 return None if selected is None else selected[0]
 

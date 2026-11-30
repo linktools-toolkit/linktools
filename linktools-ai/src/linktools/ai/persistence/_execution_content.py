@@ -37,7 +37,10 @@ class _ContentReadRequired(AIError):
     """A declared Execution reference needs an unopened snapshot member."""
 
     def __init__(self, group: StateStorageGroup) -> None:
-        super().__init__(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        super().__init__(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content_read", "reason": "referenced_archive_snapshot_member_not_open"},
+        )
         self.group = group
 
 
@@ -62,7 +65,10 @@ def _content(record: StoredRecord, contents: Mapping[tuple[str, str, str], Conte
         content = contents.get(reference)
         if (content is None or content.identity != reference[2] or content.codec != codec
                 or content.payload is not None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "archive_content_identity_codec_or_layout_mismatch"},
+            )
         yield reference, content
 
 
@@ -70,15 +76,24 @@ def _decode_payload(raw: bytes) -> StoredPayload | StoredUserInput | PendingTool
     try:
         value = json.loads(raw)
         if not isinstance(value, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "decoded_payload_not_mapping"},
+            )
         target = {"stored_user_input": StoredUserInput, "stored_payload": StoredPayload,
                   "pending_tool_continuation": PendingToolContinuation,
                   "recovery_terminal_handoff": RecoveryTerminalHandoff, "result_record": ResultRecord}.get(value.get("$dataclass"))
         if target is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "payload_codec_not_registered"},
+            )
         return value if target in {PendingToolContinuation, RecoveryTerminalHandoff, ResultRecord} else decode_domain(value, target)
     except (UnicodeError, ValueError, TypeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "payload_decode_failed"},
+        ) from error
 
 
 
@@ -86,16 +101,28 @@ def _binding(record: StoredRecord) -> object:
     try:
         payload = decode_envelope(record.data).value["payload"]
         if not isinstance(payload, Mapping) or payload.get("$dataclass") != "execution_record":
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "execution_record_discriminator_invalid"},
+            )
         fields = payload["fields"]
         if not isinstance(fields, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "execution_record_fields_not_mapping"},
+            )
         binding = fields["binding"]
         if not isinstance(binding, Mapping):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "execution_binding_not_mapping"},
+            )
         return binding
     except (KeyError, TypeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "execution_binding_fields_missing"},
+        ) from error
 
 
 def _with_binding(record: StoredRecord, binding: JsonValue) -> StoredRecord:
@@ -110,13 +137,22 @@ def expand_binding(record: StoredRecord, raw: bytes) -> StoredRecord:
     """Restore typed binding fields from the selected content owner."""
     reference = binding_reference(_binding(record))
     if reference is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "execution_binding_reference_missing"},
+        )
     try:
         binding = json.loads(raw)
     except (UnicodeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "external_binding_decode_failed"},
+        ) from error
     if not isinstance(binding, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "external_binding_not_mapping"},
+        )
     decode_domain(binding, AgentBindingContract | TaskBindingContract)
     return _with_binding(record, binding)
 
@@ -147,7 +183,10 @@ def _expand_execution_content(record: StoredRecord, contents: Mapping[tuple[str,
     decoded = {}
     for reference, content in _content(record, contents):
         if content_scope is not None and reference[1] != content_scope:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "execution_content_scope_mismatch"},
+            )
         if reserve is not None:
             reserve(content.raw_size)
         decoded[reference] = decode_payload_bytes(content.body, codec=content.compression,
@@ -186,7 +225,10 @@ def restore_native_text_payload(reference: NativeTextReference, raw: bytes) -> S
             value = part.content if reference.projection == "text" else {"text": part.content}
         return validate_native_text_payload(reference, StoredPayload.inline_json(value))
     except (TypeError, ValueError, KeyError, IndexError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "execution_content", "reason": "native_text_payload_restore_failed"},
+        ) from error
 
 
 def expand_native_execution_content(
@@ -246,7 +288,10 @@ class ExecutionContent:
             if opened is None:
                 return
             if active.group is not group or opened[1] not in active.transactions:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "archive_transaction_group_mismatch"},
+                )
         else:
             opened = group.opened_archive or await group.open_archive(create=create)
         if opened is None:
@@ -267,11 +312,17 @@ class ExecutionContent:
                 raise _ContentReadRequired(group)
         await self.initialize(create=create, share_content=False)
         if self._content_archive is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "content_archive_not_initialized"},
+            )
         active = active_state_scope()
         if active is not None and (active.group is not self._store.storage_group
                                    or self._content_archive.store not in active.transactions):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "active_archive_transaction_mismatch"},
+            )
         return self._content_archive
 
     async def prefetch_projection_owners(
@@ -361,7 +412,10 @@ class ExecutionContent:
         archive = await self._archive()
         if any(reference is not None and reference[:2] != (archive.scope_id, archive.content_scope)
                for reference in references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "configuration_reference_scope_mismatch"},
+            )
         counts = Counter(reference[2] for reference in references if reference is not None)
         identities = tuple(counts)
         codecs = {reference[2]: codec for refs, codec in ((binding_refs, BINDING_CODEC), (policy_refs, POLICY_CODEC))
@@ -373,7 +427,10 @@ class ExecutionContent:
         records_by_id = dict(zip(identities, captured, strict=True))
         for identity, content in records_by_id.items():
             if content.codec != codecs[identity] or content.payload is not None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "configuration_codec_or_payload_mismatch"},
+                )
             if reserve is not None:
                 reserve(counts[identity] * content.raw_size)
         contents = dict(zip(identities, await load(identities), strict=True))
@@ -477,16 +534,25 @@ class ExecutionContent:
         for value in values:
             fields = decode_envelope(references[value.tool_operation_id].data).value["payload"]["fields"]
             if value.execution_id != fields["execution_id"] or value.arguments_payload is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "pending_tool_arguments_or_identity_mismatch"},
+                )
             result[("pending-operation", value.tool_operation_id)] = value
         if len(result) != len(references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "pending_tool_result_count_mismatch"},
+            )
         for record in records:
             execution_id = decode_envelope(record.data).value["payload"]["fields"]["execution_id"]
             for _, payload in _payloads(record):
                 identity = pending_operation_reference(payload)
                 if identity is not None and result[("pending-operation", identity)].execution_id != execution_id:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_content", "reason": "pending_tool_execution_identity_mismatch"},
+                    )
         return result
 
     async def admitted_pending_operations(self, value: ExecutionRecord) -> dict:
@@ -534,7 +600,10 @@ class ExecutionContent:
     ) -> None:
         """Add newly terminal bytes to the caller's matching publication bundle."""
         if value.result is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "terminal_content_result_missing"},
+            )
         selected = [value.result]
         if result_source is None and value.result.output is not None:
             selected.append(value.result.output)
@@ -556,7 +625,10 @@ class ExecutionContent:
                      verified_native_previous: ExecutionRecord | None = None) -> JsonValue:
         """Publish new immutable bodies with the same transaction as their owner."""
         if observed_value is not None and (previous is None or self.projection(observed_value) is not previous):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "observed_execution_projection_mismatch"},
+            )
         output = None if value.result is None else value.result.output
         # Native locations own the value, not a redundant digest in records.
         # Reuse requires comparing the current canonical source, never trusting
@@ -569,7 +641,10 @@ class ExecutionContent:
             if (previous is None or self.projection(verified_native_previous) is not previous
                     or active is None or not active.writable
                     or self._store not in active.transactions):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "prior_native_projection_or_transaction_mismatch"},
+                )
             previous_native = {}
             for path, payload in _payloads(previous):
                 reference = native_user_input_reference(payload) or native_text_reference(payload)
@@ -584,7 +659,10 @@ class ExecutionContent:
                       and verified_native_previous.recovery.terminal_handoff is not None):
                     previous_native[reference] = verified_native_previous.recovery.terminal_handoff.outcome.output
                 else:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_content", "reason": "terminal_handoff_output_already_present"},
+                    )
         else:
             previous_native = (await self.read_payloads((previous,), native_only=True) if previous is not None and any(
                 native_user_input_reference(payload) is not None or native_text_reference(payload) is not None
@@ -601,7 +679,10 @@ class ExecutionContent:
             if (output is None or output.kind != "inline" or output.encoding != "json"
                     or opened is None or result_source.root.group_id != opened[0]
                     or result_source.root.store_key != native_store_key(self._namespace, self._tenant_id)):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "native_output_payload_or_source_mismatch"},
+                )
         input_source = _admitted_input_source
         if input_source is not None:
             opened = self._store.storage_group.opened_archive
@@ -616,7 +697,10 @@ class ExecutionContent:
                     if source is not None:
                         validate_native_user_input(source, value.stored_user_input)
                         if previous_native.get(source) != value.stored_user_input:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_content", "reason": "prior_native_input_mismatch"},
+                            )
                         input_source = source
         terminal_details = (None if not value.safe_error_details and value.error_diagnostics is None else
             StoredPayload.inline_json({
@@ -661,10 +745,16 @@ class ExecutionContent:
         retained = {reference for _, payload in _payloads(previous)
                     if (reference := payload_reference(payload)) is not None} if previous is not None else set()
         if any(reference[:2] != (archive.scope_id, archive.content_scope) for reference in retained):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "retained_content_scope_mismatch"},
+            )
         previous_binding = None if previous is None else binding_reference(_binding(previous))
         if previous_binding is not None and previous_binding[:2] != (archive.scope_id, archive.content_scope):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "prior_binding_scope_mismatch"},
+            )
         encoded_payloads = {} if result_source is None else {id(output): {
             "$dataclass": "stored_payload", "schema": 1, "fields": {"content": result_source.to_json()}}}
         if input_source is not None:
@@ -705,7 +795,10 @@ class ExecutionContent:
             policy_overrides = {}
         else:
             if previous_policy[:2] != (archive.scope_id, archive.content_scope):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "prior_policy_scope_mismatch"},
+                )
             policy_identity = previous_policy[2]
             if (observed_value is not None
                     and canonical_json_bytes(effective_policy) == canonical_json_bytes(policy_values(observed_value))):
@@ -768,7 +861,10 @@ class ExecutionContent:
                 return None
         else:
             if reference[:2] != (archive.scope_id, archive.content_scope):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "projected_user_input_scope_mismatch"},
+                )
             raw, = await archive.read_contents((reference[2],), codec=PAYLOAD_CODEC)
             original = _decode_payload(raw)
             from .codec import encode_domain
@@ -779,12 +875,18 @@ class ExecutionContent:
             return None
         if any(root.group_id != archive.scope_id or root.store_key != native_store_key(self._namespace, self._tenant_id)
                for root in roots):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "projected_user_input_native_owner_mismatch"},
+            )
         native = SqlStepStore.for_state_store(self._store, namespace=self._namespace, tenant_id=self._tenant_id)
         active = active_state_scope()
         transaction = None if active is None or not active.writable else active.transactions.get(self._store)
         if native is None or transaction is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "projected_user_input_native_reader_missing"},
+            )
         if (source_archive.store.storage_group is not self._store.storage_group
                 or source_archive.scope_id != archive.scope_id
                 or source_archive.content_scope != archive.content_scope):
@@ -817,17 +919,26 @@ class ExecutionContent:
         archive = await self._archive()
         if (source.root.group_id != archive.scope_id
                 or source.root.store_key != native_store_key(self._namespace, self._tenant_id)):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "result_source_owner_mismatch"},
+            )
         active = active_state_scope()
         native = SqlStepStore.for_state_store(self._store, namespace=self._namespace, tenant_id=self._tenant_id)
         transaction = None if active is None or not active.writable else active.transactions.get(self._store)
         if native is None or transaction is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "result_source_native_reader_missing"},
+            )
         native.bind_message_archive(archive)
         messages, = await (await native.capture_message_roots((source.root,), transaction=transaction))()
         if (len(messages) != 1 or canonical_json_bytes(restore_native_text_payload(source, messages[0]).to_json())
                 != canonical_json_bytes(output.to_json())):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "result_source_message_or_payload_mismatch"},
+            )
 
     async def read_payloads(self, records: Sequence[StoredRecord], *,
                             reserve: Callable[[int], None] | None = None, result_only: bool = False,
@@ -847,18 +958,27 @@ class ExecutionContent:
             references_unique = tuple(dict.fromkeys(native_references))
             if any(source.root.group_id != archive.scope_id or source.root.store_key != native_store_key(
                     self._namespace, self._tenant_id) for source in references_unique):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "payload_source_owner_mismatch"},
+                )
             native = SqlStepStore.for_state_store(self._store, namespace=self._namespace, tenant_id=self._tenant_id)
             active = active_state_scope()
             transaction = None if active is None else active.transactions.get(self._store)
             if native is None or transaction is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "native_payload_reader_missing"},
+                )
             native.bind_message_archive(archive)
             batches = await (await native.capture_message_roots(
                 tuple(source.root for source in references_unique), transaction=transaction, reserve=reserve_native or reserve))()
             for source, raw_messages in zip(references_unique, batches, strict=True):
                 if len(raw_messages) != 1:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_content", "reason": "native_payload_message_count_invalid"},
+                    )
                 payload = (restore_native_user_input(source, raw_messages[0]) if isinstance(source, NativeUserInputReference)
                            else restore_native_text_payload(source, raw_messages[0]))
                 native_values[source] = payload
@@ -875,7 +995,10 @@ class ExecutionContent:
             return native_values
         archive = await self._archive()
         if any(reference[:2] != (archive.scope_id, archive.content_scope) for reference in references):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_content", "reason": "payload_archive_scope_mismatch"},
+            )
         counts = Counter(reference[2] for reference in references)
         identities = tuple(counts)
         def reserve_content(identity: str, size: int) -> None:
@@ -937,7 +1060,10 @@ class ExecutionContent:
         if references:
             archive = await self._archive()
             if any(reference[:2] != (archive.scope_id, archive.content_scope) for reference in references):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "execution_content", "reason": "projection_component_scope_mismatch"},
+                )
             ordered = tuple(references)
             raws = await archive.read_contents(tuple(reference[2] for reference in ordered), codec=PAYLOAD_CODEC)
             decoded = {reference: _decode_payload(raw) for reference, raw in zip(ordered, raws, strict=True)}
@@ -949,7 +1075,10 @@ class ExecutionContent:
             fields_value = dict(payload["fields"])
             if terminal_details and "terminal_details" in fields_value and fields_value["terminal_details"] is None:
                 if "safe_error_details" in fields_value or "error_diagnostics" in fields_value:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_content", "reason": "projected_error_fields_already_present"},
+                    )
                 fields_value.pop("terminal_details")
                 fields_value.update(decode_execution_terminal_details(None))
             for path, wrapper in _payloads(record):
@@ -961,7 +1090,10 @@ class ExecutionContent:
                 if path == ("terminal_details",):
                     details = decode_execution_terminal_details(value)
                     if "safe_error_details" in fields_value or "error_diagnostics" in fields_value:
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_content", "reason": "archived_error_fields_already_present"},
+                        )
                     fields_value.pop("terminal_details")
                     fields_value.update(details)
                     continue
@@ -978,7 +1110,10 @@ class ExecutionContent:
                         details_wrapper = wrapper["fields"]["terminal_details"]
                         details_reference = None if details_wrapper is None else payload_reference(details_wrapper)
                         if details_wrapper is not None and details_reference is None:
-                            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_content", "reason": "error_details_reference_invalid"},
+                            )
                         details = decode_execution_terminal_details(
                             None if details_reference is None else decoded[details_reference])
                         expanded_fields["outcome"] = {**outcome, "fields": {**outcome["fields"], **details,

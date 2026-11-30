@@ -199,14 +199,20 @@ async def _timeline_blocks(
     current: SessionRecord | None = root if source_id == root.session_id else None
     while remaining > 0:
         if source_id in visited:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_timeline_blocks", "reason": "session_lineage_cycle"},
+            )
         visited.add(source_id)
         if current is None or current.session_id != source_id:
             current = await conversation.sessions.get(source_id, tenant_id=tenant_id)
             if current is None:
                 raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
             if current.owner_principal_id != root.owner_principal_id:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_timeline_timeline_blocks", "reason": "session_lineage_owner_mismatch"},
+                )
         pending = pending_execution if coordinate is None and source_id == root.session_id else None
         head = await conversation.sessions.timeline_head(source_id, tenant_id=tenant_id)
         display_head = head + (pending is not None)
@@ -227,7 +233,10 @@ async def _timeline_blocks(
                 # An observation cannot replace a missing canonical execution
                 # behind an existing turn, including a pending-only page.
                 if any(value.execution_id == pending.execution_id for value in values):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_timeline_timeline_blocks", "reason": "duplicate_pending_turn_in_block"},
+                    )
                 values = tuple(value for value in values if value.turn_seq >= start)
                 values += (SessionTurnRef(source_id, head + 1, pending.execution_id),)
             newest_first.append((current, values))
@@ -237,7 +246,10 @@ async def _timeline_blocks(
         if remaining == 0:
             break
         if before > 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_timeline_blocks", "reason": "historical_block_has_pending_turn"},
+            )
         parent = current.timeline_parent_session_id
         if parent is None:
             source_id = ""
@@ -387,7 +399,10 @@ async def capture_session_timeline(
         ids = tuple(value for value in ids if value not in pending and value not in admitted_records)
         records = await executions.get_timeline_many(ids, tenant_id=tenant_id) if ids else {}
         if len(records) != len(ids):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_execution_records", "reason": "execution_batch_incomplete"},
+            )
         combined = {**pending, **admitted_records, **records}
         # The session policy authorizes readers; the admitted actor need not own
         # the session. Durable membership is established by session and turn IDs.
@@ -397,7 +412,10 @@ async def capture_session_timeline(
                 commit = commits.get((ref.session_id, ref.turn_seq))
                 if (execution.session_id != source.session_id or execution.parent_execution_id is not None
                         or commit is not None and execution.completed_at is None):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_timeline_execution_records", "reason": "timeline_execution_identity_or_state_mismatch"},
+                    )
         return combined
 
     async def commit_records(
@@ -418,7 +436,10 @@ async def capture_session_timeline(
                 if (value.session_id != record.session_id
                         or admitted.get(value.turn_seq) != value.execution_id
                         or key in commits):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_timeline_commit_records", "reason": "timeline_commit_identity_or_sequence_mismatch"},
+                    )
                 commits[key] = value
         return commits
 
@@ -640,7 +661,10 @@ async def project_session_turn(
         if commit is None:
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
         if execution.completed_at is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_capture", "reason": "timeline_committed_turn_not_completed"},
+            )
         history_captures: dict[str, tuple[ConversationHistoryRepository, ConversationHistoryRecord, TranscriptHeadRecord]] = {}
         if (histories is not None and root.history_id is not None and root.continuation is not None
                 and commit.end_message_index > commit.start_message_index):
@@ -662,7 +686,10 @@ async def project_session_turn(
         tenant_id=principal.tenant_id, transcript_tenant_id=sessions.tenant_id,
     )
     if len(page.items) != 1 or page.items[0].execution_id != execution_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_timeline_project_session_turn", "reason": "timeline_turn_projection_missing"},
+        )
     return page.items[0]
 
 
@@ -740,7 +767,10 @@ async def project_captured_session_timeline(
                 start = commit.start_message_index - base
                 end = commit.end_message_index - base
                 if start < 0 or end > len(source) or end <= start:
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "session_timeline_project_captured_session_timeline", "reason": "timeline_slice_out_of_range"},
+                    )
                 transcript = source[start:end]
             payload = _committed_output_payload(execution)
             if payload is not None:
@@ -770,11 +800,17 @@ def _turn_updated_at(
     commit: SessionTurnCommit | None,
 ) -> datetime:
     if execution.session_id != ref.session_id or execution.parent_execution_id is not None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_timeline_turn_updated_at", "reason": "timeline_execution_identity_mismatch"},
+        )
     if commit is not None:
         if (commit.execution_id != ref.execution_id or commit.session_id != ref.session_id
                 or execution.completed_at is None or execution.result is None):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_turn_updated_at", "reason": "timeline_commit_identity_or_result_mismatch"},
+            )
         return execution.completed_at
     if execution.conversation and execution.status in {
         ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
@@ -791,10 +827,16 @@ def _turn_updated_at(
 def _committed_output_payload(execution: ExecutionRecord | ExecutionTimelineRecord) -> StoredPayload | None:
     if execution.status is ExecutionStatus.SUCCEEDED:
         if execution.result is None or execution.result.output is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_committed_output_payload", "reason": "committed_output_missing"},
+            )
         return execution.result.output
     if execution.status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_timeline_committed_output_payload", "reason": "committed_terminal_status_invalid"},
+        )
     return None
 
 
@@ -907,12 +949,18 @@ async def load_stored_input_view(
         payload = (StoredPayload.inline_text(raw.decode("utf-8")) if value.codec == "text"
                    else StoredPayload.inline_json(json.loads(raw.decode("utf-8"))))
         if payload.digest != value.payload.digest or payload.size != value.payload.size:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_timeline_load_stored_input_view", "reason": "stored_input_payload_identity_mismatch"},
+            )
         return stored_user_input_view(replace(value, payload=payload))
     except AIError:
         raise
     except (UnicodeDecodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_timeline_load_stored_input_view", "reason": "stored_input_decode_failed"},
+        ) from error
 
 
 async def _committed_output(
@@ -928,7 +976,10 @@ async def _committed_output(
     except AIError:
         raise
     except (UnicodeDecodeError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "session_timeline_committed_output", "reason": "committed_output_decode_failed"},
+        ) from error
 
 
 __all__ = [

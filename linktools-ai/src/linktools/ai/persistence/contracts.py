@@ -219,9 +219,15 @@ def decode_tool_operation_failure(
         }
         or not isinstance(error_payload, StoredPayload)
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_code_or_payload_invalid"},
+        )
     if error_payload.kind != "inline" or error_payload.encoding != "base64":
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_payload_layout_invalid"},
+        )
     try:
         raw = error_payload.decode()
         value = json.loads(raw.decode("utf-8"))
@@ -232,14 +238,23 @@ def decode_tool_operation_failure(
         ValueError,
         binascii.Error,
     ) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_payload_decode_failed"},
+        ) from error
     if not isinstance(value, dict):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_payload_not_mapping"},
+        )
     version = value.get("version")
     if not isinstance(version, int) or isinstance(version, bool) or version != 1:
         raise AIError(ErrorCode.STORAGE_VERSION_UNSUPPORTED)
     if set(value) != {"version", "kind", "message"}:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_payload_fields_invalid"},
+        )
     kind = value.get("kind")
     message = value.get("message")
     expected_kind = (
@@ -254,7 +269,10 @@ def decode_tool_operation_failure(
         or not message.strip()
         or len(message) > 2048
     ):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "persistence_contract", "reason": "tool_failure_kind_or_message_invalid"},
+        )
 
     return message
 
@@ -503,7 +521,10 @@ class ArchivedContextBlock:
                 or any(value not in "0123456789abcdef" for value in self.raw_digest)
                 or isinstance(self.raw_size, bool) or not isinstance(self.raw_size, int)
                 or self.raw_size < 2):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_contract", "reason": "transcript_block_metadata_invalid"},
+            )
 
 
 ContextProjectionItem = TranscriptSpanRef | InlineContextBlock | ArchivedContextBlock
@@ -793,7 +814,10 @@ class ModelInteractionRecord:
             any(attempt.response_context is not None for attempt in self.stream_attempts or ())
             or self.stream_attempts and self.status != "SUCCEEDED" and self.response_context is not None
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_contract", "reason": "model_interaction_context_outside_trace"},
+            )
 
     def validate_successor(self, successor: "ModelInteractionRecord") -> None:
         """Reject identity drift, request rewrites, and changes after completion."""
@@ -814,7 +838,10 @@ class ModelInteractionRecord:
             successor.output_retry_index,
             successor.started_at,
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "persistence_contract", "reason": "model_interaction_successor_identity_mismatch"},
+            )
         if self.request_context is not None:
             if (
                 self.model,
@@ -827,7 +854,10 @@ class ModelInteractionRecord:
                 successor.request_envelope,
                 successor.attachments,
             ):
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "persistence_contract", "reason": "model_interaction_request_changed"},
+                )
 
 
 @dataclass(frozen=True, slots=True)

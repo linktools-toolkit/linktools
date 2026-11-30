@@ -98,7 +98,7 @@ async def test_transcript_recovery_does_not_publish_incomplete_reads(
         messages = tuple(ModelResponse(parts=[TextPart(str(index))]) for index in range(3))
         await _seed_messages(archive, run, messages)
         content = await archive.transcript_repository.content_archive()
-        error = asyncio.CancelledError() if cancelled else AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        error = asyncio.CancelledError() if cancelled else AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
 
         async def fail(operation):
             raise error
@@ -133,7 +133,7 @@ async def test_transcript_stream_does_not_read_unconsumed_suffix(
             nonlocal reads
             reads += 1
             if reads > 1:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
             return await read(operation)
 
         monkeypatch.setattr(content.store, "read", fail_suffix)

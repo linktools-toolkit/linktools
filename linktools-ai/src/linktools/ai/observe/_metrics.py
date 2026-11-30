@@ -162,7 +162,10 @@ class Metrics:
                 safe_details={"field": "dimensions"},
             )
         if source.measurement_name is None or source.measurement_revision is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "observation_record", "reason": "measurement_identity_missing"},
+            )
         sample = validate_metric_value(definition.metric_type, value)
         observation = Observation(
             version=1,

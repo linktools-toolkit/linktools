@@ -89,7 +89,10 @@ class PlanningStore:
             None,
         )
         if selected is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "planning_item_update", "reason": "updated_item_not_found"},
+            )
         if active_form is not None:
             selected.active_form = active_form
         if depends_on is not None:

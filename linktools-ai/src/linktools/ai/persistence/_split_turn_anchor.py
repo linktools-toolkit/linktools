@@ -115,7 +115,10 @@ class SplitSessionTurnTransactions:
                 <= decode_time(row["observed_at"]),
             )
         except (KeyError, AttributeError, TypeError, ValueError) as error:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_anchor", "reason": "receipt_fields_invalid"},
+            ) from error
 
     async def read(self, *, route, identity, lease=None):
         clock = await self._source_clock()
@@ -241,7 +244,10 @@ class SplitSessionTurnTransactions:
             )
         fence = 1 if previous is None else previous.fence + 1
         if not 1 <= fence <= 2**63 - 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_anchor", "reason": "claim_fence_out_of_range"},
+            )
         if previous is not None and previous.owner_id == owner_id:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         proof = SqlTurnProof(execution_id, session_key, request_key, request_digest, owner_id,
@@ -373,7 +379,10 @@ class SplitSessionTurnTransactions:
         token_key = turn_hex(token, 32)
         fence, revision = proof.fence + 1, row["turn_revision"]
         if fence > 2**63 - 1:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "split_turn_anchor", "reason": "regrant_fence_overflow"},
+            )
         replacement = replace(proof, owner_id=owner_id, fence=fence, receipt_id=token,
                               receipt_kind="claim", active=True)
         try:

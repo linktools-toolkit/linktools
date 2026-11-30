@@ -533,7 +533,10 @@ class _RegenerableTurnRunner:
         if stored is not None:
             content = native_graph_input_content(stored)
             if content is None:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_admission", "reason": "stored_input_content_missing"},
+                )
         else:
             manifest = row["input"]
             stored = None if manifest is None else decode_domain(manifest, StoredUserInput)
@@ -858,7 +861,10 @@ class _RegenerableTurnRunner:
                 self._gap(key)
                 self._notice_lifecycle(key, "terminal", session["revision"] + 1)
             elif outcome != "not_acquired":
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "split_session_cancel", "reason": "unexpected_split_cancel_outcome"},
+                )
         return True
 
     async def _cancellation_accepted(self, key: SessionTurnKey) -> bool:
@@ -992,7 +998,10 @@ class _RegenerableTurnRunner:
             mode = request.get("mode", "run")
             planning = request.get("planning", False)
             if mode not in ("run", "plan") or type(planning) is not bool or mode == "plan" and not planning:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_recovery", "reason": "saved_mode_or_planning_invalid"},
+                )
             if ready is not None and admitted != principal:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             split_recovery = None
@@ -1022,7 +1031,10 @@ class _RegenerableTurnRunner:
                         cancel_result=cancel_result,
                     )
                     if outcome not in ("settled", "not_acquired"):
-                        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "split_session_recovery", "reason": "unexpected_split_cancel_outcome"},
+                        )
                     recovered = outcome == "settled"
                 elif source is not None and source.phase == "waiting":
                     frozen_binding = row["binding_json"]
@@ -1164,7 +1176,10 @@ class _RegenerableTurnRunner:
                     agent_id=binding.compiled_agent.spec.id, correlation=request.get("correlation", {}),
                 )
             except (TypeError, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_recovery", "reason": "saved_turn_input_decode_failed"},
+                ) from error
             model_prompt = await self._restore_prompt(prompt, stored)
             continuation = deferred_results = recover_native_results = None
             completed_checkpoint = False
@@ -1730,7 +1745,10 @@ class _RegenerableTurnRunner:
             not isinstance(compacted_context_turn, str) or not compacted_context_turn
             or lineage or session_context == "current_turn"
         ):
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "session_context", "reason": "compaction_frontier_invalid"},
+            )
         positions = await self._store.read_context_range(
             key.session_id, through=context_through, after=after, lineage=lineage,
             missing=ErrorCode.STORAGE_RECOVERY_REQUIRED, compacted_context=compacted_context_turn or False,

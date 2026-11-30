@@ -268,7 +268,7 @@ async def test_client_body_failure_is_confined_to_the_selected_identity(
                 return load
             async def fail():
                 assert active_state_scope() is None
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "Simulated storage integrity failure")
             return fail
         monkeypatch.setattr(ContentArchive, "capture_ranges", corrupt_selected_body)
         options = dict(principal=data.principal, agent_run_seq=1)

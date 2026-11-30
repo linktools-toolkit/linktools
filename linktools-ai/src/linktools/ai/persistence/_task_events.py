@@ -71,7 +71,10 @@ def _task_node_event_drafts(
     after: TaskNodeView,
 ) -> tuple[_TaskEventDraft, ...]:
     if before.graph_id != after.graph_id or before.node_id != after.node_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "node_transition_identity_mismatch"},
+        )
     if not _task_node_changed(before, after):
         return ()
     return (
@@ -95,7 +98,10 @@ def _task_graph_event_drafts(
     after: TaskGraphView,
 ) -> tuple[_TaskEventDraft, ...]:
     if before.graph_id != after.graph_id:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "graph_transition_identity_mismatch"},
+        )
     if before.status is after.status:
         return ()
     return (
@@ -117,11 +123,17 @@ def _task_completion_event_drafts(
     before_nodes = {node.node_id: node for node in before.node_states}
     after_nodes = {node.node_id: node for node in after.node_states}
     if set(before_nodes) - set(after_nodes):
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "completion_removed_existing_nodes"},
+        )
     source_before = before_nodes.get(source_node_id)
     source_after = after_nodes.get(source_node_id)
     if source_before is None or source_after is None:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "completion_source_node_missing"},
+        )
     values = list(_task_node_event_drafts(source_before, source_after))
     if added_node_ids:
         values.append(
@@ -134,7 +146,10 @@ def _task_completion_event_drafts(
         )
     for node_id in sorted(set(after_nodes) - set(before_nodes)):
         if node_id not in added_node_ids:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_events", "reason": "completion_added_node_missing"},
+            )
     for node_id in sorted(before_nodes):
         if node_id == source_node_id:
             continue
@@ -168,7 +183,10 @@ def _task_event_payload(
 def _task_event_head(record: StoredRecord) -> int:
     sequence = record.data.get("task_event_head")
     if type(sequence) is not int or sequence < 1:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "event_head_sequence_invalid"},
+        )
     return sequence
 
 
@@ -288,4 +306,7 @@ def _decode_task_event(graph_id: str, fact: StoredFact) -> TaskEvent:
     except AIError:
         raise
     except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "task_events", "reason": "event_payload_fields_invalid"},
+        ) from error
