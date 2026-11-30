@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -11,6 +12,8 @@ from datetime import datetime
 from threading import RLock
 from typing import TYPE_CHECKING, Literal, TypeVar
 from weakref import finalize
+
+from linktools.core import environ
 
 from ..agent import AgentBindingContract
 from ..core import (
@@ -59,6 +62,7 @@ if TYPE_CHECKING:
     from sqlalchemy import MetaData, RowMapping
     from sqlalchemy.ext.asyncio import AsyncSession
 
+
     from ..core import JsonValue, RunBudget, UsageMetrics
     from ..model import StoredUserInput
     from ..storage import ObjectRef
@@ -72,6 +76,8 @@ if TYPE_CHECKING:
     from ._split_step_source import SplitStepSourceObservation, SplitStepWaiting
     from ._step_store import SqlStepStore
     from pydantic_ai_harness.step_persistence import ContinuableSnapshot
+
+_logger = environ.get_logger("ai.persistence.session_sql")
 
 
 SESSION_TABLE = "ai_sessions"
@@ -375,7 +381,10 @@ class SqlSessionTurnReader:
                 ).where(columns.scope_key == self._scope, tuple_(columns.session_key, columns.turn_id).in_(sorted(omitted))))
                 restored = {(row["session_key"], row["turn_id"]): row["prompt"] for row in full}
                 if restored.keys() != omitted or any(not isinstance(value, str) for value in restored.values()):
-                    raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The retained session prompts are incomplete")
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR, "The retained session prompts are incomplete",
+                        safe_details={"phase": "session_history", "reason": "retained_prompt_missing_or_invalid"},
+                    )
                 rows = tuple({**row, "prompt": restored[(row["session_key"], row["turn_id"])]}
                              if row.get("omitted_prompt_chars") is not None else row for row in rows)
             selected = rows[:body_limit]
@@ -482,9 +491,15 @@ class SqlSessionTurnReader:
             try:
                 (root, refs), encoded = next(loaded)
             except (StopIteration, ValueError) as error:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_history", "reason": "transcript_reference_missing_or_invalid"},
+                ) from error
             if len(encoded) != root.count:
-                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "session_history", "reason": "transcript_count_mismatch"},
+                )
             messages = []
             for body in encoded:
                 parts = decode_model_messages(body)
@@ -591,7 +606,7 @@ class SqlSessionTurnReader:
         return {**self._session_values(key.session_id), "turn_id": self._key(key.turn_id, NATIVE_TURN_ID_MAX_BYTES)}
 
     async def get_session(self, session_id: str) -> RowMapping | None:
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(
                 self._sessions.select().filter_by(**self._session_values(session_id)),
             )).mappings().one_or_none()
@@ -609,11 +624,11 @@ class SqlSessionTurnReader:
         statement = self._sessions.select().add_columns(exists.label("has_request")).filter_by(
             **self._session_values(session_id),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(statement)).mappings().one_or_none()
 
     async def get_turn(self, key: SessionTurnKey) -> RowMapping | None:
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(self._turns.select().filter_by(**self._turn_values(key)))).mappings().one_or_none()
 
     async def _linked_graph_turn(
@@ -632,7 +647,7 @@ class SqlSessionTurnReader:
             return (await connection.execute(statement)).one_or_none()
 
         if transaction is None:
-            async with self._context.engine.connect() as connection:
+            async with self._context.read_connection("session.read") as connection:
                 linked = await read(connection)
         else:
             linked = await transaction.run_sql(self._context, read)
@@ -662,7 +677,7 @@ class SqlSessionTurnReader:
             rows.scope_key == self._scope, rows.turn_id == self._key(execution_id, NATIVE_TURN_ID_MAX_BYTES),
             rows.request_json["graph_execution"].as_string().is_not(None),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).mappings().one_or_none()
         if row is None:
             return None
@@ -803,7 +818,7 @@ class SqlSessionTurnReader:
             columns.session_key == self._key(session_id, TURN_SESSION_MAX_BYTES),
             columns.request_key == self._key(request_key, SESSION_REQUEST_KEY_MAX_BYTES),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(statement)).mappings().one_or_none()
 
     async def read_native_admission_input(self, row: RowMapping, turn_id: str) -> StoredUserInput | None:
@@ -878,7 +893,7 @@ class SqlSessionTurnReader:
             statement = statement.where(columns.session_key >= lower, columns.session_key < upper)
         if before is not None:
             statement = statement.where(columns.id < before)
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return tuple((await connection.execute(statement.order_by(columns.id.desc()).limit(limit))).mappings())
 
     async def turn_page(
@@ -1617,7 +1632,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
         statement = select(columns.generation, columns.state, columns.split_source_receipt).where(
             *(columns[name] == value for name, value in self._turn_values(key).items()),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).one_or_none()
         if row is None:
             return None
@@ -1636,7 +1651,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
         )).where(turns.state.in_(("waiting", "ready")), *(
             turns[name] == value for name, value in self._turn_values(key).items()
         ))
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).mappings().one_or_none()
         return None if row is None else CanonicalDeferredFrontier.from_json(key, row["generation"], row["result_json"])
 
@@ -1765,13 +1780,28 @@ class SqlSessionTurns(SqlSessionTurnReader):
         except AIError as error:
             if error.code is not ErrorCode.STORAGE_COMMIT_UNKNOWN:
                 raise
-            async with self._context.engine.connect() as connection:
-                if await matches(connection):
-                    return True
+            key = frontier.key
+            try:
+                async with self._context.read_connection("session.ready.readback") as connection:
+                    confirmed = await matches(connection)
+            except Exception as readback_error:
+                _logger.warning(
+                    "Session publication readback: turn=%r generation=%s operation=session.ready "
+                    "original_code=%s outcome=unavailable readback_error_type=%s",
+                    key.turn_id, frontier.generation, error.code.value, type(readback_error).__name__,
+                )
+                raise
+            log = _logger.debug if confirmed else _logger.warning
+            log(
+                "Session publication readback: turn=%r generation=%s operation=session.ready original_code=%s outcome=%s",
+                key.turn_id, frontier.generation, error.code.value, "confirmed" if confirmed else "not_matched",
+            )
+            if confirmed:
+                return True
             raise
         if changed:
             return True
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return await matches(connection)
 
     async def confirms_split_waiting(self, frontier: CanonicalDeferredFrontier, *, receipt_id: str) -> bool:
@@ -1779,7 +1809,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
         statement = self._split_deferred_projection(
             frontier, receipt=receipt_id.encode("utf-8"), state="waiting",
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).one_or_none()
         return row is not None and CanonicalDeferredFrontier.from_json(
             frontier.key, frontier.generation, row[0],
@@ -2033,7 +2063,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
         statement = select(turns.c.id).filter_by(
             **self._turn_values(key), generation=generation, state="accepted",
         ).where(turns.c.lease_until > self._now)
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(statement)).scalar_one_or_none() is not None
 
     async def renew(self, key: SessionTurnKey, *, generation: int, lease_seconds: int) -> bool:
@@ -2106,7 +2136,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
                 owner.scope_key == cols.scope_key, owner.session_key == cols.session_key,
                 owner.active_turn_id == cols.turn_id,
             ).exists())
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(query)).one_or_none()
         if row is None:
             return None
@@ -2184,7 +2214,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
         statement = self._split_deferred_projection(expected, receipt=receipt, state="ready").where(
             self._turns.c.lease_until.is_(None),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).one_or_none()
         if row is None:
             return None
@@ -2212,7 +2242,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
             turns.generation == generation, turns.state == "accepted", turns.lease_until <= self._now,
             turns.split_source_receipt == receipt_id.encode("utf-8"),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).one_or_none()
         if row is None or row[0] is None:
             return None
@@ -2268,7 +2298,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
             cols.generation == generation, cols.state == "accepted", cols.lease_until > self._now,
             cols.split_source_receipt == receipt_id.encode("utf-8"),
         )
-        async with self._context.engine.connect() as connection:
+        async with self._context.read_connection("session.read") as connection:
             row = (await connection.execute(statement)).one_or_none()
         return (False, None) if row is None else (True, SessionInstructionFrontier.from_json(row[0]))
 

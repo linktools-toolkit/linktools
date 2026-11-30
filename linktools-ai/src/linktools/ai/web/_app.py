@@ -1221,18 +1221,18 @@ class _Console:
         return _json({"items": values})
 
 
-def _operation_id(request: Request, error: AIError) -> str:
-    return error.operation_id or request.scope.get("state", {}).get("operation_id") or request.path_params.get("execution_id", "web")
+def _operation_id(request: Request, error: AIError | None = None) -> str:
+    return (error.operation_id if error is not None else None) or request.scope.get("state", {}).get("operation_id") or request.path_params.get("execution_id", "web")
 
 
 def _debug_error(request: Request, error: AIError) -> None:
     if environ.debug:
         state = request.scope.get("state", {})
         _logger.debug(
-            "Web request failed: path=%s phase=%s code=%s operation_id=%s field=%r reason=%r wire_type=%s missing_fields=%s",
+            "Web request failed: path=%s phase=%s code=%s operation_id=%s field=%r reason=%r wire_type=%s missing_fields=%s error_phase=%r",
             request.url.path, state.get("phase", "request"), error.code.value, _operation_id(request, error),
             error.safe_details.get("field"), error.safe_details.get("reason"),
-            error.safe_details.get("wire_type"), error.safe_details.get("missing_fields"),
+            error.safe_details.get("wire_type"), error.safe_details.get("missing_fields"), error.safe_details.get("phase"),
         )
 
 
@@ -1260,7 +1260,16 @@ async def _error(request: Request, error: Exception) -> Response:
         return _json({"code": "REQUEST_BODY_TOO_LARGE", "message": "The request exceeds the upload limit"}, 413)
     if isinstance(error, (TypeError, ValueError, KeyError)):
         return _json({"error_code": "REQUEST_FIELD_INVALID", "message": "Check the request fields and paging parameters"}, 400)
-    _logger.error("Web request failed: path=%s error_type=%s", request.url.path, type(error).__name__)
+    frame = error.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    _logger.error(
+        "Web request failed: path=%s operation_id=%r phase=%s error_type=%s at=%s:%s",
+        request.url.path, _operation_id(request), request.scope.get("state", {}).get("phase", "request"),
+        type(error).__name__,
+        frame.tb_frame.f_globals.get("__name__", "?") if frame is not None else "unknown",
+        frame.tb_lineno if frame is not None else 0,
+    )
     return _json({"error_code": "INTERNAL_ERROR"}, 500)
 
 

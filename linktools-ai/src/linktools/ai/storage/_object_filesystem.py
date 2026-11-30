@@ -334,7 +334,11 @@ def _publish_filesystem_object(
         sync_directory(destination.parent)
     except BaseException as error:
         if published:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "object_publish", "reason": "directory_sync_failed",
+                              "errno": error.errno if isinstance(error, OSError) else None},
+            ) from error
         raise
     return False
 
@@ -374,17 +378,25 @@ def _delete_filesystem_object(root: Path, destination: Path) -> bool:
         f"{destination.parent.name}-{destination.name}-{uuid4().hex}"
     )
     moved = False
+    phase = "rename"
     try:
         os.replace(destination, tombstone)
         moved = True
+        phase = "directory_sync"
         sync_directory(destination.parent)
         sync_directory(trash_root)
+        phase = "tombstone_cleanup"
         shutil.rmtree(tombstone)
+        phase = "tombstone_sync"
         sync_directory(trash_root)
         return True
     except BaseException as error:
         if moved:
-            raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "object_delete", "reason": phase,
+                              "errno": error.errno if isinstance(error, OSError) else None},
+            ) from error
         raise
 
 
@@ -398,7 +410,10 @@ def _cleanup_tombstones(root: Path) -> None:
             _remove_tree_if_exists(path)
         sync_directory(trash_root)
     except OSError as error:
-        raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED) from error
+        raise AIError(
+            ErrorCode.STORAGE_RECOVERY_REQUIRED,
+            safe_details={"phase": "object_initialize", "reason": "tombstone_cleanup_failed", "errno": error.errno},
+        ) from error
 
 
 def _read_filesystem_metadata(
@@ -416,7 +431,14 @@ def _read_filesystem_metadata(
     try:
         value = json.loads(metadata.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR) from error
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={
+                "phase": "object_metadata",
+                "reason": "metadata_read_failed" if isinstance(error, OSError) else "metadata_encoding_invalid",
+                "errno": error.errno if isinstance(error, OSError) else None,
+            },
+        ) from error
     if not isinstance(value, Mapping) or set(value) != {
         "version",
         "key",

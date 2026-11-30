@@ -6,8 +6,8 @@ import asyncio
 import sqlite3
 import sys
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from operator import index
 from pathlib import Path
@@ -22,6 +22,9 @@ from ._sqlite_owner import _LOCAL_PROFILE, _SqliteFileOwner, _connection_file, _
 from ._dialects import (
     _SQLITE_BUSY_TIMEOUT_MS,
     _is_sqlite_busy,
+    _original_sql_error,
+    _read_mysql_errno,
+    _read_sqlstate,
     SqlAlchemyDialect,
     SqlTransactionDisposition,
     SqlTransactionPhase,
@@ -62,6 +65,64 @@ class SqlStorageContext:
     _engine_configured: bool = field(default=False, init=False, repr=False)
     _validated_metadata: "MetaData | None" = field(default=None, init=False, repr=False)
 
+    @contextmanager
+    def observe_failure(self, domain: str, phase: str) -> Iterator[None]:
+        """Report SQL errors at their I/O boundary without changing propagation."""
+        from sqlalchemy.exc import SQLAlchemyError
+
+        try:
+            yield
+        except (SQLAlchemyError, sqlite3.Error, TimeoutError) as error:
+            self._log_failure(error, domain=domain, phase=phase)
+            raise
+
+    def read_connection(self, domain: str) -> "AbstractAsyncContextManager[AsyncConnection]":
+        """Observe connection checkout, reads, and resource return separately."""
+        return self.read_resource(self.engine.connect(), domain)
+
+    @asynccontextmanager
+    async def read_resource(
+        self, resource: AbstractAsyncContextManager[ValueT], domain: str, *,
+        enter: str = "connect", exit: str = "close",
+    ) -> AsyncIterator[ValueT]:
+        with self.observe_failure(domain, enter):
+            value = await resource.__aenter__()
+        try:
+            with self.observe_failure(domain, "read"):
+                yield value
+        except BaseException:
+            with self.observe_failure(domain, exit):
+                suppressed = await resource.__aexit__(*sys.exc_info())
+            if not suppressed:
+                raise
+        else:
+            with self.observe_failure(domain, exit):
+                await resource.__aexit__(None, None, None)
+
+    def _log_failure(
+        self, error: BaseException, *, domain: str, phase: str,
+        outcome: str = "failed", attempt: int | None = None, started: float | None = None,
+    ) -> None:
+        dialect = self.dialect.name
+        original = _original_sql_error(error)
+        sqlite_code = getattr(original, "sqlite_errorcode", None) if isinstance(original, sqlite3.Error) else None
+        sqlite_name = getattr(original, "sqlite_errorname", None) if isinstance(original, sqlite3.Error) else None
+        sqlstate = _read_sqlstate(original) if dialect == "postgresql" and original is not error else None
+        if sqlstate is not None and not (len(sqlstate) == 5 and sqlstate.isascii() and sqlstate.isalnum()):
+            sqlstate = None
+        log = _logger.warning if outcome == "retrying" else _logger.error
+        log(
+            "SQL storage failure: domain=%s dialect=%s phase=%s outcome=%s attempt=%s "
+            "duration_ms=%s error_type=%s driver_error_type=%s connection_invalidated=%s "
+            "sqlite_errorcode=%s sqlite_errorname=%s mysql_errno=%s sqlstate=%s",
+            domain, dialect, phase, outcome, attempt,
+            None if started is None else round((monotonic() - started) * 1000, 3),
+            type(error).__name__, type(original).__name__, _connection_invalidated(error),
+            sqlite_code, sqlite_name,
+            _read_mysql_errno(original) if dialect == "mysql" and original is not error else None,
+            sqlstate,
+        )
+
     async def initialize(self, *, metadata: "MetaData | None" = None) -> None:
         async with self._initialize_lock:
             if self._closed:
@@ -69,10 +130,12 @@ class SqlStorageContext:
             if not self._engine_configured:
                 if self.owns_engine:
                     attach_sql_observation(self.engine)
-                await self.dialect.configure_engine(self.engine)
+                with self.observe_failure("storage.initialize", "configure"):
+                    await self.dialect.configure_engine(self.engine)
                 self._engine_configured = True
             if metadata is not None and metadata is not self._validated_metadata:
-                await _validate_sql_schema(self.engine, metadata)
+                with self.observe_failure("storage.initialize", "validate_schema"):
+                    await _validate_sql_schema(self.engine, metadata)
                 self._validated_metadata = metadata
         _logger.debug(
             "SQL context initialized: dialect=%s owns_engine=%s metadata=%s",
@@ -95,7 +158,8 @@ class SqlStorageContext:
                     await _finish_owned_io(asyncio.create_task(session.close()))
                     self._local_mutations.pop(session)
                 if self.owns_engine:
-                    await self.engine.dispose()
+                    with self.observe_failure("storage.close", "dispose"):
+                        await self.engine.dispose()
                 if self._sqlite_owner is not None:
                     await self._sqlite_owner.close()
             except BaseException:
@@ -138,7 +202,7 @@ class SqlStorageContext:
         if self._sqlite_owner is not None:
             self._sqlite_owner.require_open()
         if self.engine.dialect.name == "sqlite" or self._sqlite_owner is not None:
-            async with self.engine.connect() as connection:
+            async with self.read_connection("storage.write_access") as connection:
                 await require_sqlite_write(connection, self._sqlite_owner)
 
     async def run_statement(self, operation: Awaitable[ValueT]) -> ValueT:
@@ -184,8 +248,9 @@ class SqlStorageContext:
         In-flight I/O is still settled, not cancelled when that window expires.
         A best-effort SQLite mutation can opt out of lock waits and retries.
         """
-        from sqlalchemy.exc import DBAPIError
+        from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
+        sql_failures = (SQLAlchemyError, sqlite3.Error, TimeoutError)
         sqlite_nowait = sqlite_nowait and self.dialect.single_writer
         if sqlite_nowait:
             retry_limit = 1
@@ -196,6 +261,7 @@ class SqlStorageContext:
         started = monotonic()
         busy_deadline = started + _SQLITE_BUSY_TIMEOUT_MS / 1000
         busy_error: BaseException | None = None
+        busy_phase = "body"
         retry_delay = 0.005
         attempt = -1
 
@@ -218,10 +284,14 @@ class SqlStorageContext:
                 if busy_error is not None:
                     remaining = busy_deadline - monotonic()
                     if remaining <= 0:
+                        self._log_failure(busy_error, domain=domain, phase=busy_phase,
+                                          attempt=attempt, started=started)
                         raise busy_error
                     delay = min(delay, remaining)
                 await asyncio.sleep(delay)
                 if busy_error is not None and monotonic() >= busy_deadline:
+                    self._log_failure(busy_error, domain=domain, phase=busy_phase,
+                                      attempt=attempt, started=started)
                     raise busy_error
                 busy_error = None
                 retry_delay = min(retry_delay * 2, 0.05)
@@ -231,7 +301,8 @@ class SqlStorageContext:
                 self._sqlite_owner.require_open()
             async with AsyncExitStack() as resources:
                 if sqlite_nowait:
-                    connection = await resources.enter_async_context(self._sqlite_nowait_connection())
+                    with self.observe_failure(domain, "connect"):
+                        connection = await resources.enter_async_context(self._sqlite_nowait_connection())
                     session = self.sessions(bind=connection)
                 else:
                     session = self.sessions()
@@ -240,15 +311,19 @@ class SqlStorageContext:
                     self._local_mutations[session] = True
                 entered = False
                 try:
-                    await transaction.__aenter__()
+                    with self.observe_failure(domain, "begin"):
+                        await transaction.__aenter__()
                     entered = True
+                    phase = "connect"
                     try:
                         if self.engine.dialect.name == "sqlite" or self._sqlite_owner is not None:
                             await require_sqlite_write(await session.connection(), self._sqlite_owner)
+                        phase = "begin"
                         if self.dialect.single_writer:
                             # SQLite's legacy driver otherwise defers BEGIN until the
                             # first write, allowing prerequisite reads to disagree.
                             await self.dialect.begin_consistent_read(session)
+                        phase = "body"
                         result = await callback(session)
                     except BaseException as error:
                         _release_sqlite_error_frames(error)
@@ -258,15 +333,16 @@ class SqlStorageContext:
                                            error, phase=SqlTransactionPhase.BODY,
                                            connection_invalidated=_connection_invalidated(error),
                                        ))
-                        await transaction.__aexit__(*sys.exc_info())
+                        with self.observe_failure(domain, "rollback"):
+                            await transaction.__aexit__(*sys.exc_info())
                         if disposition is SqlTransactionDisposition.RETRYABLE_ABORTED and can_retry(error):
-                            _logger.warning(
-                                "retrying SQL mutation after aborted body: domain=%s dialect=%s attempt=%s",
-                                domain,
-                                self.dialect.name,
-                                attempt + 1,
-                            )
+                            busy_phase = phase
+                            self._log_failure(error, domain=domain, phase=phase, outcome="retrying",
+                                              attempt=attempt + 1, started=started)
                             continue
+                        if isinstance(error, sql_failures):
+                            self._log_failure(error, domain=domain, phase=phase,
+                                              attempt=attempt + 1, started=started)
                         raise
                     try:
                         await transaction.__aexit__(None, None, None)
@@ -278,23 +354,17 @@ class SqlStorageContext:
                             connection_invalidated=_connection_invalidated(error),
                         )
                         if disposition is SqlTransactionDisposition.RETRYABLE_ABORTED and can_retry(error):
-                            _logger.warning(
-                                "retrying SQL mutation after aborted commit: domain=%s dialect=%s attempt=%s",
-                                domain,
-                                self.dialect.name,
-                                attempt + 1,
-                            )
+                            busy_phase = "commit"
+                            self._log_failure(error, domain=domain, phase="commit", outcome="retrying",
+                                              attempt=attempt + 1, started=started)
                             continue
                         if disposition is SqlTransactionDisposition.COMMIT_UNKNOWN:
-                            _logger.error(
-                                "SQL mutation commit outcome unknown: domain=%s dialect=%s "
-                                "attempt=%s duration_ms=%.3f outcome=unknown",
-                                domain,
-                                self.dialect.name,
-                                attempt + 1,
-                                (monotonic() - started) * 1000,
-                            )
+                            self._log_failure(error, domain=domain, phase="commit", outcome="unknown",
+                                              attempt=attempt + 1, started=started)
                             raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN) from error
+                        if isinstance(error, sql_failures):
+                            self._log_failure(error, domain=domain, phase="commit",
+                                              attempt=attempt + 1, started=started)
                         raise
                     _logger.debug(
                         "SQL mutation committed: domain=%s dialect=%s attempt=%s duration_ms=%.3f outcome=committed",
@@ -307,13 +377,16 @@ class SqlStorageContext:
                 finally:
                     try:
                         if not entered:
-                            await transaction.__aexit__(*sys.exc_info())
+                            with self.observe_failure(domain, "rollback"):
+                                await transaction.__aexit__(*sys.exc_info())
                     finally:
                         if self._sqlite_owner is None:
-                            await session.close()
+                            with self.observe_failure(domain, "close"):
+                                await session.close()
                         else:
                             try:
-                                await _finish_owned_io(asyncio.create_task(session.close()))
+                                with self.observe_failure(domain, "close"):
+                                    await _finish_owned_io(asyncio.create_task(session.close()))
                             except BaseException:
                                 self._local_mutations[session] = False
                                 raise

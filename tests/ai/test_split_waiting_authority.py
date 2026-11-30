@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """The split waiting handoff only grants its original durable source pin."""
 
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,7 +20,10 @@ from .test_session_turn_sql import accept
 
 
 @pytest.mark.asyncio
-async def test_split_waiting_adopts_only_its_settled_source_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("readback", ["ordinary", "confirmed", "timeout"])
+async def test_split_waiting_adopts_only_its_settled_source_once(
+    tmp_path: Path, monkeypatch, caplog, readback,
+) -> None:
     key = SessionTurnKey("chat", "turn")
     waiting = SplitStepWaiting("approval", "operation", "approval", 1)
     frontier = CanonicalDeferredFrontier.from_split_waiting(key, checkpoint_id="wait", waiting=waiting)
@@ -61,7 +65,36 @@ async def test_split_waiting_adopts_only_its_settled_source_once(tmp_path: Path)
             assert await owner._write(lambda db: source.mark_waiting_ready(db, parked))
             ready = await owner._read_pin(identity)
             assert ready == replace(parked, phase="ready")
-            assert await turns.publish_split_ready(frontier, source=ready)
+            if readback != "ordinary":
+                context_type = type(turns._context)
+                run_mutation = context_type.run_mutation
+                read_connection = context_type.read_connection
+
+                async def lost_ack(context, callback, **options):
+                    result = await run_mutation(context, callback, **options)
+                    if options["domain"] == "session.ready":
+                        raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
+                    return result
+
+                @asynccontextmanager
+                async def timed_read(context, domain):
+                    if domain == "session.ready.readback":
+                        raise TimeoutError("private readback detail")
+                    async with read_connection(context, domain) as connection:
+                        yield connection
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(context_type, "run_mutation", lost_ack)
+                    if readback == "timeout":
+                        patch.setattr(context_type, "read_connection", timed_read)
+                        with pytest.raises(TimeoutError):
+                            await turns.publish_split_ready(frontier, source=ready)
+                        assert "original_code=STORAGE_COMMIT_UNKNOWN outcome=unavailable readback_error_type=TimeoutError" in caplog.text
+                        assert "private readback detail" not in caplog.text
+                    else:
+                        assert await turns.publish_split_ready(frontier, source=ready)
+            else:
+                assert await turns.publish_split_ready(frontier, source=ready)
             assert await turns.read_split_ready_frontier(key, source=ready) == frontier
 
             for invalid_source in (replace(ready, generation=2), replace(ready, pin=foreign_pin)):

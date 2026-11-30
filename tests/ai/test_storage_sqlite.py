@@ -10,7 +10,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.storage import create_sql_storage_context
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -186,12 +186,88 @@ async def test_sqlite_mutation_log_reports_native_error_without_statement(tmp_pa
             if native_name is not None:
                 assert native_name == "SQLITE_READONLY"
             messages = [r.getMessage() for r in caplog.records
-                        if r.getMessage().startswith("SQL Runtime storage mutation error mapped:")]
+                        if r.getMessage().startswith("SQL storage failure:")]
             assert len(messages) == 1
+            assert "domain=runtime.state.group dialect=sqlite phase=body outcome=failed" in messages[0]
             assert f"sqlite_errorcode={native_code} sqlite_errorname={native_name}" in messages[0]
             assert "private-sql-marker" not in messages[0]
             assert str(original) not in messages[0]
         finally:
             await store.close()
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_read_logs_driver_identity_without_statement(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'read.db'}")
+    context = create_sql_storage_context(engine)
+    try:
+        with pytest.raises(OperationalError):
+            async with context.read_connection("session.read") as connection:
+                await connection.exec_driver_sql("select * from private_table_marker")
+        messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 1
+        assert "domain=session.read dialect=sqlite phase=read" in messages[0]
+        assert "sqlite_errorcode=1 sqlite_errorname=SQLITE_ERROR" in messages[0]
+        assert "private_table_marker" not in messages[0]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_unknown_commit_keeps_original_exception_and_safe_log(tmp_path, caplog) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'commit.db'}")
+    context = create_sql_storage_context(engine)
+    original = sqlite3.OperationalError("private driver text")
+    failure = OperationalError("private SQL", ("private parameter",), original, connection_invalidated=True)
+
+    def fail_commit(_connection):
+        raise failure
+
+    async def write(session):
+        await session.execute(text("CREATE TABLE example(id INTEGER PRIMARY KEY)"))
+
+    try:
+        await context.initialize()
+        event.listen(engine.sync_engine, "commit", fail_commit)
+        with pytest.raises(AIError) as raised:
+            await context.run_mutation(write, domain="session.ready")
+        assert raised.value.code is ErrorCode.STORAGE_COMMIT_UNKNOWN
+        assert raised.value.__cause__ is failure
+        messages = [r.getMessage() for r in caplog.records if r.getMessage().startswith("SQL storage failure:")]
+        assert len(messages) == 1
+        assert "domain=session.ready dialect=sqlite phase=commit outcome=unknown attempt=1" in messages[0]
+        assert "connection_invalidated=True" in messages[0]
+        assert "private" not in messages[0]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "driver, dialect, expected",
+    [("pymysql.err", "mysql", "mysql_errno=1213"), ("asyncpg.exceptions", "postgresql", "sqlstate=40001")],
+)
+async def test_sql_failure_reports_driver_code_without_message(driver, dialect, expected, caplog) -> None:
+    from linktools.ai.storage import MySQLDialect, PostgreSQLDialect
+
+    module = pytest.importorskip(driver)
+    engine = create_async_engine("sqlite+aiosqlite://")
+    context = create_sql_storage_context(engine)
+    if dialect == "mysql":
+        context.dialect = MySQLDialect()
+        original = module.OperationalError(1213, "private driver detail")
+    else:
+        context.dialect = PostgreSQLDialect()
+        original = module.SerializationError("private driver detail")
+    failure = OperationalError("private statement", ("private parameter",), original)
+    try:
+        with pytest.raises(OperationalError) as raised:
+            with context.observe_failure("storage.initialize", "configure"):
+                raise failure
+        assert raised.value is failure
+        assert expected in caplog.text
+        assert "private" not in caplog.text
     finally:
         await engine.dispose()

@@ -1796,7 +1796,11 @@ class LocalTaskGraphLauncher:
             cause = (
                 error
                 if isinstance(error, AIError)
-                else AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+                else AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "execution_result_settlement",
+                                  "reason": "unexpected_readback_error", "error_type": type(error).__name__},
+                )
             )
             await self._defer_waiting_recovery(
                 run,
@@ -1912,11 +1916,13 @@ class LocalTaskGraphLauncher:
             expected_fence=expected_fence,
         )
         _logger.warning(
-            "waiting task graph requires recovery: graph=%s node=%s execution=%s code=%s",
+            "waiting task graph requires recovery: graph=%s node=%s execution=%s code=%s phase=%r reason=%r",
             graph_id,
             node.node_id,
             execution_id,
             code.value,
+            cause.safe_details.get("phase"),
+            cause.safe_details.get("reason"),
         )
         await self._notify(run)
 

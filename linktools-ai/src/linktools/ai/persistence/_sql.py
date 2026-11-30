@@ -855,8 +855,9 @@ class SqlStateStorageGroup:
         active = active_state_transaction(members[0])
         if active is not None:
             return await fn(active_state_group_transaction(self, members, writable=False))
-        async with self._session() as session:
-            async with session.begin():
+        domain = "runtime.state.group.read"
+        async with self._session(domain=domain) as session:
+            async with self._context.read_resource(session.begin(), domain, enter="begin", exit="settle"):
                 await self._context.dialect.begin_consistent_read(session)
                 clock = _SqlTransactionClock(session, self._context)
                 transactions = self._create_transactions(members, session, clock)
@@ -1013,28 +1014,19 @@ class SqlStateStorageGroup:
             else:
                 code = ErrorCode.INTERNAL_ERROR
 
-            frame = error.__traceback__
-            while frame is not None and frame.tb_next is not None:
-                frame = frame.tb_next
-            location = (
-                "unknown" if frame is None else
-                f"{frame.tb_frame.f_globals.get('__name__', '?')}:"
-                f"{frame.tb_frame.f_code.co_name}:{frame.tb_lineno}"
-            )
-            original = (
-                error.orig
-                if isinstance(error, DBAPIError) and self._context.dialect.name == "sqlite"
-                else None
-            )
-            _logger.error(
-                "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s "
-                "sqlite_errorcode=%s sqlite_errorname=%s",
-                type(error).__name__,
-                code.value,
-                location,
-                getattr(original, "sqlite_errorcode", None),
-                getattr(original, "sqlite_errorname", None),
-            )
+            if not isinstance(error, (SQLAlchemyError, TimeoutError)):
+                frame = error.__traceback__
+                while frame is not None and frame.tb_next is not None:
+                    frame = frame.tb_next
+                location = (
+                    "unknown" if frame is None else
+                    f"{frame.tb_frame.f_globals.get('__name__', '?')}:"
+                    f"{frame.tb_frame.f_code.co_name}:{frame.tb_lineno}"
+                )
+                _logger.error(
+                    "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s",
+                    type(error).__name__, code.value, location,
+                )
             if code is ErrorCode.INTERNAL_ERROR:
                 raise AIError(
                     code,
@@ -1064,12 +1056,13 @@ class SqlStateStorageGroup:
                 observers.clear()
 
     @asynccontextmanager
-    async def _session(self):
+    async def _session(self, *, domain: str = "runtime.state.group.read"):
         session = self._context.sessions()
         try:
             yield session
         finally:
-            await session.close()
+            with self._context.observe_failure(domain, "close"):
+                await session.close()
 
     def _ensure_member(self, store: "SqlStateStore") -> None:
         if store.storage_group is not self:

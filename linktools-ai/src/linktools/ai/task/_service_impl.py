@@ -754,13 +754,8 @@ class DefaultTaskGraphService(TaskGraphService):
             AuthorizationAction.TASK_RUN,
             principal=request.principal,
         )
-        initial = await self._persistence.tasks.get_graph(
-            graph_id,
-            tenant_id=tenant_id,
-        )
-        if initial is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
         operation_id = request.idempotency_key
+        initial = await self._read_graph_for_recovery(graph_id, tenant_id, operation_id)
         existing = await self._persistence.operations.get(
             operation_id,
             tenant_id=tenant_id,
@@ -792,12 +787,7 @@ class DefaultTaskGraphService(TaskGraphService):
             graph_id,
             request_digest,
         )
-        view = await self._persistence.tasks.get_graph(
-            graph_id,
-            tenant_id=tenant_id,
-        )
-        if view is None:
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+        view = await self._read_graph_for_recovery(graph_id, tenant_id, operation_id)
         if operation.status is OperationStatus.SUCCEEDED:
             await self._arm_committed_graph_if_runnable(
                 graph_id,
@@ -1050,6 +1040,24 @@ class DefaultTaskGraphService(TaskGraphService):
             view.status.value,
         )
         return await self._result(view, tenant_id)
+
+    async def _read_graph_for_recovery(
+        self, graph_id: str, tenant_id: str, operation_id: str,
+    ) -> TaskGraphView:
+        try:
+            view = await self._persistence.tasks.get_graph(graph_id, tenant_id=tenant_id)
+        except Exception as error:
+            _logger.warning(
+                "Graph recovery readback: operation_id=%r graph=%r outcome=unavailable error_type=%s code=%s",
+                operation_id, graph_id, type(error).__name__, error.code.value if isinstance(error, AIError) else None,
+            )
+            raise
+        if view is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_recovery_readback", "reason": "graph_record_missing"},
+            )
+        return view
 
     async def _validated_recovery_admission(
         self,
@@ -2420,6 +2428,13 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id=tenant_id,
             )
         except Exception as reload_error:
+            _logger.warning(
+                "Graph cancel readback: operation_id=%r graph=%r outcome=unavailable "
+                "original_error_type=%s original_code=%s readback_error_type=%s readback_code=%s",
+                operation.operation_id, graph_id, type(error).__name__,
+                error.code.value if isinstance(error, AIError) else None, type(reload_error).__name__,
+                reload_error.code.value if isinstance(reload_error, AIError) else None,
+            )
             await self._record_effect_unknown(operation, tenant_id)
             if isinstance(error, AIError):
                 raise error
@@ -2433,7 +2448,10 @@ class DefaultTaskGraphService(TaskGraphService):
                 tenant_id,
                 ErrorCode.STORAGE_INTEGRITY_ERROR.value,
             )
-            raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_cancel_readback", "reason": "graph_record_missing"},
+            )
         if view.status is TaskStatus.RECOVERY_REQUIRED:
             try:
                 await self._cleanup_graph_runtime(
