@@ -135,17 +135,8 @@ Canonical Session phase logs are off unless enabled in Runtime defaults:
 features = RuntimeFeatures("application", defaults={"session": {"phase_logging": True}})
 ```
 
-For the built-in `ai-web` console, add the same opt-in to
-`.linktools/config.yaml` in the workspace:
-
-```yaml
-defaults:
-  session:
-    phase_logging: true
-```
-
-Restart the console after changing this setting. Use `false` or omit it to
-disable phase logging; global debug logging does not enable these samples.
+This option is set by the Runtime host. The built-in CLI does not read it
+from workspace configuration, and global debug logging does not enable it.
 
 Filter INFO records containing `Turn phase:` by `turn_id` and `generation`.
 For HTTP requests that have not yet been admitted, use `correlation_id` from

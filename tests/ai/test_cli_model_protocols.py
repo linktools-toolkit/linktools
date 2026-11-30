@@ -22,14 +22,11 @@ from tests.ai.test_model_protocols import response
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("enabled", (False, True))
-async def test_local_console_uses_only_the_configured_session_phase_logging(
-    tmp_path: Path, enabled: bool,
-) -> None:
+async def test_local_console_does_not_enable_phase_logging_from_workspace(tmp_path: Path) -> None:
     workspace_path = tmp_path / ".linktools"
     workspace_path.mkdir()
     (workspace_path / "config.yaml").write_text(
-        f"defaults:\n  session:\n    phase_logging: {json.dumps(enabled)}\n"
+        "defaults:\n  session:\n    phase_logging: true\n"
         "  execution:\n    retain_history: false\n    checkpoints: false\n",
         encoding="utf-8",
     )
@@ -38,11 +35,11 @@ async def test_local_console_uses_only_the_configured_session_phase_logging(
     binding = _ModelOptions.load(workspace, args).create_model_binding()
 
     async with _open_local_runtime(workspace, model=binding) as local:
-        assert local.runtime.sessions.turn_phase_logging is enabled
+        assert not local.runtime.sessions.turn_phase_logging
         features = local.runtime.features
         assert features is not None
         defaults = (await features.resolve()).defaults
-        assert defaults["session"] == {"phase_logging": enabled}
+        assert "session" not in defaults
         assert defaults["execution"] == {"retain_history": True, "checkpoints": True}
 
 
