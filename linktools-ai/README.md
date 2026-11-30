@@ -127,6 +127,33 @@ counts, observed tokens, and an admission deadline across the execution tree.
 See [shared run budgets](docs/run-budgets.md) for concurrency, unknown usage,
 continuation, and durable recovery guarantees.
 
+## Turn phase diagnostics
+
+Canonical Session phase logs are off unless enabled in Runtime defaults:
+
+```python
+features = RuntimeFeatures("application", defaults={"session": {"phase_logging": True}})
+```
+
+For the built-in `ai-web` console, add the same opt-in to
+`.linktools/config.yaml` in the workspace:
+
+```yaml
+defaults:
+  session:
+    phase_logging: true
+```
+
+Restart the console after changing this setting. Use `false` or omit it to
+disable phase logging; global debug logging does not enable these samples.
+
+Filter INFO records containing `Turn phase:` by `turn_id` and `generation`.
+For HTTP requests that have not yet been admitted, use `correlation_id` from
+the `http_accepted` line to find the request-body and attachment stages.
+CPU and RSS are process-wide samples; concurrent requests contribute to the
+same process CPU delta. RSS is available on Linux. Phase records contain
+no prompt, attachment body, file path, tool arguments or model output.
+
 ## Runtime-wide capabilities
 
 Register native Pydantic AI behavior through the same `RuntimeFeatures` used for

@@ -273,7 +273,12 @@ async def _open_local_runtime(
                 raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await super().authorize(principal, action, resource)
 
-    features = RuntimeFeatures("workspace", defaults={"execution": {"retain_history": True, "checkpoints": True}})
+    defaults: dict[str, JsonValue] = {"execution": {"retain_history": True, "checkpoints": True}}
+    workspace_defaults = workspace.config.get("defaults")
+    session_defaults = workspace_defaults.get("session") if isinstance(workspace_defaults, dict) else None
+    if isinstance(session_defaults, dict) and "phase_logging" in session_defaults:
+        defaults["session"] = {"phase_logging": session_defaults["phase_logging"]}
+    features = RuntimeFeatures("workspace", defaults=defaults)
     features.model("default", model)
     features.capability(AssetCapability(_local_runtime_assets(workspace)))
     features.capability(FileSystemCapability(workspace))

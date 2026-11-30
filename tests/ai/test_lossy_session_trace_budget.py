@@ -86,3 +86,37 @@ async def test_trace_byte_limit_includes_stalled_inflight_batch(tmp_path: Path, 
             assert await asyncio.wait_for(appended.get(), 5) == "next"
         finally:
             await mailbox.close()
+
+
+@pytest.mark.asyncio
+async def test_trace_writer_uses_each_batch_correlation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    from dataclasses import replace
+
+    from linktools.ai.errors import error_log_scope
+    from linktools.ai.observe import turn_diagnostics
+
+    async def append(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
+        written.put_nowait(batch.capture.run.agent_run_id)
+
+    written: asyncio.Queue[str] = asyncio.Queue()
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(append))
+    caplog.set_level("INFO", logger=turn_diagnostics._logger.name)
+    mailbox = LossySessionTrace()
+    async with Persistence.open("trace", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as persistence:
+        archive = persistence.run_store.read_store(PersistenceDomain.TRACE)
+        with turn_diagnostics.turn_log_scope(True), error_log_scope("writer-host"):
+            try:
+                for name in ("first", "second"):
+                    assert mailbox.offer(archive, replace(_batch(name, b"fixture"), correlation_id=f"request-{name}"))
+                for name in ("first", "second"):
+                    assert await asyncio.wait_for(written.get(), 5) == name
+            finally:
+                await mailbox.close()
+    for name in ("first", "second"):
+        assert any("phase=trace_write status=completed" in record.getMessage()
+                   and f"turn_id={name!r}" in record.getMessage()
+                   and f"correlation_id=request-{name}" in record.getMessage()
+                   for record in caplog.records)
+    assert "correlation_id=writer-host" not in caplog.text

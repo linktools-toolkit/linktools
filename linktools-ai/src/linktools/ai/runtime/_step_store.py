@@ -3,6 +3,7 @@
 """Run-bound native storage view with Runtime's single tool-effect owner."""
 
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import TYPE_CHECKING, Protocol
 
@@ -18,6 +19,7 @@ from ._tool import RuntimeToolOperationBridge, ToolOperationBridge
 from ..core import ToolOperationStatus, deterministic_id
 from ..errors import AIError, ErrorCode
 from ..model.messages import native_checkpoint_messages
+from ..observe.turn_diagnostics import turn_phase
 from ..capability.steps import AtomicStepStore
 from ..persistence import MessageArchive, MessageSnapshot, SqlStepStore, StepWriteReceipt
 from ..persistence.runs import NativeCheckpoint
@@ -52,6 +54,7 @@ class RuntimeStepStore:
         self._working_set = working_set
         self._commit_boundary = commit_boundary
         self._canonical_turn_boundary = False
+        self._canonical_generation: int | None = None
         self._canonical_split_source: _CanonicalSplitStep | None = None
         self._interrupted_checkpoint: str | None = None
         self._split_resume_source: SplitStepSourceObservation | None = None
@@ -178,6 +181,7 @@ class RuntimeStepStore:
         store = cls(native, tool_operations, commit_boundary=commit, native_boundary=True,
                     output_retries_used=output_retries_used)
         store._canonical_turn_boundary = True
+        store._canonical_generation = generation
         store._canonical_split_source = split_source
         return store
 
@@ -283,9 +287,19 @@ class RuntimeStepStore:
             writer = (self._store.commit_step_receipt if isinstance(self._store, SqlStepStore)
                       else self._store.commit_step if isinstance(self._store, AtomicStepStore)
                       else self._commit_split_step)
-        stored_snapshot = None if snapshot is None else self._encode_snapshot(snapshot)
+        step_diagnostics = self._canonical_turn_boundary and snapshot is not None
+        if step_diagnostics:
+            turn_id = snapshot.run_id
+            generation = self._canonical_generation
+            with turn_phase("checkpoint_encode", turn_id=turn_id, generation=generation,
+                            step=snapshot.step_index, messages=len(snapshot.messages)):
+                stored_snapshot = self._encode_snapshot(snapshot)
+        else:
+            stored_snapshot = None if snapshot is None else self._encode_snapshot(snapshot)
         try:
-            receipt = await writer(run=run, events=events, snapshot=stored_snapshot)
+            with (turn_phase("checkpoint_commit", turn_id=turn_id, generation=generation, step=snapshot.step_index)
+                  if step_diagnostics else nullcontext()):
+                receipt = await writer(run=run, events=events, snapshot=stored_snapshot)
         except BaseException:
             if self._working_set is not None:
                 for run_id in {record.run_id for record in (run, snapshot, *events) if record is not None}:
@@ -372,7 +386,10 @@ class RuntimeStepStore:
         SDK hooks may mutate any nested message. This boundary is necessarily
         linear in the mutable history, unlike subsequent frozen storage operations.
         """
-        snapshot = replace(snapshot, messages=self._message_archive.snapshot(snapshot.messages))
+        with (turn_phase("checkpoint_capture", turn_id=snapshot.run_id, generation=self._canonical_generation,
+                         step=snapshot.step_index, messages=len(snapshot.messages))
+              if self._canonical_turn_boundary else nullcontext()):
+            snapshot = replace(snapshot, messages=self._message_archive.snapshot(snapshot.messages))
         if self._output_retries_used is not None:
             return NativeCheckpoint.from_snapshot(snapshot, output_retries_used=self._output_retries_used())
         return snapshot

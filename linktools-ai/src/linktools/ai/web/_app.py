@@ -30,6 +30,7 @@ from ..core import Page, Principal, PrincipalKind, PromptLimits
 from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError, error_log_scope, public_error_context
 from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
+from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..history import History
 from ..execution import ExecutionTreeEvent, ListExecutionRequest, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
 from ..session import CreateSessionRequest, ListSessionRequest
@@ -694,10 +695,23 @@ class _Console:
         if environ.debug:
             request.state.phase = "session.get"
         runtime = self.require_runtime()
+        if self.turn_sessions:
+            with turn_log_scope(runtime.sessions.turn_phase_logging):
+                return await self._session_action(request, runtime)
+        return await self._session_action(request, runtime)
+
+    async def _session_action(self, request: Request, runtime: Runtime) -> Response:
         session_id = _text(request.query_params, "session_id")
         action = request.path_params["action"]
         upload = runtime.sessions.turn_attachment_limits if self.turn_sessions and action == "messages" else None
-        payload = await _body(request, ordinary_turn=self.turn_sessions, upload=upload)
+        if self.turn_sessions and action in ("messages", "recover", "cancel"):
+            with turn_phase("http_body") as diagnostic:
+                payload = await _body(request, ordinary_turn=True, upload=upload)
+                if diagnostic is not None:
+                    raw_length = request.headers.get("content-length", "")
+                    diagnostic["declared_body_bytes"] = int(raw_length) if raw_length.isascii() and raw_length.isdigit() else None
+        else:
+            payload = await _body(request, ordinary_turn=self.turn_sessions, upload=upload)
         request_id = _text(payload, "request_id")
         request.state.operation_id = request_id
         if environ.debug:
@@ -716,16 +730,23 @@ class _Console:
                         ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                         safe_details={"phase": "session_message_admission", "reason": "attachment_upload_not_configured"},
                     )
-                prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.get("attachments", []), upload)
+                with turn_phase("http_input") as diagnostic:
+                    prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.get("attachments", []), upload)
+                    if diagnostic is not None:
+                        diagnostic["attachments"] = len(names)
+                        diagnostic["media_bytes"] = (0 if isinstance(prompt, str)
+                            else sum(len(item.data) for item in prompt if isinstance(item, BinaryContent)))
                 turn = await runtime.sessions.start_turn(
                     session_id, prompt, agent="default",
                     principal=self.principal, idempotency_key=request_id, thinking=payload.get("thinking"),
                     planning=planning, attachment_display_names=names,
                 )
                 turn_id = turn.key.turn_id
+                log_turn_event("http_accepted", turn_id=turn_id, generation=None, status="accepted")
                 return _json({"turn_id": turn_id}, 202)
             if action == "recover":
                 turn_id = _text(payload, "turn_id")
+                log_turn_event("http_recover", turn_id=turn_id, generation=None, status="requested")
                 try:
                     accepted = await runtime.sessions.recover_turn(
                         session_id, turn_id, principal=self.principal,
@@ -740,11 +761,14 @@ class _Console:
                         session_id, turn_id, principal=self.principal, mode="end",
                         expected_generation=generation,
                     )
+                log_turn_event("http_recover", turn_id=turn_id, generation=None, status="completed", accepted=accepted)
                 return _json({"accepted": accepted})
             if action == "cancel":
-                accepted = await runtime.sessions.cancel_turn(
-                    session_id, _text(payload, "turn_id"), principal=self.principal,
-                )
+                turn_id = _text(payload, "turn_id")
+                with turn_phase("http_cancel", turn_id=turn_id) as diagnostic:
+                    accepted = await runtime.sessions.cancel_turn(session_id, turn_id, principal=self.principal)
+                    if diagnostic is not None:
+                        diagnostic["accepted"] = accepted
                 return _json({"accepted": accepted})
             if action in {"update", "close", "fork"}:
                 revision = payload.get("expected_revision")

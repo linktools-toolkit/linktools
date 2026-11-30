@@ -25,6 +25,7 @@ from ..errors import AIError, ErrorCode
 from ..execution import ExecutionInputContext
 from ..inputs import stored_input_attachment_views, stored_user_input_view
 from ..model.messages import binary_content_usage, encode_model_messages, restore_turn_context
+from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..model import MaterializedUserContent, StoredUserInput, native_graph_input_content, normalize_input_files, validate_model_inputs
 from ..persistence.codec import decode_domain, encode_domain
 from ..persistence.contracts import ToolOperationRecord
@@ -203,7 +204,9 @@ class _RegenerableTurnRunner:
         ] | None = None,
         prepare_plan: Callable[[SessionTurnKey, int], PlanningStore] | None = None,
         prepare_budget: Callable[[SessionTurnKey, int], RunBudgetContext] | None = None,
+        phase_logging: bool = False,
     ) -> None:
+        self.phase_logging = phase_logging
         self._store = store
         self._executor = executor
         self._workspace = workspace
@@ -1083,11 +1086,14 @@ class _RegenerableTurnRunner:
             through = row["context_through"]
             session_context = request.get("session_context", "all")
             stored = self._stored_input(request)
-            history = await self._read_admitted_history(
-                key, context_from=row["context_from"], context_through=row["context_through"],
-                lineage=lineage, session_context=session_context,
-                prompt=prompt, stored=stored, compacted_context_turn=request.get("compacted_context_turn"),
-            )
+            with turn_phase("recover_history", turn_id=key.turn_id, generation=row["generation"]) as diagnostic:
+                history = await self._read_admitted_history(
+                    key, context_from=row["context_from"], context_through=row["context_through"],
+                    lineage=lineage, session_context=session_context,
+                    prompt=prompt, stored=stored, compacted_context_turn=request.get("compacted_context_turn"),
+                )
+                if diagnostic is not None:
+                    diagnostic["messages"] = len(history)
             frozen_binding = row["binding_json"]
             if frozen_binding is None:
                 raise AIError(
@@ -1180,7 +1186,8 @@ class _RegenerableTurnRunner:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "session_recovery", "reason": "saved_turn_input_decode_failed"},
                 ) from error
-            model_prompt = await self._restore_prompt(prompt, stored)
+            with turn_phase("recover_input", turn_id=key.turn_id, generation=generation):
+                model_prompt = await self._restore_prompt(prompt, stored)
             continuation = deferred_results = recover_native_results = None
             completed_checkpoint = False
             output_retries_used = 0
@@ -1411,7 +1418,11 @@ class _RegenerableTurnRunner:
             return True
 
         task = self._spawn_owned(recover, name="linktools-recover-regenerable-turn")
-        return await asyncio.shield(task)
+        with turn_log_scope(self.phase_logging), turn_phase("recover", turn_id=key.turn_id) as diagnostic:
+            accepted = await asyncio.shield(task)
+            if diagnostic is not None:
+                diagnostic["accepted"] = accepted
+            return accepted
 
     def _spawn_owned(
         self, operation: Callable[[], Coroutine[Any, Any, _T]], *, name: str,
@@ -1422,7 +1433,8 @@ class _RegenerableTurnRunner:
             raise AIError(ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED)
         coroutine = operation()
         try:
-            task = asyncio.create_task(coroutine, name=name)
+            with turn_log_scope(self.phase_logging):
+                task = asyncio.create_task(coroutine, name=name)
         except BaseException:
             coroutine.close()
             _TURN_SLOTS.release()
@@ -1455,13 +1467,16 @@ class _RegenerableTurnRunner:
 
         async def produce() -> None:
             try:
-                turn = await self.admit(
-                    key, revision=revision, through=through, request_key=request_key,
-                    prompt=prompt, binding=binding, context=context, thinking=thinking, cwd=cwd, files=files, lineage=lineage,
-                    session_context=session_context, mode=mode, planning=planning,
-                    explicit_agent_binding=explicit_agent_binding, budget=budget,
-                    attachment_display_names=attachment_display_names, instruction_scopes=instruction_scopes,
-                )
+                with turn_phase("admit", turn_id=key.turn_id, generation=1) as diagnostic:
+                    turn = await self.admit(
+                        key, revision=revision, through=through, request_key=request_key,
+                        prompt=prompt, binding=binding, context=context, thinking=thinking, cwd=cwd, files=files, lineage=lineage,
+                        session_context=session_context, mode=mode, planning=planning,
+                        explicit_agent_binding=explicit_agent_binding, budget=budget,
+                        attachment_display_names=attachment_display_names, instruction_scopes=instruction_scopes,
+                    )
+                    if diagnostic is not None:
+                        diagnostic["admitted"] = turn is not None
                 accepted.set_result(turn is not None)
                 if turn is not None:
                     self._admitted(turn)
@@ -1603,6 +1618,11 @@ class _RegenerableTurnRunner:
                         run, request = emission.payload.get("agent_run_seq"), emission.payload.get("tool_model_request_seq")
                         if type(run) is int and run > 0 and type(request) is int and request > 0:
                             notice["order"] = [run, request, item.position[1]]
+                    log_turn_event("tool", turn_id=fields["turn_id"], generation=fields["generation"],
+                                   status=item.status, error_code=None if error_code is None else error_code.value,
+                                   elapsed_ms=item.elapsed_ms,
+                                   message_seq=None if item.position is None else item.position[0],
+                                   part_index=None if item.position is None else item.position[1])
                     self._publish(session_id, notice)
                 elif (emission.event_type is ExecutionEventType.ASSISTANT_PART_COMPLETED
                       and isinstance(emission.payload, Mapping)):
@@ -1638,6 +1658,8 @@ class _RegenerableTurnRunner:
                                 reset_preview(key, attempt)
                         elapsed = ({"elapsed_ms": duration // 1_000_000}
                                    if status != "RUNNING" and type(duration) is int and duration >= 0 else {})
+                        log_turn_event("model", turn_id=fields["turn_id"], generation=fields["generation"],
+                                       status=status, model_request_seq=payload["model_request_seq"], **elapsed)
                         self._publish(session_id, {
                             **fields, "type": "progress",
                             "item": {"kind": "model", "key": key, "status": status, **elapsed},
@@ -1717,11 +1739,12 @@ class _RegenerableTurnRunner:
                     return
             self._gap(turn.key)
         finally:
-            if self._producers.get(turn.key) is producer:
-                self._producers.pop(turn.key, None)
-            if not producer.done():
-                producer.cancel()
-            await asyncio.gather(producer, return_exceptions=True)
+            with turn_phase("producer_join", turn_id=turn.key.turn_id, generation=turn.generation):
+                if self._producers.get(turn.key) is producer:
+                    self._producers.pop(turn.key, None)
+                if not producer.done():
+                    producer.cancel()
+                await asyncio.gather(producer, return_exceptions=True)
 
     @property
     def attachment_limits(self) -> PromptLimits:
@@ -1973,7 +1996,8 @@ class _RegenerableTurnRunner:
             # The payload already contains the ordered text and native content
             # metadata. Only retain the derived attachment summaries as a view.
             captured = replace(captured, view={"version": 1, "attachments": list(attachments)})
-            stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
+            with turn_phase("input_store", turn_id=key.turn_id, generation=1, media_bytes=media_bytes):
+                stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
             input_size, media_bytes = self._input_usage("", stored)
             request["input"] = encode_domain(stored)
             request["input_intent"] = self._input_materializer.intent(prompt, files).digest
@@ -1993,7 +2017,8 @@ class _RegenerableTurnRunner:
             input_size, media_bytes = self._input_usage(text, captured, content=model_prompt[:-1])
             if input_size > _CONTEXT_BYTES:
                 raise AIError(ErrorCode.PROMPT_TOO_LARGE)
-            stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
+            with turn_phase("input_store", turn_id=key.turn_id, generation=1, media_bytes=media_bytes):
+                stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
             if not stored.payload.object_refs():
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Attachment object storage is required")
             request["input"] = encode_domain(stored)
@@ -2025,11 +2050,14 @@ class _RegenerableTurnRunner:
         checkpoint = (None if native_step is None or split is not None
                       else native_step[0].store.canonical_context_checkpoint())
         compact = split is None and not lineage
-        context_from, history, interrupted, baseline, projection = await self._admission_history(
-            key, through=through, lineage=lineage, session_context=session_context,
-            remaining=_CONTEXT_BYTES - input_size, checkpoint=checkpoint,
-            remaining_media=self.attachment_limits.max_binary_input_bytes - media_bytes, allow_compaction=compact,
-        )
+        with turn_phase("history", turn_id=key.turn_id, generation=1) as diagnostic:
+            context_from, history, interrupted, baseline, projection = await self._admission_history(
+                key, through=through, lineage=lineage, session_context=session_context,
+                remaining=_CONTEXT_BYTES - input_size, checkpoint=checkpoint,
+                remaining_media=self.attachment_limits.max_binary_input_bytes - media_bytes, allow_compaction=compact,
+            )
+            if diagnostic is not None:
+                diagnostic["messages"] = len(history)
         if interrupted:
             request["previous_turn_interrupted"] = True
         if projection is not None:
@@ -2039,13 +2067,19 @@ class _RegenerableTurnRunner:
             if terminal_bytes < _TERMINAL_RESERVE:
                 raise AIError(ErrorCode.PROMPT_TOO_LARGE)
 
-        if not await self._store.accept(
-            key, expected_revision=revision, context_from=context_from, context_through=through,
-            request_key=request_key, request=request, binding=frozen_binding, lease_seconds=_LEASE_SECONDS,
-            **({} if run_budget is None else {"_budget": (run_budget.repository, budget)}),
-            **({} if scopes == instruction_scopes else {"_instruction_scopes": scopes}),
-        ):
-            return None
+        with turn_phase("admission_commit", turn_id=key.turn_id, generation=1,
+                        input_bytes=input_size, media_bytes=media_bytes, attachments=len(attachments)) as diagnostic:
+            if not await self._store.accept(
+                key, expected_revision=revision, context_from=context_from, context_through=through,
+                request_key=request_key, request=request, binding=frozen_binding, lease_seconds=_LEASE_SECONDS,
+                **({} if run_budget is None else {"_budget": (run_budget.repository, budget)}),
+                **({} if scopes == instruction_scopes else {"_instruction_scopes": scopes}),
+            ):
+                if diagnostic is not None:
+                    diagnostic["admitted"] = False
+                return None
+            if diagnostic is not None:
+                diagnostic["admitted"] = True
         if baseline is not None and checkpoint is not None:
             source_turn_id, seed_checkpoint_prefix = baseline
             if not native_step[0].store.inherit_canonical_context(key, source_turn_id) and seed_checkpoint_prefix is not None:
@@ -2177,18 +2211,25 @@ class _RegenerableTurnRunner:
         binding_refs=(), output_ref=None, usage: UsageMetrics | None = None,
         compacted_context: tuple[ModelMessage, ...] | None = None,
     ) -> bool:
-        split = turn.split_source
-        if split is None:
-            options = ({"transcript": transcript, "binding_refs": binding_refs, "output_ref": output_ref,
-                        "usage": usage, "compacted_context": compacted_context}
-                       if state == "succeeded" else {"result": result})
-            return await self._store.finish(
-                turn.key, generation=turn.generation, turn_no=turn.number, state=state, **options,
-            )
-        return await split.finish(
-            turn.key, generation=turn.generation, turn_no=turn.number, state=state,
-            result=result, transcript=transcript, binding_refs=binding_refs, output_ref=output_ref,
-        )
+        with turn_phase("settlement_commit", turn_id=turn.key.turn_id, generation=turn.generation) as diagnostic:
+            split = turn.split_source
+            if split is None:
+                options = ({"transcript": transcript, "binding_refs": binding_refs, "output_ref": output_ref,
+                            "usage": usage, "compacted_context": compacted_context}
+                           if state == "succeeded" else {"result": result})
+                committed = await self._store.finish(
+                    turn.key, generation=turn.generation, turn_no=turn.number, state=state, **options,
+                )
+            else:
+                committed = await split.finish(
+                    turn.key, generation=turn.generation, turn_no=turn.number, state=state,
+                    result=result, transcript=transcript, binding_refs=binding_refs, output_ref=output_ref,
+                )
+            if diagnostic is not None:
+                diagnostic["committed"] = committed
+            if committed:
+                log_turn_event("terminal", turn_id=turn.key.turn_id, generation=turn.generation, status=state)
+            return committed
 
     async def settle(
         self, turn: _AdmittedTurn, *, binding: AgentBinding, context: AgentContext[object],
@@ -2205,24 +2246,28 @@ class _RegenerableTurnRunner:
 
         structured = binding.output_binding.mode == "structured"
         model_prompt = turn.prompt if turn.model_prompt is None else turn.model_prompt
-        if (turn.native_step is not None and turn.split_source is None and not turn.completed_checkpoint):
-            compiled = binding.compiled_agent
-            wants_context = bool(compiled.selected_tools or compiled.selected_capabilities)
-            if isinstance(model_prompt, str) or wants_context:
-                context = replace(context, original_input=stored_user_input_view(
-                    self._input_materializer.capture(model_prompt),
-                ))
-            if wants_context:
-                # Derive the accepted view from the existing turn data, without
-                # persisting a second context. Live metadata stays separate.
-                admitted_metadata = (context.session_metadata if turn.original_session_metadata is None
-                                     else turn.original_session_metadata)
-                context = replace(context, input_context=ExecutionInputContext.from_messages(
-                    turn.history, session_metadata=admitted_metadata,
-                    repository_instructions=(None if turn.repository_instructions is None
-                                             else turn.repository_instructions.to_payload()),
-                    preload_skills=turn.preload_skill_inputs,
-                ))
+        with turn_phase("input_context", turn_id=turn.key.turn_id, generation=turn.generation,
+                        messages=len(turn.history), attachments=len(turn.attachments)) as diagnostic:
+            if (turn.native_step is not None and turn.split_source is None and not turn.completed_checkpoint):
+                compiled = binding.compiled_agent
+                wants_context = bool(compiled.selected_tools or compiled.selected_capabilities)
+                if isinstance(model_prompt, str) or wants_context:
+                    context = replace(context, original_input=stored_user_input_view(
+                        self._input_materializer.capture(model_prompt),
+                    ))
+                if wants_context:
+                    # Derive the accepted view from the existing turn data, without
+                    # persisting a second context. Live metadata stays separate.
+                    admitted_metadata = (context.session_metadata if turn.original_session_metadata is None
+                                         else turn.original_session_metadata)
+                    context = replace(context, input_context=ExecutionInputContext.from_messages(
+                        turn.history, session_metadata=admitted_metadata,
+                        repository_instructions=(None if turn.repository_instructions is None
+                                                 else turn.repository_instructions.to_payload()),
+                        preload_skills=turn.preload_skill_inputs,
+                    ))
+                    if diagnostic is not None:
+                        diagnostic["context_bytes"] = len(context.input_context.history)
         usage = None
         compacted_context = None
         try:
@@ -2333,15 +2378,19 @@ class _RegenerableTurnRunner:
                 if turn.split_source is None and turn.generation == 1 and turn.continuation is None:
                     usage = outcome.usage
             frozen_spec = binding.binding_contract.agent_spec
-            context_messages, transcript, binding_refs = prepare_native_turn_transcript(
-                model_prompt, turn.history, messages, output,
-                instructions=frozen_spec.instructions, system_prompt=frozen_spec.system_prompt, structured=structured,
-                merge_context_requests=True,
-            )
-            # The transcript is published as a native archive root, not in the
-            # turn row. Bound its body separately from the terminal receipt.
-            if len(encode_model_messages(transcript)) > _CONTEXT_BYTES:
-                raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
+            with turn_phase("transcript", turn_id=turn.key.turn_id, generation=turn.generation) as diagnostic:
+                context_messages, transcript, binding_refs = prepare_native_turn_transcript(
+                    model_prompt, turn.history, messages, output,
+                    instructions=frozen_spec.instructions, system_prompt=frozen_spec.system_prompt, structured=structured,
+                    merge_context_requests=True,
+                )
+                # The transcript is published as a native archive root, not in the
+                # turn row. Bound its body separately from the terminal receipt.
+                transcript_bytes = len(encode_model_messages(transcript))
+                if diagnostic is not None:
+                    diagnostic.update(messages=len(transcript), transcript_bytes=transcript_bytes)
+                if transcript_bytes > _CONTEXT_BYTES:
+                    raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
             output_ref = canonical_structured_output_reference(transcript) if structured else None
             receipt_metadata = {}
             if binding_refs:

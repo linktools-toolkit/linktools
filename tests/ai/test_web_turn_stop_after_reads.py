@@ -3,6 +3,7 @@
 """A Stop acknowledges the durable intent while model cancellation drains."""
 
 import asyncio
+import re
 from pathlib import Path
 
 import httpx
@@ -22,11 +23,14 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.asyncio
 @pytest.mark.parametrize("first_request_interrupted", (False, True))
 async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_request(
-    tmp_path: Path, first_request_interrupted: bool,
+    tmp_path: Path, first_request_interrupted: bool, caplog: pytest.LogCaptureFixture,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
+    from linktools.ai.observe import turn_diagnostics
 
+    phase_logging = not first_request_interrupted
+    caplog.set_level("INFO", logger=turn_diagnostics._logger.name)
     for name in ("a", "b", "c"):
         (tmp_path / f"{name}.txt").write_text(f"fixture {name}", encoding="utf-8")
     reads_finished = asyncio.Event()
@@ -53,6 +57,8 @@ async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_r
 
     name = "web-stop-after-reads"
     features = workspace_features(name, workspace=Workspace.load(tmp_path))
+    if phase_logging:
+        features = features.with_defaults({**features.defaults, "session": {"phase_logging": True}})
     features.capability(SessionCapability(checkpoints=True), scope="runtime")
     features.agent("default", model="default", allow_tools=("read_file",))
     model_features(_Models(_UsageFunctionModel(model)), features)
@@ -102,3 +108,17 @@ async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_r
                     release_cleanup.set()
                 assert (await next_frame("terminal"))["state"] == "cancelled"
                 await stop("after-cancelled")
+
+    logs = [record.getMessage() for record in caplog.records if record.name == turn_diagnostics._logger.name]
+    if not phase_logging:
+        assert not logs
+        return
+    accepted_line = next(line for line in logs if "phase=http_accepted" in line)
+    correlation = re.search(r"correlation_id=([0-9a-f]{32})", accepted_line)
+    assert correlation
+    for phase in ("history", "admission_commit", "input_context", "model", "tool", "checkpoint_capture"):
+        assert any(f"phase={phase} " in line and f"turn_id={turn_id!r}" in line
+                   and f"correlation_id={correlation[1]}" in line for line in logs), logs
+    assert any("phase=settlement_commit status=completed" in line and "committed=True" in line for line in logs)
+    assert any("phase=producer_join status=completed" in line and "process_cpu_ms=" in line for line in logs)
+    assert all("Read three files" not in line and "a.txt" not in line for line in logs)

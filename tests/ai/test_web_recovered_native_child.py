@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """A reopened Web turn can first-start only its exact untouched child."""
 
+import logging
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCal
 from linktools.ai.capability import FileSystemCapability, SessionCapability
 from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.observe import turn_diagnostics
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -26,7 +29,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ("recovered", "unknown-start-no-dispatch", "unknown-settlement-no-handoff", "reservation-missing"))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -81,7 +84,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
     name = "web-recovered-reserved-child"
-    features = RuntimeFeatures(name, defaults={"execution": {"retain_history": True}})
+    features = RuntimeFeatures(name, defaults={
+        "execution": {"retain_history": True},
+        "session": {"phase_logging": True},
+    })
     features.model("parent", _model("parent", parent))
     child_model = _model("child", child)
     child_model.contract["input_mime_types"] = ["text/plain"]
@@ -185,10 +191,23 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
 
             monkeypatch.setattr(commands, "settle_native_subagent_result", lose_settlement_ack)
 
-        recovered = await http.post(
-            "/api/session/recover", params=params, headers=_HEADERS,
-            json={"turn_id": turn_id, "request_id": "recover"},
-        )
+        with caplog.at_level(logging.INFO, logger=turn_diagnostics._logger.name):
+            recovered = await http.post(
+                "/api/session/recover", params=params, headers=_HEADERS,
+                json={"turn_id": turn_id, "request_id": "recover"},
+            )
+        if unknown_start or unknown_settlement:
+            logs = [record.getMessage() for record in caplog.records]
+            [phase] = [line for line in logs if "phase=recover status=failed" in line]
+            assert f"turn_id={turn_id!r}" in phase and "error_code=STORAGE_RECOVERY_REQUIRED" in phase
+            correlation = re.search(r"correlation_id=([0-9a-f]{32})", phase)
+            assert correlation
+            operation_id = recovered.json()["operation_id"]
+            [warning] = [line for line in logs if "Session recover blocked:" in line]
+            assert f"operation_id={operation_id!r}" in warning and f"correlation_id={correlation[1]}" in warning
+            assert all(value not in line for line in (phase, warning) for value in (
+                payload["prompt"], "Read the retained file", original_bytes.decode(), attachment.name,
+            ))
         children = await state.execution.executions.list_children(turn_id, tenant_id=tenant_id)
         receipt = await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant_id)
         row = await turns.get_turn(key)

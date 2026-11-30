@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 
 from linktools.core import environ
 
+from ..errors import current_error_log_id, error_log_scope
+from ..observe.turn_diagnostics import turn_phase
 from ..persistence.contracts import TranscriptSpanRef
 from ..persistence.runs import ModelInteractionStateStepArchive, StagedContextSpan, StagingAgentRunStore, StepEvent
 
@@ -81,6 +83,7 @@ class SessionTraceBatch:
     capture: _CapturedTurnInteractions
     outcome: str
     error_code: str | None
+    correlation_id: str | None = None
 
 
 def _trace_bytes_remaining(value: object, remaining: int, depth: int = 0) -> int:
@@ -125,7 +128,8 @@ class LossySessionTrace:
         def capture(staging: StagingAgentRunStore) -> None:
             nonlocal captured
             try:
-                captured = _CapturedTurnInteractions.capture(staging, turn_id, session_id, settled_only=True)
+                with turn_phase("trace_capture", turn_id=turn_id, generation=1):
+                    captured = _CapturedTurnInteractions.capture(staging, turn_id, session_id, settled_only=True)
             except Exception as error:
                 _logger.warning("Optional Session Trace capture discarded: %s", type(error).__name__)
 
@@ -134,19 +138,25 @@ class LossySessionTrace:
             pending, captured = captured, None
             if pending is not None:
                 try:
-                    self.offer(archive, SessionTraceBatch(pending, outcome, error_code))
+                    with turn_phase("trace_admission", turn_id=turn_id, generation=1) as diagnostic:
+                        admitted = self.offer(archive, SessionTraceBatch(
+                            pending, outcome, error_code, current_error_log_id(),
+                        ))
+                        if diagnostic is not None:
+                            diagnostic.update(admitted=admitted, retained_bytes=self._retained_bytes,
+                                              queued_batches=self._queue.qsize())
                 except Exception as error:
                     _logger.warning("Optional Session Trace discarded: %s", type(error).__name__)
 
         return capture, publish
 
-    def offer(self, archive: object, batch: SessionTraceBatch) -> None:
+    def offer(self, archive: object, batch: SessionTraceBatch) -> bool:
         if self._closed or self._queue.full() or not isinstance(archive, ModelInteractionStateStepArchive):
-            return
+            return False
         captured = batch.capture
         entries = len(captured.events) + len(captured.interactions)
         if entries > _MAX_BATCH_ENTRIES:
-            return
+            return False
         end = 0
         for interaction in captured.interactions:
             for projection in chain(
@@ -157,11 +167,11 @@ class LossySessionTrace:
                     for part in projection.items:
                         # Trace must never resolve bodies from business archives.
                         if isinstance(part, TranscriptSpanRef):
-                            return
+                            return False
                         if isinstance(part, StagedContextSpan):
                             end = max(end, part.end)
         if end > len(captured.local_messages) or entries + end > _MAX_BATCH_ENTRIES:
-            return
+            return False
         # Spans keep their original indices, so retain only the needed prefix.
         messages = captured.local_messages[:end]
         remaining = _trace_bytes_remaining(
@@ -169,16 +179,17 @@ class LossySessionTrace:
             _MAX_BATCH_PAYLOAD_BYTES,
         )
         if remaining < 0:
-            return
+            return False
         size = _MAX_BATCH_PAYLOAD_BYTES - remaining
         if self._retained_bytes + size > _MAX_BATCHES * _MAX_BATCH_PAYLOAD_BYTES:
-            return
+            return False
         if end != len(captured.local_messages):
             batch = replace(batch, capture=replace(captured, local_messages=messages))
         self._queue.put_nowait((archive, batch, size))
         self._retained_bytes += size
         if self._task is None:
             self._task = asyncio.create_task(self._write(), name="linktools-session-trace")
+        return True
 
     async def close(self) -> None:
         self._closed = True
@@ -194,7 +205,10 @@ class LossySessionTrace:
         while True:
             archive, batch, size = await self._queue.get()
             try:
-                await self._append(archive, batch)
+                with error_log_scope(batch.correlation_id or "unavailable"):
+                    with turn_phase("trace_write", turn_id=batch.capture.run.agent_run_id, generation=1,
+                                    batch_bytes=size, queued_batches=self._queue.qsize()):
+                        await self._append(archive, batch)
             except Exception as error:
                 # Trace may carry model/tool payloads. Never log exception text.
                 _logger.warning("Optional Session Trace discarded: %s", type(error).__name__)

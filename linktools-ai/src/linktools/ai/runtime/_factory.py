@@ -244,6 +244,12 @@ async def compose_runtime_components(
         candidates = () if resolution is None else resolution.contributions
         return candidates if step_contribution is None else (*candidates, step_contribution)
 
+    session_defaults = {} if captured is None else captured.defaults.get("session", {})
+    assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
+    turn_phase_logging = session_defaults.get("phase_logging", False)
+    if not isinstance(turn_phase_logging, bool):
+        raise TypeError("session.phase_logging must be bool")
+
     stream_defaults = {} if captured is None else captured.defaults.get("stream", {})
     assert isinstance(stream_defaults, dict)  # Resolution validates defaults namespaces.
     output_preview_field = stream_defaults.get("output_preview_field")
@@ -472,6 +478,7 @@ async def compose_runtime_components(
             memory_scope=memory_scope,
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
+            turn_phase_logging=turn_phase_logging,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
             wake_graph=wake_graph,
@@ -646,6 +653,7 @@ async def _build_local_components(
     memory_scope: str | None,
     session_execution_ready: bool,
     auto_recover: bool,
+    turn_phase_logging: bool,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
@@ -1139,7 +1147,7 @@ async def _build_local_components(
 
         turn_runner = (
             None if state.session_turns is None or not enable_turn_sessions else _RegenerableTurnRunner(
-                state.session_turns, executor, workspace=workspace,
+                state.session_turns, executor, workspace=workspace, phase_logging=turn_phase_logging,
                 # Borrow the existing workspace access; its original materializer owns teardown.
                 input_materializer=ExecutionInputMaterializer(
                     input_materializer.access,
