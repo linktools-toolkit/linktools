@@ -150,30 +150,6 @@ _execution_cancel_actor: ContextVar[tuple[str, Principal] | None] = ContextVar(
 _logger = environ.get_logger("ai.runtime.execution")
 
 
-class _ExecutionTerminalVerifier(Protocol):
-    async def __call__(
-        self,
-        execution: ExecutionRecord,
-        status: ExecutionStatus,
-        required_agent_run_id: "str | None",
-    ) -> None: ...
-
-
-class _SubagentCancellation(Protocol):
-    async def cancel_children(
-        self, parent_execution_id: str, principal: Principal
-    ) -> None: ...
-
-
-async def _missing_terminal_verifier(
-    execution: ExecutionRecord,
-    status: ExecutionStatus,
-    required_agent_run_id: "str | None",
-) -> None:
-    del execution, status, required_agent_run_id
-    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-
-
 @dataclass
 class _SessionLockEntry:
     lock: asyncio.Lock
@@ -544,18 +520,7 @@ class DefaultExecutionService(TaskExecutionService):
         return self._runtime_bridge.port
 
     @property
-    def _terminal_verifier(self) -> _ExecutionTerminalVerifier:
-        runtime_port = self._runtime_bridge.port
-        if runtime_port is None:
-            return _missing_terminal_verifier
-        return runtime_port.verify_terminal_projection
-
-    @property
     def local_waiter(self) -> _LocalExecutionWaiter | None:
-        return self._runtime_bridge.port
-
-    @property
-    def _subagent_cancellation(self) -> _SubagentCancellation | None:
         return self._runtime_bridge.port
 
     def runtime_backend(self) -> ExecutionBackend:
