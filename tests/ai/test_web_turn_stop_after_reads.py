@@ -24,6 +24,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.parametrize("first_request_interrupted", (False, True))
 async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_request(
     tmp_path: Path, first_request_interrupted: bool, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -36,6 +37,21 @@ async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_r
     reads_finished = asyncio.Event()
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
+    working_set_released = asyncio.Event()
+
+    from linktools.ai.runtime._step_store import RuntimeStepStore
+
+    release = RuntimeStepStore.release_snapshot_working_set
+
+    def observe_release(store: RuntimeStepStore) -> None:
+        assert store._checkpoint_messages is not None
+        assert release_cleanup.is_set()
+        release(store)
+        assert store._checkpoint_messages is None
+        working_set_released.set()
+
+    monkeypatch.setattr(RuntimeStepStore, "release_snapshot_working_set", observe_release)
+
 
     async def model(messages, _info):
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
@@ -108,6 +124,7 @@ async def test_stop_after_file_reads_publishes_cancelling_and_accepts_a_second_r
                     release_cleanup.set()
                 assert (await next_frame("terminal"))["state"] == "cancelled"
                 await stop("after-cancelled")
+                await working_set_released.wait()
 
     logs = [record.getMessage() for record in caplog.records if record.name == turn_diagnostics._logger.name]
     if not phase_logging:

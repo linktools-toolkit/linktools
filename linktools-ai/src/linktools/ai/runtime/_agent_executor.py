@@ -935,6 +935,8 @@ class AgentExecutor:
                         next_model_request_seq=interaction_high_water + 1,
                     )
                     if scope.regenerable or scope.canonical_step is not None:
+                        stage_session_trace = scope.stage_session_trace
+
                         def select_session_capability(
                             capability: AbstractCapability[AgentContext[object]],
                         ) -> AbstractCapability[AgentContext[object]] | None:
@@ -942,7 +944,7 @@ class AgentExecutor:
                                 # A native Session uses its own checkpoint and cannot lend an
                                 # independent Execution's durable capability-write authority.
                                 return None
-                            if isinstance(capability, TraceCapability) and not scope.stage_session_trace:
+                            if isinstance(capability, TraceCapability) and not stage_session_trace:
                                 return None
                             if isinstance(capability, WrapperCapability):
                                 wrapped = capability.wrapped.visit_and_replace(select_session_capability)
