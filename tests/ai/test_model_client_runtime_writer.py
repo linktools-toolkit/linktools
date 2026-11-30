@@ -7,6 +7,7 @@ from ._runtime_test_helpers import model_features
 
 import asyncio
 import json
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,25 @@ async def test_agent_dispatch_without_a_logical_request_still_fails_integrity() 
     with pytest.raises(AIError) as caught:
         await wrapped.request([], None, ModelRequestParameters())
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+
+
+@pytest.mark.asyncio
+async def test_model_observation_serving_wrapper_does_not_retain_request_contexts() -> None:
+    model = TestModel()
+    capability = ModelObservationCapability(
+        None, source_namespace="default", tenant_id="default", execution_id="execution",
+        session_id=None, agent_run_id="run", agent_id="default",
+    )
+    context = RunContext(deps=None, model=model, usage=RunUsage(), run_step=1)
+    request = await capability.prepare_model_request(context, ModelRequestContext(
+        model=model, messages=[], model_settings=None, model_request_parameters=ModelRequestParameters(),
+    ))
+    wrapped = capability.get_wrapper_model(request.model)
+    assert wrapped is not None
+    context_ref, request_ref = weakref.ref(context), weakref.ref(request)
+    del context, request
+    assert context_ref() is None
+    assert request_ref() is None
 
 
 @pytest.mark.asyncio

@@ -388,7 +388,6 @@ class LocalExecutionBackend:
         retained_publication: Callable[..., ExecutionTerminalPublication | None] | None = None,
         exclusive_execution_writer: bool = False,
         commit: CommitPolicy = CommitPolicy.sync(),
-        trace_commit: CommitPolicy | None = None,
         pending_turns: _PendingExecutionTurns | None = None,
         pending_cancel: Callable[[str, Principal], Awaitable[object]] | None = None,
         execution_trace_atomic: bool = True,
@@ -398,7 +397,6 @@ class LocalExecutionBackend:
             raise ValueError("Execution requires sync or terminal commit")
         self._turn_observers: set[Callable[[SessionTurnNotice], None]] = set()
         self._commit = commit
-        self._trace_commit = trace_commit
         self._execution_buffer = None if commit.buffer is None else _ExecutionPayloadBuffer(commit.buffer)
         self._pending_turns = pending_turns or _PendingExecutionTurns()
         self._pending_cancel = pending_cancel
