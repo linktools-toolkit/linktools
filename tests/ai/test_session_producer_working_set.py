@@ -12,6 +12,7 @@ from linktools.ai.capability import AgentContext, SessionCapability
 from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.core import ExecutionStatus, ToolOperationStatus
 from linktools.ai.persistence import Persistence, PersistenceStorage
+from linktools.ai.persistence.runs import StagingAgentRunStore
 from linktools.ai.runtime import Runtime
 from linktools.ai.runtime._step_store import RuntimeStepStore
 from linktools.ai.runtime._run_hooks import AgentRunCapture
@@ -38,6 +39,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
     capture_request = AgentRunCapture.before_model_request
     release_step = RuntimeStepStore.release_snapshot_working_set
     release_tools = RuntimeToolOperationBridge.release_turn_working_set
+    release_staging = StagingAgentRunStore.release_agent_run_local
+    released_staging: set[str] = set()
 
     async def observe_request(capability, ctx, request_context):
         result = await prepare(capability, ctx, request_context)
@@ -63,6 +66,13 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         bridges.append(bridge)
         released.set()
 
+    def observe_staging(staging: StagingAgentRunStore, run_id: str) -> None:
+        assert staging.staged_transcript(run_id).messages
+        release_staging(staging, run_id)
+        assert staging.staged_transcript(run_id) is None
+        released_staging.add(run_id)
+
+    monkeypatch.setattr(StagingAgentRunStore, "release_agent_run_local", observe_staging)
     monkeypatch.setattr(AtomicStepPersistence, "prepare_model_request", observe_request)
     monkeypatch.setattr(AgentRunCapture, "before_model_request", observe_capture)
     monkeypatch.setattr(RuntimeStepStore, "release_snapshot_working_set", observe_step)
@@ -104,6 +114,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         assert recorder.live_messages is None
         assert recorder._captured_request is None and recorder._pending_tool_node is None
         assert recorder.context._last_checkpoint_context is None
+        assert not recorder.recorder.transcript_messages()
+        assert turn.key.turn_id in released_staging
         assert store._output_retries_used is None
         assert store._commit_boundary is None
         with pytest.raises(RuntimeError, match="canonical step writer has been released"):

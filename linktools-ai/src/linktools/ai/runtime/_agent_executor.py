@@ -581,6 +581,9 @@ class AgentExecutor:
                     capture_trace(staging)
             finally:
                 await store.preflight_close()
+                if canonical_step is not None and capture_trace is None:
+                    # The authoritative Step receipts outlive this borrowed staging store.
+                    staging.release_agent_run_local(context.execution_id)
                 await store.close()
 
     async def execute(self, scope: _AgentRunScope) -> AgentExecutionOutcome:
@@ -970,14 +973,17 @@ class AgentExecutor:
                         runtime_capabilities = (self._runtime_capabilities if self._prepare_runtime_capabilities is None
                                                 else await self._prepare_runtime_capabilities(compiled_agent))
                     recorder = None
+                    ephemeral_transcript = scope.canonical_step is not None and not scope.stage_session_trace
 
-                    def register_compaction_recorder(value: AgentRunRecorder) -> None:
+                    def register_recorder(value: AgentRunRecorder) -> None:
                         nonlocal recorder
                         recorder = value
 
                     agent, capabilities = await _materialize_agent(
                         scope,
-                        collect_compaction=register_compaction_recorder if scope.capture_compacted_context else None,
+                        collect_recorder=(
+                            register_recorder if scope.capture_compacted_context or ephemeral_transcript else None
+                        ),
                         model=model,
                         skill_sources=skill_sources,
                         current_agent=None if scope.regenerable else self._current_agent,
@@ -1100,7 +1106,7 @@ class AgentExecutor:
                         usage = _usage_metrics(run_usage)
                         messages = final_result.all_messages()
                         compacted = None
-                        if recorder is not None and recorder.projected_context_messages:
+                        if scope.capture_compacted_context and recorder is not None and recorder.projected_context_messages:
                             summaries = session_compaction_summaries(recorder.projected_context_messages)
                             prior = session_compaction_summaries(scope.history) if summaries else ()
                             if any(part not in prior for part in summaries):
@@ -1117,6 +1123,9 @@ class AgentExecutor:
                     except BaseException as error:
                         primary_error = error
                         raise
+                    finally:
+                        if ephemeral_transcript and recorder is not None:
+                            recorder.release_transcript()
                 except BaseException as error:
                     execution_error = error
                     raise
@@ -1286,7 +1295,7 @@ async def _materialize_agent(
     model_journal: ModelRequestJournal,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]] | None = None,
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
-    collect_compaction: Callable[[AgentRunRecorder], None] | None = None,
+    collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
     output_preview_field: str | None = None,
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
@@ -1696,8 +1705,8 @@ async def _materialize_agent(
             ),
         )
     )
-    if collect_compaction is not None:
-        collect_compaction(run_recorder)
+    if collect_recorder is not None:
+        collect_recorder(run_recorder)
     return agent, (_RunCapabilities(capabilities),)
 
 
