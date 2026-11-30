@@ -1076,7 +1076,7 @@ class _RegenerableTurnRunner:
             else:
                 binding = await resolver.restore(contract)
                 session_policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions).session
-                if session_policy.checkpoints != request.get("session_checkpoints"):
+                if session_policy.checkpoints != request.get("session_checkpoints", False):
                     raise AIError(
                         ErrorCode.STORAGE_RECOVERY_REQUIRED, "The admitted session checkpoint policy changed",
                         safe_details={"recovery_stage": "binding", "reason": "checkpoint_policy_changed"},
