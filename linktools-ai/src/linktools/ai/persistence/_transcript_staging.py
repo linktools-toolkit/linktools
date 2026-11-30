@@ -97,6 +97,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
             digest = hashlib.sha256(b"[")
             size = 2
             for index, payload in enumerate(self._payloads()):
+                self._prefix_digest = (index, digest.copy(), size)
                 if index:
                     digest.update(b",")
                     size += 1
@@ -218,10 +219,13 @@ class MessageArchive:
         result._prefix_digest = (len(first), first._digest_state, first._encoded_size)
         return result
 
-    def snapshot(self, messages: Sequence[ModelMessage]) -> MessageSnapshot:
+    def snapshot(self, messages: Sequence[ModelMessage], *, eager_digest: bool = True) -> MessageSnapshot:
+        """Freeze mutable input; comparison-only readers can defer its aggregate digest."""
         if isinstance(messages, MessageSnapshot):
             return messages
-        return self._snapshot_payloads(encode_model_messages((message,)) for message in messages)
+        return self._snapshot_payloads(
+            (encode_model_messages((message,)) for message in messages), eager_digest=eager_digest,
+        )
 
     def snapshot_payloads(self, payloads: Sequence[bytes]) -> MessageSnapshot:
         """Validate frozen singleton messages without replacing omitted wire fields."""
@@ -230,19 +234,20 @@ class MessageArchive:
                 raise ValueError("frozen message payload must contain exactly one message")
         return self._snapshot_payloads(payloads)
 
-    def _snapshot_payloads(self, payloads: Iterable[bytes]) -> MessageSnapshot:
+    def _snapshot_payloads(self, payloads: Iterable[bytes], *, eager_digest: bool = True) -> MessageSnapshot:
         roots: list[_MessageTree] = []
-        digest = hashlib.sha256(b"[")
+        digest = hashlib.sha256(b"[") if eager_digest else None
         size, count = 2, 0
         prefix = None
         for payload in payloads:
-            prefix = (count, digest.copy(), size)
-            if count:
-                digest.update(b",")
-                size += 1
-            fragment = memoryview(payload)[1:-1]
-            digest.update(fragment)
-            size += len(fragment)
+            if digest is not None:
+                prefix = (count, digest.copy(), size)
+                if count:
+                    digest.update(b",")
+                    size += 1
+                fragment = memoryview(payload)[1:-1]
+                digest.update(fragment)
+                size += len(fragment)
             count += 1
             node = self._leaves.get(payload)
             if node is None:

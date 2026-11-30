@@ -394,7 +394,11 @@ class RuntimeStepStore:
         with (turn_phase("checkpoint_capture", turn_id=snapshot.run_id, generation=self._canonical_generation,
                          step=snapshot.step_index, messages=len(snapshot.messages))
               if self._canonical_turn_boundary else nullcontext()):
-            snapshot = replace(snapshot, messages=self._message_archive.snapshot(snapshot.messages))
+            # Native publication hashes its projected history, not this comparison copy.
+            messages = self._message_archive.snapshot(
+                snapshot.messages, eager_digest=not isinstance(self._store, SqlStepStore),
+            )
+            snapshot = replace(snapshot, messages=messages)
         if self._output_retries_used is not None:
             return NativeCheckpoint.from_snapshot(snapshot, output_retries_used=self._output_retries_used())
         return snapshot
@@ -402,7 +406,7 @@ class RuntimeStepStore:
     def _encode_snapshot(self, snapshot: ContinuableSnapshot) -> ContinuableSnapshot:
         native = isinstance(self._store, SqlStepStore)
         if native:
-            source = self._message_archive.snapshot(snapshot.messages)
+            source = self._message_archive.snapshot(snapshot.messages, eager_digest=False)
             previous = self._checkpoint_messages
             shared = 0 if previous is None else source.shared_prefix_length(previous[0])
             suffix = native_checkpoint_messages(source[shared:])
