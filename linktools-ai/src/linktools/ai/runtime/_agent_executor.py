@@ -893,16 +893,18 @@ class AgentExecutor:
                        if isinstance(leaf, ReferencedInputsCapability)]
             if len(loaders) > 1:
                 raise AIError(ErrorCode.CAPABILITY_CONFLICT)
-        def prepare_candidate(candidate: ModelBinding) -> Model:
-            if isinstance(candidate, FallbackBinding):
-                return candidate.materialize(prepare=prepare_candidate)
-            return SummaryProviderModel(
-                candidate.materialize(), context=scope.context,
-                referenced_inputs=callbacks.referenced_inputs,
-                binding=candidate, preserve_errors=True,
-            )
-
         if isinstance(compiled_agent.model, FallbackBinding):
+            context = scope.context
+
+            def prepare_candidate(candidate: ModelBinding) -> Model:
+                if isinstance(candidate, FallbackBinding):
+                    return candidate.materialize(prepare=prepare_candidate)
+                return SummaryProviderModel(
+                    candidate.materialize(), context=context,
+                    referenced_inputs=callbacks.referenced_inputs,
+                    binding=candidate, preserve_errors=True,
+                )
+
             model = FallbackProviderModel(prepare_candidate(compiled_agent.model))
         else:
             model = SummaryProviderModel(
@@ -1478,6 +1480,10 @@ async def _materialize_agent(
     if scope.budget is not None:
         capabilities.append(RunBudgetCapability(scope.budget))
 
+    tool_effects = scope.tool_effects
+    tool_operations = scope.tool_operations
+    budget = scope.budget
+
     if scope.subagent_available and scope.binding.binding_contract.subagents:
         native_leaf = scope.native_subagent_leaf
         delegate = scope.subagent_delegate
@@ -1490,8 +1496,8 @@ async def _materialize_agent(
                     (toolset,), {
                         "list_subagents": ManagedToolDescriptor("none", "none", "business"),
                         "delegate_task": ManagedToolDescriptor("tool_operation", "non_replay_safe", "business"),
-                    }, id=capability.id, tool_operations=scope.tool_operations, tool_metrics=tool_metrics,
-                    tool_effects=scope.tool_effects, budget=scope.budget, result_callbacks=callbacks,
+                    }, id=capability.id, tool_operations=tool_operations, tool_metrics=tool_metrics,
+                    tool_effects=tool_effects, budget=budget, result_callbacks=callbacks,
                     claimed_leaves={"delegate_task": native_leaf(capability)},
                 )
 
@@ -1501,17 +1507,22 @@ async def _materialize_agent(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
         ))
 
+    workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
+    workspace_backend = scope.workspace_backend
+    workspace_limits = scope.limits
+    workspace_bounded_previews = scope.regenerable
+
     raw_toolsets: list[AbstractToolset[AgentContext[object]]] = []
     def wrap_workspace_toolset(
         toolset: AbstractToolset[AgentContext[object]],
     ) -> AbstractToolset[AgentContext[object]]:
         return BoundaryToolset(
             (toolset,), workspace_descriptors, id="linktools.workspace",
-            permission_policy=None if scope.workspace is None else scope.workspace.policy.tool_permissions,
-            tool_effects=scope.tool_effects,
-            workspace_backend=scope.workspace_backend,
-            tool_operations=scope.tool_operations, tool_metrics=tool_metrics,
-            budget=scope.budget, repository_boundary=repository_boundary,
+            permission_policy=workspace_permissions,
+            tool_effects=tool_effects,
+            workspace_backend=workspace_backend,
+            tool_operations=tool_operations, tool_metrics=tool_metrics,
+            budget=budget, repository_boundary=repository_boundary,
             result_callbacks=callbacks,
         )
 
@@ -1530,13 +1541,13 @@ async def _materialize_agent(
         if isinstance(capability, ShellCapability):
             return capability.bind(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=scope.workspace_backend, wrap_toolset=wrap_workspace_toolset,
+                backend=workspace_backend, wrap_toolset=wrap_workspace_toolset,
             )
         if isinstance(capability, FileSystemCapability):
             return capability.bind(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=scope.workspace_backend, limits=scope.limits,
-                model_binding=compiled_agent.model, bounded_previews=scope.regenerable,
+                backend=workspace_backend, limits=workspace_limits,
+                model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
             )
         return capability
