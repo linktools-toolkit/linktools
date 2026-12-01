@@ -7,6 +7,7 @@ from ._runtime_test_helpers import is_tool_retry, model_features
 
 import asyncio
 import json
+import pickle
 import sys
 import traceback
 from collections.abc import AsyncIterator, Mapping
@@ -94,6 +95,21 @@ def test_final_payload_uses_the_same_safe_schema_diagnostic() -> None:
     assert 'in validate_payload\n' in diagnostics.traceback
     assert 'in validate\n' in diagnostics.traceback
     assert 'original messages, notes and source lines omitted' in diagnostics.traceback
+
+
+def test_output_binding_validation_survives_mutation_of_exported_schema_and_pickle() -> None:
+    binding = _binding({"count": {"type": "integer"}})
+    binding.schema_definition["properties"]["count"]["type"] = "string"
+    restored = pickle.loads(pickle.dumps(binding))
+    assert restored == binding
+    assert hash(restored) == hash(binding)
+    for candidate in (binding, restored):
+        candidate.validate_payload({"count": 1})
+        with pytest.raises(AIError) as failed:
+            candidate.validate_payload({"count": _SECRET})
+        assert failed.value.code is ErrorCode.OUTPUT_VALIDATION_FAILED
+        assert failed.value.__context__ is None
+        assert candidate.schema_definition["properties"]["count"]["type"] == "integer"
 
 
 def test_schema_failure_keeps_chained_frames_without_rejected_literals(
