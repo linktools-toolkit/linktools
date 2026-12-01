@@ -21,7 +21,6 @@ from ..decorator import cached_property
 from ..types import MISSING
 from ..rich import is_rich_available
 from ..errors import CliError, ConfigCastError
-from ..runtime import import_module
 
 if TYPE_CHECKING:
     from argparse import FileType, HelpFormatter
@@ -141,6 +140,8 @@ def iter_module_commands(root: "ModuleType", *, onerror: "ERROR_HANDLER" = "erro
     Raises:
         Exception: Propagates errors raised while completing the operation.
     """
+    from ..runtime import import_module
+
     prefix = root.__name__ + "."
     for finder, name, is_package in walk_packages(path=root.__path__, prefix=prefix):
         try:

@@ -78,3 +78,25 @@ def test_optional_git_and_ssh_are_not_required_for_facade_import() -> None:
         else:
             raise AssertionError("missing extra did not fail when used")
     """)
+
+
+def test_core_read_only_paths_do_not_load_execution_or_compression() -> None:
+    _probe("""
+        import sys
+
+        from linktools.cli import BaseCommand
+        from linktools.core import ConfigStore, DownloadRequest, ToolDefinition, environ
+
+        assert environ.get_path("assets").name == "assets"
+        assert "gzip" not in sys.modules
+        assert "subprocess" not in sys.modules
+        assert "linktools.runtime._process" not in sys.modules
+        assert "linktools.runtime._proxy" not in sys.modules
+        assert "linktools.system._stub" not in sys.modules
+        assert "urllib.request" not in sys.modules
+
+        from linktools.utils import gzip_compress, list2cmdline
+
+        assert gzip_compress("test").startswith(b"\\x1f\\x8b")
+        assert list2cmdline(["a b"]) == '"a b"'
+    """)

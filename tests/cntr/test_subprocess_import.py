@@ -31,3 +31,19 @@ def test_cli_help_runs_in_a_fresh_interpreter():
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_public_error_does_not_load_container_or_manager() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from linktools.cntr import ContainerError
+from linktools.cntr.errors import ContainerError as original
+
+assert ContainerError is original
+assert "linktools.cntr.container" not in sys.modules
+assert "linktools.cntr.manager" not in sys.modules
+"""],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr

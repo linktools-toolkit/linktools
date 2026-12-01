@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import subprocess
 from abc import ABCMeta, abstractmethod
 from typing import TypeVar, Generic, TYPE_CHECKING
 
@@ -19,9 +18,6 @@ if TYPE_CHECKING:
 
 BridgeType = TypeVar("BridgeType", bound="Bridge")
 DeviceType = TypeVar("DeviceType", bound="BaseDevice")
-
-_logger = environ.get_logger("device")
-
 
 class BridgeError(Error):
     pass
@@ -78,6 +74,8 @@ class Bridge(Generic[DeviceType], metaclass=ABCMeta):
         :param kill_on_return: 在返回时是否杀掉进程
         :return: 返回输出结果
         """
+        import subprocess
+
         if stdin is None:
             stdin = subprocess.PIPE
         if stdout is None:
@@ -98,22 +96,23 @@ class Bridge(Generic[DeviceType], metaclass=ABCMeta):
                 process.recursive_kill()
 
     def _exec(self, process: "Process", timeout: "TimeoutType", log_output: bool, ignore_errors: bool) -> str:
+        logger = environ.get_logger("device") if log_output else None
         out = err = None
         for _out, _err in process.fetch(timeout=timeout):
             if _out is not None:
                 out = _out if out is None else out + _out
-                if log_output:
+                if logger is not None:
                     data: str = _out.decode(errors="ignore") if isinstance(_out, bytes) else _out
                     data = data.rstrip()
                     if data:
-                        _logger.info(data)
+                        logger.info(data)
             if _err is not None:
                 err = _err if err is None else err + _err
-                if log_output:
+                if logger is not None:
                     data: str = _err.decode(errors="ignore") if isinstance(_err, bytes) else _err
                     data = data.rstrip()
                     if data:
-                        _logger.error(data)
+                        logger.error(data)
 
         if not ignore_errors:
             code = process.poll()

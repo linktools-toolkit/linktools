@@ -33,6 +33,7 @@ from argparse import Action, Namespace
 from typing import Generic, TYPE_CHECKING
 
 from linktools.cli import BaseCommand
+from linktools.decorator import cached_property
 from linktools.rich import choose
 from . import Bridge, BridgeError, BaseDevice, BridgeType, DeviceType, list_devices
 from .android import Adb, AdbError, AdbDevice
@@ -41,7 +42,7 @@ from .ios import GoIOS, GoIOSError, GoIOSDevice
 if TYPE_CHECKING:
     from collections.abc import Callable
     from linktools.cli import CommandParser
-    from linktools.core import CacheStore
+    from linktools.core import BaseEnviron, CacheNamespace
 
 
 class DeviceCache:
@@ -52,9 +53,13 @@ class DeviceCache:
     re-prompting the user if absent.
     """
 
-    def __init__(self, store: "CacheStore", key: str):
-        self._ns = store.namespace("device-selection")
+    def __init__(self, environ: "BaseEnviron", key: str) -> None:
+        self._environ = environ
         self._key = key
+
+    @cached_property
+    def _ns(self) -> "CacheNamespace":
+        return self._environ.cache.namespace("device-selection")
 
     def read(self) -> "str | None":
         return self._ns.get(self._key, None)
@@ -132,7 +137,7 @@ class DeviceCommandMixin:
 
         parser = parser or self._argument_parser
         prefix = parser.prefix_chars[0] if parser.prefix_chars else "-"
-        cache = DeviceCache(self.environ.cache, "device")
+        cache = DeviceCache(self.environ, "device")
 
         @cache
         def select(bridge: "Bridge") -> "BaseDevice":
@@ -196,7 +201,7 @@ class AndroidCommandMixin:
 
         parser = parser or self._argument_parser
         prefix = parser.prefix_chars[0] if parser.prefix_chars else "-"
-        cache = DeviceCache(self.environ.cache, "android")
+        cache = DeviceCache(self.environ, "android")
 
         @cache
         def select(adb: "Adb") -> "AdbDevice":
@@ -325,7 +330,7 @@ class IOSCommandMixin:
 
         parser = parser or self._argument_parser
         prefix = parser.prefix_chars[0] if parser.prefix_chars else "-"
-        cache = DeviceCache(self.environ.cache, "ios")
+        cache = DeviceCache(self.environ, "ios")
 
         @cache
         def select(ios: "GoIOS") -> "GoIOSDevice":
