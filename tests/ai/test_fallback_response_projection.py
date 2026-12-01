@@ -74,6 +74,7 @@ class _SnapshotModel(Model):
 
 def _prepared(source: Model, omission: str | None) -> PreparedRequestModel:
     async def prepare(
+        _wrapper: PreparedRequestModel,
         messages: Sequence[ModelMessage], settings: ModelSettings | None,
         parameters: ModelRequestParameters, streaming: bool,
     ) -> Model:
@@ -196,7 +197,7 @@ async def test_prepared_stream_preserves_request_deadline(
 
     source = FunctionModel(stream_function=stream)
 
-    async def prepare(messages, settings, parameters, streaming):
+    async def prepare(_wrapper, messages, settings, parameters, streaming):
         return source
 
     async def consume(ctx, events):

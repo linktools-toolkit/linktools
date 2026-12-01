@@ -285,7 +285,7 @@ class PreparedRequestModel(WrapperModel):
         self,
         wrapped: Model,
         prepare: Callable[
-            [Sequence[ModelMessage], ModelSettings | None, ModelRequestParameters, bool],
+            [PreparedRequestModel, Sequence[ModelMessage], ModelSettings | None, ModelRequestParameters, bool],
             Awaitable[Model],
         ],
         failed: Callable[[Exception], None],
@@ -324,7 +324,7 @@ class PreparedRequestModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        model = await self._prepare(messages, model_settings, model_request_parameters, False)
+        model = await self._prepare(self, messages, model_settings, model_request_parameters, False)
         return self.project_response(await model.request(messages, model_settings, model_request_parameters))
 
     @asynccontextmanager
@@ -335,7 +335,7 @@ class PreparedRequestModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: PydanticRunContext[Any] | None = None,
     ) -> AsyncIterator[StreamedResponse]:
-        model = await self._prepare(messages, model_settings, model_request_parameters, True)
+        model = await self._prepare(self, messages, model_settings, model_request_parameters, True)
         try:
             manager = model.request_stream(
                 messages, model_settings, model_request_parameters, run_context,
@@ -629,6 +629,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         stream_attempt_index: int | None = None
 
         async def prepare(
+            prepared_model: PreparedRequestModel,
             messages: Sequence[ModelMessage],
             settings: ModelSettings | None,
             parameters: ModelRequestParameters,
@@ -723,10 +724,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 response, content_omission_reason=recorder.body_omission_reason if recorder else None,
             )
 
-        prepared_model = PreparedRequestModel(
-            model, prepare, provider_failed, stream_observed, project_response,
-        )
-        return prepared_model
+        return PreparedRequestModel(model, prepare, provider_failed, stream_observed, project_response)
 
     async def wrap_model_request(
         self,
