@@ -224,15 +224,15 @@ class RunContextProjection:
 
     def source_refs_for(
         self,
-        messages: Sequence[ModelMessage],
+        frozen_messages: Sequence[ModelMessage],
     ) -> tuple[
         tuple[TranscriptMessageRef | int | None, ...],
         tuple[bytes, ...],
     ]:
-        values = freeze_model_messages(messages)
+        """Match canonical messages already detached by the caller."""
         requested_keys = tuple(
             encode_model_messages((message,))
-            for message in values
+            for message in frozen_messages
         )
         refs: list[TranscriptMessageRef | int | None] = []
         for key in requested_keys:
