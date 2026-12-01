@@ -170,6 +170,19 @@ async def read_attachment_payload(
     payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
 ) -> bytes:
     """Restore the byte-exact source and verify each file and the complete message."""
+    return (await _read_attachment_source(payload, read_object=read_object))[1]
+
+
+async def read_attachment_value(
+    payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
+) -> JsonValue:
+    """Restore the verified source as detached JSON without parsing its bytes again."""
+    return (await _read_attachment_source(payload, read_object=read_object))[0]
+
+
+async def _read_attachment_source(
+    payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
+) -> tuple[JsonValue, bytes]:
     try:
         if payload.encoding != "json-attachments":
             raise ValueError("attachment payload encoding is required")
@@ -190,7 +203,7 @@ async def read_attachment_payload(
         raw = canonical_json_bytes(cast(JsonValue, content))
         if len(raw) != payload.size or hashlib.sha256(raw).hexdigest() != payload.digest:
             raise ValueError("attachment source bytes are corrupt")
-        return raw
+        return content, raw
     except (KeyError, IndexError, TypeError, ValueError, binascii.Error) as error:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -198,4 +211,4 @@ async def read_attachment_payload(
         ) from error
 
 
-__all__ = ["restore_attachment_payload", "store_attachment_payload", "read_attachment_payload", "validate_attachment_payload", "attachment_payload_objects"]
+__all__ = ["restore_attachment_payload", "store_attachment_payload", "read_attachment_payload", "read_attachment_value", "validate_attachment_payload", "attachment_payload_objects"]

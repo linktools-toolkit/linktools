@@ -9,6 +9,8 @@ from ..errors import AIError, ErrorCode
 from ..persistence.runs import ModelInteractionStateStepArchive, PreparedArchive
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ..persistence.runs import AgentRunRecord, StagingAgentRunStore, StagedModelInteraction, StepEvent
     from pydantic_ai.messages import ModelMessage
 
@@ -20,7 +22,7 @@ class _CapturedTurnInteractions:
     run: AgentRunRecord
     interactions: tuple[StagedModelInteraction, ...]
     events: tuple[StepEvent, ...]
-    local_messages: tuple[ModelMessage, ...]
+    local_messages: Sequence[ModelMessage]
     payloads: dict[str, bytes]
 
     @classmethod
@@ -43,7 +45,7 @@ class _CapturedTurnInteractions:
         transcript = staging.staged_transcript(turn_id)
         dependencies = {digest for item in interactions for digest, _ in item.payload_dependencies()}
         return cls(
-            run, interactions, events, () if transcript is None else tuple(transcript.messages),
+            run, interactions, events, () if transcript is None else transcript.messages,
             {digest: staging.staged_payload(turn_id, digest) for digest in dependencies},
         )
 

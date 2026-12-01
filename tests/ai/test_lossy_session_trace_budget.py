@@ -57,6 +57,64 @@ async def test_trace_charges_only_retained_message_prefix(tmp_path: Path, monkey
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("over_budget_prefix", (False, True))
+async def test_trace_capture_does_not_decode_unused_staged_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, over_budget_prefix: bool,
+) -> None:
+    from dataclasses import replace
+
+    from linktools.ai.persistence.runs import StagedTranscript, StagingAgentRunStore
+    from linktools.ai.persistence import _transcript_staging as transcript_module
+
+    appended = asyncio.Queue()
+
+    async def append(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
+        appended.put_nowait(batch.capture.local_messages)
+
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(append))
+    monkeypatch.setattr(trace_module, "_MAX_BATCH_PAYLOAD_BYTES", 16 * 1024)
+    mailbox = LossySessionTrace()
+    offers = []
+    offer = mailbox.offer
+
+    def observe_offer(*args):
+        offers.append(offer(*args))
+
+    monkeypatch.setattr(mailbox, "offer", observe_offer)
+    batch = _batch("turn", b"x" * (8 * 1024))
+    (interaction,) = batch.capture.interactions
+    staging = StagingAgentRunStore()
+    await staging.register_agent_run(AgentRunRecord("turn", agent_conversation_id="session"))
+    tail = ModelRequest(parts=[UserPromptPart([BinaryContent(b"y" * (20 * 1024), media_type="image/png")])])
+    messages = (*batch.capture.local_messages, batch.capture.local_messages[-1], tail)
+    projection = StagedContextProjection((StagedContextSpan(0, 4 if over_budget_prefix else 1),))
+    staging.stage_model_interaction(replace(interaction, response_context=projection))
+    staging.stage_transcript("turn", StagedTranscript(messages))
+    decode = transcript_module.decode_frozen_model_messages
+    decoded_tail = False
+
+    def observe_decode(payload):
+        nonlocal decoded_tail
+        decoded_tail |= len(payload) > 20 * 1024
+        return decode(payload)
+
+    monkeypatch.setattr(transcript_module, "decode_frozen_model_messages", observe_decode)
+    async with Persistence.open("trace", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as persistence:
+        archive = persistence.run_store.read_store(PersistenceDomain.TRACE)
+        try:
+            capture, publish = mailbox.for_turn(archive, turn_id="turn", session_id="session")
+            capture(staging)
+            publish("succeeded", None)
+            assert offers == [not over_budget_prefix]
+            if not over_budget_prefix:
+                assert await asyncio.wait_for(appended.get(), 5) == messages[:1]
+            assert not decoded_tail
+        finally:
+            await mailbox.close()
+            await staging.close()
+
+
+@pytest.mark.asyncio
 async def test_trace_byte_limit_includes_stalled_inflight_batch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trace_module, "_MAX_BATCHES", 2)
     monkeypatch.setattr(trace_module, "_MAX_BATCH_PAYLOAD_BYTES", 16 * 1024)

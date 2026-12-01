@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import date, timedelta
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, islice
 from sys import getsizeof
 from typing import TYPE_CHECKING
 
@@ -172,19 +172,28 @@ class LossySessionTrace:
                             end = max(end, part.end)
         if end > len(captured.local_messages) or entries + end > _MAX_BATCH_ENTRIES:
             return False
-        # Spans keep their original indices, so retain only the needed prefix.
-        messages = captured.local_messages[:end]
         remaining = _trace_bytes_remaining(
-            (captured.run, captured.events, captured.interactions, messages, captured.payloads),
+            (captured.run, captured.events, captured.interactions, (), captured.payloads),
             _MAX_BATCH_PAYLOAD_BYTES,
         )
+        if remaining < 0:
+            return False
+        # Spans keep their original indices. Decode only the needed prefix, stopping
+        # at the first body that would exceed Trace's detached-batch budget.
+        prefix = []
+        for message in islice(captured.local_messages, end):
+            remaining = _trace_bytes_remaining(message, remaining, depth=2)
+            if remaining < 0:
+                return False
+            prefix.append(message)
+        messages = tuple(prefix)
+        remaining -= getsizeof(messages) - getsizeof(())
         if remaining < 0:
             return False
         size = _MAX_BATCH_PAYLOAD_BYTES - remaining
         if self._retained_bytes + size > _MAX_BATCHES * _MAX_BATCH_PAYLOAD_BYTES:
             return False
-        if end != len(captured.local_messages):
-            batch = replace(batch, capture=replace(captured, local_messages=messages))
+        batch = replace(batch, capture=replace(captured, local_messages=messages))
         self._queue.put_nowait((archive, batch, size))
         self._retained_bytes += size
         if self._task is None:

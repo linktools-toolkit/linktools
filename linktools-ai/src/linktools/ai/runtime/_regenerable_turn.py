@@ -23,7 +23,7 @@ from ..capability import AgentContext
 from ..core import AuthorizationAction, ExecutionDeltaType, ExecutionEventType, ImmutableJsonMapping, JsonValue, Principal, ResourceKind, ResourceRef, ToolOperationStatus, canonical_json_bytes
 from ..errors import AIError, ErrorCode
 from ..execution import ExecutionInputContext
-from ..inputs import stored_input_attachment_views, stored_user_input_view
+from ..inputs import stored_input_attachment_views
 from ..model.messages import binary_content_usage, encode_model_messages, restore_turn_context
 from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..model import MaterializedUserContent, StoredUserInput, native_graph_input_content, normalize_input_files, validate_model_inputs
@@ -2257,9 +2257,7 @@ class _RegenerableTurnRunner:
                 compiled = binding.compiled_agent
                 wants_context = bool(compiled.selected_tools or compiled.selected_capabilities)
                 if isinstance(model_prompt, str) or wants_context:
-                    context = replace(context, original_input=stored_user_input_view(
-                        self._input_materializer.capture(model_prompt),
-                    ))
+                    context = replace(context, original_input=self._input_materializer.view(model_prompt))
                 if wants_context:
                     # Derive the accepted view from the existing turn data, without
                     # persisting a second context. Live metadata stays separate.

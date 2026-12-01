@@ -15,7 +15,8 @@ from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError
 from linktools.ai.inputs import encode_user_content
 from linktools.ai.model.attachments import (
-    attachment_payload_objects, read_attachment_payload, restore_attachment_payload, store_attachment_payload,
+    attachment_payload_objects, read_attachment_payload, read_attachment_value, restore_attachment_payload,
+    store_attachment_payload,
 )
 from linktools.ai.model.messages import decode_model_messages, encode_model_messages, encode_tool_return_content
 from linktools.ai.persistence._step_message_content import PreparedMessagePayload
@@ -90,6 +91,7 @@ async def test_typed_content_does_not_interpret_opaque_binary_shaped_json(format
     async def read(ref):
         return objects[ref]
     assert await read_attachment_payload(payload, read_object=read) == raw
+    assert await read_attachment_value(payload, read_object=read) == value
     opaque = encode_tool_return_content(fake)
     assert await _stored(canonical_json_bytes(opaque), "tool-return") == (None, {})
 
@@ -111,6 +113,8 @@ async def test_attachment_integrity_covers_files_slots_and_original_message(corr
         return b"corrupted" if corruption == "file" else objects.get(ref, b"unmatched")
     with pytest.raises(AIError):
         await read_attachment_payload(corrupted, read_object=read)
+    with pytest.raises(AIError):
+        await read_attachment_value(corrupted, read_object=read)
     if corruption != "file":
         with pytest.raises(ValueError):
             PreparedMessagePayload(raw, encoded=raw, compression="raw", payload=corrupted)
