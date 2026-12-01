@@ -43,7 +43,11 @@ async def test_pending_retry_retains_bytes_and_cursor_through_recovery() -> None
             lambda tx: repository.capture_pending_in_transaction(tx, head),
         )
         assert keys == ("tool_result:call",)
-        original = await repository._read_message_roots((chunks[0].content,))
+        async def read_original():
+            load = await repository.read_content(lambda: repository._capture_message_roots((chunks[0].content,)))
+            return await load()
+
+        original = await read_original()
         assert await repository._decode_chunk_messages(replace(chunks[0], raw_digest="0" * 64)) == await repository._decode_chunk_messages(chunks[0])
         first = await history.reader.history("execution", tenant_id="tenant", cursor=None, limit=3)
         assert first.next_cursor is not None
@@ -78,7 +82,7 @@ async def test_pending_retry_retains_bytes_and_cursor_through_recovery() -> None
             "execution", tenant_id="tenant", cursor=None, limit=10, tool_call_id="call",
         )
         assert [item.status for item in latest.items] == ["FAILED", "FAILED"]
-        assert await repository._read_message_roots((chunks[0].content,)) == original
+        assert await read_original() == original
         results = [part for item in recorder.transcript_messages() for part in item.parts
                    if isinstance(part, ToolReturnPart)]
         assert results == [retry]

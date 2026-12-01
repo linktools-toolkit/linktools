@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Public model and workspace contracts do not preload optional implementations."""
+"""Public facade contracts do not preload optional implementations."""
 
 import subprocess
 import sys
@@ -13,6 +13,9 @@ import pytest
     [
         ("model", "ModelBinding", "create_model_binding", "._factory"),
         ("workspace", "Workspace", "LocalWorkspaceBackend", "._local_sandbox"),
+        ("task", "TaskGraph", "open_local_task_graph_service", "._api"),
+        ("task", "TaskGraph", "LocalTaskGraphLauncher", "._local"),
+        ("task", "TaskGraph", "DefaultTaskGraphService", "._service_impl"),
     ],
 )
 def test_public_contract_import_defers_implementation(

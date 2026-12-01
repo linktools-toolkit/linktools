@@ -1339,15 +1339,6 @@ class TranscriptRepository:
         async for message in self._iter_messages(owner_id, raw_only=True):
             yield message
 
-    async def _read_message_roots(
-        self, roots: Sequence[ArchiveRoot | NativeMessageRoot], *,
-        append_frontiers: dict[ArchiveRoot, tuple[StoredRecord, ...]] | None = None,
-    ) -> tuple[tuple[bytes, ...], ...]:
-        load = await self.read_content(lambda: self._capture_message_roots(
-            roots, append_frontiers=append_frontiers,
-        ))
-        return await load()
-
     async def _capture_message_roots(
         self, roots: Sequence[ArchiveRoot | NativeMessageRoot], *,
         append_frontiers: dict[ArchiveRoot, tuple[StoredRecord, ...]] | None = None,
@@ -2131,13 +2122,6 @@ class TranscriptRepository:
             return _decode_enveloped_domain(projection.data, ContextProjection), None
         head = records.get(head_key)
         return None, None if head is None else self._decode_head(head)
-
-    async def _load_model_context_from_projection(
-        self,
-        owner_id: str,
-        projection: ContextProjection,
-    ) -> LoadedModelContext:
-        return (await self.load_projected_contexts(owner_id, (projection,)))[0]
 
     async def load_message_span(
         self,

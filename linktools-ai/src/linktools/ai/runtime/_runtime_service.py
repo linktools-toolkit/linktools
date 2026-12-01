@@ -707,11 +707,6 @@ class Runtime(Generic[AppT]):
             )
         return compiled_agent
 
-    async def _resolve_agent_binding(self, binding: AgentBinding) -> AgentBinding:
-        if self._binding_resolver is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        return await self._binding_resolver.resolve(binding)
-
     def _agent_execution_port(
         self, agent_id: str, revision: int | None, compiled: CompiledAgent | None = None,
         binding_contract: AgentBindingContract | None = None,

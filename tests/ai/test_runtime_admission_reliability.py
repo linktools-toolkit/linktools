@@ -85,7 +85,8 @@ async def test_invalid_convenience_keys_never_activate_or_write(
         with monkeypatch.context() as guarded:
             guarded.setattr(InMemoryStateStore, "mutate", _reject_side_effect)
             guarded.setattr(InMemoryStateStorageGroup, "mutate", _reject_side_effect)
-            guarded.setattr(runtime, "_resolve_agent_binding", _reject_side_effect)
+            assert runtime._binding_resolver is not None
+            guarded.setattr(type(runtime._binding_resolver), "resolve", _reject_side_effect)
             guarded.setattr(engine, "_activate_graph", _reject_side_effect)
             guarded.setattr(runtime_engine._task_node_runtime, "activate_graph", _reject_side_effect)
             for domain in PersistenceDomain:

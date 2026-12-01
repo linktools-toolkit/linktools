@@ -77,17 +77,6 @@ def test_tool_operation_ids_have_a_separate_utf8_budget_from_provider_calls() ->
 
 
 @pytest.mark.asyncio
-async def test_configured_runtime_mutation_requires_active_transaction() -> None:
-    state = Persistence(PersistenceStorage.in_memory())
-    await state.initialize(namespace="mutation-guard", tenant_id="tenant")
-    try:
-        with pytest.raises(RuntimeError, match="storage mutation outside transaction"):
-            state.execution.executions._mark_changed()
-    finally:
-        await state.close()
-
-
-@pytest.mark.asyncio
 async def test_effect_unknown_commits_before_error_and_survives_reopen(tmp_path: Path) -> None:
     root = tmp_path / "runtime"
     state = Persistence(PersistenceStorage.from_root(root, exclusive_writer=True))

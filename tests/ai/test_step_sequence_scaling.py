@@ -248,16 +248,13 @@ def test_sequence_read_compiles_for_supported_dialects_without_unbounded_mysql_e
     if dialect_name == "mysql":
         dialect.server_version_info = (5, 7, 44)
     # Only query construction is exercised: no engine, driver or connection.
-    store = object.__new__(SqlStepStore)
-    store._context = SimpleNamespace(engine=SimpleNamespace(dialect=dialect))
-    store._metadata = build_step_sql_metadata()
-    store._store_key = native_store_key("a", "tenant")
-    store._message_content = NativeMessageContent(store._context, store_key=store._store_key)
-    query = store._sequence_query([{
-        "id": 1, "sequence_root": "b" * 64,
+    context = SimpleNamespace(engine=SimpleNamespace(dialect=dialect))
+    content = NativeMessageContent(context, store_key=native_store_key("a", "tenant"))
+    sequence = SqlStepStore.snapshot_message_sequence({
+        "sequence_root": "b" * 64,
         "messages": json.dumps({"stored_messages": count, "checkpoint": None}),
-    }])
-    assert query is not None
+    })
+    query = content.range_query((sequence,)).statement
     sql = str(query.compile(dialect=dialect, compile_kwargs={"literal_binds": True})).upper()
     assert "AI_MESSAGE_SEQUENCES" in sql and "AI_MESSAGES" in sql
     if dialect_name == "mysql":

@@ -1271,14 +1271,6 @@ class SqlStateStore:
             raise StateTransactionNestingError("turn operations require an active SQL storage boundary")
         return active.record_reader.transaction(self)
 
-    async def _confirm_native_turn_receipt(
-        self, scope: "TurnScopeIdentity", *, execution_id: str, receipt: str, kind: str,
-    ) -> "TurnCoordination | bool | None":
-        self._require_runtime_turn_scope(scope)
-        return await self.read(lambda _tx: self._turn_transaction()._confirm_native_execution_receipt(
-            scope, execution_id=execution_id, receipt=receipt, kind=kind,
-        ))
-
     async def validate_integrity(self) -> None:
         self._ensure_ready()
         record_cursor: RecordScanCursor | None = None

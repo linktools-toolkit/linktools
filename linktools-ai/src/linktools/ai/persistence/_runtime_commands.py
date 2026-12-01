@@ -1968,7 +1968,6 @@ class StateCommands:
         self, commit: ExecutionCancelRequestCommit, *, turns: "SqlSessionTurns", key: "SessionTurnKey",
         generation: int, expected_status: ExecutionStatus, producer_generation: int | None,
         audit_events: Sequence[ExecutionEventAppend] = (),
-        _group: StateGroupTransaction | None = None,
     ) -> ExecutionRecord:
         """Stop both authorities or neither, without making an expired producer live."""
         if commit.execution_id != key.turn_id:
@@ -2005,48 +2004,7 @@ class StateCommands:
             await group.transaction(store).run_sql(turns._context, cancel)
             return execution
 
-        if _group is not None:
-            return await stop(_group)
         return await execution_store.storage_group.mutate(_dedupe_stores((execution_store, store)), stop)
-
-    async def _request_linked_graph_cancel(
-        self, commit: ExecutionCancelRequestCommit, *, turns: "SqlSessionTurns",
-        task_repository: "TaskRepositoryImpl", task_lease: "TaskLease",
-        expected_status: ExecutionStatus, producer_generation: int | None,
-        audit_events: Sequence[ExecutionEventAppend] = (),
-    ) -> ExecutionRecord | None:
-        """Resolve the real Execution by its existing unique turn key and stop both owners."""
-        from ._task_repository import TaskRepositoryImpl
-
-        binding = turns._transcript_write_binding
-        if (type(self._execution) is not ExecutionRepositoryImpl or type(task_repository) is not TaskRepositoryImpl
-                or turns._scope != state_store_key(self._namespace, self._tenant_id, "regenerable-session")
-                or task_lease.tenant_id != self._tenant_id or binding is None):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        execution_store, store, task_store = self._execution.state_store, binding[0], task_repository.state_store
-        stores = _dedupe_stores((execution_store, store, task_store))
-        if not _same_group(stores):
-            raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-
-        execution_id = commit.execution_id
-
-        async def stop(group: StateGroupTransaction) -> ExecutionRecord | None:
-            linked = await turns._linked_graph_turn(execution_id, transaction=group.transaction(store))
-            if linked is None:
-                return None
-            key, generation = linked
-            execution = await self._request_canonical_graph_cancel(
-                commit, turns=turns, key=key, generation=generation, expected_status=expected_status,
-                producer_generation=producer_generation, audit_events=audit_events, _group=group,
-            )
-            # The two cancellation writes remain provisional until the exact task
-            # lease and its real bound Execution are revision-fenced as well.
-            await task_repository._guard_bound_execution_in_transaction(
-                group.transaction(task_store), task_lease, execution_id=execution_id,
-            )
-            return execution
-
-        return await execution_store.storage_group.mutate(stores, stop)
 
     async def _guard_cold_graph_task(
         self, group: StateGroupTransaction, repository: "TaskRepositoryImpl",

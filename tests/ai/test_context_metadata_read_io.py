@@ -97,14 +97,23 @@ async def test_context_metadata_keeps_projection_precedence_and_releases_scope(
         archive = state.run_store.read_store(PersistenceDomain.CONVERSATION)
         repository = archive.transcript_repository
         await _materialize(state, owner, "run", ("one",))
-        load = repository._load_model_context_from_projection
+        capture = repository.capture_projected_contexts
+        hydrated = False
 
-        async def outside_scope(*args):
-            assert active_state_scope() is None
-            return await load(*args)
+        async def capture_checked(*args):
+            load = await capture(*args)
 
-        monkeypatch.setattr(repository, "_load_model_context_from_projection", outside_scope)
+            async def hydrate():
+                nonlocal hydrated
+                assert active_state_scope() is None
+                hydrated = True
+                return await load()
+
+            return hydrate
+
+        monkeypatch.setattr(repository, "capture_projected_contexts", capture_checked)
         context = await repository.load_session_model_context(owner, tenant_id="tenant") if reader == "session" else await repository.load_model_context(owner)
+        assert hydrated
         assert [message.parts[0].content for message in context.model_messages()] == ["one", "answer:one"]
 
         # A projection remains authoritative; the unused head is not decoded.
