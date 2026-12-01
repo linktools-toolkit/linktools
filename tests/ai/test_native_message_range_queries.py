@@ -187,7 +187,9 @@ async def test_range_hydration_returns_only_selected_bodies_and_one_read(tmp_pat
 
         event.listen(engine.sync_engine, "before_cursor_execute", capture)
         plan = content.range_query((selected,))
+        compiled_cache = {}
         async with engine.connect() as connection:
+            await connection.execution_options(compiled_cache=compiled_cache)
             rows = (await connection.execute(plan.statement)).mappings().all()
         decoded, = await content.hydrate_ranges((selected,), rows)
         assert len(reads) == 1
@@ -198,6 +200,14 @@ async def test_range_hydration_returns_only_selected_bodies_and_one_read(tmp_pat
         assert returned_body_bytes > 0
         assert returned_body_bytes < all_body_bytes
         event.remove(engine.sync_engine, "before_cursor_execute", capture)
+        # Different live bounds use the same compiled recursive statement without
+        # reusing any of the previous query's positions or literals.
+        changed = content.select(proof, 0, 183).root
+        async with engine.connect() as connection:
+            await connection.execution_options(compiled_cache=compiled_cache)
+            changed_rows = (await connection.execute(content.range_query((changed,)).statement)).mappings().all()
+        assert len(compiled_cache) == 1
+        assert await content.hydrate_ranges((changed,), changed_rows) == (tuple(frozen[:183].encoded_payloads()),)
         for bad in (rows[:-1], [*rows, rows[0]]):
             with pytest.raises(ValueError, match="incomplete|duplicate"):
                 await content.hydrate_ranges((selected,), bad)

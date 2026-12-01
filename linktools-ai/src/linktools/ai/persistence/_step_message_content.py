@@ -633,10 +633,16 @@ class NativeMessageContent:
         Over-budget requests fail before execution; callers choose pagination
         at their existing boundary rather than silently adding SELECTs.
         """
-        from sqlalchemy import BigInteger, and_, bindparam, case, cast, literal_column, null, select, union_all
+        from sqlalchemy import BigInteger, and_, bindparam, case, cast, literal, literal_column, null, select, union_all
 
         dialect = self._context.engine.dialect
+        mysql = dialect.name == "mysql"
         integer = lambda value: cast(literal_column(str(value)), BigInteger)
+        # Growing history changes recursive bounds, not the compiled shape.
+        # Render them as literals to keep the wire SQL and bind budget unchanged.
+        bound = integer if mysql else lambda value: cast(
+            literal(value, type_=BigInteger, literal_execute=True), BigInteger,
+        )
         true = literal_column("1 = 1")
         nodes, messages = self._nodes, self._messages
         store = bindparam("native_store_key", self._store_key, type_=nodes.c.store_key.type)
@@ -670,7 +676,7 @@ class NativeMessageContent:
             path_units += visits
             index = len(seeds)
             root_id = bindparam(f"native_root_{index}", item.first, type_=nodes.c.sha256.type)
-            if dialect.name == "mysql":
+            if mysql:
                 from sqlalchemy.dialects.mysql import CHAR
 
                 root_id = cast(root_id, CHAR(64, charset="utf8mb4")).collate("utf8mb4_bin")
@@ -679,13 +685,12 @@ class NativeMessageContent:
             seeds.append(select(
                 integer(request).label("request"), integer(span).label("span"),
                 root_id.label("sha256"),
-                integer(item.count).label("remaining"), integer(0).label("position"),
-                integer(item.count - item.end).label("lo"), integer(item.count - item.start).label("hi"),
+                bound(item.count).label("remaining"), integer(0).label("position"),
+                bound(item.count - item.end).label("lo"), bound(item.count - item.start).label("hi"),
                 integer(0).label("depth"), integer(1).label("forest"),
             ))
         if not seeds:
             return None
-        mysql = dialect.name == "mysql"
         if mysql:
             if depth > budget.max_mysql_depth:
                 raise ValueError("native range MySQL depth budget exceeded")
@@ -715,7 +720,7 @@ class NativeMessageContent:
             ).select_from(frontier.join(nodes, and_(
                 nodes.c.store_locator == locator, nodes.c.store_key == store, nodes.c.sha256 == frontier.c.sha256,
             )).join(edges, true)).where(
-                child.is_not(None), frontier.c.depth < integer(depth),
+                child.is_not(None), frontier.c.depth < bound(depth),
                 nodes.c.tree_count > integer(0), nodes.c.tree_count <= frontier.c.remaining,
                 (edges.c.edge < integer(2)) | (edges.c.edge == integer(3)) | (frontier.c.forest == integer(1)),
                 remaining > integer(0), position < frontier.c.hi, position + remaining > frontier.c.lo,
