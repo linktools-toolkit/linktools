@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """Opt-in structured output previews never replace validated, durable results."""
 
+import asyncio
+
 import pytest
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -157,13 +159,17 @@ def test_preview_does_not_reparse_for_unrelated_parts(monkeypatch):
     assert len(calls) == 3
 
 
-def test_output_preview_never_writes_shared_stream_and_keeps_local_order():
+@pytest.mark.asyncio
+async def test_output_preview_never_writes_shared_stream_and_keeps_local_order() -> None:
     from linktools.ai.execution.events import LiveExecutionEventBroker
 
     class Shared:
         calls = []
         def delta(self, *args):
             self.calls.append(args)
+
+        def complete(self, execution_id: str) -> None:
+            pass
 
     shared = Shared()
     broker = LiveExecutionEventBroker(shared=shared)
@@ -172,14 +178,21 @@ def test_output_preview_never_writes_shared_stream_and_keeps_local_order():
                                   position={"preview_field": "message", "preview_seq": 1}))
     broker.publish(ExecutionDelta("e", ExecutionDeltaType.ASSISTANT_TEXT_DELTA, "two"))
     assert [args[2] for args in shared.calls] == ["one", "two"]
-    assert [item.start_offset for item in broker._buffers["e"]] == [0, 3, 4]
-    assert [item.content for item in broker._buffers["e"]] == ["one", "secret snapshot", "two"]
+    local = broker.subscribe("e")
+    broker.complete("e")
+    try:
+        async with asyncio.timeout(1):
+            items = [item async for item in local]
+        assert [(item.start_offset, item.content) for item in items] == [
+            (0, "one"), (3, "secret snapshot"), (4, "two"),
+        ]
+    finally:
+        await local.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 async def test_runtime_watch_preview_opt_in_does_not_change_other_output(structured):
-    import asyncio
     from linktools.ai.persistence import Persistence, PersistenceStorage
     from linktools.ai.runtime import Runtime, RuntimeFeatures
     from ._runtime_test_helpers import _Models, model_features
