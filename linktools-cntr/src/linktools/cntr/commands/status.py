@@ -21,7 +21,6 @@ import json
 from linktools.cli import subcommand, subcommand_argument
 from linktools.cli.argparse import LazyChoices
 from ..container import ContainerError
-from ..runtime.inspect import RuntimeInspectionUnavailable
 from . import _shared
 from ._order import ROOT_COMMAND_ORDER
 
@@ -143,6 +142,8 @@ def collect_status(
     structurally invalid response) is left to propagate -- a corrupted
     response must never masquerade as "every container is missing"."""
     from linktools.core import Config
+    from ..runtime.inspect import RuntimeInspectionUnavailable
+
     with Config.read_only_resolution():
         project_containers = tuple(manager.load_installed_config_metadata())
         target = select_status_containers(list(project_containers), names)

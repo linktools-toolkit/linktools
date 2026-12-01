@@ -10,7 +10,7 @@ import pytest
 from linktools.ai.model import ModelClientRequestRecorder
 from linktools.ai.model._http import capture_request, capture_response
 
-from .test_model_client_response_capture import _Stream
+from .test_model_client_response_capture import _Stream, _http_failed_close_attempts
 
 
 @pytest.mark.asyncio
@@ -133,7 +133,8 @@ async def test_deep_sse_json_retains_bytes_without_changing_transport_outcome(pa
     assert observed.content_encoding is None
     assert observed.complete is not decode_failed
     assert observed.capture_error == ("response_decode_failed" if decode_failed else None)
-    assert source.received == [body] and source.closes == 1
+    expected_closes = await _http_failed_close_attempts() if ending == "close_error" else 1
+    assert source.received == [body] and source.closes == expected_closes
 
 
 @pytest.mark.asyncio

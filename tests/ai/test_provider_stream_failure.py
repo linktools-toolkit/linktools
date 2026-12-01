@@ -104,7 +104,7 @@ async def test_provider_observation_preserves_consumer_error_and_context_suppres
                 if not suppress:
                     raise
 
-    async def prepare(messages, settings, parameters, streaming):
+    async def prepare(_wrapper, messages, settings, parameters, streaming):
         return model.wrapped
 
     recorder = ModelClientRequestRecorder(record_http_bodies=True)
@@ -146,7 +146,7 @@ async def test_provider_cleanup_error_is_observed_without_reclassifying_consumer
             finally:
                 raise cleanup_error
 
-    async def prepare(messages, settings, parameters, streaming):
+    async def prepare(_wrapper, messages, settings, parameters, streaming):
         return model.wrapped
 
     model = PreparedRequestModel(
@@ -192,7 +192,7 @@ async def test_task_cancellation_is_observed_at_sdk_boundary_without_provider_fa
                 if phase in {"exit", "consumer_exit"}:
                     await block()
 
-    async def prepare(messages, settings, parameters, streaming):
+    async def prepare(_wrapper, messages, settings, parameters, streaming):
         return model.wrapped
 
     def observe(event: str, error: BaseException | None) -> None:

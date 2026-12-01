@@ -65,6 +65,12 @@ _EXPORT_MODULES = {
 }
 
 
+# Reload retains module globals; refresh the exports from their owners.
+for _export in _EXPORT_MODULES:
+    globals().pop(_export, None)
+del _export
+
+
 def __getattr__(name: str) -> object:
     """Load the owning implementation only when a public workspace export is used."""
     if name not in __all__ or (module := _EXPORT_MODULES.get(name)) is None:

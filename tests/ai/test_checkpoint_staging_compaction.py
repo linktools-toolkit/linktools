@@ -26,13 +26,13 @@ def test_checkpoint_staging_bodies_shared_and_capture_survives_trim(monkeypatch)
     assert len(archive._branches) < 4 * 8
     from linktools.ai.persistence import _transcript_staging
     decoded = []
-    decode = _transcript_staging.decode_model_messages
+    decode = _transcript_staging.decode_frozen_model_messages
 
     def observe(payload):
         decoded.append(payload)
         return decode(payload)
 
-    monkeypatch.setattr(_transcript_staging, "decode_model_messages", observe)
+    monkeypatch.setattr(_transcript_staging, "decode_frozen_model_messages", observe)
     captured = staging.capture_projection_local("run", _ProjectionOffset())
     assert decoded == []
     assert captured is not None and len(captured.checkpoints) == 4
@@ -137,13 +137,13 @@ async def test_memory_archive_counts_and_ranges_do_not_decode_whole_checkpoint(m
         "run", 0, [ModelRequest(parts=[UserPromptPart(str(i))]) for i in range(4)],
     ))
     decoded = []
-    original = _transcript_staging.decode_model_messages
+    original = _transcript_staging.decode_frozen_model_messages
 
     def observe(payload):
         decoded.append(payload)
         return original(payload)
 
-    monkeypatch.setattr(_transcript_staging, "decode_model_messages", observe)
+    monkeypatch.setattr(_transcript_staging, "decode_frozen_model_messages", observe)
     assert await archive.transcript_message_count("run") == 4
     assert decoded == []
     page = [message async for message in archive.iter_message_range(agent_run_id="run", start=1, end=3)]

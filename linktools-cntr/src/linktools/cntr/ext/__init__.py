@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Integration declarations, URL references and the container consumer protocol."""
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

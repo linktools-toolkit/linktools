@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """CLI up/restart/down routing through image preparation and ComposeRunner."""
+import subprocess
+import sys
+
 import pytest
 
 import linktools.cntr.__main__ as cntr_main
@@ -15,6 +18,29 @@ from linktools.cntr.runtime.inspect import ProjectRuntimeState, ServiceRuntimeSt
 
 _PROXY_KEYS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy",
                "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+
+
+def test_cli_help_does_not_load_operational_modules(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    code = """
+import sys
+from linktools.cntr.__main__ import command
+
+try:
+    command.main(["--help"])
+except SystemExit as exc:
+    assert exc.code == 0, exc.code
+assert not {
+    "linktools.cntr.manager", "linktools.cntr.doctor",
+    "linktools.cntr.repo.service", "linktools.cntr.runtime.inspect",
+} & sys.modules.keys()
+from linktools.cntr.commands import _shared
+from linktools.cntr.manager import ContainerManager
+assert isinstance(_shared.manager, ContainerManager)
+assert _shared.manager is _shared.manager
+"""
+    completed = subprocess.run([sys.executable, "-c", code], check=True, text=True, capture_output=True)
+    assert "deploy installed containers" in completed.stdout.lower()
 
 
 def _ready_dependencies(manager, monkeypatch) -> None:

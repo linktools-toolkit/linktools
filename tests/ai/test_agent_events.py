@@ -5,6 +5,7 @@
 import pytest
 from pydantic_ai.capabilities import ProcessEventStream, Thinking
 from pydantic_ai.messages import (
+    FinalResultEvent,
     FunctionToolResultEvent,
     PartDeltaEvent,
     PartEndEvent,
@@ -98,11 +99,19 @@ async def test_event_stream_forwarding_uses_native_capability() -> None:
     assert isinstance(capability, ProcessEventStream)
     assert capability.id == "linktools.ai.event-stream"
 
-    async def events():  # type: ignore[no-untyped-def]
-        yield PartStartEvent(index=0, part=TextPart(content="hello"))
-        yield PartDeltaEvent(index=0, delta=TextPartDelta(content_delta=" world"))
+    supplied = (
+        PartStartEvent(index=0, part=TextPart(content="hello")),
+        FinalResultEvent(tool_name=None, tool_call_id=None),
+        PartDeltaEvent(index=0, delta=TextPartDelta(content_delta=" world")),
+    )
 
-    await capability.handler(None, events())  # type: ignore[arg-type]
+    async def events():  # type: ignore[no-untyped-def]
+        for event in supplied:
+            yield event
+
+    observed = [event async for event in capability.wrap_run_event_stream(None, stream=events())]  # type: ignore[arg-type]
+    assert len(observed) == len(supplied)
+    assert all(actual is expected for actual, expected in zip(observed, supplied, strict=True))
     assert emissions == [
         LiveDelta(ExecutionDeltaType.ASSISTANT_TEXT_DELTA, "hello"),
         LiveDelta(ExecutionDeltaType.ASSISTANT_TEXT_DELTA, " world"),
@@ -181,7 +190,8 @@ async def test_stream_parts_stay_local_until_the_request_or_run_finishes(
         yield PartEndEvent(index=1, part=visible_part)
         yield PartEndEvent(index=2, part=second_call)
 
-    await capability.handler(None, events())  # type: ignore[arg-type]
+    async for _ in capability.wrap_run_event_stream(None, stream=events()):  # type: ignore[arg-type]
+        pass
     assert not published
     await recorder.commit_history_boundary()
     assert not published
@@ -189,3 +199,57 @@ async def test_stream_parts_stay_local_until_the_request_or_run_finishes(
     await recorder.commit_history_boundary()
     assert published == [(first_call, visible_part, second_call)]
     assert recorder.transcript_messages()[-1].state == "interrupted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ("complete", "sink_error", "cancel"))
+async def test_event_stream_delivers_first_delta_before_run_ends(ending: str) -> None:
+    import asyncio
+
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+
+    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
+
+    first_delta = asyncio.Event()
+    release_provider = asyncio.Event()
+    failure = ValueError("fixture sink failed")
+    seen: list[str] = []
+
+    async def model(_messages, _info):
+        yield "first"
+        await release_provider.wait()
+        yield " last"
+
+    async def sink(emission: object) -> None:
+        if isinstance(emission, LiveDelta):
+            seen.append(emission.content)
+            first_delta.set()
+            if ending == "sink_error":
+                raise failure
+
+    recorder = AgentRunRecorder(StagingAgentRunStore(), execution_id="execution", agent_run_id="run")
+    agent = Agent(FunctionModel(stream_function=model), capabilities=[_event_stream_capability(sink, recorder, 1)])
+    task = asyncio.create_task(agent.run("emit two chunks"))
+    try:
+        await asyncio.wait_for(first_delta.wait(), timeout=5)
+        assert seen == ["first"]
+        if ending == "complete":
+            assert not task.done()
+            release_provider.set()
+            assert (await asyncio.wait_for(task, timeout=5)).output == "first last"
+            assert seen == ["first", " last"]
+        elif ending == "sink_error":
+            with pytest.raises(ValueError) as caught:
+                await asyncio.wait_for(task, timeout=5)
+            assert caught.value is failure
+        else:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5)
+            assert seen == ["first"]
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

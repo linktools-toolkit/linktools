@@ -98,6 +98,7 @@ async def test_put_rejects_invalid_metadata_before_consuming_chunks(
 async def test_put_roundtrips_and_preserves_immutable_content(
     object_store: ObjectStore,
     payload: bytes,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     digest = hashlib.sha256(payload).hexdigest()
     first = await object_store.put(
@@ -112,6 +113,7 @@ async def test_put_roundtrips_and_preserves_immutable_content(
     assert await object_store.put(
         "payload", _chunks(payload), expected_size=len(payload), expected_digest=digest
     ) == first
+    assert not [record for record in caplog.records if "domain=storage.object " in record.getMessage()]
 
     different = payload + b"changed"
     with pytest.raises(AIError) as raised:

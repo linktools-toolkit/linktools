@@ -208,3 +208,21 @@ def test_inline_factories_preserve_subclass_initialization(kind: str) -> None:
     assert isinstance(payload, CustomPayload)
     assert len(calls) == 1
     assert StoredPayload.from_json(payload.to_json()).to_json() == payload.to_json()
+
+
+def test_inline_bytes_do_not_decode_their_own_base64(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    data = b"\x00\xffpayload"
+    with monkeypatch.context() as patch:
+        def unexpected_decode(*args, **kwargs):
+            pytest.fail("constructing an inline payload from bytes must not decode its own encoding")
+
+        patch.setattr(base64, "b64decode", unexpected_decode)
+        payload = StoredPayload.inline_bytes(data)
+
+    wire = payload.to_json()
+    assert wire["value"] == base64.b64encode(data).decode("ascii")
+    assert StoredPayload.from_json(wire).decode() == data
+    with pytest.raises(ValueError, match="digest or size"):
+        StoredPayload.from_json({**wire, "value": "AAAA"})

@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Flare container definition."""
 import os
-from collections import OrderedDict
 from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -126,7 +125,7 @@ class Container(BaseContainer):
 
     def _navigation_files(self) -> "dict[str, str]":
 
-        categories = OrderedDict()
+        categories = {}
         apps = {"links": []}
 
         for producer, link in self._iter_links():

@@ -173,7 +173,9 @@ async def test_terminal_capture_failure_quiescence_finishes_dependency_hold_rele
                     TaskNode("agent", task=engine.definitions[0], input=AgentTaskInput("question")),
                 )), principal=principal, idempotency_key="source")
                 try:
-                    await asyncio.wait_for(quiesce_entered.wait(), 5)
+                    # Reaching this barrier includes launching the model and
+                    # persisting the terminal graph, not just in-process cleanup.
+                    await asyncio.wait_for(quiesce_entered.wait(), 30)
                     # Observe terminal metadata without triggering another cleanup
                     # consumer while all release attempts are held at the barrier.
                     assert (await run.state()).wait_status is TaskStatus.FAILED

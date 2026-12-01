@@ -5,7 +5,6 @@ import yaml
 from linktools.cli import BaseCommandGroup, CommandParser, subcommand, subcommand_argument
 from linktools.rich import choose, confirm, is_no_input
 from ..container import ContainerError
-from ..repo.service import safe_display_url
 from . import _shared
 from ._order import REPO_COMMAND_ORDER
 
@@ -24,6 +23,8 @@ class RepoCommand(BaseCommandGroup):
 
     @subcommand("list", order=REPO_COMMAND_ORDER["list"], help="list repositories")
     def on_command_list(self) -> None:
+        from ..repo.service import safe_display_url
+
         repos = _shared.manager.repos.get_all()
         for key, value in repos.items():
             data = {safe_display_url(key): value}
@@ -54,6 +55,8 @@ class RepoCommand(BaseCommandGroup):
 
     @subcommand("status", order=REPO_COMMAND_ORDER["status"], help="show repository status (read-only)")
     def on_command_status(self) -> None:
+        from ..repo.service import safe_display_url
+
         repos = _shared.manager.repos.get_all()
         if not repos:
             self.logger.info("No repository found")
@@ -118,6 +121,8 @@ class RepoCommand(BaseCommandGroup):
     @subcommand("remove", order=REPO_COMMAND_ORDER["remove"], help="remove repository")
     @subcommand_argument("url", nargs="?", help="repository url")
     def on_command_remove(self, url: "str | None" = None) -> None:
+        from ..repo.service import safe_display_url
+
         repos = list(_shared.manager.repos.get_all().keys())
         if not repos:
             raise ContainerError("No repository found")

@@ -31,6 +31,7 @@ from ._json_snapshot import stable_json_snapshot
 _NATIVE_VALUE_ADAPTER = TypeAdapter(object, config=ConfigDict(ser_json_bytes="base64"))
 _MediaContent = BinaryContent | ImageUrl | AudioUrl | DocumentUrl | VideoUrl | UploadedFile
 _MEDIA_ADAPTER = TypeAdapter(_MediaContent)
+_BINARY_DATA_ADAPTER = TypeAdapter(bytes, config=ConfigDict(val_json_bytes="base64"))
 
 
 class RetiredReferencedContent(TextContent):
@@ -161,9 +162,15 @@ def decode_user_content_item(value: object) -> UserContent:
             return RetiredReferencedContent(reference, kwargs["content"])
         return TextContent(**kwargs)
     if kind in {"binary", "image-url", "audio-url", "document-url", "video-url", "uploaded-file"}:
-        content = _MEDIA_ADAPTER.validate_json(canonical_json_bytes(value), strict=True)
-        if isinstance(content, BinaryContent) and not content.media_type:
-            raise ValueError("binary content media type is invalid")
+        data = value.get("data") if kind == "binary" and type(value) is dict else None
+        # Keep strict JSON field validation without re-encoding the already parsed Base64 body.
+        wire = {**value, "data": ""} if type(data) is str else value
+        content = _MEDIA_ADAPTER.validate_json(canonical_json_bytes(wire), strict=True)
+        if isinstance(content, BinaryContent):
+            if not content.media_type:
+                raise ValueError("binary content media type is invalid")
+            if type(data) is str:
+                content.data = _BINARY_DATA_ADAPTER.validate_strings(data, strict=True)
         return content
     if kind == "cache-point":
         return CachePoint(**_content_fields(value, CachePoint, {"ttl": _cache_ttl}))

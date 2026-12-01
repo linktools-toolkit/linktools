@@ -15,7 +15,7 @@ time (paramiko is imported lazily when actually used). Without paramiko,
 ``SSHClient`` becomes a placeholder that raises ``ModuleError`` on use.
 """
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

@@ -8,7 +8,7 @@ network, ports, wait, interpreter) and adds the platform/arch
 normalisation API. Consumers import from ``linktools.system``.
 """
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

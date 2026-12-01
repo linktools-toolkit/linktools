@@ -90,7 +90,6 @@ from ..persistence.objects import ObjectKeyFactory
 from ._capabilities import runtime_feature_leaves
 from ..persistence.capabilities import RuntimeCapabilityWrites
 from ..observe.service import MetricsService
-from ..capability import TraceCapability
 from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
@@ -244,6 +243,12 @@ async def compose_runtime_components(
         candidates = () if resolution is None else resolution.contributions
         return candidates if step_contribution is None else (*candidates, step_contribution)
 
+    session_defaults = {} if captured is None else captured.defaults.get("session", {})
+    assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
+    turn_phase_logging = session_defaults.get("phase_logging", False)
+    if not isinstance(turn_phase_logging, bool):
+        raise TypeError("session.phase_logging must be bool")
+
     stream_defaults = {} if captured is None else captured.defaults.get("stream", {})
     assert isinstance(stream_defaults, dict)  # Resolution validates defaults namespaces.
     output_preview_field = stream_defaults.get("output_preview_field")
@@ -272,11 +277,10 @@ async def compose_runtime_components(
         execution_commit = CommitPolicy.sync() if captured is None else captured.execution_commit
         session_capability = policy.session
         memory_scope, tool_responses = policy.memory_scope, policy.tool_responses
-        capability_revisions, capability_ids = policy.capability_revisions, policy.capability_ids
+        capability_revisions = policy.capability_revisions
         skill_sources = SkillSourceRegistry(tuple(
             AssetSkillSource(group_id, reader) for group_id, reader in asset_sources.items()
         ))
-        rules = RepositoryInstructions(() if captured is None else captured.instructions.documents)
 
         def build_compiler(resolution) -> AgentCompiler:
             current = runtime_candidates(resolution)
@@ -472,6 +476,7 @@ async def compose_runtime_components(
             memory_scope=memory_scope,
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
+            turn_phase_logging=turn_phase_logging,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
             wake_graph=wake_graph,
@@ -646,12 +651,12 @@ async def _build_local_components(
     memory_scope: str | None,
     session_execution_ready: bool,
     auto_recover: bool,
+    turn_phase_logging: bool,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
 ) -> _RuntimeComponents:
     metric_buffer: MetricsService | None = None
-    metric_source_namespace: str | None = None
     backend: LocalExecutionBackend | None = None
 
     async def release_execution_handoff(
@@ -705,12 +710,8 @@ async def _build_local_components(
         runtime_bridge = _ExecutionRuntimeBridge()
         if isinstance(history_reader, StepExecutionHistoryReader):
             history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
-        persistence_capabilities: list[AbstractCapability[object]] = []
-        for capability in runtime_capabilities:
-            persistence_capabilities.extend(runtime_feature_leaves(capability))
         metric_buffer = None if metrics is None else MetricsService(metrics)
         lifecycle.metric_buffer = metric_buffer
-        metric_source_namespace = None if metric_buffer is None else namespace
         runtime_bridge.pending_turns.bind_coordination(state.pending_turn_coordination)
         stream_cache = (state.turn_stream
                         if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
@@ -810,7 +811,6 @@ async def _build_local_components(
         raise
 
     session: RuntimeSessionService | None = None
-    coordinator: _RuntimeCloseCoordinator | None = None
     close_actions: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] | None = None
 
     async def worker_completed(execution_id: str) -> None:
@@ -868,8 +868,6 @@ async def _build_local_components(
             retained_publication=state.retention.terminal_publication,
             exclusive_execution_writer=exclusive_execution_writer,
             commit=commit,
-            trace_commit=next((value.commit for value in persistence_capabilities
-                               if isinstance(value, TraceCapability)), None),
             pending_turns=runtime_bridge.pending_turns,
             pending_cancel=lambda execution_id, principal: execution.cancel(
                 execution_id, CancelExecutionRequest(principal, f"pending-cancel:{execution_id}"),
@@ -1139,7 +1137,7 @@ async def _build_local_components(
 
         turn_runner = (
             None if state.session_turns is None or not enable_turn_sessions else _RegenerableTurnRunner(
-                state.session_turns, executor, workspace=workspace,
+                state.session_turns, executor, workspace=workspace, phase_logging=turn_phase_logging,
                 # Borrow the existing workspace access; its original materializer owns teardown.
                 input_materializer=ExecutionInputMaterializer(
                     input_materializer.access,

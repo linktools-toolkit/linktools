@@ -4,7 +4,7 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -1041,6 +1041,14 @@ class RuntimeToolOperationBridge:
         """Expose confirmed admission identity to this run's trace recorder."""
         self._operation_observer = observer
 
+    def release_turn_working_set(self) -> None:
+        """Drop local copies and the run recorder after the Session producer joins."""
+        self._operation_observer = None
+        self._effect_receipts.clear()
+        self._tool_events.clear()
+        self._decisions.clear()
+        self._reported_interruptions.clear()
+
     def _operation_id(self, run_id: str, tool_call_id: str) -> str:
         return tool_operation_id(tenant_id=self._tenant_id, execution_id=self._execution_id,
                                  agent_run_id=run_id, tool_call_id=tool_call_id)
@@ -1205,10 +1213,11 @@ class RuntimeToolOperationBridge:
             return [self._operation_id(self._agent_run_id, call_id), None, None]
         return [record.tool_operation_id, record.producer_generation, record.fence]
 
-    def checkpoint_interruptions(self, messages: Sequence[ModelMessage]) -> Sequence[ModelMessage]:
+    def checkpoint_interruptions(self, messages: Iterable[ModelMessage]) -> Iterator[ModelMessage]:
         """Tag the SDK's supplied failure in the already-owned checkpoint suffix."""
         if not self._reported_interruptions and not self._missing_interruptions:
-            return messages
+            yield from messages
+            return
         markers = {
             record.tool_call_id: (record.tool_name, self._interruption_marker(record.tool_call_id, record))
             for record in self._reported_interruptions.values()
@@ -1217,7 +1226,6 @@ class RuntimeToolOperationBridge:
             call_id: (tool_name, self._interruption_marker(call_id))
             for call_id, tool_name in self._missing_interruptions.items()
         })
-        result = []
         for message in messages:
             if isinstance(message, ModelRequest):
                 parts = []
@@ -1228,8 +1236,7 @@ class RuntimeToolOperationBridge:
                         part = replace(part, metadata={**metadata, _INTERRUPTED_TOOL_RECEIPT: interrupted[1]})
                     parts.append(part)
                 message = replace(message, parts=parts)
-            result.append(message)
-        return result
+            yield message
 
     def has_checkpoint_interruption(self, part: ToolReturnPart) -> bool:
         if part.outcome != "failed" or not isinstance(part.metadata, Mapping):

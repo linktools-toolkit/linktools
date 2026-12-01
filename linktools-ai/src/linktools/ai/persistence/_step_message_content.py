@@ -23,7 +23,7 @@ from ..errors import AIError
 from ..storage import ObjectRef, SqlStorageContext, StoredPayload
 from ._archive import ContentRecord, ImmutableSequenceNode, PreparedArchive
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
-from ._payload import decode_payload_bytes
+from ._payload import decode_payload_bytes, encode_payload_bytes
 from ._step_schema import build_step_sql_metadata
 from ._transcript_staging import MessageSnapshot
 from .state import SqlStateTransaction, StateTransaction
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from sqlalchemy import Table
     from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
     from sqlalchemy.sql import Select
+
+    from ._archive import ContentArchive
 
 
 _MAX_COUNT = (1 << 63) - 1
@@ -81,10 +83,30 @@ class PreparedMessagePayload:
                 raise ValueError("prepared native message payload does not match canonical bytes")
             if payload is not None:
                 raise ValueError("ordinary native message bytes must remain in the database")
-        content = ContentRecord("model-message", identity, len(raw), compression, payload,
+        self._set_content(identity, len(raw), compression, payload, encoded)
+
+    @classmethod
+    async def encode(
+        cls, raw: bytes, identity: str, archive: "ContentArchive | None",
+    ) -> "PreparedMessagePayload":
+        """Encode fresh canonical bytes using the append's existing leaf identity."""
+        if archive is None:
+            compression, encoded = encode_payload_bytes(raw)
+            payload = None
+        else:
+            compression, payload, encoded = await archive.prepare_payload(raw)
+        result = cls.__new__(cls)
+        result._set_content(identity, len(raw), compression, payload, encoded)
+        return result
+
+    def _set_content(
+        self, identity: str, raw_size: int, compression: str,
+        payload: StoredPayload | None, encoded: bytes,
+    ) -> None:
+        content = ContentRecord("model-message", identity, raw_size, compression, payload,
                                 encoded if payload is None else None)
         object.__setattr__(self, "identity", identity)
-        object.__setattr__(self, "raw_size", len(raw))
+        object.__setattr__(self, "raw_size", raw_size)
         object.__setattr__(self, "content", content)
 
 
@@ -313,7 +335,7 @@ class NativeMessageContent:
 
     async def prepare_append(
         self, delta: MessageSnapshot, *,
-        prepare_payload: Callable[[bytes], Awaitable[PreparedMessagePayload]],
+        prepare_payload: Callable[[bytes, str], Awaitable[PreparedMessagePayload]],
         base: CommittedNativeMessages | None = None,
         archive: PreparedArchive | None = None,
         reuse_payload: Callable[[bytes, ContentRecord], Awaitable[PreparedMessagePayload]] | None = None,
@@ -361,7 +383,7 @@ class NativeMessageContent:
                         or candidate.raw_digest != identity or candidate.raw_size != len(raw)):
                     raise ValueError("prepared native message identity or size is corrupt")
                 payload = (await reuse_payload(raw, candidate)
-                           if candidate is not None and reuse_payload is not None else await prepare_payload(raw))
+                           if candidate is not None and reuse_payload is not None else await prepare_payload(raw, identity))
                 if not isinstance(payload, PreparedMessagePayload) or (payload.identity, payload.raw_size) != (identity, len(raw)):
                     raise ValueError("native message payload factory changed canonical content")
                 messages[identity] = payload.content
@@ -611,10 +633,16 @@ class NativeMessageContent:
         Over-budget requests fail before execution; callers choose pagination
         at their existing boundary rather than silently adding SELECTs.
         """
-        from sqlalchemy import BigInteger, and_, bindparam, case, cast, literal_column, null, select, union_all
+        from sqlalchemy import BigInteger, and_, bindparam, case, cast, literal, literal_column, null, select, union_all
 
         dialect = self._context.engine.dialect
+        mysql = dialect.name == "mysql"
         integer = lambda value: cast(literal_column(str(value)), BigInteger)
+        # Growing history changes recursive bounds, not the compiled shape.
+        # Render them as literals to keep the wire SQL and bind budget unchanged.
+        bound = integer if mysql else lambda value: cast(
+            literal(value, type_=BigInteger, literal_execute=True), BigInteger,
+        )
         true = literal_column("1 = 1")
         nodes, messages = self._nodes, self._messages
         store = bindparam("native_store_key", self._store_key, type_=nodes.c.store_key.type)
@@ -648,7 +676,7 @@ class NativeMessageContent:
             path_units += visits
             index = len(seeds)
             root_id = bindparam(f"native_root_{index}", item.first, type_=nodes.c.sha256.type)
-            if dialect.name == "mysql":
+            if mysql:
                 from sqlalchemy.dialects.mysql import CHAR
 
                 root_id = cast(root_id, CHAR(64, charset="utf8mb4")).collate("utf8mb4_bin")
@@ -657,13 +685,12 @@ class NativeMessageContent:
             seeds.append(select(
                 integer(request).label("request"), integer(span).label("span"),
                 root_id.label("sha256"),
-                integer(item.count).label("remaining"), integer(0).label("position"),
-                integer(item.count - item.end).label("lo"), integer(item.count - item.start).label("hi"),
+                bound(item.count).label("remaining"), integer(0).label("position"),
+                bound(item.count - item.end).label("lo"), bound(item.count - item.start).label("hi"),
                 integer(0).label("depth"), integer(1).label("forest"),
             ))
         if not seeds:
             return None
-        mysql = dialect.name == "mysql"
         if mysql:
             if depth > budget.max_mysql_depth:
                 raise ValueError("native range MySQL depth budget exceeded")
@@ -693,7 +720,7 @@ class NativeMessageContent:
             ).select_from(frontier.join(nodes, and_(
                 nodes.c.store_locator == locator, nodes.c.store_key == store, nodes.c.sha256 == frontier.c.sha256,
             )).join(edges, true)).where(
-                child.is_not(None), frontier.c.depth < integer(depth),
+                child.is_not(None), frontier.c.depth < bound(depth),
                 nodes.c.tree_count > integer(0), nodes.c.tree_count <= frontier.c.remaining,
                 (edges.c.edge < integer(2)) | (edges.c.edge == integer(3)) | (frontier.c.forest == integer(1)),
                 remaining > integer(0), position < frontier.c.hi, position + remaining > frontier.c.lo,

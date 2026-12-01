@@ -30,6 +30,7 @@ from ..core import Page, Principal, PrincipalKind, PromptLimits
 from ..errors import AIError, ErrorCode, ErrorDiagnostics, ObservationError, error_log_scope, public_error_context
 from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
+from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..history import History
 from ..execution import ExecutionTreeEvent, ListExecutionRequest, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
 from ..session import CreateSessionRequest, ListSessionRequest
@@ -219,12 +220,12 @@ def _chat_frame(item: ExecutionTreeEvent) -> _ExecutionFrame | None:
     }}, cursor
 
 
-def _sse_frame(event: str, data: object, cursor: str | None = None, *, compact: bool = False) -> str:
+def _sse_frame(event: str, data: object, cursor: str | None = None, *, compact: bool = False) -> bytes:
     prefix = "" if cursor is None else f"id: {cursor}\n"
     if event != "message":
         prefix += f"event: {event}\n"
     separators = (",", ":") if compact else None
-    return prefix + "data: " + json.dumps(data, ensure_ascii=False, separators=separators) + "\n\n"
+    return (prefix + "data: " + json.dumps(data, ensure_ascii=False, separators=separators) + "\n\n").encode("utf-8")
 
 
 def _session_execution_cursor(value: str | None) -> tuple[str | None, str | None]:
@@ -365,6 +366,7 @@ class _RequestBodyTooLarge(ValueError):
 
 async def _body(
     request: Request, *, ordinary_turn: bool = False, upload: PromptLimits | None = None,
+    diagnostic: dict[str, int | float | bool | None] | None = None,
 ) -> dict[str, object]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
         raise ValueError("application/json is required")
@@ -372,8 +374,13 @@ async def _body(
     if upload is not None:
         # Account for base64 expansion, per-file rounding, and the JSON envelope.
         maximum += 4 * ((upload.max_binary_input_bytes + 2) // 3) + 2048 * upload.max_binary_input_parts
-    if ordinary_turn and int(request.headers.get("content-length", "0")) > maximum:
-        raise _RequestBodyTooLarge
+    if ordinary_turn:
+        raw_length = request.headers.get("content-length")
+        declared_size = int(raw_length) if raw_length is not None else None
+        if declared_size is not None and declared_size > maximum:
+            raise _RequestBodyTooLarge
+        if diagnostic is not None:
+            diagnostic["declared_body_bytes"] = declared_size
     data = bytearray()
     async for chunk in request.stream():
         if len(chunk) > maximum - len(data):
@@ -476,7 +483,7 @@ class _RequestDiagnostics:
 
 
 class _SSEStream(StreamingResponse):
-    def __init__(self, body: AsyncGenerator[str, None], shutdown_event: asyncio.Event | None) -> None:
+    def __init__(self, body: AsyncGenerator[bytes, None], shutdown_event: asyncio.Event | None) -> None:
         super().__init__(body, media_type="text/event-stream", headers=_SSE_HEADERS)
         self._body = body
         self._shutdown_event = shutdown_event
@@ -492,7 +499,7 @@ class _SSEStream(StreamingResponse):
         async def stream() -> None:
             async with aclosing(self._body):
                 async for chunk in self._body:
-                    await send({"type": "http.response.body", "body": chunk.encode(self.charset), "more_body": True})
+                    await send({"type": "http.response.body", "body": chunk, "more_body": True})
 
         response = asyncio.create_task(stream())
         shutdown = asyncio.create_task(self._shutdown_event.wait())
@@ -694,10 +701,20 @@ class _Console:
         if environ.debug:
             request.state.phase = "session.get"
         runtime = self.require_runtime()
+        if self.turn_sessions:
+            with turn_log_scope(runtime.sessions.turn_phase_logging):
+                return await self._session_action(request, runtime)
+        return await self._session_action(request, runtime)
+
+    async def _session_action(self, request: Request, runtime: Runtime) -> Response:
         session_id = _text(request.query_params, "session_id")
         action = request.path_params["action"]
         upload = runtime.sessions.turn_attachment_limits if self.turn_sessions and action == "messages" else None
-        payload = await _body(request, ordinary_turn=self.turn_sessions, upload=upload)
+        if self.turn_sessions and action in ("messages", "recover", "cancel"):
+            with turn_phase("http_body") as diagnostic:
+                payload = await _body(request, ordinary_turn=True, upload=upload, diagnostic=diagnostic)
+        else:
+            payload = await _body(request, ordinary_turn=self.turn_sessions, upload=upload)
         request_id = _text(payload, "request_id")
         request.state.operation_id = request_id
         if environ.debug:
@@ -716,35 +733,46 @@ class _Console:
                         ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                         safe_details={"phase": "session_message_admission", "reason": "attachment_upload_not_configured"},
                     )
-                prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.get("attachments", []), upload)
+                with turn_phase("http_input") as diagnostic:
+                    prompt, names = _uploaded_prompt(_text(payload, "prompt"), payload.pop("attachments", []), upload)
+                    if diagnostic is not None:
+                        diagnostic["attachments"] = len(names)
+                        diagnostic["media_bytes"] = (0 if isinstance(prompt, str)
+                            else sum(len(item.data) for item in prompt if isinstance(item, BinaryContent)))
                 turn = await runtime.sessions.start_turn(
                     session_id, prompt, agent="default",
                     principal=self.principal, idempotency_key=request_id, thinking=payload.get("thinking"),
                     planning=planning, attachment_display_names=names,
                 )
                 turn_id = turn.key.turn_id
+                log_turn_event("http_accepted", turn_id=turn_id, generation=None, status="accepted")
                 return _json({"turn_id": turn_id}, 202)
             if action == "recover":
                 turn_id = _text(payload, "turn_id")
-                try:
-                    accepted = await runtime.sessions.recover_turn(
-                        session_id, turn_id, principal=self.principal,
-                        mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
-                    )
-                except AIError as error:
-                    generation = error.safe_details.get("generation")
-                    if ("mode" in payload or error.safe_details.get("abandonable") is not True
-                            or type(generation) is not int):
-                        raise
-                    accepted = await runtime.sessions.recover_turn(
-                        session_id, turn_id, principal=self.principal, mode="end",
-                        expected_generation=generation,
-                    )
+                with turn_phase("http_recover") as diagnostic:
+                    try:
+                        accepted = await runtime.sessions.recover_turn(
+                            session_id, turn_id, principal=self.principal,
+                            mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
+                        )
+                    except AIError as error:
+                        generation = error.safe_details.get("generation")
+                        if ("mode" in payload or error.safe_details.get("abandonable") is not True
+                                or type(generation) is not int):
+                            raise
+                        accepted = await runtime.sessions.recover_turn(
+                            session_id, turn_id, principal=self.principal, mode="end",
+                            expected_generation=generation,
+                        )
+                    if diagnostic is not None:
+                        diagnostic["accepted"] = accepted
                 return _json({"accepted": accepted})
             if action == "cancel":
-                accepted = await runtime.sessions.cancel_turn(
-                    session_id, _text(payload, "turn_id"), principal=self.principal,
-                )
+                turn_id = _text(payload, "turn_id")
+                with turn_phase("http_cancel") as diagnostic:
+                    accepted = await runtime.sessions.cancel_turn(session_id, turn_id, principal=self.principal)
+                    if diagnostic is not None:
+                        diagnostic["accepted"] = accepted
                 return _json({"accepted": accepted})
             if action in {"update", "close", "fork"}:
                 revision = payload.get("expected_revision")
@@ -807,12 +835,12 @@ class _Console:
         return _json({"error_code": "ACTION_NOT_FOUND"}, 404)
 
     def _turn_events(self, request: Request, identity: str, runtime: Runtime) -> Response:
-        async def stream() -> AsyncGenerator[str, None]:
+        async def stream() -> AsyncGenerator[bytes, None]:
             if self._turn_subscribers >= _TURN_SSE_LIMIT:
                 yield _sse_frame("session_error", {"error_code": "EXECUTION_CONCURRENCY_LIMIT_EXCEEDED"})
                 return
             self._turn_subscribers += 1
-            queue: asyncio.Queue[tuple[str, int]] = asyncio.Queue(maxsize=_TURN_SSE_LIMIT)
+            queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=_TURN_SSE_LIMIT)
             buffered = 0
             overflow = False
             unsubscribe = None
@@ -826,15 +854,15 @@ class _Console:
                     return
                 revision = wire.get("revision")
                 frame = _sse_frame("turn", wire, str(revision) if isinstance(revision, int) else None, compact=True)
-                size = len(frame.encode("utf-8"))
+                size = len(frame)
                 if queue.full() or buffered + size > _TURN_SSE_BUFFER:
                     overflow = True
                     while not queue.empty():
                         queue.get_nowait()
                     buffered = 0
-                    queue.put_nowait(("", 0))
+                    queue.put_nowait(b"")
                 else:
-                    queue.put_nowait((frame, size))
+                    queue.put_nowait(frame)
                     buffered += size
 
             try:
@@ -850,11 +878,11 @@ class _Console:
                 while True:
                     try:
                         async with asyncio.timeout(15):
-                            frame, size = await queue.get()
+                            frame = await queue.get()
                     except TimeoutError:
-                        yield ": heartbeat\n\n"
+                        yield b": heartbeat\n\n"
                         continue
-                    buffered -= size
+                    buffered -= len(frame)
                     if overflow:
                         yield _sse_frame("turn", {"type": "gap"})
                         return
@@ -876,7 +904,7 @@ class _Console:
         chat = request.query_params.get("view") == "chat"
         resume_id, resume_cursor = _session_execution_cursor(request.headers.get("last-event-id") if chat else None)
 
-        async def stream() -> AsyncGenerator[str, None]:
+        async def stream() -> AsyncGenerator[bytes, None]:
             feed = self._session_notices
             tools: asyncio.Queue[tuple[str, ToolProcessItem]] = asyncio.Queue(maxsize=16)
 
@@ -929,7 +957,7 @@ class _Console:
             publication = ExitStack()
             read_publication = None
 
-            async def committed_turn_frame() -> str | None:
+            async def committed_turn_frame() -> bytes | None:
                 nonlocal read_publication
                 if read_publication is None:
                     return None
@@ -942,7 +970,7 @@ class _Console:
                 frame = _sse_frame("session_turn", {
                     "turn": _wire(turn), "revision": captured.session_revision,
                 })
-                return frame if len(frame.encode("utf-8")) <= _MAX_CHAT_TURN_FRAME_BYTES else None
+                return frame if len(frame) <= _MAX_CHAT_TURN_FRAME_BYTES else None
 
             def finish_retiring(task: asyncio.Task) -> None:
                 retiring.discard(task)
@@ -1195,7 +1223,7 @@ class _Console:
             include_model_interactions=True,
         )
 
-        async def stream() -> AsyncGenerator[str, None]:
+        async def stream() -> AsyncGenerator[bytes, None]:
             frames = self._execution_frames(request, execution.execution_id, watch, chat=False)
             async with aclosing(frames):
                 async for event, data, cursor in frames:

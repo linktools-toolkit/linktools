@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Docker Compose execution layer for linktools-cntr."""
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

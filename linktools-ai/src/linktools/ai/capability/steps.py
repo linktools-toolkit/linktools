@@ -39,11 +39,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import anyio
 from pydantic_ai import CallToolsNode, DeferredToolRequests, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, CombinedCapability, durable_operation
-from pydantic_ai.capabilities.abstract import AgentNode, NodeResult
+from pydantic_ai.capabilities.abstract import AgentNode, NodeResult, WrapRunHandler
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
@@ -118,8 +119,16 @@ class _BoundaryModel(WrapperModel):
         history_ready: Callable[[], bool],
     ) -> None:
         super().__init__(wrapped)
-        self._publish = publish
+        self._publish_boundary: Callable[[], Awaitable[None]] | None = publish
         self._history_ready = history_ready
+
+    async def _publish(self) -> None:
+        if self._publish_boundary is None:
+            raise RuntimeError("The model boundary has been released.")
+        await self._publish_boundary()
+
+    def _release(self) -> None:
+        self._publish_boundary = None
 
     async def request(
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
@@ -314,6 +323,9 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
 
     _atomic_model_context: RunContext[AgentDepsT] | None = field(default=None, init=False, repr=False)
     _atomic_model_wrappers: tuple[type[AbstractCapability[Any]], ...] = field(default=(), repr=False)
+    _atomic_boundary_models: WeakValueDictionary[int, _BoundaryModel] = field(
+        default_factory=WeakValueDictionary, init=False, repr=False, compare=False,
+    )
     _atomic_pending_run: RunRecord | None = field(default=None, init=False, repr=False)
     _atomic_pending_events: list[StepEvent] = field(default_factory=list, init=False, repr=False)
 
@@ -370,6 +382,21 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost", wrapped_by=self._atomic_model_wrappers)
 
+    async def wrap_run(
+        self, ctx: RunContext[AgentDepsT], *, handler: WrapRunHandler,
+    ) -> AgentRunResult[Any]:
+        try:
+            return await super().wrap_run(ctx, handler=handler)
+        finally:
+            # The native terminal and error hooks have finished consuming history.
+            self._atomic_model_context = None
+            self._atomic_live_history = None
+            self._atomic_last_snapshot_messages = None
+            # Retry wrappers can outlive the run through provider/stream cleanup cycles.
+            for boundary in list(self._atomic_boundary_models.values()):
+                boundary._release()
+            self._atomic_boundary_models.clear()
+
     async def prepare_model_request(
         self, ctx: RunContext[AgentDepsT], request_context: ModelRequestContext,
     ) -> ModelRequestContext:
@@ -390,9 +417,11 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
                 confirmed = None
                 raise
 
-        return _BoundaryModel(model, publish, lambda: any(
+        boundary = _BoundaryModel(model, publish, lambda: any(
             event.kind == "model_request_started" for event in self._atomic_pending_events
         ))
+        self._atomic_boundary_models[id(boundary)] = boundary
+        return boundary
 
     @classmethod
     async def publish_model_boundary(cls, model: Model) -> Model | None:
@@ -542,7 +571,7 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
         snapshot = None
         step = self._atomic_live_history[1] if self._atomic_live_history is not None else ctx.run_step
         interrupted = isinstance(result.output, DeferredToolRequests)
-        if (self._atomic_last_snapshot_messages != messages or self._atomic_last_snapshot_step != step) and (
+        if (self._atomic_last_snapshot_step != step or self._atomic_last_snapshot_messages != messages) and (
             interrupted or is_provider_valid(messages)
         ):
             # Deferred runs can end with confirmed sibling returns but an incomplete

@@ -169,3 +169,47 @@ async def test_captured_boundary_preserves_sdk_store_message_contract(store: Ste
         # File/SQLite serialize directly; memory must expose the same SDK list API.
         assert isinstance(raw.messages, list)
         ModelMessagesTypeAdapter.dump_json(raw.messages)
+
+
+@pytest.mark.asyncio
+async def test_sql_checkpoint_encoded_leaf_is_hashed_once_without_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    from types import SimpleNamespace
+
+    from linktools.ai.persistence import _step_message_content as native
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    leaf_hashes = 0
+
+    def sha256(data: bytes = b''):
+        nonlocal leaf_hashes
+        if len(data) >= 500_000:
+            leaf_hashes += 1
+        return hashlib.sha256(data)
+
+    engine = create_async_engine('sqlite+aiosqlite:///' + str(tmp_path / 'fresh-message.db'))
+    store = SqlStepStore(engine, namespace='content', tenant_id='tenant', max_cached_messages=0)
+    try:
+        await store.initialize(local=True)
+        text = 'abc' * 350_000
+        snapshot = ContinuableSnapshot(
+            run_id='fresh', step_index=0, messages=[ModelResponse(parts=[TextPart(text)])],
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(native, 'hashlib', SimpleNamespace(sha256=sha256))
+
+            def no_decode(*args, **kwargs) -> None:
+                pytest.fail('fresh checkpoint encoding must not decode a leaf')
+
+            patch.setattr(native, 'decode_payload_bytes', no_decode)
+            await store.save_snapshot(snapshot)
+            assert leaf_hashes == 1
+        restored = await store.latest_snapshot(run_id='fresh')
+        assert restored is not None
+        assert restored.messages[0].parts[0].content == text
+    finally:
+        await store.close()
+        await engine.dispose()

@@ -9,7 +9,7 @@ from weakref import WeakValueDictionary
 
 from pydantic_ai.messages import ModelMessage
 
-from ..model.messages import decode_model_messages, encode_model_messages
+from ..model.messages import decode_frozen_model_messages, decode_model_messages, encode_model_messages
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +97,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
             digest = hashlib.sha256(b"[")
             size = 2
             for index, payload in enumerate(self._payloads()):
+                self._prefix_digest = (index, digest.copy(), size)
                 if index:
                     digest.update(b",")
                     size += 1
@@ -110,7 +111,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
 
     def __iter__(self) -> Iterator[ModelMessage]:
         for payload in self._payloads():
-            yield decode_model_messages(payload)[0]
+            yield decode_frozen_model_messages(payload)[0]
 
     def __getitem__(self, index: int | slice) -> "ModelMessage | MessageSnapshot":
         if isinstance(index, slice):
@@ -138,7 +139,7 @@ class MessageSnapshot(Sequence[ModelMessage]):
             if lo == 0 and self._prefix_digest is not None and hi == self._prefix_digest[0]:
                 _, result._digest_state, result._encoded_size = self._prefix_digest
             return result
-        return decode_model_messages(self._leaf(index).payload)[0]
+        return decode_frozen_model_messages(self._leaf(index).payload)[0]
 
     def _leaf(self, index: int) -> _MessageTree:
         if index < 0:
@@ -218,31 +219,36 @@ class MessageArchive:
         result._prefix_digest = (len(first), first._digest_state, first._encoded_size)
         return result
 
-    def snapshot(self, messages: Sequence[ModelMessage]) -> MessageSnapshot:
+    def snapshot(self, messages: Iterable[ModelMessage], *, eager_digest: bool = True) -> MessageSnapshot:
+        """Freeze mutable input; comparison-only readers can defer its aggregate digest."""
         if isinstance(messages, MessageSnapshot):
             return messages
-        return self._snapshot_payloads(encode_model_messages((message,)) for message in messages)
+        return self._snapshot_payloads(
+            (encode_model_messages((message,)) for message in messages), eager_digest=eager_digest,
+        )
 
     def snapshot_payloads(self, payloads: Sequence[bytes]) -> MessageSnapshot:
         """Validate frozen singleton messages without replacing omitted wire fields."""
+        payloads = tuple(payloads)
         for payload in payloads:
             if type(payload) is not bytes or len(decode_model_messages(payload)) != 1:
                 raise ValueError("frozen message payload must contain exactly one message")
         return self._snapshot_payloads(payloads)
 
-    def _snapshot_payloads(self, payloads: Iterable[bytes]) -> MessageSnapshot:
+    def _snapshot_payloads(self, payloads: Iterable[bytes], *, eager_digest: bool = True) -> MessageSnapshot:
         roots: list[_MessageTree] = []
-        digest = hashlib.sha256(b"[")
+        digest = hashlib.sha256(b"[") if eager_digest else None
         size, count = 2, 0
         prefix = None
         for payload in payloads:
-            prefix = (count, digest.copy(), size)
-            if count:
-                digest.update(b",")
-                size += 1
-            fragment = memoryview(payload)[1:-1]
-            digest.update(fragment)
-            size += len(fragment)
+            if digest is not None:
+                prefix = (count, digest.copy(), size)
+                if count:
+                    digest.update(b",")
+                    size += 1
+                fragment = memoryview(payload)[1:-1]
+                digest.update(fragment)
+                size += len(fragment)
             count += 1
             node = self._leaves.get(payload)
             if node is None:

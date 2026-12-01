@@ -35,7 +35,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
-from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimitExceeded
+from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits, UsageLimitExceeded
 
 from ..capability import AgentContext, SkillCapability
 from ._trace_capture import record_http_bodies_enabled
@@ -285,7 +285,7 @@ class PreparedRequestModel(WrapperModel):
         self,
         wrapped: Model,
         prepare: Callable[
-            [Sequence[ModelMessage], ModelSettings | None, ModelRequestParameters, bool],
+            [PreparedRequestModel, Sequence[ModelMessage], ModelSettings | None, ModelRequestParameters, bool],
             Awaitable[Model],
         ],
         failed: Callable[[Exception], None],
@@ -324,7 +324,7 @@ class PreparedRequestModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        model = await self._prepare(messages, model_settings, model_request_parameters, False)
+        model = await self._prepare(self, messages, model_settings, model_request_parameters, False)
         return self.project_response(await model.request(messages, model_settings, model_request_parameters))
 
     @asynccontextmanager
@@ -335,7 +335,7 @@ class PreparedRequestModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: PydanticRunContext[Any] | None = None,
     ) -> AsyncIterator[StreamedResponse]:
-        model = await self._prepare(messages, model_settings, model_request_parameters, True)
+        model = await self._prepare(self, messages, model_settings, model_request_parameters, True)
         try:
             manager = model.request_stream(
                 messages, model_settings, model_request_parameters, run_context,
@@ -554,9 +554,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         self._provider_errors: dict[int, Exception] = {}
         self._pending_model_failure: Callable[[Sequence[ModelMessage]], Awaitable[None]] | None = None
         self._request_wrappers: tuple[AbstractCapability[Any], ...] = ()
-        self._model_request_context: tuple[
-            PydanticRunContext[AgentContext[object]], ModelRequestContext,
-        ] | None = None
+        self._model_request_context: tuple[int, RunUsage, UsageLimits | None, str | None] | None = None
 
     def with_request_ordering(
         self, capabilities: Sequence[AbstractCapability[Any]],
@@ -619,29 +617,31 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         ctx: PydanticRunContext[AgentContext[object]],
         request_context: ModelRequestContext,
     ) -> ModelRequestContext:
-        self._model_request_context = (ctx, request_context)
+        # The serving wrapper can outlive the request. Do not capture its prompt or messages.
+        self._model_request_context = (ctx.run_step, ctx.usage, ctx.usage_limits, request_context.model_id)
         return request_context
 
     def get_wrapper_model(self, model: Model) -> Model | None:
         if self._model_request_context is None:
             return None
-        ctx, request_context = self._model_request_context
+        run_step, run_usage, usage_limits, model_id = self._model_request_context
         request_sequence: int | None = None
         stream_attempt_index: int | None = None
 
         async def prepare(
+            prepared_model: PreparedRequestModel,
             messages: Sequence[ModelMessage],
             settings: ModelSettings | None,
             parameters: ModelRequestParameters,
             streaming: bool,
         ) -> Model:
             nonlocal request_sequence
-            compaction = self._journal.latest_for_step(ctx.run_step, purpose="compaction")
+            compaction = self._journal.latest_for_step(run_step, purpose="compaction")
             if compaction is not None and compaction.status is None:
                 # SDKs may prepare the agent wrapper before running compaction.
                 # The summary's external recorder owns its input and completion.
                 return model
-            fact = self._journal.latest_for_step(ctx.run_step)
+            fact = self._journal.latest_for_step(run_step)
             if fact is None or fact.status is not None:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -658,7 +658,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 parameters=parameters,
                 streaming=streaming,
                 model=model,
-                model_id=request_context.model_id,
+                model_id=model_id,
                 prepared=True,
             )
             # A summary may have reused this wrapper before the logical request.
@@ -687,11 +687,11 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 if request_sequence not in self._provider_errors:
                     usage = _failed_attempt_usage(error)
                     if usage is not None:
-                        ctx.usage.incr(usage)
-                    if ctx.usage_limits is not None:
+                        run_usage.incr(usage)
+                    if usage_limits is not None:
                         try:
-                            ctx.usage_limits.check_tokens(ctx.usage)
-                            ctx.usage_limits.check_cost(ctx.usage, warn_if_cost_unavailable=False)
+                            usage_limits.check_tokens(run_usage)
+                            usage_limits.check_cost(run_usage, warn_if_cost_unavailable=False)
                         except UsageLimitExceeded as exceeded:
                             exceeded.__cause__ = error
                             error = exceeded
@@ -700,7 +700,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     error = self._provider_errors[request_sequence]
             safe_error = model_request_error(
                 error, content_omission_reason=recorder.body_omission_reason if recorder else None,
-                fact=self._journal.latest_for_step(ctx.run_step),
+                fact=self._journal.latest_for_step(run_step),
                 stream_attempts=None if recorder is None else recorder.stream_attempts,
             )
             self._provider_errors.setdefault(request_sequence, safe_error)
@@ -724,10 +724,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 response, content_omission_reason=recorder.body_omission_reason if recorder else None,
             )
 
-        prepared_model = PreparedRequestModel(
-            model, prepare, provider_failed, stream_observed, project_response,
-        )
-        return prepared_model
+        return PreparedRequestModel(model, prepare, provider_failed, stream_observed, project_response)
 
     async def wrap_model_request(
         self,

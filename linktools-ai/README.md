@@ -127,6 +127,24 @@ counts, observed tokens, and an admission deadline across the execution tree.
 See [shared run budgets](docs/run-budgets.md) for concurrency, unknown usage,
 continuation, and durable recovery guarantees.
 
+## Turn phase diagnostics
+
+Canonical Session phase logs are off unless enabled in Runtime defaults:
+
+```python
+features = RuntimeFeatures("application", defaults={"session": {"phase_logging": True}})
+```
+
+This option is set by the Runtime host. The built-in CLI does not read it
+from workspace configuration, and global debug logging does not enable it.
+
+Filter INFO records containing `Turn phase:` by `turn_id` and `generation`.
+For HTTP requests that have not yet been admitted, use `correlation_id` from
+the `http_accepted` line to find the request-body and attachment stages.
+CPU and RSS are process-wide samples; concurrent requests contribute to the
+same process CPU delta. RSS is available on Linux. Phase records contain
+no prompt, attachment body, file path, tool arguments or model output.
+
 ## Runtime-wide capabilities
 
 Register native Pydantic AI behavior through the same `RuntimeFeatures` used for

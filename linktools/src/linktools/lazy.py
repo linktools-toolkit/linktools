@@ -6,6 +6,9 @@ from importlib import import_module
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 
+__all__ = ["lazy_exports"]
+
+
 _Target = Union[str, Tuple[str, Optional[str]]]
 
 

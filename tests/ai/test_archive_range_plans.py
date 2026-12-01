@@ -131,7 +131,7 @@ async def test_frozen_projection_reuses_encoded_bodies_and_preserves_rewrites(tm
         for snapshot in (first, appended, rewritten):
             prepared = PreparedArchive()
             with monkeypatch.context() as patch:
-                patch.setattr(_transcript_staging, "decode_model_messages", unexpected_codec)
+                patch.setattr(_transcript_staging, "decode_frozen_model_messages", unexpected_codec)
                 patch.setattr(_transcript_staging, "encode_model_messages", unexpected_codec)
                 projection = await repository.prepare_model_projection(snapshot, prepared, baseline=baseline)
             await repository.publish_archive(prepared)

@@ -292,8 +292,8 @@ def test_native_sse_projects_tool_updates_without_unused_or_empty_fields():
         "item": {"kind": "tool", "key": "tool:1", "tool_name": "lookup", "status": "SUCCEEDED", "elapsed_ms": 0},
     }
     assert _sse_frame("turn", live, compact=True) == (
-        'event: turn\ndata: {"turn_id":"turn","generation":2,"type":"tool",'
-        '"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","elapsed_ms":0}}\n\n'
+        b'event: turn\ndata: {"turn_id":"turn","generation":2,"type":"tool",'
+        b'"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","elapsed_ms":0}}\n\n'
     )
     assert _native_turn_event_wire({
         **scope, "type": "progress", "item": {"kind": "model", "key": "model:1:2", "status": "RUNNING"},
@@ -307,6 +307,29 @@ def test_native_sse_projects_tool_updates_without_unused_or_empty_fields():
         **scope, "type": "terminal", "state": "succeeded", "prompt": "question",
         "items": [{"item_kind": "assistant", "content": "answer"}],
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_shutdown", (False, True))
+async def test_sse_sends_preencoded_utf8_frames(with_shutdown):
+    from linktools.ai.web._app import _sse_frame, _SSEStream
+
+    frame = _sse_frame("turn", {"text": "你好"}, "12", compact=True)
+    expected = 'id: 12\nevent: turn\ndata: {"text":"你好"}\n\n'.encode()
+    assert frame == expected
+
+    async def body():
+        yield frame
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    response = _SSEStream(body(), asyncio.Event() if with_shutdown else None)
+    await response.stream_response(send)
+    assert sent[1] == {"type": "http.response.body", "body": expected, "more_body": True}
+    assert sent[1]["body"] is frame
 
 
 @pytest.mark.asyncio
@@ -370,3 +393,42 @@ async def test_native_preview_supplies_only_real_positions_and_resets_retried_st
     assert ordered["order"] == [1, 7, 2] and "position" not in ordered["item"]
     assert "order" not in unordered
     assert "raw_arguments" not in str(ordered)
+
+
+@pytest.mark.asyncio
+async def test_turn_diagnostics_do_not_log_unresolved_request_identity(tmp_path, caplog):
+    from linktools.ai.observe import turn_diagnostics
+
+    class WorkspacePolicy(TenantAuthorizationPolicy):
+        async def authorize(self, principal, action, resource):
+            await super().authorize(principal, action, resource)
+
+    caplog.set_level("INFO", logger=turn_diagnostics._logger.name)
+    features = RuntimeFeatures("web-turn-diagnostics", defaults={"session": {"phase_logging": True}})
+    async with (
+        Persistence.open("web-turn-diagnostics", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as state,
+        Runtime.open(
+            persistence=state, features=model_features(RuntimeUsageModels(), features),
+            authorization=WorkspacePolicy(),
+        ) as runtime,
+    ):
+        async with client(create_app(runtime=runtime, local_workspace=True)) as http:
+            created = await http.post("/api/sessions", headers=_HEADERS, json={
+                "session_id": "chat", "title": "Chat", "request_id": "create",
+            })
+            assert created.status_code == 201
+            declared_sizes = []
+            for action in ("recover", "cancel"):
+                response = await http.post(f"/api/session/{action}?session_id=chat", headers=_HEADERS, json={
+                    "turn_id": "unresolved-fixture-identifier", "request_id": action,
+                })
+                assert response.status_code == 200 and response.json() == {"accepted": False}
+                declared_sizes.append(int(response.request.headers["content-length"]))
+
+    logs = [record.getMessage() for record in caplog.records if record.name == turn_diagnostics._logger.name]
+    body = [line for line in logs if "phase=http_body status=completed" in line]
+    assert len(body) == len(declared_sizes)
+    assert all(f"declared_body_bytes={size}" in line for line, size in zip(body, declared_sizes, strict=True))
+    assert any("phase=http_recover " in line for line in logs)
+    assert any("phase=http_cancel " in line for line in logs)
+    assert all("unresolved-fixture-identifier" not in line for line in logs)

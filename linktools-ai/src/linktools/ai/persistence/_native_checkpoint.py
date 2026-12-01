@@ -83,7 +83,10 @@ class NativeCheckpoint(ContinuableSnapshot):
         if isinstance(snapshot, cls):
             return snapshot
         messages = snapshot.messages
-        outer = None if not messages else messages[-1].metadata
+        if not messages:
+            return snapshot
+        last = messages[-1]
+        outer = last.metadata
         if outer is not None and not isinstance(outer, dict):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -96,7 +99,6 @@ class NativeCheckpoint(ContinuableSnapshot):
         state = outer[_STATE_KEY]
         if not isinstance(state, dict) or state.get("protocol") != _STATE_PROTOCOL:
             return snapshot
-        last = messages[-1]
         if set(outer) != {_STATE_KEY}:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,

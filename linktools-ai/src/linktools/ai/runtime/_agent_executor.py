@@ -9,6 +9,7 @@ import uuid
 from copy import copy
 from collections.abc import (
     AsyncIterable,
+    AsyncIterator,
     Awaitable,
     Callable,
     Mapping,
@@ -581,6 +582,9 @@ class AgentExecutor:
                     capture_trace(staging)
             finally:
                 await store.preflight_close()
+                if canonical_step is not None:
+                    # Optional Trace has detached its batch, and Step owns durable receipts.
+                    staging.release_agent_run_local(context.execution_id)
                 await store.close()
 
     async def execute(self, scope: _AgentRunScope) -> AgentExecutionOutcome:
@@ -774,15 +778,17 @@ class AgentExecutor:
             nonlocal tool_cleanup
             tool_cleanup = callback
 
+        execution_cwd = scope.execution_cwd
+
         async def open_workspace() -> WorkspaceBackend | None:
             nonlocal session
             if session is not None or factory is None:
                 return session
             if workspace is None:
-                if scope.execution_cwd is None:
+                if execution_cwd is None:
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                                   safe_details={"reason": "sandbox_cwd_unavailable"})
-                root = Path(scope.execution_cwd)
+                root = Path(execution_cwd)
             else:
                 root = workspace.root
             candidate = factory(root, resources=skill_resources)
@@ -891,16 +897,18 @@ class AgentExecutor:
                        if isinstance(leaf, ReferencedInputsCapability)]
             if len(loaders) > 1:
                 raise AIError(ErrorCode.CAPABILITY_CONFLICT)
-        def prepare_candidate(candidate: ModelBinding) -> Model:
-            if isinstance(candidate, FallbackBinding):
-                return candidate.materialize(prepare=prepare_candidate)
-            return SummaryProviderModel(
-                candidate.materialize(), context=scope.context,
-                referenced_inputs=callbacks.referenced_inputs,
-                binding=candidate, preserve_errors=True,
-            )
-
         if isinstance(compiled_agent.model, FallbackBinding):
+            context = scope.context
+
+            def prepare_candidate(candidate: ModelBinding) -> Model:
+                if isinstance(candidate, FallbackBinding):
+                    return candidate.materialize(prepare=prepare_candidate)
+                return SummaryProviderModel(
+                    candidate.materialize(), context=context,
+                    referenced_inputs=callbacks.referenced_inputs,
+                    binding=candidate, preserve_errors=True,
+                )
+
             model = FallbackProviderModel(prepare_candidate(compiled_agent.model))
         else:
             model = SummaryProviderModel(
@@ -935,6 +943,8 @@ class AgentExecutor:
                         next_model_request_seq=interaction_high_water + 1,
                     )
                     if scope.regenerable or scope.canonical_step is not None:
+                        stage_session_trace = scope.stage_session_trace
+
                         def select_session_capability(
                             capability: AbstractCapability[AgentContext[object]],
                         ) -> AbstractCapability[AgentContext[object]] | None:
@@ -942,7 +952,7 @@ class AgentExecutor:
                                 # A native Session uses its own checkpoint and cannot lend an
                                 # independent Execution's durable capability-write authority.
                                 return None
-                            if isinstance(capability, TraceCapability) and not scope.stage_session_trace:
+                            if isinstance(capability, TraceCapability) and not stage_session_trace:
                                 return None
                             if isinstance(capability, WrapperCapability):
                                 wrapped = capability.wrapped.visit_and_replace(select_session_capability)
@@ -964,14 +974,17 @@ class AgentExecutor:
                         runtime_capabilities = (self._runtime_capabilities if self._prepare_runtime_capabilities is None
                                                 else await self._prepare_runtime_capabilities(compiled_agent))
                     recorder = None
+                    ephemeral_transcript = scope.canonical_step is not None
 
-                    def register_compaction_recorder(value: AgentRunRecorder) -> None:
+                    def register_recorder(value: AgentRunRecorder) -> None:
                         nonlocal recorder
                         recorder = value
 
                     agent, capabilities = await _materialize_agent(
                         scope,
-                        collect_compaction=register_compaction_recorder if scope.capture_compacted_context else None,
+                        collect_recorder=(
+                            register_recorder if scope.capture_compacted_context or ephemeral_transcript else None
+                        ),
                         model=model,
                         skill_sources=skill_sources,
                         current_agent=None if scope.regenerable else self._current_agent,
@@ -1094,7 +1107,7 @@ class AgentExecutor:
                         usage = _usage_metrics(run_usage)
                         messages = final_result.all_messages()
                         compacted = None
-                        if recorder is not None and recorder.projected_context_messages:
+                        if scope.capture_compacted_context and recorder is not None and recorder.projected_context_messages:
                             summaries = session_compaction_summaries(recorder.projected_context_messages)
                             prior = session_compaction_summaries(scope.history) if summaries else ()
                             if any(part not in prior for part in summaries):
@@ -1111,6 +1124,9 @@ class AgentExecutor:
                     except BaseException as error:
                         primary_error = error
                         raise
+                    finally:
+                        if ephemeral_transcript and recorder is not None:
+                            recorder.release_transcript()
                 except BaseException as error:
                     execution_error = error
                     raise
@@ -1280,7 +1296,7 @@ async def _materialize_agent(
     model_journal: ModelRequestJournal,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]] | None = None,
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
-    collect_compaction: Callable[[AgentRunRecorder], None] | None = None,
+    collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
     output_preview_field: str | None = None,
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
@@ -1322,19 +1338,22 @@ async def _materialize_agent(
         else:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
+    deferred_approvals = scope.deferred_approvals
+    deferred_capability_refs = scope.deferred_capability_refs
+
     def observe_tool_validation(call: ToolCallPart, tool_def: ToolDefinition) -> None:
         # Native validation wrappers can skip their inner validation lifecycle.
         reference = tool_capability_ref(tool_def)
-        for pending in scope.deferred_approvals:
+        for pending in deferred_approvals:
             if pending.tool_call_id == call.tool_call_id and pending.capability_ref is not None:
                 if pending.tool_name != tool_def.name or pending.capability_ref != reference:
                     raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                                   safe_details={"reason": "deferred_tool_capability_unavailable"})
                 break
         if reference is not None:
-            scope.deferred_capability_refs[call.tool_call_id] = reference
+            deferred_capability_refs[call.tool_call_id] = reference
         else:
-            scope.deferred_capability_refs.pop(call.tool_call_id, None)
+            deferred_capability_refs.pop(call.tool_call_id, None)
 
     split_approval = scope.tool_operations
     capabilities: list[AbstractCapability[AgentContext[object]]] = [
@@ -1428,25 +1447,30 @@ async def _materialize_agent(
         )
     )
 
+    run_store = scope.run_store
+    agent_run_id = scope.agent_run_id
+    execution_id = scope.context.execution_id
+    history_producer_generation = scope.history_producer_generation
+
     async def commit_history_boundary() -> None:
-        if isinstance(scope.run_store, RuntimeAgentRunStore):
-            await scope.run_store.flush_execution_projection(
-                scope.agent_run_id,
-                execution_id=scope.context.execution_id,
-                producer_generation=scope.history_producer_generation,
+        if isinstance(run_store, RuntimeAgentRunStore):
+            await run_store.flush_execution_projection(
+                agent_run_id,
+                execution_id=execution_id,
+                producer_generation=history_producer_generation,
                 deferred=True,
             )
 
     async def save_checkpoint(checkpoint: AgentRunCheckpoint) -> None:
-        if isinstance(scope.run_store, RuntimeAgentRunStore):
-            await scope.run_store.save_checkpoint(
+        if isinstance(run_store, RuntimeAgentRunStore):
+            await run_store.save_checkpoint(
                 checkpoint,
-                execution_id=scope.context.execution_id,
-                producer_generation=scope.history_producer_generation,
+                execution_id=execution_id,
+                producer_generation=history_producer_generation,
             )
         else:
-            await scope.run_store.save_checkpoint(
-                checkpoint, execution_id=scope.context.execution_id,
+            await run_store.save_checkpoint(
+                checkpoint, execution_id=execution_id,
             )
 
     run_recorder = AgentRunRecorder(
@@ -1459,11 +1483,16 @@ async def _materialize_agent(
         history_boundary=commit_history_boundary,
         checkpoint_sink=save_checkpoint,
         checkpoint_sink_accepts_frozen=type(scope.run_store) is RuntimeAgentRunStore,
+        capture_interactions=scope.stage_session_trace or not (scope.regenerable or scope.canonical_step is not None),
     )
     if tool_metrics is not None:
         capabilities.append(ToolMetricsCapability(tool_metrics))
     if scope.budget is not None:
         capabilities.append(RunBudgetCapability(scope.budget))
+
+    tool_effects = scope.tool_effects
+    tool_operations = scope.tool_operations
+    budget = scope.budget
 
     if scope.subagent_available and scope.binding.binding_contract.subagents:
         native_leaf = scope.native_subagent_leaf
@@ -1477,8 +1506,8 @@ async def _materialize_agent(
                     (toolset,), {
                         "list_subagents": ManagedToolDescriptor("none", "none", "business"),
                         "delegate_task": ManagedToolDescriptor("tool_operation", "non_replay_safe", "business"),
-                    }, id=capability.id, tool_operations=scope.tool_operations, tool_metrics=tool_metrics,
-                    tool_effects=scope.tool_effects, budget=scope.budget, result_callbacks=callbacks,
+                    }, id=capability.id, tool_operations=tool_operations, tool_metrics=tool_metrics,
+                    tool_effects=tool_effects, budget=budget, result_callbacks=callbacks,
                     claimed_leaves={"delegate_task": native_leaf(capability)},
                 )
 
@@ -1488,17 +1517,22 @@ async def _materialize_agent(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
         ))
 
+    workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
+    workspace_backend = scope.workspace_backend
+    workspace_limits = scope.limits
+    workspace_bounded_previews = scope.regenerable
+
     raw_toolsets: list[AbstractToolset[AgentContext[object]]] = []
     def wrap_workspace_toolset(
         toolset: AbstractToolset[AgentContext[object]],
     ) -> AbstractToolset[AgentContext[object]]:
         return BoundaryToolset(
             (toolset,), workspace_descriptors, id="linktools.workspace",
-            permission_policy=None if scope.workspace is None else scope.workspace.policy.tool_permissions,
-            tool_effects=scope.tool_effects,
-            workspace_backend=scope.workspace_backend,
-            tool_operations=scope.tool_operations, tool_metrics=tool_metrics,
-            budget=scope.budget, repository_boundary=repository_boundary,
+            permission_policy=workspace_permissions,
+            tool_effects=tool_effects,
+            workspace_backend=workspace_backend,
+            tool_operations=tool_operations, tool_metrics=tool_metrics,
+            budget=budget, repository_boundary=repository_boundary,
             result_callbacks=callbacks,
         )
 
@@ -1517,13 +1551,13 @@ async def _materialize_agent(
         if isinstance(capability, ShellCapability):
             return capability.bind(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=scope.workspace_backend, wrap_toolset=wrap_workspace_toolset,
+                backend=workspace_backend, wrap_toolset=wrap_workspace_toolset,
             )
         if isinstance(capability, FileSystemCapability):
             return capability.bind(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=scope.workspace_backend, limits=scope.limits,
-                model_binding=compiled_agent.model, bounded_previews=scope.regenerable,
+                backend=workspace_backend, limits=workspace_limits,
+                model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
             )
         return capability
@@ -1532,9 +1566,11 @@ async def _materialize_agent(
         bound for template in runtime_capabilities
         if (bound := template.visit_and_replace(bind_workspace)) is not None
     )
+    native_turn = scope.canonical_step is not None
+
     async def current_tools() -> CompiledAgent:
         # Native Step keeps the admitted tool registry; only skills can rediscover.
-        if scope.canonical_step is not None or current_agent is None:
+        if native_turn or current_agent is None:
             return compiled_agent
         return await current_agent(compiled_agent)
 
@@ -1548,16 +1584,18 @@ async def _materialize_agent(
             reserved_tool_names=scope.memory_tool_names, owned_tool_names=frozenset(owned_tools),
             manage_approval=scope.canonical_step is not None and not scope.split_step,
         ))
+    event_sink = scope.event_sink
+
     async def publish_model_request_event(
         event_type: ExecutionEventType,
         payload: JsonValue,
     ) -> None:
-        if scope.event_sink is not None:
-            await scope.event_sink(DurableBoundary(event_type, payload))
+        if event_sink is not None:
+            await event_sink(DurableBoundary(event_type, payload))
 
     async def commit_model_boundary(model: Model) -> Model:
-        if (isinstance(scope.run_store, RuntimeAgentRunStore)
-                and scope.run_store.can_join_step_projection(scope.agent_run_id)):
+        if (isinstance(run_store, RuntimeAgentRunStore)
+                and run_store.can_join_step_projection(agent_run_id)):
             dispatched = await AtomicStepPersistence.publish_model_boundary(model)
             if dispatched is not None:
                 return dispatched
@@ -1668,8 +1706,8 @@ async def _materialize_agent(
             ),
         )
     )
-    if collect_compaction is not None:
-        collect_compaction(run_recorder)
+    if collect_recorder is not None:
+        collect_recorder(run_recorder)
     return agent, (_RunCapabilities(capabilities),)
 
 
@@ -1742,7 +1780,7 @@ def _event_stream_capability(
     async def forward(
         _ctx: PydanticRunContext[AgentContext[object]],
         events: AsyncIterable[AgentStreamEvent],
-    ) -> None:
+    ) -> AsyncIterator[AgentStreamEvent]:
         nonlocal remaining
         preview = None if output_preview is None else output_preview.new_stream()
         preview_attempt: tuple[JsonValue, JsonValue] | None = None
@@ -1828,11 +1866,12 @@ def _event_stream_capability(
                     event_type.__module__,
                     event_type.__qualname__,
                 )
-                continue
-            await sink(emission)
-            if (isinstance(event, FunctionToolResultEvent) and tool_operations is not None
-                    and tool_operations.cancellation_requested):
-                _ctx.cancel()
+            else:
+                await sink(emission)
+                if (isinstance(event, FunctionToolResultEvent) and tool_operations is not None
+                        and tool_operations.cancellation_requested):
+                    _ctx.cancel()
+            yield event
 
     return ProcessEventStream(forward, id="linktools.ai.event-stream")
 

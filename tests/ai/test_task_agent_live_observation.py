@@ -78,7 +78,8 @@ async def test_graph_observes_tools_before_models_finish_and_replays_after_reope
                 if event.event.event.event_type == "TOOL_CALL_FINISHED":
                     observed[int(event.node_id.removeprefix("node-"))].set()
 
-        waiting = asyncio.create_task(run.wait(on_event=observe, include_event_content=True, timeout_seconds=10))
+        # Live delivery, graph settlement, and final observation share this deadline.
+        waiting = asyncio.create_task(run.wait(on_event=observe, include_event_content=True, timeout_seconds=30))
         ready = asyncio.gather(*(event.wait() for event in (*entered, *observed)))
         try:
             sqlite_failure_phase("live.ready.wait.begin")

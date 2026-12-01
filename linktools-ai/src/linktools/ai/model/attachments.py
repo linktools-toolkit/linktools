@@ -90,6 +90,10 @@ def _split(raw: bytes, format: str) -> tuple[JsonValue, list[tuple[_Path, bytes]
     value = json.loads(raw)
     if canonical_json_bytes(value) != raw:
         raise ValueError("attachment payload must use canonical JSON bytes")
+    return value, _extract_bodies(value, format)
+
+
+def _extract_bodies(value: JsonValue, format: str) -> list[tuple[_Path, bytes]]:
     bodies = []
     for path, native in _slots(value, format):
         parent = _parent(value, path)
@@ -101,7 +105,7 @@ def _split(raw: bytes, format: str) -> tuple[JsonValue, list[tuple[_Path, bytes]
             raise ValueError("binary content encoding is not canonical")
         bodies.append((path, data))
         parent[path[-1]] = None
-    return value, bodies
+    return bodies
 
 
 def attachment_payload_objects(raw: bytes, payload: StoredPayload) -> tuple[tuple[ObjectRef, bytes], ...]:
@@ -111,10 +115,18 @@ def attachment_payload_objects(raw: bytes, payload: StoredPayload) -> tuple[tupl
     manifest = payload.value
     content, bodies = _split(raw, manifest["format"])
     if (len(raw) != payload.size or hashlib.sha256(raw).hexdigest() != payload.digest
-            or content != manifest["content"] or len(bodies) != len(manifest["attachments"])):
+            or content != manifest["content"]):
+        raise ValueError("attachment manifest does not match source bytes")
+    return _match_attachment_bodies(bodies, manifest["attachments"], payload.object_refs())
+
+
+def _match_attachment_bodies(
+    bodies: list[tuple[_Path, bytes]], attachments: Sequence[JsonValue], refs: tuple[ObjectRef, ...],
+) -> tuple[tuple[ObjectRef, bytes], ...]:
+    if len(bodies) != len(refs):
         raise ValueError("attachment manifest does not match source bytes")
     objects = []
-    for (path, data), attachment, ref in zip(bodies, manifest["attachments"], payload.object_refs(), strict=True):
+    for (path, data), attachment, ref in zip(bodies, attachments, refs, strict=True):
         if (list(path) != attachment["path"] or len(data) != ref.size
                 or hashlib.sha256(data).hexdigest() != ref.digest):
             raise ValueError("attachment reference does not match source bytes")
@@ -131,18 +143,25 @@ def restore_attachment_payload(
     raw: bytes, *, format: str, attachments: Sequence[Mapping[str, JsonValue]],
 ) -> StoredPayload:
     """Rebuild a verified existing file manifest without writing any object bytes."""
-    content, _bodies = _split(raw, format)
-    payload = StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw),
-                            {"format": format, "content": content, "attachments": [dict(item) for item in attachments]})
-    validate_attachment_payload(raw, payload)
+    content, bodies = _split(raw, format)
+    entries = [dict(item) for item in attachments]
+    manifest = {"format": format, "content": content, "attachments": entries}
+    payload = StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw), manifest)
+    _match_attachment_bodies(bodies, entries, payload.object_refs())
     return payload
 
 
 async def store_attachment_payload(
-    raw: bytes, *, format: str, write_object: Callable[[bytes], Awaitable[ObjectRef]],
+    raw: bytes | StoredPayload, *, format: str, write_object: Callable[[bytes], Awaitable[ObjectRef]],
 ) -> StoredPayload | None:
     """Write typed binary bodies and keep the surrounding message in the database."""
-    content, bodies = _split(raw, format)
+    if isinstance(raw, StoredPayload):
+        if raw.kind != "inline" or raw.encoding != "json":
+            raise ValueError("attachment source must be inline JSON")
+        content = raw.value
+        bodies = _extract_bodies(content, format)
+    else:
+        content, bodies = _split(raw, format)
     if not bodies:
         return None
     attachments: list[JsonValue] = []
@@ -153,7 +172,8 @@ async def store_attachment_payload(
         attachments.append({"path": list(path), "ref": {
             "store_id": ref.store_id, "key": ref.key, "digest": ref.digest, "size": ref.size,
         }})
-    return StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw),
+    digest, size = (raw.digest, raw.size) if isinstance(raw, StoredPayload) else (hashlib.sha256(raw).hexdigest(), len(raw))
+    return StoredPayload("inline", "json-attachments", digest, size,
                          {"format": format, "content": content, "attachments": attachments})
 
 
@@ -161,6 +181,19 @@ async def read_attachment_payload(
     payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
 ) -> bytes:
     """Restore the byte-exact source and verify each file and the complete message."""
+    return (await _read_attachment_source(payload, read_object=read_object))[1]
+
+
+async def read_attachment_value(
+    payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
+) -> JsonValue:
+    """Restore the verified source as detached JSON without parsing its bytes again."""
+    return (await _read_attachment_source(payload, read_object=read_object))[0]
+
+
+async def _read_attachment_source(
+    payload: StoredPayload, *, read_object: Callable[[ObjectRef], Awaitable[bytes]],
+) -> tuple[JsonValue, bytes]:
     try:
         if payload.encoding != "json-attachments":
             raise ValueError("attachment payload encoding is required")
@@ -181,7 +214,7 @@ async def read_attachment_payload(
         raw = canonical_json_bytes(cast(JsonValue, content))
         if len(raw) != payload.size or hashlib.sha256(raw).hexdigest() != payload.digest:
             raise ValueError("attachment source bytes are corrupt")
-        return raw
+        return content, raw
     except (KeyError, IndexError, TypeError, ValueError, binascii.Error) as error:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -189,4 +222,4 @@ async def read_attachment_payload(
         ) from error
 
 
-__all__ = ["restore_attachment_payload", "store_attachment_payload", "read_attachment_payload", "validate_attachment_payload", "attachment_payload_objects"]
+__all__ = ["restore_attachment_payload", "store_attachment_payload", "read_attachment_payload", "read_attachment_value", "validate_attachment_payload", "attachment_payload_objects"]

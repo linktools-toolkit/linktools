@@ -75,7 +75,7 @@ class _Scope:
     id: str = field(default_factory=lambda: "execution:" + uuid4().hex)
     entries: list[_Entry] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    failure: BaseException | None = None
+    failure: AIError | None = None
     cleanup_failure: BaseException | None = None
     cleanup: asyncio.Task[None] | None = None
     sealed: bool = False
@@ -88,11 +88,25 @@ class _Scope:
     audit_verified: int = 0
     rejection_prefix: tuple[_ExecutionPayloadCapture | None, tuple[str, ...]] | None = None
 
+    def failure_for_caller(self) -> AIError:
+        failure = self.failure
+        assert failure is not None
+        return _detached_failure(failure)
+
 
 class _ExecutionBufferRejection(AIError):
-    def __init__(self, scope: _Scope) -> None:
+    def __init__(self, scope: _Scope, proof: object) -> None:
         super().__init__(ErrorCode.STORAGE_UNAVAILABLE, safe_details={"phase": "execution_buffer_admission"})
         self.scope = scope
+        self.proof = proof
+
+
+def _detached_failure(failure: AIError) -> AIError:
+    if isinstance(failure, _ExecutionBufferRejection):
+        return _ExecutionBufferRejection(failure.scope, failure.proof)
+    return AIError(failure.code, str(failure), category=failure.category, retryable=failure.retryable,
+                   operation_id=failure.operation_id, safe_details=failure.safe_details,
+                   diagnostics=failure.diagnostics)
 
 
 class _ExecutionPayloadBuffer:
@@ -166,7 +180,7 @@ class _ExecutionPayloadBuffer:
             scope = self._scopes[execution_id] = _Scope()
         async with scope.lock:
             if scope.failure is not None:
-                raise scope.failure
+                raise scope.failure_for_caller()
             if scope.sealed or scope.released:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             # Confirmation carries the Execution ID, not the producer scope.
@@ -183,12 +197,12 @@ class _ExecutionPayloadBuffer:
                 except BaseException:
                     scope.failure = AIError(ErrorCode.STORAGE_UNAVAILABLE,
                                             safe_details={"phase": "execution_buffer_admission"})
-                    raise scope.failure from error
+                    raise scope.failure_for_caller() from error
             if not admitted:
                 scope.entries.remove(entry)
                 scope.uncertain = None
-                scope.failure = _ExecutionBufferRejection(scope)
-                raise scope.failure
+                scope.failure = _ExecutionBufferRejection(scope, object())
+                raise scope.failure_for_caller()
             entry.admitted = True
             scope.uncertain = None
 
@@ -226,9 +240,9 @@ class _ExecutionPayloadBuffer:
             )
         async with scope.lock:
             if scope.failure is not None and not (
-                rejection is scope.failure and self.is_rejection(execution_id, rejection)
+                rejection is not None and self.is_rejection(execution_id, rejection)
             ):
-                raise scope.failure
+                raise scope.failure_for_caller()
             try:
                 pending = tuple(entry for entry in scope.entries if not entry.settled)
                 if not pending:
@@ -238,15 +252,15 @@ class _ExecutionPayloadBuffer:
                     )
                 found = await self._read_entries(scope, execution_id)
                 ids = tuple(entry.id for entry in pending)
-                captures = tuple(_ExecutionPayloadCapture.decode(found[id]) for id in ids)
-                for index, captured in enumerate(captures):
+                previous: _ExecutionPayloadCapture | None = None
+                for entry_id in ids:
+                    captured = _ExecutionPayloadCapture.decode(found[entry_id])
                     if captured.execution.execution_id != execution_id:
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
                             safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_owner_mismatch"},
                         )
-                    if index:
-                        previous = captures[index - 1]
+                    if previous is not None:
                         if (captured.execution.stored_user_input.digest != previous.execution.stored_user_input.digest
                                 or captured.execution.binding_digest != previous.execution.binding_digest
                                 or captured.execution.principal_id != previous.execution.principal_id
@@ -268,16 +282,20 @@ class _ExecutionPayloadBuffer:
                                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                                 safe_details={"phase": "execution_buffer_read", "reason": "captured_execution_identity_changed"},
                             )
-                scope.audit_verified = len(captures[-1].audit_events)
+                    previous = captured
+                scope.audit_verified = len(captured.audit_events)
                 scope.sealed = scope.sealed or seal
-                return captures[-1], ids
+                return captured, ids
             except asyncio.CancelledError:
                 raise
             except BaseException as error:
-                scope.failure = (error if isinstance(error, AIError) and error.code is ErrorCode.STORAGE_INTEGRITY_ERROR
-                                 else AIError(ErrorCode.STORAGE_UNAVAILABLE,
-                                              safe_details={"phase": "execution_buffer_read"}))
-                raise scope.failure from error
+                # Keep diagnostic facts, never the traceback with the raw read batch.
+                if isinstance(error, AIError) and error.code is ErrorCode.STORAGE_INTEGRITY_ERROR:
+                    scope.failure = _detached_failure(error)
+                    raise
+                scope.failure = AIError(ErrorCode.STORAGE_UNAVAILABLE,
+                                        safe_details={"phase": "execution_buffer_read"})
+                raise scope.failure_for_caller() from error
 
     def require_unsubmitted(self, execution_id: str) -> None:
         """Reject a source-sealed or successor prefix before any sibling cleanup."""
@@ -294,8 +312,10 @@ class _ExecutionPayloadBuffer:
 
     def is_rejection(self, execution_id: str, error: BaseException) -> bool:
         scope = self._scopes.get(execution_id)
+        # Only the current producer's exact rejected admission may recover its prefix.
         return (scope is not None and isinstance(error, _ExecutionBufferRejection)
-                and error.scope is scope and scope.failure is error)
+                and error.scope is scope and isinstance(scope.failure, _ExecutionBufferRejection)
+                and error.proof is scope.failure.proof)
 
     async def settle_rejection(self, execution_id: str, error: BaseException) -> bool:
         if not self.is_rejection(execution_id, error):

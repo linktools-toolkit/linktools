@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from ..core import JsonValue, canonical_sha256, validate_capability_id, validate_capability_revision
 from ..errors import AIError, ErrorCode
-from ._schema import canonicalize_json_schema
 
 _CONTRIBUTION_KINDS = frozenset(
     {"agent", "tool", "skill", "mcp", "capability"}
@@ -146,6 +145,8 @@ def binding_digest_payload(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "contribution_identity", "reason": "output_mode_or_schema_invalid"},
         )
+
+    from ._schema import canonicalize_json_schema
 
     result: dict[str, JsonValue] = {
         "contract": "agent-binding-v1",

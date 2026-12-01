@@ -27,7 +27,7 @@
  /_==__==========__==_ooo__ooo=_/'   /___________,"
 """
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

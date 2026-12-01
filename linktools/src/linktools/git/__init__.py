@@ -3,7 +3,7 @@
 
 """Optional Git support backed by Dulwich on Python 3.10+."""
 
-from linktools._lazy import lazy_exports as _lazy_exports
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
 _EXPORTS = {

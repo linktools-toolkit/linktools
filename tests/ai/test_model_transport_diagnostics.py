@@ -11,7 +11,7 @@ import pytest
 from linktools.ai.model import ModelClientRequest, ModelClientRequestRecorder
 from linktools.ai.model._http import capture_request, capture_response
 
-from .test_model_client_response_capture import _Stream
+from .test_model_client_response_capture import _Stream, _http_failed_close_attempts
 
 
 @pytest.mark.asyncio
@@ -74,7 +74,7 @@ async def test_read_and_close_failures_remain_separate_observations() -> None:
     assert diagnostics["close_error_type"] == "builtins.RuntimeError"
     assert diagnostics["received_bytes"] == len(b"partial")
     assert "private" not in str(dict(diagnostics))
-    assert source.closes == 1
+    assert source.closes == await _http_failed_close_attempts(read_fails=True)
 
 
 @pytest.mark.asyncio

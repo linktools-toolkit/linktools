@@ -472,6 +472,8 @@ class _CheckpointSnapshot(Sequence[AgentRunCheckpoint]):
 class StagingAgentRunStore(AgentRunStore):
     """Process-local facts collected before owner materialization."""
 
+    trace_discarded: bool = False
+
     def __init__(self) -> None:
         self._runs: dict[str, AgentRunRecord] = {}
         self._native_run_ids: set[str] = set()

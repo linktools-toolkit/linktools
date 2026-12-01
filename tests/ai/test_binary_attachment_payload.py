@@ -15,7 +15,8 @@ from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError
 from linktools.ai.inputs import encode_user_content
 from linktools.ai.model.attachments import (
-    attachment_payload_objects, read_attachment_payload, store_attachment_payload,
+    attachment_payload_objects, read_attachment_payload, read_attachment_value, restore_attachment_payload,
+    store_attachment_payload,
 )
 from linktools.ai.model.messages import decode_model_messages, encode_model_messages, encode_tool_return_content
 from linktools.ai.persistence._step_message_content import PreparedMessagePayload
@@ -90,6 +91,10 @@ async def test_typed_content_does_not_interpret_opaque_binary_shaped_json(format
     async def read(ref):
         return objects[ref]
     assert await read_attachment_payload(payload, read_object=read) == raw
+    assert await read_attachment_value(payload, read_object=read) == value
+    captured = StoredPayload.inline_json(value)
+    assert await _stored(captured, format) == (payload, objects)
+    assert captured.value == value
     opaque = encode_tool_return_content(fake)
     assert await _stored(canonical_json_bytes(opaque), "tool-return") == (None, {})
 
@@ -111,6 +116,8 @@ async def test_attachment_integrity_covers_files_slots_and_original_message(corr
         return b"corrupted" if corruption == "file" else objects.get(ref, b"unmatched")
     with pytest.raises(AIError):
         await read_attachment_payload(corrupted, read_object=read)
+    with pytest.raises(AIError):
+        await read_attachment_value(corrupted, read_object=read)
     if corruption != "file":
         with pytest.raises(ValueError):
             PreparedMessagePayload(raw, encoded=raw, compression="raw", payload=corrupted)
@@ -131,3 +138,32 @@ async def test_asset_references_never_copy_asset_bodies_into_runtime_objects() -
     raw = encode_model_messages(messages)
     assert await _stored(raw, "model-messages") == (None, {})
     assert decode_model_messages(raw) == tuple(messages)
+
+
+@pytest.mark.asyncio
+async def test_restoring_attachment_manifest_only_decodes_each_binary_body_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    raw = encode_model_messages(_messages())
+    payload, _ = await _stored(raw, "model-messages")
+    manifest = payload.value
+    original_decode = base64.b64decode
+    decoded_bytes = 0
+
+    def count_decode(*args, **kwargs):
+        nonlocal decoded_bytes
+        data = original_decode(*args, **kwargs)
+        decoded_bytes += len(data)
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(base64, "b64decode", count_decode)
+        restored = restore_attachment_payload(raw, format=manifest["format"], attachments=manifest["attachments"])
+
+    assert restored == payload
+    assert decoded_bytes == sum(ref.size for ref in payload.object_refs())
+    manifest["attachments"][0]["ref"]["digest"] = "0" * 64
+    with pytest.raises(ValueError, match="reference does not match"):
+        restore_attachment_payload(raw, format=manifest["format"], attachments=manifest["attachments"])

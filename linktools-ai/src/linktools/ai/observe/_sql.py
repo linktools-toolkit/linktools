@@ -28,7 +28,6 @@ from ._codec import (
     same_definition_contract,
     definition_envelope,
     observation_envelope,
-    observation_payload_digest,
 )
 from ._model import MetricDefinition, MetricSourceKind, Observation, _identifier
 from ._store import (
@@ -410,28 +409,29 @@ class SqlMetricStore:
         observations: tuple[Observation, ...],
     ) -> None:
         await self._initialize()
-        collapsed: dict[str, tuple[str, Observation]] = {}
+        collapsed: dict[str, tuple[str, Observation, dict[str, object]]] = {}
         for observation in observations:
             identity = observation.observation_id
-            payload = observation_payload_digest(namespace, observation)
+            envelope = observation_envelope(namespace, observation)
+            digest = canonical_sha256(envelope)
             current = collapsed.get(identity)
-            if current is not None and current[0] != payload:
+            if current is not None and current[0] != digest:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-            collapsed[identity] = (payload, observation)
+            collapsed[identity] = (digest, observation, envelope)
         if not collapsed:
             return
         rows = [
             {
                 "namespace": namespace,
                 "observation_id": observation.observation_id,
-                "payload_digest": payload,
+                "payload_digest": digest,
                 "kind": observation.kind,
                 "occurred_at": observation.occurred_at,
                 "active_occurred_at": observation.occurred_at,
                 "pruned_at": None,
-                "payload_json": observation_envelope(namespace, observation),
+                "payload_json": envelope,
             }
-            for identity, (payload, observation) in collapsed.items()
+            for digest, observation, envelope in collapsed.values()
         ]
         identities = tuple(collapsed)
 
@@ -457,9 +457,9 @@ class SqlMetricStore:
                 # MySQL can ignore a secondary unique collision without creating
                 # the requested identity. Reject the whole mutation as a conflict.
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-            for identity, (payload, observation) in collapsed.items():
+            for identity, (digest, observation, _envelope) in collapsed.items():
                 row = existing[identity]
-                if row["payload_digest"] != payload:
+                if row["payload_digest"] != digest:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 _validate_observation_identity(namespace, row)
                 if row["observation_id"] != observation.observation_id:
