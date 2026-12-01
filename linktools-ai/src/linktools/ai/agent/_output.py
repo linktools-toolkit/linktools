@@ -120,7 +120,10 @@ def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
 def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
     """Restore an output binding only from its historical v1 semantics."""
     if mode not in {"text", "structured"} or not isinstance(schema, Mapping):
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+        raise AIError(
+            ErrorCode.AGENT_BINDING_UNAVAILABLE,
+            safe_details={"phase": "agent_output_binding", "reason": "output_binding_shape_invalid"},
+        )
     try:
         binding = OutputBinding.create(
             cast(OutputMode, mode),
@@ -132,7 +135,10 @@ def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
     except AIError:
         raise
     except Exception as error:
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.AGENT_BINDING_UNAVAILABLE,
+            safe_details={"phase": "agent_output_binding", "reason": "output_binding_restore_failed"},
+        ) from error
 
 
 def _durable_runtime_type(

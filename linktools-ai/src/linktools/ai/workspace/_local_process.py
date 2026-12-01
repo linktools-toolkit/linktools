@@ -139,14 +139,20 @@ class _WindowsJob:
         kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         kernel32.TerminateJobObject.restype = ctypes.c_int
         if not kernel32.TerminateJobObject(self._handle, 1):
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_process_cleanup", "reason": "windows_job_termination_failed"},
+            )
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
         if not ctypes.windll.kernel32.CloseHandle(self._handle):
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_process_cleanup", "reason": "windows_job_handle_close_failed"},
+            )
 
 async def _stop_process(state: "_ProcessState", *, force: bool) -> None:
     async with state.stop_lock:
@@ -197,7 +203,10 @@ async def _stop_process(state: "_ProcessState", *, force: bool) -> None:
         if cleanup_error is not None:
             if isinstance(cleanup_error, AIError):
                 raise cleanup_error
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from cleanup_error
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_process_cleanup", "reason": "tracked_process_stop_failed"},
+            ) from cleanup_error
         if requested_stop:
             state.final_status = "stopped"
 
@@ -236,7 +245,10 @@ async def _terminate_unregistered_process(
             except BaseException as error:
                 cleanup_error = cleanup_error or error
     if cleanup_error is not None:
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from cleanup_error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_process_cleanup", "reason": "unregistered_process_termination_failed"},
+        ) from cleanup_error
 
 
 class _ProcessState:
@@ -406,7 +418,10 @@ async def _wait_process(state: _ProcessState) -> None:
     if cleanup_error is not None:
         if isinstance(cleanup_error, AIError):
             raise cleanup_error
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from cleanup_error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_process_cleanup", "reason": "process_exit_cleanup_failed"},
+        ) from cleanup_error
 
 
 async def _wait_for_process_group(
@@ -424,7 +439,10 @@ async def _wait_for_process_group(
     deadline = asyncio.get_running_loop().time() + 5.0
     while _has_owned_process_group_members(state):
         if asyncio.get_running_loop().time() >= deadline:
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_process_cleanup", "reason": "process_group_did_not_exit"},
+            )
         await asyncio.sleep(0.02)
 
 
@@ -489,7 +507,10 @@ def _signal_process_group(process_id: int, sig: signal.Signals) -> None:
     except ProcessLookupError:
         return
     except OSError as error:
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_process_cleanup", "reason": "process_group_signal_failed"},
+        ) from error
 
 
 def _signal_process_group_if_owned(
@@ -509,13 +530,19 @@ def _process_group_is_owned(state: _ProcessState) -> bool:
                     or state.process.returncode is not None):
                 current_start = _proc_start_time(process_id)
                 if state.process_start_time is None:
-                    raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+                    raise AIError(
+                        ErrorCode.SANDBOX_CLEANUP_FAILED,
+                        safe_details={"phase": "sandbox_process_cleanup", "reason": "process_start_identity_unavailable"},
+                    )
                 if current_start != state.process_start_time:
                     return False
                 return os.getpgid(process_id) == process_id
         except OSError as error:
             if (state.cleanup_retried or state.process.returncode is not None) and error.errno not in {errno.ENOENT, errno.ESRCH}:
-                raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+                raise AIError(
+                    ErrorCode.SANDBOX_CLEANUP_FAILED,
+                    safe_details={"phase": "sandbox_process_cleanup", "reason": "process_group_ownership_check_failed"},
+                ) from error
         return _has_owned_process_group_members(state)
     elif state.process.returncode is not None:
         return False
@@ -559,7 +586,10 @@ def _has_owned_process_group_members(state: _ProcessState) -> bool:
     try:
         entries = tuple(Path("/proc").iterdir())
     except OSError as error:
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_process_cleanup", "reason": "process_table_read_failed"},
+        ) from error
     for entry in entries:
         if not entry.name.isdecimal():
             continue

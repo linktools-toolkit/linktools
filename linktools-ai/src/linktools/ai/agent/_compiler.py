@@ -362,7 +362,10 @@ class AgentCompiler:
                 ErrorCode.AGENT_BINDING_UNAVAILABLE,
             }:
                 raise
-            raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE) from error
+            raise AIError(
+                ErrorCode.AGENT_BINDING_UNAVAILABLE,
+                safe_details={"phase": "agent_binding_restore", "reason": "compiled_binding_restore_failed"},
+            ) from error
         return AgentBinding(
             compiled_agent,
             output_binding,
@@ -377,7 +380,10 @@ class AgentCompiler:
         for ref in refs:
             current = self._by_identity.get((ref.kind, ref.id))
             if ref.kind != "capability" or current is None or current.revision != ref.revision:
-                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+                raise AIError(
+                    ErrorCode.AGENT_BINDING_UNAVAILABLE,
+                    safe_details={"phase": "agent_binding_restore", "reason": "capability_revision_unavailable"},
+                )
             selected.append(current)
         return tuple(selected)
 

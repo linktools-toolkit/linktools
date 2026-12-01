@@ -987,7 +987,10 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
             _logger.exception("local sandbox session cleanup failed")
             if isinstance(error, AIError):
                 raise
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_cleanup", "reason": "workspace_session_close_failed"},
+            ) from error
 
     async def _wait_operations(self) -> None:
         operations = (*self._operations, *self._starting_operations)
@@ -1491,7 +1494,10 @@ class _LocalStdioProcess:
         except BaseException as error:
             if isinstance(error, AIError):
                 raise
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_cleanup", "reason": "stdio_session_close_failed"},
+            ) from error
         self._job = None
         self._state = "CLOSED"
         self._on_close(self)

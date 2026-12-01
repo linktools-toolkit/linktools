@@ -105,13 +105,19 @@ class _AgentBindingResolver:
                 or tuple(contract.agent_spec.allow_tools) != (ref.id,)):
             # A wildcard/class/MCP selector or multiple candidates are not
             # immutable facts in AgentBindingContract. The leaf proves only itself.
-            raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+            raise AIError(
+                ErrorCode.AGENT_BINDING_UNAVAILABLE,
+                safe_details={"phase": "agent_binding_restore", "reason": "bound_tool_selection_not_exact"},
+            )
         binding = await self.restore(contract)
         compiled = binding.compiled_agent
         if (len(compiled.selected_tools) != 1 or compiled.selected_mcp or compiled.selected_skills
                 or compiled.selected_subagents or compiled.selected_capabilities
                 or (compiled.selected_tools[0].id, compiled.selected_tools[0].revision) != (ref.id, ref.revision)):
-            raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+            raise AIError(
+                ErrorCode.AGENT_BINDING_UNAVAILABLE,
+                safe_details={"phase": "agent_binding_restore", "reason": "resolved_tool_selection_mismatch"},
+            )
         return binding
 
     async def resolve_root(self, agent_id: str) -> AgentBindingContract:

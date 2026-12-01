@@ -1091,17 +1091,25 @@ class AgentExecutor:
                             )
                         if binding.output_binding.mode == "text":
                             if not isinstance(output, AssistantTextOutput):
-                                raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)
+                                raise AIError(
+                                    ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                    safe_details={"phase": "agent_output", "reason": "text_output_type_mismatch"},
+                                )
                             output_payload: object = output.model_dump(mode="json")
                         elif isinstance(output, Mapping):
                             output_payload = dict(output)
                         else:
-                            raise AIError(ErrorCode.OUTPUT_VALIDATION_FAILED)
+                            raise AIError(
+                                ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                safe_details={"phase": "agent_output", "reason": "structured_output_not_mapping"},
+                            )
                         try:
                             payload = normalize_json_value(output_payload)
                         except (TypeError, ValueError) as error:
                             raise AIError(
-                                ErrorCode.OUTPUT_VALIDATION_FAILED, retryable=False
+                                ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                retryable=False,
+                                safe_details={"phase": "agent_output", "reason": "output_not_json_compatible"},
                             ) from error
                         binding.output_binding.validate_payload(payload)
                         usage = _usage_metrics(run_usage)
@@ -1139,16 +1147,25 @@ class AgentExecutor:
 async def _close_workspace_backend(session: WorkspaceBackend) -> None:
     try:
         if not isinstance(session, SupportsClose):
-            raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED)
+            raise AIError(
+                ErrorCode.SANDBOX_CLEANUP_FAILED,
+                safe_details={"phase": "sandbox_cleanup", "reason": "workspace_close_not_supported"},
+            )
         await session.close()
     except asyncio.CancelledError:
         raise
     except AIError as error:
         if error.code is ErrorCode.SANDBOX_CLEANUP_FAILED:
             raise
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_cleanup", "reason": "workspace_close_rejected"},
+        ) from error
     except BaseException as error:
-        raise AIError(ErrorCode.SANDBOX_CLEANUP_FAILED) from error
+        raise AIError(
+            ErrorCode.SANDBOX_CLEANUP_FAILED,
+            safe_details={"phase": "sandbox_cleanup", "reason": "workspace_close_failed"},
+        ) from error
 
 
 async def _skill_sandbox_resources(

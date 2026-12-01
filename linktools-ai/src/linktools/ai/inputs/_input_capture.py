@@ -626,7 +626,10 @@ class InputCaptures:
             try:
                 await self._execution.acquire_dependency_hold(execution_id, tenant_id=principal.tenant_id, hold_id=hold_id)
             except AIError as error:
-                raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE) from error
+                raise AIError(
+                    ErrorCode.INPUT_CAPTURE_UNAVAILABLE,
+                    safe_details={"phase": "execution_input_capture", "reason": "dependency_hold_unavailable"},
+                ) from error
         try:
             return await self._capture_input(execution_id, request)
         finally:
