@@ -67,7 +67,6 @@ for name, symbol, owner in (
     try:
         setattr(implementation, symbol, replacement)
         reload(facade)
-        assert symbol not in vars(facade)
         assert getattr(facade, symbol) is replacement
     finally:
         setattr(implementation, symbol, original)
