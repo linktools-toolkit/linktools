@@ -15,31 +15,42 @@ time (paramiko is imported lazily when actually used). Without paramiko,
 ``SSHClient`` becomes a placeholder that raises ``ModuleError`` on use.
 """
 
-from linktools.errors import (
-    SSHError, SSHConnectionError, SSHAuthenticationError, SSHHostKeyError,
-    SSHCommandError, SSHChannelError, SSHTransferError, SSHForwardError,
-    SSHTimeoutError, missing_optional_class,
-)
-
-__all__ = [
-    "SSHClient", "SSHForward", "SSHReverse",
-    "SSHHostKeyPolicy", "host_key_policy_class",
-    "SSHError", "SSHConnectionError", "SSHAuthenticationError", "SSHHostKeyError",
-    "SSHCommandError", "SSHChannelError", "SSHTransferError", "SSHForwardError",
-    "SSHTimeoutError",
-]
+from linktools.lazy import lazy_exports as _lazy_exports
 
 
-# paramiko-free at import time (paramiko is imported lazily inside methods).
-from ._forward import SSHForward, SSHReverse
-from ._hostkey import SSHHostKeyPolicy, host_key_policy_class
+_EXPORTS = {
+    "SSHClient": "._client",
+    "SSHForward": "._forward",
+    "SSHReverse": "._forward",
+    "SSHHostKeyPolicy": "._hostkey",
+    "host_key_policy_class": "._hostkey",
+    "SSHError": "linktools.errors",
+    "SSHConnectionError": "linktools.errors",
+    "SSHAuthenticationError": "linktools.errors",
+    "SSHHostKeyError": "linktools.errors",
+    "SSHCommandError": "linktools.errors",
+    "SSHChannelError": "linktools.errors",
+    "SSHTransferError": "linktools.errors",
+    "SSHForwardError": "linktools.errors",
+    "SSHTimeoutError": "linktools.errors",
+}
 
-try:
-    from ._client import SSHClient
-except ImportError as _exc:  # paramiko/scp not installed
-    # Only swallow a missing paramiko/scp; re-raise internal ImportErrors so a
-    # real bug in client.py is not masked as "optional dependency absent".
-    _missing = (getattr(_exc, "name", "") or "").split(".", 1)[0]
-    if _missing not in ("paramiko", "scp"):
-        raise
-    SSHClient = missing_optional_class("SSHClient", "ssh", _exc)
+__all__ = list(_EXPORTS)
+_resolve, __dir__ = _lazy_exports(globals(), _EXPORTS)
+
+
+def __getattr__(name: str) -> object:
+    if name != "SSHClient":
+        return _resolve(name)
+    try:
+        return _resolve(name)
+    except ImportError as error:
+        # Only the declared optional dependencies may become a placeholder.
+        missing = (error.name or "").split(".", 1)[0]
+        if missing not in ("paramiko", "scp"):
+            raise
+        from linktools.errors import missing_optional_class
+
+        value = missing_optional_class(name, "ssh", error)
+        globals()[name] = value
+        return value

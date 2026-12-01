@@ -3,9 +3,7 @@
 """The ``environ`` singleton: data/temp directory layout, logging setup,
 and config access shared across every linktools command."""
 import abc
-import json
 import os
-import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -347,6 +345,8 @@ class BaseEnviron(abc.ABC):
     def _remove_expired(self, root: "PathType", target_time: float) -> None:
         """Remove files/empty directories under ``root`` last touched before
         ``target_time`` (a POSIX timestamp)."""
+        import shutil
+
         for parent, dirs, files in os.walk(root, topdown=False):
             for name in files:
                 path = os.path.join(parent, name)

@@ -140,8 +140,10 @@ The combined shard union retains all AI test files, including recovery and fault
 cases, and tier selection still applies within each shard.
 
 The current five packages use 15 jobs: 10 AI shards and 2 ordinary package-pool
-jobs across Python 3.11 and 3.x, plus discovery, Python 3.6 compatibility and
-final coverage. Each AI shard installs its local dependency closure and runs the
+jobs across Python 3.11 and 3.x, plus discovery, Python 3.7 compatibility and
+final coverage. The minimum-version job uses actual CPython 3.7 to scan, compile,
+install and smoke-check the four non-AI packages; AI still requires Python 3.11.
+Each AI shard installs its local dependency closure and runs the
 package architecture/lint gates before its own tests; files stay intact for
 fixture reuse and four-worker `loadfile` scheduling. The partition preserves
 existing coverage and fixture locality, but is not a guarantee of balanced wall

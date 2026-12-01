@@ -7,15 +7,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Literal
 
-import yaml as _yaml
 from linktools.core import environ
 
-from ..core import JsonValue, normalize_json_value
-from ..errors import AIError, ErrorCode
-from ..spec import (
+from ..core import (
     DEFAULT_REPOSITORY_INSTRUCTION_BYTES,
     DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS,
+    JsonValue,
+    normalize_json_value,
 )
+from ..errors import AIError, ErrorCode
 
 _logger = environ.get_logger("ai.workspace")
 
@@ -276,15 +276,17 @@ class Workspace:
 def load_config(path: Path) -> "dict[str, JsonValue]":
     if not path.exists():
         return {}
+    import yaml
+
     try:
-        raw = _yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if raw is None:
             return {}
         value = normalize_json_value(raw)
         if not isinstance(value, dict):
             raise TypeError("workspace config root must be a mapping")
         return value
-    except (_yaml.YAMLError, TypeError, ValueError) as error:
+    except (yaml.YAMLError, TypeError, ValueError) as error:
         raise AIError(ErrorCode.WORKSPACE_CONFIG_INVALID) from error
 
 

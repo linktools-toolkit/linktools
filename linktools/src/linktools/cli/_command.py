@@ -21,7 +21,6 @@ from ..decorator import cached_property
 from ..types import MISSING
 from ..rich import is_rich_available
 from ..errors import CliError, ConfigCastError
-from ..runtime import import_module
 
 if TYPE_CHECKING:
     from argparse import FileType, HelpFormatter
@@ -141,6 +140,8 @@ def iter_module_commands(root: "ModuleType", *, onerror: "ERROR_HANDLER" = "erro
     Raises:
         Exception: Propagates errors raised while completing the operation.
     """
+    from ..runtime import import_module
+
     prefix = root.__name__ + "."
     for finder, name, is_package in walk_packages(path=root.__path__, prefix=prefix):
         try:
@@ -739,11 +740,6 @@ class _SubCommandMethod(SubCommand):
                 if not argument_args or len(argument_args) == 1 and argument_args[0][0] not in prefix_chars:
                     dest = argument_args[0]
                     argument_kwargs["required"] = MISSING  # Positional arguments cannot set required here.
-                    # Positional + choices + no explicit metavar: Python 3.6's
-                    # argparse emits "argument None" for invalid-choice errors.
-                    # Setting metavar=DEST.upper() gives the error a stable name.
-                    if "choices" in argument_kwargs and "metavar" not in argument_kwargs:
-                        argument_kwargs["metavar"] = dest.replace("-", "_").upper()
                 else:
                     option_strings = []
                     long_option_strings = []
@@ -1542,7 +1538,7 @@ class CommandMain:
         self.command.environ.logging.configure(
             level=level,
             log_file=log_file,
-            rich=is_rich_available(),
+            rich=log_file is None and is_rich_available(),
             show_time=self.show_log_time,
             show_level=self.show_log_level,
         )

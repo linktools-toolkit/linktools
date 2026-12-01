@@ -11,7 +11,6 @@ from linktools.cli.argparse import BooleanOptionalAction, LazyChoices
 from linktools.core import Config
 from linktools.errors import ConfigError, GitError
 from ..container import ContainerError
-from ..doctor import WARN, Doctor, Finding
 from . import _shared
 from ._order import ROOT_COMMAND_ORDER
 from .compose import ComposeCommand
@@ -193,6 +192,8 @@ class Command(StatusCommands, BaseCommandGroup):
     @subcommand_argument("--runtime", action="store_true", default=False,
                          help="also validate compose config against the actual docker/compose runtime")
     def on_command_doctor(self, as_json: bool = False, check: bool = False, runtime: bool = False) -> None:
+        from ..doctor import WARN, Doctor, Finding
+
         with Config.read_only_resolution():
             findings = Doctor(_shared.manager).run(runtime=runtime)
             if as_json:

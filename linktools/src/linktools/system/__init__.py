@@ -8,34 +8,37 @@ network, ports, wait, interpreter) and adds the platform/arch
 normalisation API. Consumers import from ``linktools.system``.
 """
 
-from ._platform import (
-    get_system, get_machine, is_unix_like, is_windows,
-    normalize_platform, normalize_arch,
-)
-from ._user import get_user, get_uid, get_gid, get_shell_path
-from ._network import get_lan_ip, get_wan_ip
-from ._ports import bind, is_port_free, get_free_port, reserve_tcp_port
-from ._wait import wait_event, wait_thread, wait_process
-from ._interpreter import get_interpreter, get_interpreter_ident
-from ._shell import SUPPORTED_SHELLS, ShellScript, get_default_shell, get_shell
-from ._stub import CommandStub
+from linktools.lazy import lazy_exports as _lazy_exports
 
-__all__ = [
-    # platform
-    "get_system", "get_machine", "is_unix_like", "is_windows",
-    "normalize_platform", "normalize_arch",
-    # user
-    "get_user", "get_uid", "get_gid", "get_shell_path",
-    # network
-    "get_lan_ip", "get_wan_ip",
-    # ports
-    "bind", "is_port_free", "get_free_port", "reserve_tcp_port",
-    # wait
-    "wait_event", "wait_thread", "wait_process",
-    # interpreter
-    "get_interpreter", "get_interpreter_ident",
-    # shell-script generation (source/eval snippets)
-    "SUPPORTED_SHELLS", "ShellScript", "get_default_shell", "get_shell",
-    # executable wrapper scripts (.bat / POSIX sh)
-    "CommandStub",
-]
+
+_EXPORTS = {
+    "get_system": "._platform",
+    "get_machine": "._platform",
+    "is_unix_like": "._platform",
+    "is_windows": "._platform",
+    "normalize_platform": "._platform",
+    "normalize_arch": "._platform",
+    "get_user": "._user",
+    "get_uid": "._user",
+    "get_gid": "._user",
+    "get_shell_path": "._user",
+    "get_lan_ip": "._network",
+    "get_wan_ip": "._network",
+    "bind": "._ports",
+    "is_port_free": "._ports",
+    "get_free_port": "._ports",
+    "reserve_tcp_port": "._ports",
+    "wait_event": "._wait",
+    "wait_thread": "._wait",
+    "wait_process": "._wait",
+    "get_interpreter": "._interpreter",
+    "get_interpreter_ident": "._interpreter",
+    "SUPPORTED_SHELLS": "._shell",
+    "ShellScript": "._shell",
+    "get_default_shell": "._shell",
+    "get_shell": "._shell",
+    "CommandStub": "._stub",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

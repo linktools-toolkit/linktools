@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Static scan for Python 3.6 compatibility issues in syntax and stdlib usage."""
+"""Static scan for Python 3.7 compatibility issues in syntax and stdlib usage."""
 
 import argparse
 import ast
@@ -223,9 +223,9 @@ def main() -> int:
         for violation in violations:
             print(str(violation))
         suffix = "issue" if len(violations) == 1 else "issues"
-        print("\n%d potential Python 3.6 static compatibility %s found." % (len(violations), suffix))
+        print("\n%d potential Python 3.7 static compatibility %s found." % (len(violations), suffix))
     else:
-        print("No Python 3.6 static compatibility issues found in %d file(s)." % len(files))
+        print("No Python 3.7 static compatibility issues found in %d file(s)." % len(files))
     return 1 if violations else 0
 
 

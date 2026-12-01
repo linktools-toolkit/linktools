@@ -17,8 +17,7 @@ from linktools import utils
 from linktools.decorator import cached_property, timeoutable
 from linktools.errors import ToolDefinitionError, ToolExecError, ToolInstallError
 from linktools.errors import ToolNotFound, ToolNotSupport
-from linktools.runtime import popen
-from linktools.system import CommandStub, get_interpreter, get_interpreter_ident
+from linktools.system import get_interpreter, get_interpreter_ident
 
 if TYPE_CHECKING:
     from typing import Any, Callable, Iterable, NoReturn
@@ -381,6 +380,8 @@ class Tool(object):
 
     @property
     def _stub(self):
+        from linktools.system import CommandStub
+
         return CommandStub(self._tools.stub_path, self.name, system=self.platform)
 
     def make_cmdargs(self) -> "list[str]":
@@ -388,6 +389,8 @@ class Tool(object):
         return [get_interpreter(), "-m", env.__name__, "tool", self.name]
 
     def popen(self, *args: "Any", **kwargs: "Any") -> "Process":
+        from linktools.runtime import popen
+
         self.prepare()
         append = self._runtime_environment()
         append.update(kwargs.pop("append_env", {}) or {})

@@ -74,7 +74,7 @@ def test_init_creates_complete_new_package_metadata(tmp_path, monkeypatch):
 
     result = tomlkit.parse((target / "pyproject.toml").read_text(encoding="utf-8"))
     assert result["project"]["name"] == "linktools-example"
-    assert result["project"]["requires-python"] == ">=3.6"
+    assert result["project"]["requires-python"] == ">=3.7"
     assert result["project"]["urls"]["Repository"] == "https://github.com/linktools-toolkit/linktools.git"
     assert result["build-system"]["requires"] == ["linktools-setup==0.0.3"]
     assert result["tool"]["setuptools"]["packages"]["find"]["where"] == ["src"]

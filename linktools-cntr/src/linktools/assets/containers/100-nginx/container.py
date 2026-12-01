@@ -6,7 +6,6 @@ import os
 import re
 import shlex
 from pathlib import Path
-from collections import OrderedDict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -121,7 +120,7 @@ class Container(BaseContainer):
                 raise ContainerError(f"Duplicate or reserved nginx auth header: {key}")
             seen.add(normalized)
             result[key] = value
-        return OrderedDict(sorted(result.items()))
+        return dict(sorted(result.items()))
 
     @cached_property
     def dnsapi(self) -> "dict[str, Any]":
@@ -458,8 +457,7 @@ class Container(BaseContainer):
                 template_vars={},
                 template=self.get_source_path("templates", "index.conf"), proxy=None,
             ))
-        from collections import OrderedDict
-        groups = OrderedDict()
+        groups = {}
         for site in active:
             domain = site.server_name
             host_pattern = r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?"

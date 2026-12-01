@@ -33,8 +33,8 @@ from linktools import utils
 from linktools.cli import CommandError, CommandMain
 from linktools.cli.argparse import KeyValueAction, range_type, BooleanOptionalAction
 from linktools.system import get_free_port
-from linktools.mobile.cli import IOSCommand
-from linktools.mobile.frida import FridaApplication, FridaShareScript, FridaScriptFile, FridaEvalCode, FridaIOSServer
+from linktools.mobile.cli import IOSCommand, require_mobile_extra
+from linktools.mobile.frida import FridaShareScript, FridaScriptFile, FridaEvalCode
 from linktools.errors import DownloadError
 
 if TYPE_CHECKING:
@@ -94,6 +94,8 @@ class Command(IOSCommand):
                             help="enable child gating (default: false)")
 
     def run(self, args: "IOSNamespace") -> "int | None":
+        with require_mobile_extra("frida", "frida"):
+            from linktools.mobile.frida import FridaApplication, FridaIOSServer
 
         logger = self.logger
         user_parameters = args.user_parameters

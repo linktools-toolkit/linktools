@@ -26,11 +26,10 @@ class ResolvedSite:
     @classmethod
     def collect(cls, manager: "ContainerManager") -> "Mapping[Nginx, ResolvedSite]":
         """Resolve original declaration objects without evaluating lazy fields."""
-        from collections import OrderedDict
         from ._nginx import Nginx
         from ..errors import ContainerError
 
-        result = OrderedDict()
+        result = {}
         for producer_name, declarations in manager.integration_snapshot.items():
             producer = manager.containers[producer_name]
             for declaration in declarations:

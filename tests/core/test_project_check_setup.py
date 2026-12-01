@@ -129,10 +129,30 @@ def test_read_only_check_never_runs_setup(
     repository: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = _package(repository, "linktools", ["sudo forbidden"])
-    (path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.6"\n', encoding="utf-8")
+    (path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.7"\n', encoding="utf-8")
     calls = []
     monkeypatch.setattr(manage.subprocess, "check_call", lambda *args, **kwargs: calls.append(args))
     manage.handle_check(argparse.Namespace(
         module=["linktools"], skip_compatibility=True, compatibility=False, test_tier="merge",
     ))
     assert not calls
+
+
+def test_python37_compatibility_excludes_ai(
+    repository: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    core = _package(repository, "linktools")
+    ai = _package(repository, "linktools-ai")
+    for path, minimum in ((core, "3.7"), (ai, "3.11")):
+        (path / "pyproject.toml").write_text(
+            '[project]\nrequires-python = ">=%s"\n' % minimum, encoding="utf-8",
+        )
+
+    calls = []
+    monkeypatch.setattr(manage, "_run_check", lambda command, environment: calls.append(command))
+    manage.handle_check(argparse.Namespace(
+        module=[], skip_compatibility=False, compatibility=True, test_tier="merge",
+    ))
+    scanner = repository / "scripts" / "check" / "python37.py"
+    assert len(calls) == 1
+    assert calls[0][1:] == [str(scanner), str(repository / "manage.py"), str(scanner), str(core / "src")]

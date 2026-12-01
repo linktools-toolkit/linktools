@@ -7,6 +7,19 @@
 # Product   : PyCharm
 # Project   : link
 
-from ._ipa import IPA, IPAError
-from ._sib import SibError, Sib, SibDevice
-from ._ios import GoIOSError, GoIOS, GoIOSDevice
+from linktools.lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "IPA": "._ipa",
+    "IPAError": "._ipa",
+    "SibError": "._sib",
+    "Sib": "._sib",
+    "SibDevice": "._sib",
+    "GoIOSError": "._ios",
+    "GoIOS": "._ios",
+    "GoIOSDevice": "._ios",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

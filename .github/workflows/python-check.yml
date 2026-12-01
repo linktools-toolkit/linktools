@@ -28,13 +28,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  python36:
-    name: Python 3.6 static compatibility
+  python37:
+    name: Python 3.7 compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - name: Run static compatibility scan
+      - name: Run minimum-version compatibility checks
         shell: bash
         run: |
           docker run --rm \
@@ -42,14 +42,20 @@ jobs:
             -e PYTHONUNBUFFERED \
             -v "$PWD:/workspace" \
             -w /workspace \
-            python:3.6.15 \
+            python:3.7.17 \
             bash -lc '
               set -eu
               python -m venv /tmp/linktools-compat-venv
               . /tmp/linktools-compat-venv/bin/activate
-              python -m pip install --quiet "tomlkit==0.11.6" "PyYAML==6.0.1"
-              python -m py_compile manage.py scripts/check/python36.py
+              python -m pip install --quiet "pip==24.0"
+              python -m pip install --quiet "tomlkit==0.11.6" "PyYAML==6.0.1" "packaging==21.3"
+              python -m py_compile manage.py scripts/check/python37.py
               python manage.py check --compatibility
+              python manage.py install linktools linktools-common linktools-cntr linktools-mobile --editable --quiet
+              python -m compileall -q linktools/src linktools-common/src linktools-cntr/src linktools-mobile/src
+              python -m pip check
+              python -m linktools --help
+              python -m linktools.cntr --help
             '
 
   discover:
@@ -180,7 +186,7 @@ jobs:
 
   coverage:
     name: Python checks passed
-    needs: [discover, python36, python]
+    needs: [discover, python37, python]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -188,7 +194,7 @@ jobs:
       - name: Require completed checks
         env:
           DISCOVER_RESULT: ${{ needs.discover.result }}
-          COMPATIBILITY_RESULT: ${{ needs.python36.result }}
+          COMPATIBILITY_RESULT: ${{ needs.python37.result }}
           PYTHON_RESULT: ${{ needs.python.result }}
           TEST_TIER: ${{ needs.discover.outputs.test-tier }}
         run: |

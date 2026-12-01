@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import gzip
-import subprocess
 from typing import TYPE_CHECKING
 
 from ..types import MISSING
@@ -321,6 +319,8 @@ def gzip_compress(data: "str | bytes") -> bytes:
     Returns:
         bytes: The operation result.
     """
+    import gzip
+
     if isinstance(data, str):
         data = bytes(data, "utf8")
     return gzip.compress(data)
@@ -407,7 +407,9 @@ def also(value: "T", fn: "Callable[[T], Any]") -> "T":
 
 
 def list2cmdline(args: "Iterable[str]") -> str:
-    return subprocess.list2cmdline(args)
+    from subprocess import list2cmdline as quote_args
+
+    return quote_args(args)
 
 
 def cmdline2list(cmdline: str) -> "Iterable[str]":

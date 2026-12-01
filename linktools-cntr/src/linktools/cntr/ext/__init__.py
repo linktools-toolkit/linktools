@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Integration declarations, URL references and the container consumer protocol."""
-from ._authelia import Authelia
-from ._base import Integration, Integrations
-from ._endpoint import endpoint
-from ._flare import Flare
-from ._nginx import Nginx
-from ._nginx_site import ResolvedSite
-from ._urls import load_config_url, load_nginx_url, load_port_url
 
-__all__ = (
-    "Integration", "Integrations", "Authelia",
-    "Nginx", "ResolvedSite",
-    "Flare", "endpoint",
-    "load_config_url", "load_nginx_url", "load_port_url",
-)
+from linktools.lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "Integration": "._base",
+    "Integrations": "._base",
+    "Authelia": "._authelia",
+    "Nginx": "._nginx",
+    "ResolvedSite": "._nginx_site",
+    "Flare": "._flare",
+    "endpoint": "._endpoint",
+    "load_config_url": "._urls",
+    "load_nginx_url": "._urls",
+    "load_port_url": "._urls",
+}
+
+__all__ = tuple(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

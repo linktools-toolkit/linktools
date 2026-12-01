@@ -78,7 +78,7 @@ def init_logging(
     environ.logging.configure(
         level=level,
         log_file=log_file,
-        rich=is_rich_available(),
+        rich=log_file is None and is_rich_available(),
         show_level=show_level,
         show_time=show_time,
     )

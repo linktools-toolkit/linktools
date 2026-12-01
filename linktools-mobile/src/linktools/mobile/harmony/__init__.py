@@ -27,4 +27,13 @@
  /_==__==========__==_ooo__ooo=_/'   /___________,"
 """
 
-from ._hdc import Hdc, HdcDevice
+from linktools.lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "Hdc": "._hdc",
+    "HdcDevice": "._hdc",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

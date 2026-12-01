@@ -509,19 +509,19 @@ def _run_check(command: "typing.Sequence[str]", environment: "typing.Dict[str, s
         raise
 
 
-def _run_python36_gate(
+def _run_python37_gate(
     projects: "typing.Tuple[str, ...]",
     requirements: "typing.Dict[str, typing.Tuple[int, int]]",
     modules: "typing.Dict[str, typing.Dict[str, str]]",
     environment: "typing.Dict[str, str]",
 ) -> None:
-    compatible = [project for project in projects if requirements[project] <= (3, 6)]
+    compatible = [project for project in projects if requirements[project] <= (3, 7)]
     if not compatible:
         return
-    scanner = os.path.join(PROJECT_PATH, "scripts", "check", "python36.py")
+    scanner = os.path.join(PROJECT_PATH, "scripts", "check", "python37.py")
     paths = [os.path.join(PROJECT_PATH, "manage.py"), scanner]
     paths.extend(os.path.join(modules[project]["path"], "src") for project in compatible)
-    print("[+] Python 3.6 static compatibility: %s" % ", ".join(compatible))
+    print("[+] Python 3.7 static compatibility: %s" % ", ".join(compatible))
     _run_check([sys.executable, scanner] + paths, environment)
 
 
@@ -738,7 +738,7 @@ def handle_check(args: argparse.Namespace) -> None:
     compatible = _compatible_projects(args, projects, requirements)
     environment = _check_environment()
     if not args.skip_compatibility:
-        _run_python36_gate(compatible, requirements, modules, environment)
+        _run_python37_gate(compatible, requirements, modules, environment)
 
     if not args.compatibility:
         for project in compatible:

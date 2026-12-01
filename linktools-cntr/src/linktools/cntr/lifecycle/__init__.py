@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Container lifecycle dispatch."""
-from .dispatcher import LifecycleDispatcher, LifecycleStep
-from .hooks import (
-    Hook, HookCycleError, HookError, HookOrderError, HookPhase, HookRegistry, HookValidationError,
-)
 
-__all__ = [
-    "LifecycleDispatcher", "LifecycleStep",
-    "Hook", "HookPhase", "HookRegistry",
-    "HookError", "HookValidationError", "HookOrderError", "HookCycleError",
-]
+from linktools.lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "LifecycleDispatcher": ".dispatcher",
+    "LifecycleStep": ".dispatcher",
+    "Hook": ".hooks",
+    "HookPhase": ".hooks",
+    "HookRegistry": ".hooks",
+    "HookError": ".hooks",
+    "HookValidationError": ".hooks",
+    "HookOrderError": ".hooks",
+    "HookCycleError": ".hooks",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

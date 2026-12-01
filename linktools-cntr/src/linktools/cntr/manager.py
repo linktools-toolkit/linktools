@@ -274,10 +274,9 @@ class ContainerManager:
     @cached_property
     def integration_snapshot(self) -> "Mapping[str, Tuple[Integration, ...]]":
         """Freeze declaration structure once without resolving its lazy values."""
-        from collections import OrderedDict
         from types import MappingProxyType
 
-        result = OrderedDict()
+        result = {}
         for producer in self.installed_state.get(resolve=True):
             try:
                 declarations = tuple(Integration.iter_declarations(producer.integrations))

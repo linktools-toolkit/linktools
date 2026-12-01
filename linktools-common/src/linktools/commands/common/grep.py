@@ -8,10 +8,6 @@ import shutil
 import zipfile
 from typing import TYPE_CHECKING
 
-from rich import get_console
-from rich.highlighter import NullHighlighter
-from rich.text import Text
-
 from linktools import utils
 from linktools.core import environ
 from linktools.cli import BaseCommand, CommandError
@@ -23,7 +19,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from linktools.cli import CommandParser
 
-pprint = functools.partial(get_console().print, sep="", markup=False, highlight=NullHighlighter)
+def _print_match(filename: str, label: str, style: str, *parts: object) -> None:
+    from rich import get_console
+    from rich.highlighter import NullHighlighter
+    from rich.text import Text
+
+    get_console().print(
+        Text(filename, style="cyan"), ":", Text(label, style=style), *parts,
+        sep="", markup=False, highlight=NullHighlighter,
+    )
 
 
 def _load_grep_optional_deps() -> "tuple[Any, Any]":
@@ -134,8 +138,7 @@ class GrepMatcher:
             for i in range(0, len(lines)):
                 out = self.match_content(lines[i].rstrip())
                 if not utils.is_empty(out):
-                    pprint(Text(filename, style="cyan"), ":",
-                           Text(str(i + 1), style="green"), ": ", *out)
+                    _print_match(filename, str(i + 1), "green", ": ", *out)
 
     @GrepHandler.match(
         "application/zip",
@@ -162,14 +165,12 @@ class GrepMatcher:
         for symbol in file.imported_symbols:
             out = self.match_content(symbol.name)
             if not utils.is_empty(out):
-                pprint(Text(filename, style="cyan"), ":",
-                       Text("import_symbols", style="green"), ": ", *out, " match")
+                _print_match(filename, "import_symbols", "green", ": ", *out, " match")
 
         for symbol in file.exported_symbols:
             out = self.match_content(symbol.name)
             if not utils.is_empty(out):
-                pprint(Text(filename, style="cyan"), ":",
-                       Text("export_symbols", style="green"), ": ", *out, " match")
+                _print_match(filename, "export_symbols", "green", ": ", *out, " match")
 
         self.on_binary(filename, mimetype=mimetype)
 
@@ -181,14 +182,12 @@ class GrepMatcher:
         for symbol in file.imported_symbols:
             out = self.match_content(symbol.name)
             if not utils.is_empty(out):
-                pprint(Text(filename, style="cyan"), ":",
-                       Text("import_symbols", style="green"), ": ", *out, " match")
+                _print_match(filename, "import_symbols", "green", ": ", *out, " match")
 
         for symbol in file.exported_symbols:
             out = self.match_content(symbol.name)
             if not utils.is_empty(out):
-                pprint(Text(filename, style="cyan"), ":",
-                       Text("export_symbols", style="green"), ": ", *out, " match")
+                _print_match(filename, "export_symbols", "green", ": ", *out, " match")
 
         self.on_binary(filename, mimetype=mimetype)
 
@@ -197,21 +196,27 @@ class GrepMatcher:
         with open(filename, "rb") as fd:
             for line in fd.readlines():
                 if self.pattern.search(line) is not None:
-                    pprint(Text(filename, style="cyan"), ":",
-                           Text(mimetype, style="red"), " match")
+                    _print_match(filename, mimetype, "red", " match")
                     return
 
     def match_content(self, content: "bytes | str") -> "list":
-        out, last = [], 0
         if type(content) == str:
             content = bytes(content, encoding="utf-8")
-        for match in self.pattern.finditer(content):
+        matches = self.pattern.finditer(content)
+        match = next(matches, None)
+        if match is None:
+            return []
+
+        from rich.text import Text
+
+        out, last = [], 0
+        while match is not None:
             start, end = match.span()
             out.append(str(content[last:start], encoding="utf-8"))
             out.append(Text(str(content[start:end], encoding="utf-8"), style="red"))
             last = end
-        if not utils.is_empty(out):
-            out.append(str(content[last:], encoding="utf-8"))
+            match = next(matches, None)
+        out.append(str(content[last:], encoding="utf-8"))
         return out
 
 
