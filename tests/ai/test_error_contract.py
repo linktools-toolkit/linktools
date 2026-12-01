@@ -16,7 +16,7 @@ from linktools.ai.execution import ExecutionResult, terminal_error
 from linktools.ai.runtime._agent_executor import _close_workspace_backend, _execution_error
 from linktools.ai.runtime._local import _secondary_execution_error
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge, ToolOperationRecord
-from linktools.ai.storage import InMemoryObjectStore, ObjectRef, StoredPayload
+from linktools.ai.storage import InMemoryObjectStore, ObjectRef, SqlObjectStore, StoredPayload, create_sql_storage_context
 from openai import APIError as OpenAIAPIError
 from pydantic_ai.exceptions import ModelHTTPError, RunCancelled
 from pydantic_ai.usage import RunUsage, UsageLimits
@@ -453,4 +453,17 @@ async def test_workspace_close_failure_exposes_its_stage_but_not_exception_text(
     assert raised.value.__cause__ is failure
     assert public_error_context(raised.value.to_safe_error(operation_id="diagnostic-probe").safe_details) == {
         "phase": "sandbox_cleanup", "reason": "workspace_close_failed",
+    }
+
+
+@pytest.mark.parametrize(
+    ("factory", "phase"),
+    [(create_sql_storage_context, "sql_storage_context"), (SqlObjectStore, "sql_object_store")],
+)
+def test_sql_storage_requires_an_async_engine(factory, phase: str) -> None:
+    with pytest.raises(AIError) as raised:
+        factory(object())
+    assert raised.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert public_error_context(raised.value.to_safe_error(operation_id="diagnostic-probe").safe_details) == {
+        "phase": phase, "reason": "async_engine_required",
     }

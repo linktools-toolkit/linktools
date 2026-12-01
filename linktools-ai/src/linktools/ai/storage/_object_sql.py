@@ -55,7 +55,10 @@ class SqlObjectStore:
 
         _validate_store_id(store_id)
         if not isinstance(engine, AsyncEngine):
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            raise AIError(
+                ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+                safe_details={"phase": "sql_object_store", "reason": "async_engine_required"},
+            )
         if context is not None and context.engine is not engine:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         dialect_for_name(engine.dialect.name)
