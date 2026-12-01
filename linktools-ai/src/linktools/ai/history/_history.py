@@ -1843,7 +1843,9 @@ class History:
         source_read = committed or pending is not None and isinstance(executions, ExecutionRepositoryImpl)
         async def read_source() -> ExecutionRecord | ExecutionResultRecord | ExecutionMetadataRecord | None:
             if metadata_only and type(executions) is ExecutionRepositoryImpl:
-                return await executions.get_metadata_record(execution_id, tenant_id=principal.tenant_id, fresh=True)
+                return await executions.get_metadata_record(
+                    execution_id, tenant_id=principal.tenant_id, fresh=True, include_result=refresh_terminal,
+                )
             if result_only and type(executions) is ExecutionRepositoryImpl:
                 return await executions.get_result_record(execution_id, tenant_id=principal.tenant_id, fresh=True)
             if isinstance(executions, ExecutionRepositoryImpl):
