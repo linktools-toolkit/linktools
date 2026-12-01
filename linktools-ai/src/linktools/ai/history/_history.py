@@ -503,7 +503,7 @@ class History:
     ) -> ExecutionInfo:
         if not isinstance(include_usage, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        record = await self._authorized_record(execution_id, principal)
+        record = await self._authorized_record(execution_id, principal, metadata_only=not include_usage)
         return _project_execution_info(
             record,
             usage=(await self._service.usage(execution_id, principal=principal)

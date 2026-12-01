@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from linktools.ai.core import AuthorizationAction, ExecutionStatus, Principal, TenantAuthorizationPolicy
+from linktools.ai.core import AuthorizationAction, ExecutionLineageKind, ExecutionStatus, Principal, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.history import ExecutionDetail, History
+from linktools.ai.history._history import _project_execution_info
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.storage import InMemoryCacheBackend, StoredPayload
 
@@ -81,6 +82,43 @@ async def test_execution_detail_projects_session_state_and_committed_result(
             with pytest.raises(AIError) as error:
                 await reader.result("execution", principal=_OWNER)
             assert error.value.code is ErrorCode.MODEL_API_ERROR
+    finally:
+        await state.close()
+
+
+async def test_inspect_without_usage_does_not_read_execution_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = Persistence(PersistenceStorage.sqlite(tmp_path / "inspection.db"))
+    await state.initialize(namespace="execution-inspection", tenant_id="tenant")
+    try:
+        repository = state.execution.executions
+        execution = _execution("execution", status=ExecutionStatus.SUCCEEDED, prompt="question")
+        await repository.create_execution(replace(
+            execution, session_id=None, lineage_kind=ExecutionLineageKind.RUN,
+            started_at=execution.created_at,
+        ))
+        record = await repository.get("execution", tenant_id="tenant")
+        assert record is not None
+        expected = _project_execution_info(record)
+
+        async def unexpected_body_read(*args, **kwargs):
+            pytest.fail("metadata inspection must not hydrate execution input or result")
+
+        monkeypatch.setattr(repository, "get", unexpected_body_read)
+        monkeypatch.setattr(repository._execution_content, "read_payloads", unexpected_body_read)
+        reader = History(
+            SimpleNamespace(), tenant_id="tenant", executions=repository,
+            authorization=TenantAuthorizationPolicy(),
+        )
+        assert await reader.inspect_execution(
+            "execution", principal=_OWNER, include_usage=False,
+        ) == expected
+        with pytest.raises(AIError) as error:
+            await reader.inspect_execution(
+                "execution", principal=Principal("other", "tenant"), include_usage=False,
+            )
+        assert error.value.code is ErrorCode.AUTHORIZATION_DENIED
     finally:
         await state.close()
 
