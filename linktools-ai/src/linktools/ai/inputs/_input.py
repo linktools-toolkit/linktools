@@ -548,9 +548,7 @@ class ExecutionInputMaterializer:
         if text:
             return replace(value, payload=StoredPayload.object(await write(payload.decode().encode("utf-8"))))
 
-        placed = await store_attachment_payload(
-            canonical_json_bytes(payload.value), format="user-content", write_object=write,
-        )
+        placed = await store_attachment_payload(payload, format="user-content", write_object=write)
         return value if placed is None else replace(value, payload=placed)
 
     async def restore_session_input(

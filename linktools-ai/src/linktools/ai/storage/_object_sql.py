@@ -435,10 +435,9 @@ class SqlObjectStore:
             header = None
             rows = result.mappings()
             while True:
-                try:
-                    with self._context.observe_failure("storage.object.open", "stream_fetch"):
-                        row = await self._context.run_statement(rows.__anext__())
-                except StopAsyncIteration:
+                with self._context.observe_failure("storage.object.open", "stream_fetch"):
+                    row = await self._context.run_statement(anext(rows, None))
+                if row is None:
                     break
                 if row["chunk_index"] is not None and int(row["chunk_index"]) != expected_index:
                     raise AIError(

@@ -92,6 +92,9 @@ async def test_typed_content_does_not_interpret_opaque_binary_shaped_json(format
         return objects[ref]
     assert await read_attachment_payload(payload, read_object=read) == raw
     assert await read_attachment_value(payload, read_object=read) == value
+    captured = StoredPayload.inline_json(value)
+    assert await _stored(captured, format) == (payload, objects)
+    assert captured.value == value
     opaque = encode_tool_return_content(fake)
     assert await _stored(canonical_json_bytes(opaque), "tool-return") == (None, {})
 

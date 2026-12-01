@@ -9,6 +9,7 @@ import uuid
 from copy import copy
 from collections.abc import (
     AsyncIterable,
+    AsyncIterator,
     Awaitable,
     Callable,
     Mapping,
@@ -1779,7 +1780,7 @@ def _event_stream_capability(
     async def forward(
         _ctx: PydanticRunContext[AgentContext[object]],
         events: AsyncIterable[AgentStreamEvent],
-    ) -> None:
+    ) -> AsyncIterator[AgentStreamEvent]:
         nonlocal remaining
         preview = None if output_preview is None else output_preview.new_stream()
         preview_attempt: tuple[JsonValue, JsonValue] | None = None
@@ -1865,11 +1866,12 @@ def _event_stream_capability(
                     event_type.__module__,
                     event_type.__qualname__,
                 )
-                continue
-            await sink(emission)
-            if (isinstance(event, FunctionToolResultEvent) and tool_operations is not None
-                    and tool_operations.cancellation_requested):
-                _ctx.cancel()
+            else:
+                await sink(emission)
+                if (isinstance(event, FunctionToolResultEvent) and tool_operations is not None
+                        and tool_operations.cancellation_requested):
+                    _ctx.cancel()
+            yield event
 
     return ProcessEventStream(forward, id="linktools.ai.event-stream")
 

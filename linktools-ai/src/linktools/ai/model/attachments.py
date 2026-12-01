@@ -90,6 +90,10 @@ def _split(raw: bytes, format: str) -> tuple[JsonValue, list[tuple[_Path, bytes]
     value = json.loads(raw)
     if canonical_json_bytes(value) != raw:
         raise ValueError("attachment payload must use canonical JSON bytes")
+    return value, _extract_bodies(value, format)
+
+
+def _extract_bodies(value: JsonValue, format: str) -> list[tuple[_Path, bytes]]:
     bodies = []
     for path, native in _slots(value, format):
         parent = _parent(value, path)
@@ -101,7 +105,7 @@ def _split(raw: bytes, format: str) -> tuple[JsonValue, list[tuple[_Path, bytes]
             raise ValueError("binary content encoding is not canonical")
         bodies.append((path, data))
         parent[path[-1]] = None
-    return value, bodies
+    return bodies
 
 
 def attachment_payload_objects(raw: bytes, payload: StoredPayload) -> tuple[tuple[ObjectRef, bytes], ...]:
@@ -148,10 +152,16 @@ def restore_attachment_payload(
 
 
 async def store_attachment_payload(
-    raw: bytes, *, format: str, write_object: Callable[[bytes], Awaitable[ObjectRef]],
+    raw: bytes | StoredPayload, *, format: str, write_object: Callable[[bytes], Awaitable[ObjectRef]],
 ) -> StoredPayload | None:
     """Write typed binary bodies and keep the surrounding message in the database."""
-    content, bodies = _split(raw, format)
+    if isinstance(raw, StoredPayload):
+        if raw.kind != "inline" or raw.encoding != "json":
+            raise ValueError("attachment source must be inline JSON")
+        content = raw.value
+        bodies = _extract_bodies(content, format)
+    else:
+        content, bodies = _split(raw, format)
     if not bodies:
         return None
     attachments: list[JsonValue] = []
@@ -162,7 +172,8 @@ async def store_attachment_payload(
         attachments.append({"path": list(path), "ref": {
             "store_id": ref.store_id, "key": ref.key, "digest": ref.digest, "size": ref.size,
         }})
-    return StoredPayload("inline", "json-attachments", hashlib.sha256(raw).hexdigest(), len(raw),
+    digest, size = (raw.digest, raw.size) if isinstance(raw, StoredPayload) else (hashlib.sha256(raw).hexdigest(), len(raw))
+    return StoredPayload("inline", "json-attachments", digest, size,
                          {"format": format, "content": content, "attachments": attachments})
 
 
