@@ -1418,7 +1418,7 @@ class _RegenerableTurnRunner:
             return True
 
         task = self._spawn_owned(recover, name="linktools-recover-regenerable-turn")
-        with turn_log_scope(self.phase_logging), turn_phase("recover", turn_id=key.turn_id) as diagnostic:
+        with turn_log_scope(self.phase_logging), turn_phase("recover") as diagnostic:
             accepted = await asyncio.shield(task)
             if diagnostic is not None:
                 diagnostic["accepted"] = accepted

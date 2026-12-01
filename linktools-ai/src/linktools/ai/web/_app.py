@@ -366,6 +366,7 @@ class _RequestBodyTooLarge(ValueError):
 
 async def _body(
     request: Request, *, ordinary_turn: bool = False, upload: PromptLimits | None = None,
+    diagnostic: dict[str, int | float | bool | None] | None = None,
 ) -> dict[str, object]:
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
         raise ValueError("application/json is required")
@@ -373,8 +374,13 @@ async def _body(
     if upload is not None:
         # Account for base64 expansion, per-file rounding, and the JSON envelope.
         maximum += 4 * ((upload.max_binary_input_bytes + 2) // 3) + 2048 * upload.max_binary_input_parts
-    if ordinary_turn and int(request.headers.get("content-length", "0")) > maximum:
-        raise _RequestBodyTooLarge
+    if ordinary_turn:
+        raw_length = request.headers.get("content-length")
+        declared_size = int(raw_length) if raw_length is not None else None
+        if declared_size is not None and declared_size > maximum:
+            raise _RequestBodyTooLarge
+        if diagnostic is not None:
+            diagnostic["declared_body_bytes"] = declared_size
     data = bytearray()
     async for chunk in request.stream():
         if len(chunk) > maximum - len(data):
@@ -706,10 +712,7 @@ class _Console:
         upload = runtime.sessions.turn_attachment_limits if self.turn_sessions and action == "messages" else None
         if self.turn_sessions and action in ("messages", "recover", "cancel"):
             with turn_phase("http_body") as diagnostic:
-                payload = await _body(request, ordinary_turn=True, upload=upload)
-                if diagnostic is not None:
-                    raw_length = request.headers.get("content-length", "")
-                    diagnostic["declared_body_bytes"] = int(raw_length) if raw_length.isascii() and raw_length.isdigit() else None
+                payload = await _body(request, ordinary_turn=True, upload=upload, diagnostic=diagnostic)
         else:
             payload = await _body(request, ordinary_turn=self.turn_sessions, upload=upload)
         request_id = _text(payload, "request_id")
@@ -746,26 +749,27 @@ class _Console:
                 return _json({"turn_id": turn_id}, 202)
             if action == "recover":
                 turn_id = _text(payload, "turn_id")
-                log_turn_event("http_recover", turn_id=turn_id, generation=None, status="requested")
-                try:
-                    accepted = await runtime.sessions.recover_turn(
-                        session_id, turn_id, principal=self.principal,
-                        mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
-                    )
-                except AIError as error:
-                    generation = error.safe_details.get("generation")
-                    if ("mode" in payload or error.safe_details.get("abandonable") is not True
-                            or type(generation) is not int):
-                        raise
-                    accepted = await runtime.sessions.recover_turn(
-                        session_id, turn_id, principal=self.principal, mode="end",
-                        expected_generation=generation,
-                    )
-                log_turn_event("http_recover", turn_id=turn_id, generation=None, status="completed", accepted=accepted)
+                with turn_phase("http_recover") as diagnostic:
+                    try:
+                        accepted = await runtime.sessions.recover_turn(
+                            session_id, turn_id, principal=self.principal,
+                            mode=payload.get("mode", "resume"), expected_generation=payload.get("expected_generation"),
+                        )
+                    except AIError as error:
+                        generation = error.safe_details.get("generation")
+                        if ("mode" in payload or error.safe_details.get("abandonable") is not True
+                                or type(generation) is not int):
+                            raise
+                        accepted = await runtime.sessions.recover_turn(
+                            session_id, turn_id, principal=self.principal, mode="end",
+                            expected_generation=generation,
+                        )
+                    if diagnostic is not None:
+                        diagnostic["accepted"] = accepted
                 return _json({"accepted": accepted})
             if action == "cancel":
                 turn_id = _text(payload, "turn_id")
-                with turn_phase("http_cancel", turn_id=turn_id) as diagnostic:
+                with turn_phase("http_cancel") as diagnostic:
                     accepted = await runtime.sessions.cancel_turn(session_id, turn_id, principal=self.principal)
                     if diagnostic is not None:
                         diagnostic["accepted"] = accepted

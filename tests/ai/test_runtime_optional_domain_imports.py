@@ -47,3 +47,31 @@ asyncio.run(main())
 """
     completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
     assert completed.returncode == 0, completed.stderr
+
+
+def test_lazy_exports_reload_from_their_actual_owners() -> None:
+    code = """
+from importlib import import_module, reload
+
+for name, symbol, owner in (
+    ("runtime", "RuntimeFeatures", "._features"),
+    ("persistence", "Persistence", "._runtime_state"),
+    ("capability", "FileSystemCapability", "._filesystem"),
+    ("spec", "canonicalize_json_schema", "._schema"),
+):
+    facade = import_module("linktools.ai." + name)
+    implementation = import_module(owner, facade.__name__)
+    assert getattr(facade, symbol) is getattr(implementation, symbol)
+    original = getattr(implementation, symbol)
+    replacement = object()
+    try:
+        setattr(implementation, symbol, replacement)
+        reload(facade)
+        assert symbol not in vars(facade)
+        assert getattr(facade, symbol) is replacement
+    finally:
+        setattr(implementation, symbol, original)
+        reload(facade)
+"""
+    completed = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert completed.returncode == 0, completed.stderr

@@ -7,12 +7,15 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from ..core import JsonValue
-from ..errors import ErrorCode, ErrorDiagnostics
+from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..persistence import PersistenceDomain
 from ..persistence.runs import AgentRunCheckpoint, AgentRunRecord, CheckpointPersistence
 from ..persistence.contracts import ExecutionTerminalPublication
 from ..execution import ExecutionRecord
 from ..persistence.runs import ExecutionTerminalSealPlan
+
+
+_FAILURE_SUMMARY = "local_worker_failure_summary"
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,8 +32,27 @@ class _WorkerFailure:
         if diagnostics is not None and (diagnostics.exception_chain is not None or diagnostics.traceback is not None):
             object.__setattr__(self, "diagnostics", replace(
                 diagnostics, exception_chain=None, traceback=None,
-                content_omission_reason=diagnostics.content_omission_reason or "local_worker_failure_summary",
+                content_omission_reason=diagnostics.content_omission_reason or _FAILURE_SUMMARY,
             ))
+
+    @classmethod
+    def capture(
+        cls, execution_id: str, error: BaseException, *, phase: str | None = None,
+        fallback_phase: str = "local_execution_worker",
+    ) -> "_WorkerFailure":
+        if isinstance(error, AIError):
+            details = dict(error.safe_details)
+            if phase is not None:
+                details["phase"] = phase
+            details["execution_id"] = execution_id
+            return cls(
+                error.code, details, error.diagnostics, error.category, error.retryable, error.operation_id,
+            )
+        return cls(
+            ErrorCode.INTERNAL_ERROR,
+            {"phase": fallback_phase if phase is None else phase, "execution_id": execution_id},
+            ErrorDiagnostics.from_omitted_exception_summary(error, content_omission_reason=_FAILURE_SUMMARY),
+        )
 
 
 class _AgentRunLifecycle(Protocol):

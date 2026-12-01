@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.errors import AIError, ErrorCode, ErrorDiagnostics
 from linktools.ai.runtime._agent_run import _WorkerFailure
 from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.execution.events import LiveExecutionEventBroker
@@ -46,3 +46,35 @@ async def test_local_execution_close_surfaces_recorded_worker_failure() -> None:
         "execution_id": "execution",
     }
     assert backend._worker_failures
+
+
+def test_worker_failure_summarizes_existing_and_unexpected_errors() -> None:
+    original = ValueError("payload must not be retained")
+    full = ErrorDiagnostics.from_exception(original)
+    error = AIError(
+        ErrorCode.STORAGE_INTEGRITY_ERROR,
+        safe_details={"phase": "storage"},
+        diagnostics=full,
+        operation_id="operation",
+    )
+    typed = _WorkerFailure.capture("execution", error, phase="turn_owner_lost")
+    assert typed.code is error.code
+    assert typed.category == error.category
+    assert typed.retryable == error.retryable
+    assert typed.operation_id == error.operation_id
+    assert typed.safe_details == {"phase": "turn_owner_lost", "execution_id": "execution"}
+    assert error.safe_details == {"phase": "storage"}
+    assert typed.diagnostics is not None
+    assert typed.diagnostics.cause_digest == full.cause_digest
+    assert typed.diagnostics.exception_chain is None
+    assert typed.diagnostics.traceback is None
+
+    unexpected = _WorkerFailure.capture("execution", original, fallback_phase="recovery_reconcile")
+    assert unexpected.code is ErrorCode.INTERNAL_ERROR
+    assert unexpected.safe_details == {"phase": "recovery_reconcile", "execution_id": "execution"}
+    diagnostic = unexpected.diagnostics
+    assert diagnostic is not None
+    assert diagnostic.content_omission_reason == "local_worker_failure_summary"
+    assert diagnostic.exception_chain is None
+    assert diagnostic.traceback is None
+    assert "payload" not in diagnostic.exception_message

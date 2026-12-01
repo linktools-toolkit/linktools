@@ -41,6 +41,11 @@ _EXPORT_MODULES = {
     "StepContentCleanupResult": "._step_store",
 }
 
+# reload preserves the module dictionary, including cached exports.
+for _export in _EXPORT_MODULES:
+    globals().pop(_export, None)
+del _export
+
 
 def __getattr__(name: str) -> object:
     module = _EXPORT_MODULES.get(name)

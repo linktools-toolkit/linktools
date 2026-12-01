@@ -51,6 +51,11 @@ _EXPORT_MODULES = {
     "RuntimeSessions": "._domains",
 }
 
+# reload preserves the module dictionary, including cached exports.
+for _export in _EXPORT_MODULES:
+    globals().pop(_export, None)
+del _export
+
 
 def __getattr__(name: str) -> object:
     """Load the owning implementation only when its public export is used."""

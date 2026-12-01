@@ -199,9 +199,11 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         if unknown_start or unknown_settlement:
             logs = [record.getMessage() for record in caplog.records]
             [phase] = [line for line in logs if "phase=recover status=failed" in line]
-            assert f"turn_id={turn_id!r}" in phase and "error_code=STORAGE_RECOVERY_REQUIRED" in phase
+            assert "turn_id=None" in phase and "error_code=STORAGE_RECOVERY_REQUIRED" in phase
             correlation = re.search(r"correlation_id=([0-9a-f]{32})", phase)
             assert correlation
+            assert any("phase=recover_history " in line and f"turn_id={turn_id!r}" in line
+                       and f"correlation_id={correlation[1]}" in line for line in logs)
             operation_id = recovered.json()["operation_id"]
             [warning] = [line for line in logs if "Session recover blocked:" in line]
             assert f"operation_id={operation_id!r}" in warning and f"correlation_id={correlation[1]}" in warning

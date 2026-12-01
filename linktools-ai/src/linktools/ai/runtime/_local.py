@@ -3087,33 +3087,8 @@ class LocalExecutionBackend:
     def _record_worker_failure(
         self, execution_id: str, error: BaseException, *, phase: str | None = None,
     ) -> None:
-        if isinstance(error, AIError):
-            failure = _WorkerFailure(
-                error.code,
-                dict(error.safe_details),
-                error.diagnostics,
-                error.category,
-                error.retryable,
-                error.operation_id,
-            )
-        else:
-            failure = _WorkerFailure(
-                ErrorCode.INTERNAL_ERROR,
-                {"phase": "local_execution_worker"},
-                ErrorDiagnostics.from_exception(error, content_omission_reason="local_worker_failure_summary"),
-            )
-        details = dict(failure.safe_details)
-        if phase is not None:
-            details["phase"] = phase
-        details["execution_id"] = execution_id
-        self._worker_failures[execution_id] = _WorkerFailure(
-            failure.code,
-            details,
-            failure.diagnostics,
-            failure.category,
-            failure.retryable,
-            failure.operation_id,
-        )
+        failure = _WorkerFailure.capture(execution_id, error, phase=phase)
+        self._worker_failures[execution_id] = failure
         _logger.error(
             "local execution worker failed: execution=%s code=%s",
             execution_id,
@@ -3783,31 +3758,8 @@ class LocalExecutionBackend:
                         execution_id,
                     )
                     return
-                if isinstance(error, AIError):
-                    failure = _WorkerFailure(
-                        error.code,
-                        dict(error.safe_details),
-                        error.diagnostics,
-                        error.category,
-                        error.retryable,
-                        error.operation_id,
-                    )
-                else:
-                    failure = _WorkerFailure(
-                        ErrorCode.INTERNAL_ERROR,
-                        {"phase": "recovery_reconcile"},
-                        ErrorDiagnostics.from_exception(error, content_omission_reason="local_worker_failure_summary"),
-                    )
-                details = dict(failure.safe_details)
-                details["execution_id"] = execution_id
-                self._worker_failures[execution_id] = _WorkerFailure(
-                    failure.code,
-                    details,
-                    failure.diagnostics,
-                    failure.category,
-                    failure.retryable,
-                    failure.operation_id,
-                )
+                failure = _WorkerFailure.capture(execution_id, error, fallback_phase="recovery_reconcile")
+                self._worker_failures[execution_id] = failure
                 self._live_broker.complete(execution_id)
                 _logger.error(
                     "deferred recovery reconciliation failed: execution=%s code=%s",

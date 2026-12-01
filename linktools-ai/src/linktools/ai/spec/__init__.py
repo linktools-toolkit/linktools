@@ -81,8 +81,15 @@ __all__ = [
 ]
 
 
+_SCHEMA_EXPORTS = ("canonicalize_json_schema", "canonicalize_pydantic_model_schema")
+
+for _export in _SCHEMA_EXPORTS:
+    globals().pop(_export, None)
+del _export
+
+
 def __getattr__(name: str) -> object:
-    if name not in {"canonicalize_json_schema", "canonicalize_pydantic_model_schema"}:
+    if name not in _SCHEMA_EXPORTS:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     value = getattr(import_module("._schema", __name__), name)
     globals()[name] = value
