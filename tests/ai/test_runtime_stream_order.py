@@ -1079,6 +1079,36 @@ async def test_live_observers_apply_utf8_budget_independently() -> None:
 
 
 @pytest.mark.asyncio
+async def test_late_observer_replays_confirmed_event_between_coalesced_utf8_deltas() -> None:
+    execution_id = "execution"
+    broker = LiveExecutionEventBroker(max_bytes=96)
+    broker.prepare_local_producer(execution_id)
+    broker.register_local_producer(execution_id, 3)
+    for text in ("中", "🙂"):
+        broker.publish(ExecutionDelta(execution_id, ExecutionDeltaType.ASSISTANT_TEXT_DELTA, text))
+    broker.publish_event(execution_id, ExecutionEventType.TOOL_CALL_FINISHED, {}, durable_seq=None)
+    broker.confirm_events(execution_id, first_event_seq=4, count=1)
+    for text in ("é", "文"):
+        broker.publish(ExecutionDelta(execution_id, ExecutionDeltaType.ASSISTANT_TEXT_DELTA, text))
+
+    claimed = broker.claim_local_producer(execution_id)
+    assert claimed is not None
+    late = broker.subscribe(execution_id)
+    broker.complete(execution_id)
+    try:
+        for observer in (claimed, late):
+            first, event, last = [item async for item in observer]
+            assert isinstance(first, ExecutionDelta) and isinstance(last, ExecutionDelta)
+            assert (first.content, first.start_offset, first.stream_truncated) == ("中🙂", 0, False)
+            assert isinstance(event, _LiveEvent) and event.durable_seq == 4
+            assert event.event_type == ExecutionEventType.TOOL_CALL_FINISHED
+            assert (last.content, last.start_offset, last.stream_truncated) == ("é文", 2, False)
+    finally:
+        await claimed.close()
+        await late.close()
+
+
+@pytest.mark.asyncio
 async def test_second_subscriber_pins_buffer_during_durable_prefix() -> None:
     broker = LiveExecutionEventBroker()
     broker.register_local_producer("execution", 1)
