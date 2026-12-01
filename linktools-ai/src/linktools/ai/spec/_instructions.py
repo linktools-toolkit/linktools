@@ -11,11 +11,8 @@ from pathlib import Path
 from typing import Protocol
 
 from ..asset import AssetVersionRef
-from ..core import JsonValue
+from ..core import DEFAULT_REPOSITORY_INSTRUCTION_BYTES, DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS, JsonValue
 from ..errors import AIError, ErrorCode
-
-DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS = 128
-DEFAULT_REPOSITORY_INSTRUCTION_BYTES = 256 * 1024
 
 _PREAMBLE = """Instruction documents provide scoped guidance.
 

@@ -4,6 +4,8 @@
 
 from typing import TYPE_CHECKING
 
+from linktools.lazy import lazy_exports as _lazy_exports
+
 from ._metrics import (
     provision_metrics_database,
     provision_metrics_sqlite,
@@ -31,29 +33,11 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> object:
-    if name not in {
-        "build_sql_schema_metadata",
-        "provision_asset_database",
-        "provision_database",
-        "provision_runtime_database",
-    }:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from ._database import (
-        build_sql_schema_metadata,
-        provision_asset_database,
-        provision_database,
-        provision_runtime_database,
-    )
+_EXPORT_MODULES = {
+    "build_sql_schema_metadata": "._database",
+    "provision_asset_database": "._database",
+    "provision_database": "._database",
+    "provision_runtime_database": "._database",
+}
 
-    globals().update(
-        build_sql_schema_metadata=build_sql_schema_metadata,
-        provision_asset_database=provision_asset_database,
-        provision_database=provision_database,
-        provision_runtime_database=provision_runtime_database,
-    )
-    return globals()[name]
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORT_MODULES)

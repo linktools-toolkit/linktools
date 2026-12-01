@@ -5,8 +5,6 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from jinja2 import Environment, FileSystemLoader, TemplateError
-
 from linktools import utils
 from linktools.core import ConfigRef, ConfigValue
 from linktools.runtime import lazy_load
@@ -19,6 +17,8 @@ if TYPE_CHECKING:
 
 
 def render_template(container: "BaseContainer", source: "PathType", destination: "PathType | None" = None, **kwargs: "Any") -> str:
+    from jinja2 import Environment, FileSystemLoader, TemplateError
+
     from .. import ext
 
     config = container.config

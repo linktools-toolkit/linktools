@@ -3,11 +3,12 @@
 """Logical model binding and resolution contracts."""
 
 from collections.abc import Mapping
-from typing import Protocol, runtime_checkable
-
-from pydantic_ai.models import Model
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from ..core import JsonValue
+
+if TYPE_CHECKING:
+    from pydantic_ai.models import Model
 
 
 @runtime_checkable
@@ -21,7 +22,7 @@ class ModelBinding(Protocol):
     @property
     def contract(self) -> Mapping[str, JsonValue]: ...
 
-    def materialize(self) -> Model:
+    def materialize(self) -> "Model":
         """Build a model whose async context must be owned by the caller.
 
         Expected configuration failures raise AIError. SDK providers retain

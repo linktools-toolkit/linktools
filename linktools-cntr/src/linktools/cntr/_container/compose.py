@@ -6,8 +6,6 @@ import hashlib
 import os
 from typing import TYPE_CHECKING
 
-import yaml
-
 from linktools import utils
 
 if TYPE_CHECKING:
@@ -28,12 +26,14 @@ def load_docker_compose(container: "BaseContainer") -> "dict[str, Any] | None":
         path = container.get_source_path(name)
         if not os.path.exists(path):
             continue
+        from yaml import safe_load
+
         # Paired with the AFTER_COMPOSE_RENDER call below: this one fires
         # before the template is rendered (no payload); hooks may adjust
         # container state that the template then resolves.
         from ..lifecycle.hooks import HookPhase
         container.hooks.call(HookPhase.BEFORE_COMPOSE_RENDER)
-        data = yaml.safe_load(container.render_template(path))
+        data = safe_load(container.render_template(path))
         if data is None:
             data = {}
         if not isinstance(data, dict):

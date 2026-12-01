@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """Model construction, custom binding contracts, and model input types."""
 
-from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
+
+from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._contract import ModelBinding, ModelInputValidator
 
@@ -92,19 +93,5 @@ _EXPORT_MODULES = {
 
 
 # Reload retains module globals; refresh the exports from their owners.
-for _export in _EXPORT_MODULES:
-    globals().pop(_export, None)
-del _export
 
-
-def __getattr__(name: str) -> object:
-    """Load the owning implementation only when a public model export is used."""
-    if name not in __all__ or (module := _EXPORT_MODULES.get(name)) is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(_import_module(module, __name__), name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORT_MODULES)

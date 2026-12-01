@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """Durable Agent, Skill, and MCP declaration contracts."""
 
-from importlib import import_module
 from typing import TYPE_CHECKING
+
+from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._adapter import AgentSpecAdapter, MCPServerSpecAdapter, RuleInstructionAdapter, SkillSpecAdapter
 from ._codec import AgentSpecCodec, MCPServerSpecCodec, SkillSpecCodec, SpecCodec
@@ -22,11 +23,9 @@ from ._contract import (
     mcp_tool_selector,
     parse_mcp_tool_selector,
 )
-from ..core import validate_logical_id
+from ..core import DEFAULT_REPOSITORY_INSTRUCTION_BYTES, DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS, validate_logical_id
 from ._instructions import (
     RuleInstructionResolver,
-    DEFAULT_REPOSITORY_INSTRUCTION_BYTES,
-    DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS,
     RepositoryInstructionDocument,
     RepositoryInstructionResolver,
     RepositoryInstructions,
@@ -81,20 +80,9 @@ __all__ = [
 ]
 
 
-_SCHEMA_EXPORTS = ("canonicalize_json_schema", "canonicalize_pydantic_model_schema")
+_EXPORT_MODULES = {
+    "canonicalize_json_schema": "._schema",
+    "canonicalize_pydantic_model_schema": "._schema",
+}
 
-for _export in _SCHEMA_EXPORTS:
-    globals().pop(_export, None)
-del _export
-
-
-def __getattr__(name: str) -> object:
-    if name not in _SCHEMA_EXPORTS:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    value = getattr(import_module("._schema", __name__), name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORT_MODULES)

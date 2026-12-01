@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Execution resource limits and observation scheduling defaults."""
+"""Execution resource and repository instruction limits."""
 
 from dataclasses import dataclass
 
 DEFAULT_TRACE_BATCH_SIZE = 128
 DEFAULT_TRACE_FLUSH_INTERVAL = 3.0
+DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS = 128
+DEFAULT_REPOSITORY_INSTRUCTION_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -29,4 +31,10 @@ class PromptLimits:
             raise ValueError("prompt limits must be positive integers")
 
 
-__all__ = ["PromptLimits", "DEFAULT_TRACE_BATCH_SIZE", "DEFAULT_TRACE_FLUSH_INTERVAL"]
+__all__ = [
+    "PromptLimits",
+    "DEFAULT_TRACE_BATCH_SIZE",
+    "DEFAULT_TRACE_FLUSH_INTERVAL",
+    "DEFAULT_REPOSITORY_INSTRUCTION_DOCUMENTS",
+    "DEFAULT_REPOSITORY_INSTRUCTION_BYTES",
+]

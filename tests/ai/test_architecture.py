@@ -108,15 +108,15 @@ def test_exports_must_be_declared_statically(tmp_path: Path) -> None:
     assert any("__all__ must be one static string sequence" in error for error in errors)
 
 
-@pytest.mark.parametrize("deferred", (False, True))
-def test_type_only_exports_require_a_runtime_resolver(tmp_path: Path, deferred: bool) -> None:
+@pytest.mark.parametrize("resolver", ("none", "function", "shared"))
+def test_type_only_exports_require_a_runtime_resolver(tmp_path: Path, resolver: str) -> None:
     source = (
         "from typing import TYPE_CHECKING\n"
         "if TYPE_CHECKING:\n"
         "    from .public import Public\n"
         "__all__ = ['Public', 'Missing']\n"
     )
-    if deferred:
+    if resolver == "function":
         source += (
             "def __getattr__(name):\n"
             "    if name == 'Public':\n"
@@ -124,10 +124,15 @@ def test_type_only_exports_require_a_runtime_resolver(tmp_path: Path, deferred: 
             "        return Public\n"
             "    raise AttributeError(name)\n"
         )
+    elif resolver == "shared":
+        source += (
+            "from linktools.lazy import lazy_exports\n"
+            "__getattr__, __dir__ = lazy_exports(globals(), {'Public': '.public'})\n"
+        )
     errors = _errors(tmp_path, {"a/__init__.py": source, "a/public.py": "Public = object()\n"})
     missing = next(error for error in errors if "unbound names" in error)
     assert "Missing" in missing
-    assert ("Public" in missing) is not deferred
+    assert ("Public" in missing) == (resolver == "none")
 
 
 def test_external_production_consumers_use_the_same_public_boundary(tmp_path: Path) -> None:

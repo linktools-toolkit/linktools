@@ -8,8 +8,6 @@ import os
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-import yaml
-
 from linktools import utils
 from linktools.rich import choose, confirm
 
@@ -103,7 +101,9 @@ def mount(container: "BaseContainer", source: "str | None" = None, target: "str 
                 if not result:
                     container.logger.info("Not found any mount path")
                     return
-                container.logger.info(yaml.dump(result))
+                from yaml import dump
+
+                container.logger.info(dump(result))
             return
         if not source:
             container.logger.error("Argument error: source is empty")

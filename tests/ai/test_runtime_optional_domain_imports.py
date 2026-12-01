@@ -54,12 +54,14 @@ def test_lazy_exports_reload_from_their_actual_owners() -> None:
 from importlib import import_module, reload
 
 for name, symbol, owner in (
+    ("", "RuntimeFeatures", ".runtime"),
     ("runtime", "RuntimeFeatures", "._features"),
+    ("migrate", "build_sql_schema_metadata", "._database"),
     ("persistence", "Persistence", "._runtime_state"),
     ("capability", "FileSystemCapability", "._filesystem"),
     ("spec", "canonicalize_json_schema", "._schema"),
 ):
-    facade = import_module("linktools.ai." + name)
+    facade = import_module("linktools.ai" + ("." + name if name else ""))
     implementation = import_module(owner, facade.__name__)
     assert getattr(facade, symbol) is getattr(implementation, symbol)
     original = getattr(implementation, symbol)
