@@ -48,7 +48,7 @@ def _write_manifest(project: Path, groups: object = None, paths: "tuple" = ("tes
 def _new_package(root: Path, name: str = "linktools-example") -> Path:
     project = root / name
     project.mkdir()
-    (project / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.6"\n', encoding="utf-8")
+    (project / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.7"\n', encoding="utf-8")
     _write_test(project / "tests" / "test_alpha.py")
     _write_manifest(project)
     return project

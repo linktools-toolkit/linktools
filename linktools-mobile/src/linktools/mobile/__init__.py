@@ -27,4 +27,17 @@
  /_==__==========__==_ooo__ooo=_/'   /___________,"
 """
 
-from ._base import Bridge, BridgeError, BaseDevice, BridgeType, DeviceType, list_devices
+from linktools._lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "Bridge": "._base",
+    "BridgeError": "._base",
+    "BaseDevice": "._base",
+    "BridgeType": "._base",
+    "DeviceType": "._base",
+    "list_devices": "._base",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

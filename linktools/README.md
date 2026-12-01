@@ -6,7 +6,7 @@ Linktools 核心框架，提供命令行工具基础设施、环境管理及通�
 
 ### 依赖项
 
-Python & pip（3.6 及以上）：<https://www.python.org/downloads/>
+Python & pip（3.7 及以上）：<https://www.python.org/downloads/>
 
 ### 安装
 

@@ -1,31 +1,57 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from ._common import (
-    ignore_errors,
-    cast, cast_int as int, cast_bool as bool,
-    coalesce, is_contain, is_empty,
-    get_item, pop_item, get_list_item,
-    make_uuid, random_string,
-    gzip_compress,
-    parse_version, get_char_width,
-    let, also,
-    list2cmdline, cmdline2list,
-    get_environ, get_logger,
-)
+from linktools._lazy import lazy_exports as _lazy_exports
 
-from ._hash import (
-    get_hash, get_hash_ident, get_file_hash, get_md5, get_file_md5, verify_file,
-)
 
-from ._files import (
-    is_sub_path, join_path, safe_join, ensure_within, read_file, write_file,
-    atomic_write, atomic_replace, remove_file, clear_directory, safe_remove,
-    safe_rmtree,
-)
+_EXPORTS = {
+    "ignore_errors": "._common",
+    "cast": "._common",
+    "int": ("._common", "cast_int"),
+    "bool": ("._common", "cast_bool"),
+    "coalesce": "._common",
+    "is_contain": "._common",
+    "is_empty": "._common",
+    "get_item": "._common",
+    "pop_item": "._common",
+    "get_list_item": "._common",
+    "make_uuid": "._common",
+    "random_string": "._common",
+    "gzip_compress": "._common",
+    "parse_version": "._common",
+    "get_char_width": "._common",
+    "let": "._common",
+    "also": "._common",
+    "list2cmdline": "._common",
+    "cmdline2list": "._common",
+    "get_environ": "._common",
+    "get_logger": "._common",
+    "get_hash": "._hash",
+    "get_hash_ident": "._hash",
+    "get_file_hash": "._hash",
+    "get_md5": "._hash",
+    "get_file_md5": "._hash",
+    "verify_file": "._hash",
+    "is_sub_path": "._files",
+    "join_path": "._files",
+    "safe_join": "._files",
+    "ensure_within": "._files",
+    "read_file": "._files",
+    "write_file": "._files",
+    "atomic_write": "._files",
+    "atomic_replace": "._files",
+    "remove_file": "._files",
+    "clear_directory": "._files",
+    "safe_remove": "._files",
+    "safe_rmtree": "._files",
+    "make_url": "._urls",
+    "join_url": "._urls",
+    "parse_header": "._urls",
+    "parse_cookie": "._urls",
+    "guess_file_name": "._urls",
+    "user_agent": "._urls",
+    "safe_extract": "._archive",
+}
 
-from ._urls import (
-    make_url, join_url, parse_header, parse_cookie, guess_file_name, user_agent,
-)
-
-from ._archive import safe_extract
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

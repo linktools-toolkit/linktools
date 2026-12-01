@@ -27,7 +27,26 @@
  /_==__==========__==_ooo__ooo=_/'   /___________,"
 """
 
-from ._app import FridaApplication, FridaReactor, FridaSession, FridaScript, \
-    FridaDeviceHandler, FridaSessionHandler, FridaScriptHandler, FridaFileHandler
-from ._script import FridaUserScript, FridaScriptFile, FridaShareScript, FridaEvalCode
-from ._server import FridaServer, FridaAndroidServer, FridaIOSServer
+from linktools._lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "FridaApplication": "._app",
+    "FridaReactor": "._app",
+    "FridaSession": "._app",
+    "FridaScript": "._app",
+    "FridaDeviceHandler": "._app",
+    "FridaSessionHandler": "._app",
+    "FridaScriptHandler": "._app",
+    "FridaFileHandler": "._app",
+    "FridaUserScript": "._script",
+    "FridaScriptFile": "._script",
+    "FridaShareScript": "._script",
+    "FridaEvalCode": "._script",
+    "FridaServer": "._server",
+    "FridaAndroidServer": "._server",
+    "FridaIOSServer": "._server",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

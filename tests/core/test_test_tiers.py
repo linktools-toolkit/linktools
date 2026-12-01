@@ -93,7 +93,7 @@ def test_runtime_ci_output_keeps_failures_without_per_case_progress(
     pytester.makeini((root / "pytest.ini").read_text(encoding="utf-8"))
     project = pytester.path / "linktools-example"
     project.mkdir()
-    (project / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.6"\n', encoding="utf-8")
+    (project / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.7"\n', encoding="utf-8")
     (project / "linktools.yml").write_text(yaml.safe_dump({
         "checks": {"pytest": {"paths": [".."], "groups": {"runtime": []}}},
     }), encoding="utf-8")

@@ -65,3 +65,18 @@ def test_log_options_leave_display_unchanged_when_omitted(command: _Command) -> 
     command.execute.assert_called_once_with(names=["nginx"])
     command.environ.logging.set_show_time.assert_not_called()
     command.environ.logging.set_show_level.assert_not_called()
+
+
+class _ChoicesCommand(BaseCommandGroup):
+    @subcommand("use")
+    @subcommand_argument("mode", choices=("local", "remote"))
+    def use(self, mode: str) -> int:
+        return 0
+
+
+def test_invalid_positional_choice_names_argument(capsys: pytest.CaptureFixture) -> None:
+    with pytest.raises(SystemExit) as exc_info:
+        _ChoicesCommand()(["use", "invalid"])
+
+    assert exc_info.value.code == 2
+    assert "argument mode: invalid choice" in capsys.readouterr().err

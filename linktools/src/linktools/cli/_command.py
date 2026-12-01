@@ -739,11 +739,6 @@ class _SubCommandMethod(SubCommand):
                 if not argument_args or len(argument_args) == 1 and argument_args[0][0] not in prefix_chars:
                     dest = argument_args[0]
                     argument_kwargs["required"] = MISSING  # Positional arguments cannot set required here.
-                    # Positional + choices + no explicit metavar: Python 3.6's
-                    # argparse emits "argument None" for invalid-choice errors.
-                    # Setting metavar=DEST.upper() gives the error a stable name.
-                    if "choices" in argument_kwargs and "metavar" not in argument_kwargs:
-                        argument_kwargs["metavar"] = dest.replace("-", "_").upper()
                 else:
                     option_strings = []
                     long_option_strings = []

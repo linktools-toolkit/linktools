@@ -27,5 +27,22 @@
  /_==__==========__==_ooo__ooo=_/'   /___________,"
 """
 
-from ._adb import Adb, AdbDevice, AdbError
-from ._types import App, Permission, Component, Activity, Service, Receiver, Provider, IntentFilter
+from linktools._lazy import lazy_exports as _lazy_exports
+
+
+_EXPORTS = {
+    "Adb": "._adb",
+    "AdbDevice": "._adb",
+    "AdbError": "._adb",
+    "App": "._types",
+    "Permission": "._types",
+    "Component": "._types",
+    "Activity": "._types",
+    "Service": "._types",
+    "Receiver": "._types",
+    "Provider": "._types",
+    "IntentFilter": "._types",
+}
+
+__all__ = list(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

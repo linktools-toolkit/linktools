@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from linktools.errors import GitUnavailableError
+from linktools.errors import GitUnavailableError, ModuleError
 from linktools.git import _support as support
 
 
@@ -35,7 +35,7 @@ def test_git_support_available(monkeypatch):
 
 
 def test_require_git_available_raises_when_unavailable(monkeypatch):
-    monkeypatch.setattr(sys, "version_info", (3, 6, 0))
+    monkeypatch.setattr(sys, "version_info", (3, 7, 0))
     with pytest.raises(GitUnavailableError):
         support.require_git_available("Cloning a Git repository")
 
@@ -52,11 +52,11 @@ def test_linktools_git_import_without_dulwich(monkeypatch):
     import importlib
     import linktools.git as git_module
 
-    monkeypatch.setattr(sys, "version_info", (3, 6, 0))
+    monkeypatch.setattr(sys, "version_info", (3, 7, 0))
     reloaded = importlib.reload(git_module)
     try:
         assert reloaded.is_git_available() is False
-        with pytest.raises(Exception):
+        with pytest.raises(ModuleError, match="Python 3.10"):
             reloaded.GitRepository(None, ".")
     finally:
         monkeypatch.undo()

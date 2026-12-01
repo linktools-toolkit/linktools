@@ -15,7 +15,7 @@ def _new_project(root: Path, name: str = "linktools-example") -> Path:
     project.mkdir()
     (project / "src").mkdir()
     (project / "pyproject.toml").write_text(
-        '[project]\nrequires-python = ">=3.6"\n', encoding="utf-8",
+        '[project]\nrequires-python = ">=3.7"\n', encoding="utf-8",
     )
     template = Path(manage.TEMPLATE_PATH) / "linktools.yml"
     (project / "linktools.yml").write_text(

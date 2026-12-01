@@ -2,12 +2,18 @@
 # -*- coding: utf-8 -*-
 """Docker container management (``ct-cntr``): public entry points."""
 
-from .container import ContainerError, BaseContainer, SourceContainer
-from .ext import Integration, Integrations
-from .manager import ContainerManager
-from .context import OperationContext
+from linktools._lazy import lazy_exports as _lazy_exports
 
-__all__ = (
-    "ContainerError", "BaseContainer", "SourceContainer",
-    "Integration", "Integrations", "ContainerManager", "OperationContext",
-)
+
+_EXPORTS = {
+    "ContainerError": ".container",
+    "BaseContainer": ".container",
+    "SourceContainer": ".container",
+    "Integration": ".ext",
+    "Integrations": ".ext",
+    "ContainerManager": ".manager",
+    "OperationContext": ".context",
+}
+
+__all__ = tuple(_EXPORTS)
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORTS)

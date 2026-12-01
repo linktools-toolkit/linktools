@@ -34,8 +34,7 @@ CREATE TABLE IF NOT EXISTS cache_entries (
 CREATE INDEX IF NOT EXISTS idx_cache_expiry ON cache_entries(expires_at);
 """
 
-# SQLite >=3.24 supports ON CONFLICT ... DO UPDATE (UPSERT).
-# Python 3.6 may ship an older SQLite, so detect once and fall back.
+# UPSERT requires SQLite 3.24; some Python builds link an older SQLite.
 _SUPPORTS_UPSERT = sqlite3.sqlite_version_info >= (3, 24, 0)
 
 
