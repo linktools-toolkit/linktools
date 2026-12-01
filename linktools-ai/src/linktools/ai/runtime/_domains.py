@@ -319,6 +319,11 @@ class RuntimeSessions(Generic[AppT]):
         """Effective binary limits for clients submitting canonical turns."""
         return None if self._turn_runner is None else self._turn_runner.attachment_limits
 
+    @property
+    def turn_phase_logging(self) -> bool:
+        """Whether this Runtime opted in to canonical turn phase logs."""
+        return self._turn_runner is not None and self._turn_runner.phase_logging
+
     def _require_turn_sessions(self) -> "tuple[_RegenerableTurnRunner, Runtime[AppT]]":
         self._ensure_open()
         runner, runtime = self._turn_runner, self._runtime

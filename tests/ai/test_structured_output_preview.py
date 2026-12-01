@@ -223,7 +223,8 @@ async def test_stream_attempt_changes_discard_authenticated_parts():
         yield FinalResultEvent(tool_name="output", tool_call_id="call-2")
 
     capability = _event_stream_capability(sink, recorder, 1, output_preview=preview())
-    await capability.handler(None, events())
+    async for _ in capability.wrap_run_event_stream(None, stream=events()):
+        pass
     values = [item for item in emissions if item.event_type is ExecutionDeltaType.ASSISTANT_OUTPUT_PREVIEW]
     assert [(item.content, item.position["stream_attempt_seq"], item.position["preview_seq"]) for item in values] == [
         ("old", 1, 1), ("new", 2, 1),

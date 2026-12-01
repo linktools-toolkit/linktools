@@ -81,16 +81,18 @@ async def test_owned_transcript_has_no_mutable_aliases_in_sources_or_readers() -
     assert store.staged_transcript('run').messages[0].parts[0].content == 'original'
 
 
-def test_explicit_append_requires_frozen_prefix_and_freezes_mutable_delta() -> None:
+@pytest.mark.parametrize("eager_digest", (False, True))
+def test_explicit_append_requires_frozen_prefix_and_freezes_mutable_delta(eager_digest: bool) -> None:
     archive = MessageArchive()
     source = ModelRequest(parts=[UserPromptPart('before')])
     with pytest.raises(TypeError, match='immutable prefix'):
         archive.append([source], ())
-    prefix = archive.snapshot([source])
+    prefix = archive.snapshot([source], eager_digest=eager_digest)
     delta = ModelResponse(parts=[TextPart('delta')])
     appended = archive.append(prefix, [delta])
     delta.parts[0].content = 'changed'
     assert isinstance(appended, MessageSnapshot)
+    assert appended.encoded_digest() == MessageArchive().snapshot([source, appended[-1]]).encoded_digest()
     assert appended[:len(prefix)].encoded_digest() == prefix.encoded_digest()
     assert appended[-1].parts[0].content == 'delta'
 

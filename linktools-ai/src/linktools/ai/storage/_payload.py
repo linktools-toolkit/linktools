@@ -114,6 +114,10 @@ class StoredPayload:
         if cls is not StoredPayload:
             return cls("inline", encoding, digest, size,
                        cast(JsonValue, json.loads(owned)) if encoding == "json" else value)
+        return cls._from_inline(encoding, owned, digest, size)
+
+    @classmethod
+    def _from_inline(cls, encoding: str, owned: bytes | str, digest: str, size: int) -> "StoredPayload":
         result = object.__new__(cls)
         object.__setattr__(result, "kind", "inline")
         object.__setattr__(result, "encoding", encoding)
@@ -133,7 +137,10 @@ class StoredPayload:
 
     @classmethod
     def inline_bytes(cls, value: bytes) -> "StoredPayload":
-        return cls._inline("base64", base64.b64encode(value).decode("ascii"))
+        encoded = base64.b64encode(value).decode("ascii")
+        if cls is not StoredPayload or not isinstance(value, bytes):
+            return cls._inline("base64", encoded)
+        return cls._from_inline("base64", encoded, hashlib.sha256(value).hexdigest(), len(value))
 
     @classmethod
     def object(cls, reference: "ObjectRef") -> "StoredPayload":

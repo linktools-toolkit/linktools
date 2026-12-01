@@ -44,6 +44,35 @@ def test_top_level_exports_preserve_identity_and_pickle() -> None:
     assert {name: imported[name] for name in expected} == expected
 
 
+def test_feature_and_notice_exports_do_not_initialize_runtime_implementation() -> None:
+    import subprocess
+    import sys
+
+    code = """
+import asyncio
+import sys
+from linktools.ai.runtime import TurnNoticeScope
+assert TurnNoticeScope("app", "tenant").tenant_id == "tenant"
+assert "pydantic_ai" not in sys.modules
+
+from linktools.ai import RuntimeFeatures
+from linktools.ai.runtime import RuntimeFeatures as RuntimeFeaturesExport
+assert RuntimeFeatures is RuntimeFeaturesExport
+features = RuntimeFeatures("app")
+assert features.borrow().declaration.id == "app"
+features.agent("idle")
+assert (asyncio.run(features.resolve())).workspace is None
+assert "pydantic_ai_harness.memory" not in sys.modules
+assert "linktools.ai.persistence" not in sys.modules
+assert "linktools.ai.task.engine" not in sys.modules
+assert "linktools.ai.evaluation.engine" not in sys.modules
+assert "sqlalchemy" not in sys.modules
+assert "openai" not in sys.modules
+assert "anthropic" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
 @pytest.mark.parametrize("first", ["capability", "agent", "runtime"])
 def test_runtime_feature_annotations_resolve_in_any_import_order(first: str) -> None:
     import subprocess

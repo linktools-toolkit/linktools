@@ -2,40 +2,11 @@
 # -*- coding: utf-8 -*-
 """Public capability extension contracts."""
 
-from ._persistence import TraceCapability
-from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
-from ._tool_results import ToolResultsCapability
-from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
-from ._referenced_inputs import MCPInputResolver, ReferencedInputResult, ReferencedInputsCapability
-from ._provider_messages import ProviderMessagesCapability
-from ._asset import AssetCapability
-from ._tool_identity import ToolCallIdentity
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from ._context import AgentContext
-from ._declaration import AgentDeclarationLoader, capture_contributions
-from ._resource_path import (
-    mcp_resource_path,
-    validate_resource_path,
-    validate_resource_tree,
-)
-from ._contribution import CapabilityContribution
-from ._loading import CapabilityLoadContext, CapabilityLoadEntry, CapabilityLoader
-from ._skill import SkillCapability, SkillDefinition
-from ._skill_source import (
-    AssetSkillSource,
-    SkillLocation,
-    SkillSource,
-    SkillResource,
-    SkillInput,
-    SkillReadReceipt,
-    SKILL_READ_METADATA_KEY,
-    PRELOAD_SKILL_READS_METADATA_KEY,
-    SkillSourceView,
-    SkillSourceRef,
-    SkillSourceRegistry,
-)
-from ._subagent import SubagentCapability, SubagentDelegate
 from ._tool_signal import ToolCallFailed, ToolCallRetry
-from ._pydantic_tool_control import PydanticToolControlCapability
 from ._tool_metadata import (
     ToolClass,
     ToolEffectPolicy,
@@ -59,17 +30,50 @@ from ._tool_metadata import (
     tool_metadata,
     validate_tool_metadata,
 )
-from ._shell import ShellCapability
-from ._filesystem import (
-    FileSystemCapability,
-    FileSystemToolDeclaration,
-    filesystem_capabilities,
-    filesystem_tool_declarations,
-)
-from ..spec import mcp_server_selector, mcp_tool_selector
 
-from ._memory import MemoryCapability
-from ._session import SessionCapability
+if TYPE_CHECKING:
+    from ._persistence import TraceCapability
+    from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
+    from ._tool_results import ToolResultsCapability
+    from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
+    from ._referenced_inputs import MCPInputResolver, ReferencedInputResult, ReferencedInputsCapability
+    from ._provider_messages import ProviderMessagesCapability
+    from ._asset import AssetCapability
+    from ._tool_identity import ToolCallIdentity
+    from ._declaration import AgentDeclarationLoader, capture_contributions
+    from ._resource_path import (
+        mcp_resource_path,
+        validate_resource_path,
+        validate_resource_tree,
+    )
+    from ._contribution import CapabilityContribution
+    from ._loading import CapabilityLoadContext, CapabilityLoadEntry, CapabilityLoader
+    from ._skill import SkillCapability, SkillDefinition
+    from ._skill_source import (
+        AssetSkillSource,
+        SkillLocation,
+        SkillSource,
+        SkillResource,
+        SkillInput,
+        SkillReadReceipt,
+        SKILL_READ_METADATA_KEY,
+        PRELOAD_SKILL_READS_METADATA_KEY,
+        SkillSourceView,
+        SkillSourceRef,
+        SkillSourceRegistry,
+    )
+    from ._subagent import SubagentCapability, SubagentDelegate
+    from ._pydantic_tool_control import PydanticToolControlCapability
+    from ._shell import ShellCapability
+    from ._filesystem import (
+        FileSystemCapability,
+        FileSystemToolDeclaration,
+        filesystem_capabilities,
+        filesystem_tool_declarations,
+    )
+    from ..spec import mcp_server_selector, mcp_tool_selector
+    from ._memory import MemoryCapability
+    from ._session import SessionCapability
 
 __all__ = [
     "MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability", "ProviderMessagesCapability",
@@ -139,3 +143,72 @@ __all__ = [
     "tool_metadata",
     "validate_tool_metadata",
 ]
+
+_EXPORT_MODULES = {
+    "TraceCapability": "._persistence",
+    "ToolResponseFixture": "._tool_responses",
+    "ToolResponsesCapability": "._tool_responses",
+    "ToolResultsCapability": "._tool_results",
+    "RunCallbacks": "._run_callbacks",
+    "RunCallbackScope": "._run_callbacks",
+    "bind_run_callbacks": "._run_callbacks",
+    "MCPInputResolver": "._referenced_inputs",
+    "ReferencedInputResult": "._referenced_inputs",
+    "ReferencedInputsCapability": "._referenced_inputs",
+    "ProviderMessagesCapability": "._provider_messages",
+    "AssetCapability": "._asset",
+    "ToolCallIdentity": "._tool_identity",
+    "AgentDeclarationLoader": "._declaration",
+    "capture_contributions": "._declaration",
+    "mcp_resource_path": "._resource_path",
+    "validate_resource_path": "._resource_path",
+    "validate_resource_tree": "._resource_path",
+    "CapabilityContribution": "._contribution",
+    "CapabilityLoadContext": "._loading",
+    "CapabilityLoadEntry": "._loading",
+    "CapabilityLoader": "._loading",
+    "SkillCapability": "._skill",
+    "SkillDefinition": "._skill",
+    "AssetSkillSource": "._skill_source",
+    "SkillLocation": "._skill_source",
+    "SkillSource": "._skill_source",
+    "SkillResource": "._skill_source",
+    "SkillInput": "._skill_source",
+    "SkillReadReceipt": "._skill_source",
+    "SKILL_READ_METADATA_KEY": "._skill_source",
+    "PRELOAD_SKILL_READS_METADATA_KEY": "._skill_source",
+    "SkillSourceView": "._skill_source",
+    "SkillSourceRef": "._skill_source",
+    "SkillSourceRegistry": "._skill_source",
+    "SubagentCapability": "._subagent",
+    "SubagentDelegate": "._subagent",
+    "PydanticToolControlCapability": "._pydantic_tool_control",
+    "ShellCapability": "._shell",
+    "FileSystemCapability": "._filesystem",
+    "FileSystemToolDeclaration": "._filesystem",
+    "filesystem_capabilities": "._filesystem",
+    "filesystem_tool_declarations": "._filesystem",
+    "mcp_server_selector": "..spec",
+    "mcp_tool_selector": "..spec",
+    "MemoryCapability": "._memory",
+    "SessionCapability": "._session",
+}
+
+# reload preserves the module dictionary, including cached exports.
+for _export in _EXPORT_MODULES:
+    globals().pop(_export, None)
+del _export
+
+
+def __getattr__(name: str) -> object:
+    """Import a capability implementation only when its public export is used."""
+    module = _EXPORT_MODULES.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

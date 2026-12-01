@@ -129,7 +129,9 @@ async def test_initial_claim_two_sql_connections_admit_exactly_one(tmp_path, mon
         ready = asyncio.Event()
 
         async def synchronized(tx, statement):
-            if isinstance(statement, Insert) and statement.table.name == "ai_execution_records":
+            if (not ready.is_set() and isinstance(statement, Insert)
+                    and statement.table.name == "ai_execution_records"):
+                # Synchronize the contenders' initial attempts, not SQLite retries.
                 arrived.add(tx)
                 if len(arrived) == 2:
                     ready.set()

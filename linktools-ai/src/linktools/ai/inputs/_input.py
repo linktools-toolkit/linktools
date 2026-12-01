@@ -23,7 +23,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..storage import ObjectRef, ObjectStore, StoredPayload
 from ..workspace import normalize_workspace_input_path
-from ..model.attachments import read_attachment_payload, store_attachment_payload
+from ..model.attachments import read_attachment_value, store_attachment_payload
 from ..model.messages import binary_attachment_text, input_attachment_views, is_binary_attachment_text
 from ..persistence import PersistenceDomain
 from ..model import (
@@ -494,6 +494,10 @@ class ExecutionInputMaterializer:
         )
         return (binary_attachment_text(content, path=item.path), content), view
 
+    def view(self, value: CanonicalUserInput) -> dict[str, JsonValue]:
+        """Describe accepted input for a tool without encoding its binary bodies."""
+        return dict(value.view) if isinstance(value, MaterializedUserContent) else _input_view(value)
+
     def capture(self, value: CanonicalUserInput) -> "StoredUserInput":
         """Freeze accepted input bytes without publishing an ObjectStore object."""
         from ..execution import StoredUserInput
@@ -503,11 +507,7 @@ class ExecutionInputMaterializer:
             return capture_plain_text_input(canonical)
         if not isinstance(value, MaterializedUserContent) and all(isinstance(item, str) for item in canonical):
             return capture_plain_text_input(canonical)
-        view = (
-            dict(value.view)
-            if isinstance(value, MaterializedUserContent)
-            else _input_view(value)
-        )
+        view = self.view(value)
         return StoredUserInput(
             _USER_CONTENT_CODEC, StoredPayload.inline_json(encode_user_content(canonical)), view,
         )
@@ -548,9 +548,7 @@ class ExecutionInputMaterializer:
         if text:
             return replace(value, payload=StoredPayload.object(await write(payload.decode().encode("utf-8"))))
 
-        placed = await store_attachment_payload(
-            canonical_json_bytes(payload.value), format="user-content", write_object=write,
-        )
+        placed = await store_attachment_payload(payload, format="user-content", write_object=write)
         return value if placed is None else replace(value, payload=placed)
 
     async def restore_session_input(
@@ -585,10 +583,9 @@ class ExecutionInputMaterializer:
                 })
             from ..persistence.objects import read_runtime_object
 
-            raw = await read_attachment_payload(
+            decoded = await read_attachment_value(
                 payload, read_object=lambda ref: read_runtime_object(self._object_store, ref),
             )
-            decoded = json.loads(raw)
         elif payload.kind == "object":
             if self._object_store is None or payload.ref is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={

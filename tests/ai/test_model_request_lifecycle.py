@@ -1571,13 +1571,13 @@ async def test_provider_dispatch_waits_for_prepared_input_commit(streaming: bool
     provider_calls: list[bool] = []
     committed = False
 
-    async def prepare(messages, settings, parameters, request_streaming) -> Model:
+    async def prepare(wrapper: PreparedRequestModel, messages, settings, parameters, request_streaming) -> Model:
         nonlocal committed
         assert request_streaming is streaming
         entered.set()
         await release.wait()
         committed = True
-        return model.wrapped
+        return wrapper.wrapped
 
     async def respond(messages, info) -> ModelResponse:
         assert committed
@@ -1600,3 +1600,26 @@ async def test_provider_dispatch_waits_for_prepared_input_commit(streaming: bool
     release.set()
     await asyncio.wait_for(task, 2)
     assert provider_calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_request_wrapper_does_not_own_itself() -> None:
+    import gc
+    from weakref import ref
+
+    model = _BlockingFunctionModel(lambda *_: None)
+    context, request = _context(model)
+    capability = _observation_capability(_LifecycleRecorder(), None)
+    await capability.prepare_model_request(context, request)
+    wrapper = capability.get_wrapper_model(model)
+    assert wrapper is not None
+    retained = ref(wrapper)
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        del wrapper
+        assert retained() is None
+    finally:
+        if enabled:
+            gc.enable()

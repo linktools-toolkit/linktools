@@ -270,6 +270,32 @@ async def test_model_client_response_complete_body_does_not_imply_valid_json(
     assert captured.body == body and captured.complete and captured.format == "json"
 
 
+async def _sdk_failed_close_attempts(monkeypatch: pytest.MonkeyPatch) -> int:
+    failure = RuntimeError("close failed")
+    source = _Stream([_EVENT], close_error=failure)
+    model, _clients = _model(monkeypatch, lambda request: httpx2.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=source,
+    ))
+    async with model:
+        with pytest.raises(RuntimeError) as caught:
+            await _invoke(model, True)
+    assert caught.value is failure
+    return source.closes
+
+
+async def _http_failed_close_attempts(*, read_fails: bool = False) -> int:
+    failure = RuntimeError("close failed")
+    chunks = [b"partial", httpx2.RemoteProtocolError("read failed")] if read_fails else [b"partial"]
+    source = _Stream(chunks, close_error=failure)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(
+        lambda request: httpx2.Response(200, stream=source),
+    )) as client:
+        with pytest.raises(RuntimeError) as caught:
+            await client.post("https://model.invalid/responses", json={"input": "hello"})
+    assert caught.value is failure
+    return source.closes
+
+
 @pytest.mark.asyncio
 async def test_model_client_response_preserves_read_and_close_errors(
     monkeypatch: pytest.MonkeyPatch,
@@ -288,7 +314,8 @@ async def test_model_client_response_preserves_read_and_close_errors(
             assert caught.value is failure
         captured = recorder.requests[0].response
         assert captured is not None and captured.body == _EVENT and not captured.complete
-        assert source.closes == 1
+        expected_closes = await _sdk_failed_close_attempts(monkeypatch) if error_on_close else 1
+        assert source.closes == expected_closes
 
 
 @pytest.mark.asyncio
@@ -451,7 +478,8 @@ async def test_model_client_response_capture_failures_preserve_sdk_outcome(
         assert captured.body is None and not captured.complete
         assert captured.capture_error == "response_capture_failed"
         assert "unsafe capture exception details" not in repr(captured)
-    assert source.closes == 1
+    expected_closes = await _sdk_failed_close_attempts(monkeypatch) if outcome == "close_error" else 1
+    assert source.closes == expected_closes
 
 
 @pytest.mark.asyncio

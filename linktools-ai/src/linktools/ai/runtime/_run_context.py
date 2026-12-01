@@ -39,6 +39,10 @@ class RunContextCapture:
     def start(self) -> None:
         self._last_checkpoint_transcript_count = len(self.recorder.transcript_messages())
 
+    def release_working_set(self) -> None:
+        """Release the duplicate-detection input after the run's last checkpoint."""
+        self._last_checkpoint_context = None
+
     async def save_checkpoint(
         self,
         ctx: PydanticRunContext[None],
@@ -132,7 +136,10 @@ class RunContextProjection:
         if baseline.messages:
             if (
                 len(baseline_messages) != len(frozen_initial)
-                or freeze_model_messages(baseline_messages) != frozen_initial
+                or (
+                    not all(left is right for left, right in zip(baseline_messages, initial_messages))
+                    and freeze_model_messages(baseline_messages) != frozen_initial
+                )
             ):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -209,20 +216,29 @@ class RunContextProjection:
             frozen_pending = freeze_model_messages((pending,))[0]
             pending_index = len(current)
             current = (*current, frozen_pending)
-        current = project_transient_binary_content(current)
-        return list(freeze_model_messages(current)), pending_index
+        checkpoint = project_transient_binary_content(current)
+        # An unchanged, unprojected context is already detached from the caller.
+        if checkpoint is current and projected is None:
+            return list(current), pending_index
+        return list(freeze_model_messages(checkpoint)), pending_index
+
+    def release_source_index(self) -> None:
+        """Drop the exact-byte index after the final model interaction."""
+        self._source_keys.clear()
+        self._source_indices.clear()
+        self._source_refs.clear()
 
     def source_refs_for(
         self,
-        messages: Sequence[ModelMessage],
+        frozen_messages: Sequence[ModelMessage],
     ) -> tuple[
         tuple[TranscriptMessageRef | int | None, ...],
         tuple[bytes, ...],
     ]:
-        values = freeze_model_messages(messages)
+        """Match canonical messages already detached by the caller."""
         requested_keys = tuple(
             encode_model_messages((message,))
-            for message in values
+            for message in frozen_messages
         )
         refs: list[TranscriptMessageRef | int | None] = []
         for key in requested_keys:

@@ -5,8 +5,9 @@
 import asyncio
 import getpass
 import hashlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 from sqlalchemy import delete, event, insert, select
@@ -17,7 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.storage import SqlObjectStore
+from linktools.ai.storage._database import SqlStorageContext
 from linktools.ai.storage._object_sql import build_object_sql_metadata
+
+
+_Value = TypeVar("_Value")
 
 
 async def _chunks(value: bytes) -> AsyncIterator[bytes]:
@@ -140,6 +145,31 @@ async def test_sqlite_object_read_roundtrips_and_integrity(tmp_path: Path) -> No
     try:
         await _assert_reads(engine)
         await _assert_corruption(engine)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_object_stream_eof_settles_as_normal_value(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'eof.db'}")
+    await provision_database(engine)
+    store = SqlObjectStore(engine)
+    statement = SqlStorageContext.run_statement
+
+    async def reject_statement_eof(self: SqlStorageContext, op: Awaitable[_Value]) -> _Value:
+        try:
+            return await statement(self, op)
+        except StopAsyncIteration:
+            pytest.fail("cursor exhaustion must not leave an exception in the SQLite statement task")
+
+    try:
+        payload = b"x" * (3 * 1024 * 1024 + 1)
+        await store.put("item", _chunks(payload), expected_size=len(payload),
+                        expected_digest=hashlib.sha256(payload).hexdigest())
+        monkeypatch.setattr(SqlStorageContext, "run_statement", reject_statement_eof)
+        assert b"".join([part async for part in store.open("item")]) == payload
     finally:
         await engine.dispose()
 

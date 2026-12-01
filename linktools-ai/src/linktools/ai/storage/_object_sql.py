@@ -110,8 +110,6 @@ class SqlObjectStore:
         expected_size: int,
         expected_digest: str,
     ) -> ObjectStat:
-        from sqlalchemy.exc import IntegrityError
-
         temporary_root = await asyncio.to_thread(
             lambda: Path(tempfile.mkdtemp(prefix="linktools-object-"))
         )
@@ -123,33 +121,49 @@ class SqlObjectStore:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "object_publish", "reason": "content_size_or_digest_mismatch"},
                 )
-            try:
-                await self._insert(key, temporary, size, digest)
-            except IntegrityError:
-                existing = await self.stat(key)
-                if existing is None or existing.digest != digest or existing.size != size:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+            await self._insert(key, temporary, size, digest)
             return ObjectStat(key, digest, size)
         finally:
             await asyncio.to_thread(shutil.rmtree, temporary_root, ignore_errors=True)
 
     async def _insert(self, key: str, path: Path, size: int, digest: str) -> None:
-        from sqlalchemy import insert
+        from sqlalchemy import insert, select
 
         table = self._metadata.tables["ai_objects"]
         chunks = self._metadata.tables["ai_object_chunks"]
+        key_bytes = key.encode("utf-8")
+        locator = _object_locator(key)
+        identity = ("store_id", "object_locator")
+        contents = ("object_key", "content_digest", "size")
 
         async def execute(session) -> None:
-            result = await self._context.run_statement(session.execute(
-                insert(table).values(
-                    store_id=self.store_id,
-                    object_key=key.encode("utf-8"),
-                    object_locator=_object_locator(key),
-                    content_digest=digest,
-                    size=size,
-                )
+            result = await self._context.run_statement(self._context.dialect.insert_ignore_conflict(
+                session,
+                table=table,
+                values={
+                    "store_id": self.store_id,
+                    "object_key": key_bytes,
+                    "object_locator": locator,
+                    "content_digest": digest,
+                    "size": size,
+                },
+                index_elements=identity,
+                conflict_columns=contents,
             ))
-            object_id = result.inserted_primary_key[0]
+            if not result.inserted:
+                existing = result.conflict_row
+                if existing is None:
+                    existing = (await self._context.run_statement(session.execute(
+                        select(*(table.c[column] for column in contents)).where(
+                            table.c.store_id == self.store_id,
+                            table.c.object_locator == locator,
+                        )
+                    ))).mappings().one_or_none()
+                if (existing is None or bytes(existing["object_key"]) != key_bytes
+                        or existing["content_digest"] != digest or existing["size"] != size):
+                    raise AIError(ErrorCode.STORAGE_CONFLICT)
+                return
+            object_id = result.row_id
             index = 0
             offset = 0
             while True:
@@ -421,10 +435,9 @@ class SqlObjectStore:
             header = None
             rows = result.mappings()
             while True:
-                try:
-                    with self._context.observe_failure("storage.object.open", "stream_fetch"):
-                        row = await self._context.run_statement(rows.__anext__())
-                except StopAsyncIteration:
+                with self._context.observe_failure("storage.object.open", "stream_fetch"):
+                    row = await self._context.run_statement(anext(rows, None))
+                if row is None:
                     break
                 if row["chunk_index"] is not None and int(row["chunk_index"]) != expected_index:
                     raise AIError(

@@ -35,22 +35,13 @@ from ..storage import StorageRevision
 from ..workspace import LocalWorkspaceBackend, Workspace
 from ..capability import (
     ToolCallIdentity,
-    TraceCapability,
     AgentContext,
     AssetCapability,
     CapabilityContribution,
     CapabilityLoadContext,
     ToolEffectPolicy,
-    ToolResponsesCapability,
-    ProviderMessagesCapability,
-    ReferencedInputsCapability,
-    FileSystemCapability,
-    capture_contributions,
     is_tool_effect_policy,
     tool_metadata,
-    filesystem_tool_declarations,
-    ShellCapability,
-    MemoryCapability,
 )
 
 AppT = TypeVar("AppT")
@@ -337,6 +328,8 @@ class RuntimeFeatures(Generic[AppT]):
 
     async def resolve(self) -> "RuntimeFeaturesResolution[AppT]":
         """Resolve current registrations, routes and loaders for one caller."""
+        from ..capability import capture_contributions
+
         registered = tuple(self._contributions)
         assets, _, _, _ = _runtime_declarations(registered)
         limits = self._limits
@@ -389,6 +382,19 @@ class RuntimeFeatures(Generic[AppT]):
 
 def _runtime_declarations(contributions):
     """Find host resources without materializing their tool schemas."""
+    registered = tuple(item for item in contributions if item.kind == "capability")
+    if not registered:
+        return None, None, (), ()
+
+    from ..capability import (
+        FileSystemCapability,
+        MemoryCapability,
+        ProviderMessagesCapability,
+        ReferencedInputsCapability,
+        ShellCapability,
+        ToolResponsesCapability,
+    )
+
     filesystem_capabilities: list[FileSystemCapability] = []
     shells: list[ShellCapability] = []
     memories: list[MemoryCapability] = []
@@ -427,9 +433,7 @@ def _runtime_declarations(contributions):
                     asset_capabilities.append(leaf)
 
             value.apply(collect_leaf)
-    for contribution in contributions:
-        if contribution.kind != "capability":
-            continue
+    for contribution in registered:
         scope = contribution.scope
         before = tuple(map(len, (filesystem_capabilities, shells, memories, asset_capabilities, response_capabilities)))
         collect(contribution.value)
@@ -453,6 +457,8 @@ def _project_capabilities(contributions):
                      for tool in capability.tool_definitions())
     workspace = None
     if filesystem is not None:
+        from ..capability import filesystem_tool_declarations
+
         workspace = filesystem.workspace
         declarations = {item.name: item for item in filesystem_tool_declarations()}
         tools.extend(CapabilityContribution.from_opaque("tool", tool.name, tool,
@@ -475,6 +481,9 @@ def _freeze_defaults(value: Mapping[str, JsonValue]) -> ImmutableJsonMapping:
 def _tool_context(ctx: PydanticRunContext[AgentContext[object]]) -> AgentContext[object]:
     if ctx.run_id is None or ctx.tool_call_id is None or ctx.tool_name is None:
         return ctx.deps
+
+    from ..capability import TraceCapability
+
     trace = ctx.capabilities.get(TraceCapability.id)
     return replace(
         ctx.deps, tool_call=ToolCallIdentity.from_context(ctx),

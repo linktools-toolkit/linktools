@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -13,11 +14,33 @@ from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 
 from linktools.ai.workspace import Workspace
-from linktools.commands.ai._common import _ModelOptions
+from linktools.commands.ai._common import _ModelOptions, _open_local_runtime
 from linktools.commands.ai.run import command as run_command
 from linktools.commands.ai.acp import command as acp_command
 from linktools.commands.ai.web import command as web_command
 from tests.ai.test_model_protocols import response
+
+
+@pytest.mark.asyncio
+async def test_local_console_does_not_enable_phase_logging_from_workspace(tmp_path: Path) -> None:
+    workspace_path = tmp_path / ".linktools"
+    workspace_path.mkdir()
+    (workspace_path / "config.yaml").write_text(
+        "defaults:\n  session:\n    phase_logging: true\n"
+        "  execution:\n    retain_history: false\n    checkpoints: false\n",
+        encoding="utf-8",
+    )
+    workspace = Workspace.discover(tmp_path)
+    args = web_command.create_parser().parse_args(["--model-api", "openai", "--model", "fixture"])
+    binding = _ModelOptions.load(workspace, args).create_model_binding()
+
+    async with _open_local_runtime(workspace, model=binding) as local:
+        assert not local.runtime.sessions.turn_phase_logging
+        features = local.runtime.features
+        assert features is not None
+        defaults = (await features.resolve()).defaults
+        assert "session" not in defaults
+        assert defaults["execution"] == {"retain_history": True, "checkpoints": True}
 
 
 @pytest.mark.parametrize("command,arguments", [(run_command, ["hello"]), (acp_command, []), (web_command, [])])

@@ -49,6 +49,8 @@ def record_http_bodies_enabled(capabilities: Iterable[AbstractCapability[object]
 
 
 class TraceStagingPort(Protocol):
+    @property
+    def trace_discarded(self) -> bool: ...
     def intern_payload(self, agent_run_id: str, payload: bytes) -> tuple[str, int]: ...
     def stage_model_interaction(self, interaction: object) -> None: ...
     def prepare_model_interaction(self, interaction: object) -> None: ...
@@ -125,11 +127,14 @@ class ModelInteractionCapture:
         *,
         prepared: bool,
     ) -> None:
+        if self._staging_store.trace_discarded:
+            return
         frozen = freeze_model_messages(messages)
         projection = None
         digest = None
         if prepared:
-            source = frozen if source_messages is None else freeze_model_messages(source_messages)
+            source = (frozen if source_messages is None or source_messages is messages
+                      else freeze_model_messages(source_messages))
             source_refs, source_keys = self._context.source_refs_for(source)
             projection = build_context_projection(
                 source,
@@ -141,6 +146,8 @@ class ModelInteractionCapture:
                 source_refs=source_refs,
                 source_keys=source_keys,
             )
+            if self._staging_store.trace_discarded:
+                return
             projected_tools = None
             for index, tool in enumerate(parameters.function_tools):
                 metadata = durable_tool_metadata(tool.metadata)
@@ -159,6 +166,8 @@ class ModelInteractionCapture:
                 self._agent_run_id,
                 envelope_bytes,
             )
+        if self._staging_store.trace_discarded:
+            return
         model_value = model_identity(
             model,
             route_id=model_id,
@@ -223,6 +232,12 @@ class ModelInteractionCapture:
         stream_attempts: tuple[ModelStreamAttempt, ...] | None = None,
     ) -> None:
         del model
+        if self._staging_store.trace_discarded:
+            self._interaction_projections.clear()
+            self._interaction_payloads.clear()
+            self._interaction_models.clear()
+            self._interaction_attachments.clear()
+            return
         model_request_seq = fact.model_request_seq
         try:
             projection = self._interaction_projections.pop(model_request_seq)
@@ -250,6 +265,8 @@ class ModelInteractionCapture:
                         payload,
                     ),
                 )
+        if self._staging_store.trace_discarded:
+            return
         self._staging_store.stage_model_interaction(
             StagedModelInteraction(
                 agent_run_id=self._agent_run_id,

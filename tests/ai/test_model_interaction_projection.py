@@ -855,3 +855,30 @@ async def test_preparation_failure_retains_admission_without_provider_input() ->
     assert failed.request_envelope_digest is None
     assert failed.response_context is None
     await store.close()
+
+
+def test_inline_trace_message_reuses_the_same_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.model.messages import decode_model_messages
+    from linktools.ai.persistence import _model_interaction as interaction
+
+    encoded = []
+    original = interaction.encode_model_messages
+
+    def measure(messages):
+        raw = original(messages)
+        encoded.append(raw)
+        return raw
+
+    monkeypatch.setattr(interaction, "encode_model_messages", measure)
+    interned = []
+
+    def intern(raw: bytes) -> tuple[str, int]:
+        interned.append(raw)
+        return f"{len(interned):064x}", len(raw)
+
+    messages = (ModelRequest(parts=[UserPromptPart("one")]),
+                ModelRequest(parts=[UserPromptPart("two")]))
+    projection = build_context_projection((), messages, intern)
+    assert len(projection.items) == len(messages)
+    assert sum(map(len, encoded)) <= sum(map(len, interned))
+    assert [message for raw in interned for message in decode_model_messages(raw)] == list(messages)

@@ -22,9 +22,28 @@ from linktools.ai.persistence.runs import OfficialStepReader
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
 
 
+@pytest.fixture
+def retained_model_boundaries(monkeypatch: pytest.MonkeyPatch):
+    from linktools.ai.capability.steps import AtomicStepPersistence
+
+    wrappers = []
+    get_wrapper = AtomicStepPersistence.get_wrapper_model
+
+    def retain_wrapper(capability, model):
+        wrapper = get_wrapper(capability, model)
+        if wrapper is not None:
+            wrappers.append(wrapper)
+        return wrapper
+
+    monkeypatch.setattr(AtomicStepPersistence, "get_wrapper_model", retain_wrapper)
+    return wrappers
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dynamic", (False, True))
-async def test_wrapper_retry_reuses_snapshot_and_keeps_dispatch_fence(tmp_path: Path, dynamic: bool) -> None:
+async def test_wrapper_retry_reuses_snapshot_and_keeps_dispatch_fence(
+    tmp_path: Path, dynamic: bool, retained_model_boundaries,
+) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'runtime.db'}")
     await provision_database(engine)
     native = SqlStepStore(engine, namespace="native-boundary", tenant_id="default")
@@ -112,6 +131,10 @@ async def test_wrapper_retry_reuses_snapshot_and_keeps_dispatch_fence(tmp_path: 
                 result = await execution.wait(timeout_seconds=5)
                 assert result.result.status is ExecutionStatus.SUCCEEDED, result.result
         assert order == ["prepare", "wrapper", "provider", "provider"]
+        assert retained_model_boundaries
+        for wrapper in retained_model_boundaries:
+            with pytest.raises(RuntimeError, match="model boundary has been released"):
+                await wrapper._publish()
         assert provider_updates[1] == provider_updates[0] + 1
         assert provider_snapshots[0] == provider_snapshots[1]
         assert len(snapshots) == 3
@@ -253,7 +276,9 @@ async def test_model_retry_without_bound_runtime_writer(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ["cancel", "ack_loss"])
-async def test_empty_retry_boundary_keeps_database_fence_and_resolves_lost_ack(tmp_path, monkeypatch, fault):
+async def test_empty_retry_boundary_keeps_database_fence_and_resolves_lost_ack(
+    tmp_path, monkeypatch, fault, retained_model_boundaries,
+):
     from dataclasses import replace
     from sqlalchemy import event
     from sqlalchemy.ext.asyncio import AsyncSessionTransaction
@@ -351,6 +376,8 @@ async def test_empty_retry_boundary_keeps_database_fence_and_resolves_lost_ack(t
                     assert len(calls) == 2 and lost == [True]
                     assert len(snapshots) == 3
                     assert fence_rowcounts[0] == 1
+        assert retained_model_boundaries
+        assert all(wrapper._publish_boundary is None for wrapper in retained_model_boundaries)
     finally:
         resume.set()
         await native.close()

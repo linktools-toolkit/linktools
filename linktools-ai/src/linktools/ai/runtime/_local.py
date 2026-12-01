@@ -388,7 +388,6 @@ class LocalExecutionBackend:
         retained_publication: Callable[..., ExecutionTerminalPublication | None] | None = None,
         exclusive_execution_writer: bool = False,
         commit: CommitPolicy = CommitPolicy.sync(),
-        trace_commit: CommitPolicy | None = None,
         pending_turns: _PendingExecutionTurns | None = None,
         pending_cancel: Callable[[str, Principal], Awaitable[object]] | None = None,
         execution_trace_atomic: bool = True,
@@ -398,7 +397,6 @@ class LocalExecutionBackend:
             raise ValueError("Execution requires sync or terminal commit")
         self._turn_observers: set[Callable[[SessionTurnNotice], None]] = set()
         self._commit = commit
-        self._trace_commit = trace_commit
         self._execution_buffer = None if commit.buffer is None else _ExecutionPayloadBuffer(commit.buffer)
         self._pending_turns = pending_turns or _PendingExecutionTurns()
         self._pending_cancel = pending_cancel
@@ -3089,33 +3087,8 @@ class LocalExecutionBackend:
     def _record_worker_failure(
         self, execution_id: str, error: BaseException, *, phase: str | None = None,
     ) -> None:
-        if isinstance(error, AIError):
-            failure = _WorkerFailure(
-                error.code,
-                dict(error.safe_details),
-                error.diagnostics,
-                error.category,
-                error.retryable,
-                error.operation_id,
-            )
-        else:
-            failure = _WorkerFailure(
-                ErrorCode.INTERNAL_ERROR,
-                {"phase": "local_execution_worker"},
-                ErrorDiagnostics.from_exception(error),
-            )
-        details = dict(failure.safe_details)
-        if phase is not None:
-            details["phase"] = phase
-        details["execution_id"] = execution_id
-        self._worker_failures[execution_id] = _WorkerFailure(
-            failure.code,
-            details,
-            failure.diagnostics,
-            failure.category,
-            failure.retryable,
-            failure.operation_id,
-        )
+        failure = _WorkerFailure.capture(execution_id, error, phase=phase)
+        self._worker_failures[execution_id] = failure
         _logger.error(
             "local execution worker failed: execution=%s code=%s",
             execution_id,
@@ -3167,7 +3140,6 @@ class LocalExecutionBackend:
             return None
         return AIError(
             failure.code,
-            str(failure),
             category=failure.category,
             retryable=failure.retryable,
             operation_id=failure.operation_id,
@@ -3786,31 +3758,8 @@ class LocalExecutionBackend:
                         execution_id,
                     )
                     return
-                if isinstance(error, AIError):
-                    failure = _WorkerFailure(
-                        error.code,
-                        dict(error.safe_details),
-                        error.diagnostics,
-                        error.category,
-                        error.retryable,
-                        error.operation_id,
-                    )
-                else:
-                    failure = _WorkerFailure(
-                        ErrorCode.INTERNAL_ERROR,
-                        {"phase": "recovery_reconcile"},
-                        ErrorDiagnostics.from_exception(error),
-                    )
-                details = dict(failure.safe_details)
-                details["execution_id"] = execution_id
-                self._worker_failures[execution_id] = _WorkerFailure(
-                    failure.code,
-                    details,
-                    failure.diagnostics,
-                    failure.category,
-                    failure.retryable,
-                    failure.operation_id,
-                )
+                failure = _WorkerFailure.capture(execution_id, error, fallback_phase="recovery_reconcile")
+                self._worker_failures[execution_id] = failure
                 self._live_broker.complete(execution_id)
                 _logger.error(
                     "deferred recovery reconciliation failed: execution=%s code=%s",
@@ -5072,7 +5021,6 @@ class LocalExecutionBackend:
             worker_failure = self._worker_failures[sorted(self._worker_failures)[0]]
             raise AIError(
                 worker_failure.code,
-                str(worker_failure),
                 category=worker_failure.category,
                 retryable=worker_failure.retryable,
                 operation_id=worker_failure.operation_id,

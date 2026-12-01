@@ -103,6 +103,19 @@ def test_content_omission_never_formats_original_messages_notes_locals_or_source
     serialized = json.dumps(diagnostics.to_payload())
     assert all(value not in serialized for value in (_BODY, _BASE64, _NOTE, _LITERAL))
 
+    fields = {
+        "exception_type": diagnostics.exception_type,
+        "exception_message": diagnostics.exception_message,
+    }
+    expected = json.dumps(
+        fields | {"traceback": diagnostics.traceback}, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    )
+    digest = hashlib.sha256(expected.encode()).hexdigest()
+    summary = ErrorDiagnostics.from_omitted_exception_summary(original, content_omission_reason=_REASON)
+    assert _ACCESSES == []
+    assert summary.cause_digest == diagnostics.cause_digest == digest
+    assert summary.to_payload() == fields | {"cause_digest": digest, "content_omission_reason": _REASON}
+
 
 def test_content_omission_retains_deep_wide_graphs_and_cycle_references() -> None:
     leaf = ValueError(_BODY)

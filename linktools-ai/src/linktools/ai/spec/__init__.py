@@ -2,6 +2,9 @@
 # -*- coding: utf-8 -*-
 """Durable Agent, Skill, and MCP declaration contracts."""
 
+from importlib import import_module
+from typing import TYPE_CHECKING
+
 from ._adapter import AgentSpecAdapter, MCPServerSpecAdapter, RuleInstructionAdapter, SkillSpecAdapter
 from ._codec import AgentSpecCodec, MCPServerSpecCodec, SkillSpecCodec, SpecCodec
 from ._contract import (
@@ -35,7 +38,9 @@ from ._identity import (
     capability_ref_payload,
 )
 from ._naming import mcp_server_name_token
-from ._schema import canonicalize_json_schema, canonicalize_pydantic_model_schema
+
+if TYPE_CHECKING:
+    from ._schema import canonicalize_json_schema, canonicalize_pydantic_model_schema
 
 __all__ = [
     "DEFAULT_AGENT_RETRIES",
@@ -74,3 +79,22 @@ __all__ = [
     "mcp_tool_selector",
     "parse_mcp_tool_selector",
 ]
+
+
+_SCHEMA_EXPORTS = ("canonicalize_json_schema", "canonicalize_pydantic_model_schema")
+
+for _export in _SCHEMA_EXPORTS:
+    globals().pop(_export, None)
+del _export
+
+
+def __getattr__(name: str) -> object:
+    if name not in _SCHEMA_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module("._schema", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

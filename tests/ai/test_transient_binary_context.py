@@ -168,3 +168,25 @@ async def test_checkpoint_recovery_keeps_pending_and_drops_consumed_binary() -> 
 
     assert binary_content_usage(pending.model_messages()) == (1, 7)
     assert binary_content_usage(consumed.model_messages()) == (0, 0)
+
+
+def test_checkpoint_does_not_copy_pending_binary_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.runtime import _run_context
+
+    body = b"fixture" * 32768
+    capture = AgentRunRecorder(object(), execution_id="execution", agent_run_id="run")  # type: ignore[arg-type]
+    pending = _request("pending.png", body)
+    binary_bytes = 0
+    freeze = _run_context.freeze_model_messages
+
+    def measured(messages):
+        nonlocal binary_bytes
+        binary_bytes += binary_content_usage(messages)[1]
+        return freeze(messages)
+
+    monkeypatch.setattr(_run_context, "freeze_model_messages", measured)
+    context, index = capture.checkpoint_context([], pending=pending)
+    assert index == 0 and binary_content_usage(context) == (1, len(body))
+    assert binary_bytes == len(body)
+    pending.parts.clear()
+    assert binary_content_usage(context) == (1, len(body))

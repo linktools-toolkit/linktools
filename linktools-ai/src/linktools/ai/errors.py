@@ -362,11 +362,25 @@ class ErrorDiagnostics:
         reads only exception types, relationships and traceback frame locations;
         it does not format original messages, notes, source lines or frame locals.
         """
-        if content_omission_reason is not None:
+        return cls._capture(error, content_omission_reason=content_omission_reason, include_details=True)
+
+    @classmethod
+    def from_omitted_exception_summary(
+        cls, error: BaseException, *, content_omission_reason: str,
+    ) -> "ErrorDiagnostics":
+        """Capture only the omitted-content summary and its unchanged cause digest."""
+        return cls._capture(error, content_omission_reason=content_omission_reason, include_details=False)
+
+    @classmethod
+    def _capture(
+        cls, error: BaseException, *, content_omission_reason: str | None, include_details: bool,
+    ) -> "ErrorDiagnostics":
+        if content_omission_reason is not None or not include_details:
             if not isinstance(content_omission_reason, str) or not content_omission_reason.strip():
                 raise ValueError("diagnostic content omission reason must be a nonempty string or null")
         omitted = f"[content omitted: {content_omission_reason}]"
-        chain: list[Mapping[str, str]] = []
+        chain: list[Mapping[str, str]] | None = [] if include_details else None
+        exception_message = ""
         stack: list[str] = (
             ["Exception traceback (original messages, notes and source lines omitted):\n"]
             if content_omission_reason is not None else []
@@ -386,15 +400,18 @@ class ErrorDiagnostics:
                     message = str(current)
                 except BaseException:
                     message = ""
-            entry = {
-                "exception_type": exception_type,
-                "exception_message": message,
-                "relation": relation,
-                "path": path,
-            }
-            if previous is not None:
-                entry["same_exception_as"] = previous
-            chain.append(entry)
+            if path == "root":
+                exception_message = message
+            if chain is not None:
+                entry = {
+                    "exception_type": exception_type,
+                    "exception_message": message,
+                    "relation": relation,
+                    "path": path,
+                }
+                if previous is not None:
+                    entry["same_exception_as"] = previous
+                chain.append(entry)
             alias = f" (same exception as {previous})" if previous is not None else ""
             if content_omission_reason is not None or previous is not None:
                 stack.append(f"{path}{alias}: {exception_type}: {message}\n")
@@ -442,7 +459,6 @@ class ErrorDiagnostics:
             elif not current.__suppress_context__ and current.__context__ is not None:
                 pending.append(("context" if path == "root" else f"{path}.context", "context", current.__context__))
         exception_type = type(error).__name__
-        exception_message = chain[0]["exception_message"]
         stack_text = "".join(stack)
         digest_fields = {
             "exception_type": exception_type,
@@ -454,8 +470,8 @@ class ErrorDiagnostics:
             exception_type[:_DIAGNOSTIC_EXCEPTION_TYPE_MAX_LENGTH],
             exception_message[:_DIAGNOSTIC_EXCEPTION_MESSAGE_MAX_LENGTH],
             _cause_digest(digest_fields),
-            exception_chain=tuple(chain),
-            traceback=stack_text,
+            exception_chain=tuple(chain) if chain is not None else None,
+            traceback=stack_text if include_details else None,
             content_omission_reason=content_omission_reason,
         )
 

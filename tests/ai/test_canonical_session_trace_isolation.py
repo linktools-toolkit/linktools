@@ -41,8 +41,19 @@ def _writes(statement: str) -> bool:
     ("slow", ExecutionStatus.CANCELLED),
 ))
 async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
-    tmp_path: Path, sink: str, expected: ExecutionStatus,
+    tmp_path: Path, sink: str, expected: ExecutionStatus, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from linktools.ai.runtime._trace_capture import ModelInteractionCapture
+
+    captures = 0
+    prepare = ModelInteractionCapture.prepare_model_interaction
+
+    def count_capture(self, *args, **kwargs):
+        nonlocal captures
+        captures += 1
+        return prepare(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelInteractionCapture, "prepare_model_interaction", count_capture)
     primary_engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'session.db'}")
     trace_engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path / 'trace.db'}", connect_args={"timeout": 20},
@@ -134,6 +145,9 @@ async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
                         assert routed_statements
                     if sink == "off":
                         assert not attempts.is_set()
+                        assert captures == 0
+                    elif expected is ExecutionStatus.SUCCEEDED:
+                        assert captures > 0
                     if sink == "unavailable" and expected is ExecutionStatus.SUCCEEDED:
                         assert rejected > 0
                 finally:

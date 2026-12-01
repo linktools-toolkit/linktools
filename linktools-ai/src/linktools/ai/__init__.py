@@ -23,14 +23,14 @@ __all__ = [
 
 def __getattr__(name: str) -> object:
     """Keep domain imports independent until a root export is requested."""
-    if name in {"Agent", "Execution", "Runtime", "RuntimeFeatures", "Session"}:
-        from .runtime import Agent, Runtime, RuntimeFeatures, Session
+    if name in {"Agent", "Runtime", "RuntimeFeatures", "Session"}:
+        import linktools.ai.runtime as runtime
+
+        globals()[name] = getattr(runtime, name)
+    elif name == "Execution":
         from .execution import Execution
 
-        globals().update(
-            Agent=Agent, Execution=Execution, Runtime=Runtime,
-            RuntimeFeatures=RuntimeFeatures, Session=Session,
-        )
+        globals()[name] = Execution
     elif name == "AgentContext":
         from .capability import AgentContext
 

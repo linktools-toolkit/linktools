@@ -68,7 +68,7 @@ class _Traffic:
                 )
 
 
-async def _inline(raw: bytes) -> PreparedMessagePayload:
+async def _inline(raw: bytes, _identity: str) -> PreparedMessagePayload:
     compression, encoded = encode_payload_bytes(raw)
     return PreparedMessagePayload(raw, encoded=encoded, compression=compression,
                                   payload=None)
@@ -97,10 +97,10 @@ async def test_frozen_append_prepares_only_delta_and_keeps_bounded_knowledge(tmp
     calls = 0
     reused_evicted_frontier = False
 
-    async def prepare(raw):
+    async def prepare(raw, _identity: str):
         nonlocal calls
         calls += 1
-        return await _inline(raw)
+        return await _inline(raw, _identity)
 
     event.listen(engine.sync_engine, "before_cursor_execute", traffic.capture)
     try:
@@ -188,6 +188,39 @@ def test_encoded_snapshot_keeps_omitted_wire_fields_without_reencoding(monkeypat
     for invalid in (b"[]", canonical_json_bytes(wire * 2)):
         with pytest.raises(ValueError, match="exactly one"):
             MessageArchive().snapshot_payloads((invalid,))
+
+
+def test_frozen_attachment_reads_do_not_reencode_verified_canonical_bytes(monkeypatch) -> None:
+    from linktools.ai.model import messages as codec
+
+    body = b"\xfb\xff" * 4096
+    original = sdk.ModelRequest(parts=[sdk.UserPromptPart([sdk.BinaryContent(body, media_type="image/png")])])
+    raw = encode_model_messages((original,))
+    archive = MessageArchive()
+    with pytest.raises(AIError) as invalid:
+        archive.snapshot_payloads((raw + b" ",))
+    assert invalid.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    expected = decode_model_messages(raw)
+
+    class ChangingPayloads(list[bytes]):
+        def __iter__(self):
+            while self:
+                yield self.pop()
+            self.append(raw + b" ")
+
+    snapshots = (archive.snapshot((original,)), archive.snapshot_payloads(ChangingPayloads([raw])))
+    assert all(tuple(frozen.encoded_payloads()) == (raw,) for frozen in snapshots)
+
+    def forbid_encoding(_value):
+        raise AssertionError("owned frozen bytes do not need another canonicality check")
+
+    monkeypatch.setattr(codec, "canonical_json_bytes", forbid_encoding)
+    for frozen in snapshots:
+        assert tuple(frozen) == expected
+        first = frozen[0]
+        assert first.parts[0].content[0].data == body
+        first.parts[0].content.clear()
+        assert frozen[0].parts[0].content[0].data == body
 
 
 @pytest.mark.asyncio
@@ -285,11 +318,11 @@ async def test_canonical_business_fields_roundtrip_with_binary_body_and_typed_at
         objects[reference.key] = data
         return reference
 
-    async def object_payload(raw):
+    async def object_payload(raw, _identity: str):
         payload = await store_attachment_payload(raw, format="model-messages", write_object=write_object)
         if payload is not None:
             return PreparedMessagePayload(raw, encoded=raw, compression="raw", payload=payload)
-        return await _inline(raw)
+        return await _inline(raw, _identity)
 
     async def read(reference):
         reads.append(reference.key)

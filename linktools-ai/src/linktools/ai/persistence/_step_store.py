@@ -36,11 +36,11 @@ from ..model.attachments import read_attachment_payload
 from ._archive_closure import NativeMessageClosure, validate_native_message_content
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
 from ._step_message_content import (
-    CommittedNativeMessages, NativeMessageContent, NativeMessageReceipt, PreparedMessagePayload,
+    CommittedNativeMessages, NativeMessageContent, NativeMessageReadback, NativeMessageReceipt, PreparedMessagePayload,
     PreparedNativeMessages,
 )
 from ._transcript_staging import MessageArchive, MessageSnapshot
-from ._payload import encode_payload_bytes, decode_payload_bytes
+from ._payload import decode_payload_bytes
 from ..model.messages import combine_model_message_payloads, decode_model_message_payloads, encode_model_messages
 from ._native_checkpoint import NativeCheckpoint
 from ._step_backup import NativeStepBackup
@@ -73,6 +73,7 @@ _SNAPSHOT_ADAPTER = TypeAdapter(ContinuableSnapshot)
 _BATCH_SIZE = 128
 _RUN_CACHE_SIZE = 128
 _RUN_CACHE_BYTES = 1024 * 1024
+_MESSAGE_SNAPSHOT_CACHE_BYTES = 4 * 1024 * 1024
 _STEP_TABLE_NAMES = {
     "runs": "ai_step_runs",
     "events": "ai_step_events",
@@ -191,7 +192,8 @@ class SqlStepStore:
         self._message_archive: ContentArchive | None = None
         self._message_proofs: OrderedDict[NativeMessageSequence, CommittedNativeMessages] = OrderedDict()
         self._message_integrity: OrderedDict[NativeMessageSequence, tuple[str, int]] = OrderedDict()
-        self._message_snapshots: dict[NativeMessageSequence, MessageSnapshot] = {}
+        self._message_snapshots: OrderedDict[NativeMessageSequence, tuple[MessageSnapshot, int]] = OrderedDict()
+        self._message_snapshot_bytes = 0
         self._prepared_messages: WeakKeyDictionary[PreparedNativeMessages, MessageSnapshot] = WeakKeyDictionary()
         self._message_inputs: OrderedDict[str, tuple[str, int, int, NativeMessageSequence]] = OrderedDict()
         self._frozen_messages = MessageArchive()
@@ -1408,20 +1410,16 @@ class SqlStepStore:
         self._message_proofs.clear()
         self._message_integrity.clear()
         self._message_snapshots.clear()
+        self._message_snapshot_bytes = 0
         self._prepared_messages.clear()
         self._message_inputs.clear()
 
-    async def _prepare_message_payload(
-        self, raw: bytes, existing: ContentRecord | None = None,
-    ) -> PreparedMessagePayload:
-        if self._message_archive is None:
-            compression, encoded = encode_payload_bytes(raw)
-            payload = None
-        else:
-            compression, payload, encoded = (
-                await self._message_archive.prepare_payload(raw) if existing is None
-                else await self._message_archive.prepare_payload(raw, existing=existing)
-            )
+    async def _prepare_message_payload(self, raw: bytes, identity: str) -> PreparedMessagePayload:
+        return await PreparedMessagePayload.encode(raw, identity, self._message_archive)
+
+    async def _reuse_message_payload(self, raw: bytes, existing: ContentRecord) -> PreparedMessagePayload:
+        assert self._message_archive is not None
+        compression, payload, encoded = await self._message_archive.prepare_payload(raw, existing=existing)
         return PreparedMessagePayload(raw, encoded=encoded, compression=compression, payload=payload)
 
     async def prepare_message_content(
@@ -1444,13 +1442,13 @@ class SqlStepStore:
             if proof is not None and complete and sequence.count <= len(messages):
                 known = self._message_snapshots.get(sequence)
                 shared = (known is not None and self._message_integrity.get(sequence) == (digest, size)
-                          and messages.shared_prefix_length(known) == sequence.count)
+                          and messages.shared_prefix_length(known[0]) == sequence.count)
                 if shared or messages[:sequence.count].encoded_digest() == (digest, size):
                     base, start = proof, sequence.count
         prepared = await self._message_content.prepare_append(
             messages[start:], prepare_payload=self._prepare_message_payload, base=base,
             archive=archive,
-            reuse_payload=self._prepare_message_payload,
+            reuse_payload=self._reuse_message_payload if self._message_archive is not None else None,
         )
         messages.encoded_digest()
         self._prepared_messages[prepared] = messages
@@ -1497,11 +1495,22 @@ class SqlStepStore:
         if integrity is not None:
             self._message_integrity[proof.root] = integrity
         if messages is not None:
-            self._message_snapshots[proof.root] = messages
+            _, size = messages.encoded_digest() if integrity is None else integrity
+            previous = self._message_snapshots.pop(proof.root, None)
+            if previous is not None:
+                self._message_snapshot_bytes -= previous[1]
+            if size <= _MESSAGE_SNAPSHOT_CACHE_BYTES:
+                self._message_snapshots[proof.root] = messages, size
+                self._message_snapshot_bytes += size
+                while self._message_snapshot_bytes > _MESSAGE_SNAPSHOT_CACHE_BYTES:
+                    _, (_, evicted_size) = self._message_snapshots.popitem(last=False)
+                    self._message_snapshot_bytes -= evicted_size
         while len(self._message_proofs) > _RUN_CACHE_SIZE:
             root, _proof = self._message_proofs.popitem(last=False)
             self._message_integrity.pop(root, None)
-            self._message_snapshots.pop(root, None)
+            evicted = self._message_snapshots.pop(root, None)
+            if evicted is not None:
+                self._message_snapshot_bytes -= evicted[1]
 
     def can_reuse_message_root(self, root: NativeMessageRoot, *, raw_digest: str, raw_size: int) -> bool:
         """Reuse only an actual same-group committed/readback integrity proof."""
@@ -1532,6 +1541,31 @@ class SqlStepStore:
         reserve: Callable[[int], None] | None = None,
     ) -> Callable[[], Awaitable[tuple[tuple[bytes, ...], ...]]]:
         """Capture SQL rows with their owners; decode objects after the read scope."""
+        hydrate = await self._capture_message_readbacks(roots, transaction=transaction, reserve=reserve)
+
+        async def load() -> tuple[tuple[bytes, ...], ...]:
+            readbacks = await hydrate()
+            for result in readbacks:
+                self._confirm_message_readback(result)
+            return tuple(result.payloads for result in readbacks)
+
+        return load
+
+    async def read_combined_message_root(self, root: NativeMessageRoot) -> bytes:
+        """Return the same canonical bytes used to prove this scoped read."""
+        result, = await (await self._capture_message_readbacks((root,)))()
+        return self._confirm_message_readback(result)
+
+    def _confirm_message_readback(self, result: NativeMessageReadback) -> bytes:
+        raw = combine_model_message_payloads(result.payloads)
+        self._remember_message_proof(self._message_content.adopt_read(result),
+                                     integrity=(hashlib.sha256(raw).hexdigest(), len(raw)))
+        return raw
+
+    async def _capture_message_readbacks(
+        self, roots: Sequence[NativeMessageRoot], *, transaction: SqlStateRowReader | None = None,
+        reserve: Callable[[int], None] | None = None,
+    ) -> Callable[[], Awaitable[tuple[NativeMessageReadback, ...]]]:
         from .state import active_state_transaction
 
         roots = tuple(roots)
@@ -1579,9 +1613,9 @@ class SqlStepStore:
                 sizes[row["message_sha256"]] = size
             reserve(sum(sizes.values()))
 
-        async def hydrate() -> tuple[tuple[bytes, ...], ...]:
+        async def hydrate() -> tuple[NativeMessageReadback, ...]:
             try:
-                readbacks = await self._message_content.read_hydrated_ranges(
+                return await self._message_content.read_hydrated_ranges(
                     roots, rows, read_object=(None if self._message_archive is None
                                              else self._message_archive.read_payload_object),
                 )
@@ -1590,11 +1624,6 @@ class SqlStepStore:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "step_message_read", "reason": "message_payload_reference_invalid"},
                 ) from error
-            for result in readbacks:
-                raw = combine_model_message_payloads(result.payloads)
-                self._remember_message_proof(self._message_content.adopt_read(result),
-                                             integrity=(hashlib.sha256(raw).hexdigest(), len(raw)))
-            return tuple(result.payloads for result in readbacks)
         return hydrate
 
     async def prepare_step(
