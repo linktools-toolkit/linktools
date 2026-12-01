@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelRequest, UserPromptPart
 
+from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
 from linktools.ai.persistence.runs import (
     AgentRunRecord, ModelInteractionStateStepArchive, StagedContextProjection, StagedContextSpan,
@@ -86,6 +87,30 @@ async def test_trace_byte_limit_includes_stalled_inflight_batch(tmp_path: Path, 
             assert await asyncio.wait_for(appended.get(), 5) == "next"
         finally:
             await mailbox.close()
+
+
+@pytest.mark.asyncio
+async def test_trace_close_exits_when_cancelled_write_reports_unknown_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entered = asyncio.Event()
+
+    async def append(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as error:
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, "Trace commit is unknown") from error
+
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(append))
+    mailbox = LossySessionTrace()
+    async with Persistence.open("trace", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as persistence:
+        archive = persistence.run_store.read_store(PersistenceDomain.TRACE)
+        assert mailbox.offer(archive, _batch("in-flight", b"fixture"))
+        await asyncio.wait_for(entered.wait(), 5)
+        assert mailbox.offer(archive, _batch("queued", b"fixture"))
+        await asyncio.wait_for(mailbox.close(), 5)
+        assert not mailbox.offer(archive, _batch("closed", b"fixture"))
 
 
 @pytest.mark.asyncio

@@ -202,7 +202,8 @@ class LossySessionTrace:
             await asyncio.gather(task, return_exceptions=True)
 
     async def _write(self) -> None:
-        while True:
+        # A cancelled SQL COMMIT can report an unknown outcome instead of CancelledError.
+        while not self._closed:
             archive, batch, size = await self._queue.get()
             try:
                 with error_log_scope(batch.correlation_id or "unavailable"):
