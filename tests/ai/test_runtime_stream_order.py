@@ -1057,6 +1057,28 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
 
 
 @pytest.mark.asyncio
+async def test_live_observers_apply_utf8_budget_independently() -> None:
+    broker = LiveExecutionEventBroker(max_bytes=7)
+    broker.register_local_producer("execution", 0)
+    fast = broker.subscribe("execution")
+    slow = broker.subscribe("execution")
+    try:
+        for text in ("中", "éé", "文"):
+            broker.publish(ExecutionDelta("execution", ExecutionDeltaType.ASSISTANT_TEXT_DELTA, text))
+            item = await fast.__anext__()
+            assert isinstance(item, ExecutionDelta)
+            assert item.content == text
+        broker.complete("execution")
+        remaining = [item async for item in slow]
+        assert all(isinstance(item, ExecutionDelta) for item in remaining)
+        assert [(item.content, item.start_offset) for item in remaining] == [("éé", 1), ("文", 3)]
+        assert remaining[-1].stream_truncated
+    finally:
+        await fast.close()
+        await slow.close()
+
+
+@pytest.mark.asyncio
 async def test_second_subscriber_pins_buffer_during_durable_prefix() -> None:
     broker = LiveExecutionEventBroker()
     broker.register_local_producer("execution", 1)
