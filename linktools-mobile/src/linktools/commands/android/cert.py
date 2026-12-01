@@ -29,16 +29,13 @@
 
 import hashlib
 import os
+import sys
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-import OpenSSL
-from rich import get_console
-from rich.table import Table
-
 from linktools import utils
 from linktools.cli import subcommand, subcommand_argument
-from linktools.mobile.cli import AndroidCommand
+from linktools.mobile.cli import AndroidCommand, require_mobile_extra
 
 if TYPE_CHECKING:
     from linktools.cli import CommandParser
@@ -52,7 +49,8 @@ class Command(AndroidCommand):
 
     @property
     def known_errors(self) -> "list[type[BaseException]]":
-        return super().known_errors + [OpenSSL.crypto.Error]
+        crypto = sys.modules.get("OpenSSL.crypto")
+        return super().known_errors + ([crypto.Error] if crypto is not None else [])
 
     def init_arguments(self, parser: "CommandParser") -> None:
         self.add_subcommands(parser)
@@ -65,7 +63,12 @@ class Command(AndroidCommand):
 
     @subcommand("info", help="display certificate information")
     @subcommand_argument("path", help="cert path")
-    def on_info(self, path: str, test: int) -> None:
+    def on_info(self, path: str) -> None:
+        with require_mobile_extra("ssl", "OpenSSL"):
+            import OpenSSL
+        from rich import get_console
+        from rich.table import Table
+
         def format_date(date: str) -> str:
             date = datetime.strptime(date, '%Y%m%d%H%M%SZ')
             return date.strftime('%Y-%m-%d %H:%M:%S')

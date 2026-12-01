@@ -30,9 +30,10 @@
 import abc
 import functools
 from argparse import Action, Namespace
+from contextlib import contextmanager
 from typing import Generic, TYPE_CHECKING
 
-from linktools.cli import BaseCommand
+from linktools.cli import BaseCommand, CommandError
 from linktools.decorator import cached_property
 from linktools.rich import choose
 from . import Bridge, BridgeError, BaseDevice, BridgeType, DeviceType, list_devices
@@ -40,9 +41,22 @@ from .android import Adb, AdbError, AdbDevice
 from .ios import GoIOS, GoIOSError, GoIOSDevice
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from linktools.cli import CommandParser
     from linktools.core import BaseEnviron, CacheNamespace
+
+
+@contextmanager
+def require_mobile_extra(extra: str, *modules: str) -> "Iterator[None]":
+    """Report a missing declared optional module without hiding broken imports."""
+    try:
+        yield
+    except ModuleNotFoundError as error:
+        if error.name not in modules:
+            raise
+        raise CommandError(
+            f"This command requires {error.name}. Install with `linktools-mobile[{extra}]`."
+        ) from error
 
 
 class DeviceCache:

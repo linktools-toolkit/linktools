@@ -2,11 +2,17 @@
 # -*- coding: utf-8 -*-
 """Global log display flags work through the real command parser."""
 
+import subprocess
+import sys
+from typing import TYPE_CHECKING
 from unittest.mock import Mock, call
 
 import pytest
 
 from linktools.cli import BaseCommandGroup, subcommand, subcommand_argument
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _Command(BaseCommandGroup):
@@ -80,3 +86,37 @@ def test_invalid_positional_choice_names_argument(capsys: pytest.CaptureFixture)
 
     assert exc_info.value.code == 2
     assert "argument mode: invalid choice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("entry", ["cli", "rich"])
+def test_file_logging_does_not_import_rich(entry: str, tmp_path: "Path") -> None:
+    target = tmp_path / "command.log"
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import os
+import sys
+from linktools.cli import BaseCommand
+from linktools.core import environ
+from linktools.rich import init_logging
+
+mode, path = sys.argv[1:]
+assert 'rich' not in sys.modules
+if mode == 'cli':
+    class Command(BaseCommand):
+        def init_arguments(self, parser):
+            pass
+
+        def run(self, args):
+            self.logger.info('wrote file log')
+
+    os.environ['LINKTOOLS_LOG_FILE'] = path
+    assert Command().main([]) == 0
+else:
+    init_logging(log_file=path)
+    environ.logger.info('wrote file log')
+assert 'rich' not in sys.modules
+""", entry, str(target)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "wrote file log" in target.read_text(encoding="utf-8")

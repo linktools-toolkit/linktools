@@ -1538,7 +1538,7 @@ class CommandMain:
         self.command.environ.logging.configure(
             level=level,
             log_file=log_file,
-            rich=is_rich_available(),
+            rich=log_file is None and is_rich_available(),
             show_time=self.show_log_time,
             show_level=self.show_log_level,
         )

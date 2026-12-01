@@ -33,8 +33,8 @@ from linktools import utils
 from linktools.cli import CommandMain, CommandError
 from linktools.cli.argparse import range_type, KeyValueAction, BooleanOptionalAction
 from linktools.system import get_free_port
-from linktools.mobile.cli import AndroidCommand
-from linktools.mobile.frida import FridaApplication, FridaShareScript, FridaScriptFile, FridaEvalCode, FridaAndroidServer
+from linktools.mobile.cli import AndroidCommand, require_mobile_extra
+from linktools.mobile.frida import FridaShareScript, FridaScriptFile, FridaEvalCode
 from linktools.errors import DownloadError
 
 if TYPE_CHECKING:
@@ -103,6 +103,8 @@ class Command(AndroidCommand):
                             help="redirect traffic to target port (default: 8080)")
 
     def run(self, args: "AndroidNamespace") -> "int | None":
+        with require_mobile_extra("frida", "frida"):
+            from linktools.mobile.frida import FridaApplication, FridaAndroidServer
 
         logger = self.logger
         user_parameters = args.user_parameters

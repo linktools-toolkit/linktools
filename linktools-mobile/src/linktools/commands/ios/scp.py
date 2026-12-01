@@ -2,15 +2,12 @@
 # -*- coding: utf-8 -*-
 
 import os
+import sys
 from typing import TYPE_CHECKING
 
-import paramiko
-from paramiko.ssh_exception import SSHException
-
-from linktools import utils
 from linktools.system import get_free_port
-from linktools.mobile.cli import IOSCommand
-from linktools.ssh import SSHClient
+from linktools.mobile.cli import IOSCommand, require_mobile_extra
+from linktools.errors import ModuleError
 
 if TYPE_CHECKING:
     from linktools.cli import CommandParser
@@ -44,7 +41,10 @@ class Command(IOSCommand):
 
     @property
     def known_errors(self) -> "list[type[BaseException]]":
-        return super().known_errors + [NotImplementedError, FileNotFoundError, SSHException]
+        errors = sys.modules.get("paramiko.ssh_exception")
+        return super().known_errors + [NotImplementedError, FileNotFoundError, ModuleError] + (
+            [errors.SSHException] if errors is not None else []
+        )
 
     def init_arguments(self, parser: "CommandParser") -> None:
         parser.add_argument("-u", "--username", action="store", default="root",
@@ -58,6 +58,10 @@ class Command(IOSCommand):
                             help=f"target file path, remote path needs to be prefixed with \"{_REMOTE_PATH_PREFIX}\"")
 
     def run(self, args: "IOSNamespace") -> "int | None":
+        with require_mobile_extra("ssh", "paramiko", "scp"):
+            import paramiko
+            from linktools.ssh import SSHClient
+
         device = args.device_selector.select()
 
         local_port = get_free_port()
