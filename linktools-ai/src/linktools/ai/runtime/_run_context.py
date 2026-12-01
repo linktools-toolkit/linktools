@@ -222,6 +222,12 @@ class RunContextProjection:
             return list(current), pending_index
         return list(freeze_model_messages(checkpoint)), pending_index
 
+    def release_source_index(self) -> None:
+        """Drop the exact-byte index after the final model interaction."""
+        self._source_keys.clear()
+        self._source_indices.clear()
+        self._source_refs.clear()
+
     def source_refs_for(
         self,
         frozen_messages: Sequence[ModelMessage],

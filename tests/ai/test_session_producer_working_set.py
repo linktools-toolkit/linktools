@@ -8,12 +8,13 @@ from pathlib import Path
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
-from linktools.ai.capability import AgentContext, SessionCapability
+from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
 from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.core import ExecutionStatus, ToolOperationStatus
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.runs import StagingAgentRunStore
 from linktools.ai.runtime import Runtime
+from linktools.ai.runtime._lossy_session_trace import LossySessionTrace
 from linktools.ai.runtime._step_store import RuntimeStepStore
 from linktools.ai.runtime._run_hooks import AgentRunCapture
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
@@ -23,8 +24,9 @@ from .test_canonical_turn_subagents import _HostAuthorization
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("trace", (False, True))
 async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_receipt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trace: bool,
 ) -> None:
     def read_source(_ctx: AgentContext[None]) -> str:
         """Read fixture source."""
@@ -40,6 +42,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
     release_step = RuntimeStepStore.release_snapshot_working_set
     release_tools = RuntimeToolOperationBridge.release_turn_working_set
     release_staging = StagingAgentRunStore.release_agent_run_local
+    append_trace = LossySessionTrace._append
+    trace_published = asyncio.Event()
     released_staging: set[str] = set()
 
     async def observe_request(capability, ctx, request_context):
@@ -51,6 +55,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
     async def observe_capture(capture, ctx, request_context):
         result = await capture_request(capture, ctx, request_context)
         assert capture.live_messages is ctx.messages
+        if trace:
+            assert capture.recorder.context_projection._source_indices
         recorders[id(capture)] = capture
         return result
 
@@ -72,6 +78,12 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         assert staging.staged_transcript(run_id) is None
         released_staging.add(run_id)
 
+    async def write_after_producer_release(archive, batch) -> None:
+        await released.wait()
+        await append_trace(archive, batch)
+        trace_published.set()
+
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(write_after_producer_release))
     monkeypatch.setattr(StagingAgentRunStore, "release_agent_run_local", observe_staging)
     monkeypatch.setattr(AtomicStepPersistence, "prepare_model_request", observe_request)
     monkeypatch.setattr(AgentRunCapture, "before_model_request", observe_capture)
@@ -90,6 +102,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
     features = model_features(_Models(_UsageFunctionModel(model)))
     features.tool(read_source, effect_policy="replay_safe")
     features.capability(SessionCapability(checkpoints=True))
+    if trace:
+        features.capability(TraceCapability(), scope="runtime")
     features.agent("default", model="default", allow_tools=("read_source",))
 
     async with (
@@ -126,3 +140,8 @@ async def test_joined_session_producer_drops_capture_owners_and_keeps_tool_recei
         assert receipt.status is ToolOperationStatus.COMPLETED
         assert receipt.result_payload is not None
         assert final.view["output"] == {"text": "read complete"}
+        if trace:
+            assert not recorder.recorder.context_projection._source_indices
+            await asyncio.wait_for(trace_published.wait(), timeout=5)
+            page = await runtime.history.turn_trace("session", turn.key.turn_id, principal=principal)
+            assert any(item.payload["kind"] == "MODEL_RESPONSE" for item in page.items)

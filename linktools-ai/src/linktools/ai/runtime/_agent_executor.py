@@ -581,8 +581,8 @@ class AgentExecutor:
                     capture_trace(staging)
             finally:
                 await store.preflight_close()
-                if canonical_step is not None and capture_trace is None:
-                    # The authoritative Step receipts outlive this borrowed staging store.
+                if canonical_step is not None:
+                    # Optional Trace has detached its batch, and Step owns durable receipts.
                     staging.release_agent_run_local(context.execution_id)
                 await store.close()
 
@@ -973,7 +973,7 @@ class AgentExecutor:
                         runtime_capabilities = (self._runtime_capabilities if self._prepare_runtime_capabilities is None
                                                 else await self._prepare_runtime_capabilities(compiled_agent))
                     recorder = None
-                    ephemeral_transcript = scope.canonical_step is not None and not scope.stage_session_trace
+                    ephemeral_transcript = scope.canonical_step is not None
 
                     def register_recorder(value: AgentRunRecorder) -> None:
                         nonlocal recorder

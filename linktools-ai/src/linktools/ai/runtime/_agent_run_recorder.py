@@ -736,6 +736,7 @@ class AgentRunRecorder:
         """Drop the recorder's detached view after ephemeral run settlement."""
         self._transcript_messages = self._message_archive.snapshot(())
         self._pending_parts.clear()
+        self.context_projection.release_source_index()
 
     def transcript_messages(self) -> MessageSnapshot:
         """Expose owned immutable history; SDK values read from it are detached."""
