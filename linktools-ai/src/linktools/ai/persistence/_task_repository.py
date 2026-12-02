@@ -4,6 +4,7 @@
 
 import asyncio
 import heapq
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -33,11 +34,13 @@ from ..task import (
     TaskEvent,
     TaskGraph,
     TaskGraphAdmission,
+    TaskGraphInspection,
     TaskGraphLimits,
     TaskGraphState,
     TaskGraphView,
     TaskLease,
     TaskNode,
+    TaskNodeInspection,
     TaskNodeView,
     TaskResultRecord,
     TaskTerminalRecord,
@@ -84,6 +87,7 @@ from ._task_events import (
 from ._task_summary import _TaskSummary
 from ._task_state import (
     _aggregate_graph_status,
+    _apply_graph_cancellation,
     _effective_graph_status,
     _is_sha256,
     _isolated_graph_status,
@@ -1200,6 +1204,57 @@ class TaskRepositoryImpl(RepositoryBase):
         if state is None:
             return None
         return TaskGraphView(state.graph_id, state.status, state.nodes)
+
+    async def inspect_graph_state(
+        self, graph_id: str, *, tenant_id: str,
+    ) -> TaskGraphInspection | None:
+        if tenant_id != self._tenant_id:
+            return None
+
+        async def read(transaction: StateTransaction) -> TaskGraphInspection | None:
+            record = await transaction.get_record(self._graph_key(graph_id))
+            if record is None:
+                return None
+            self._validate_graph_record(record, graph_id)
+            header = await self._decode(record, TaskGraphView)
+            _require_canonical_graph_status(header.status)
+            if header.graph_id != graph_id:
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_state_store", "reason": "graph_header_identity_mismatch"},
+                )
+            summary = _TaskSummary.read(record)
+            if summary is None:
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_state_store", "reason": "graph_summary_missing"},
+                )
+            nodes: dict[str, TaskNodeInspection] = {}
+            for row in await transaction.list_records(
+                RecordQuery(parent_key=self._state_parent(graph_id), kind="task_node_state")
+            ):
+                node = await self._decode(row, TaskNodeView)
+                self._validate_state_record(row, graph_id, node.node_id)
+                if node.graph_id != graph_id or node.node_id in nodes:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "task_state_store", "reason": "graph_inspection_node_identity_mismatch"},
+                    )
+                nodes[node.node_id] = TaskNodeInspection(
+                    node.node_id, node.status, node.error_code, node.safe_error_details, node.execution_id,
+                )
+            counts = Counter(node.status for node in nodes.values())
+            if counts != Counter(summary.counts):
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "task_state_store", "reason": "graph_summary_counts_differ"},
+                )
+            return TaskGraphInspection(
+                graph_id, _apply_graph_cancellation(header.status, summary.status(), counts),
+                tuple(nodes[key] for key in sorted(nodes)), _task_event_head(record),
+            )
+
+        return await self.state_store.read(read)
 
     async def graph_state(
         self,

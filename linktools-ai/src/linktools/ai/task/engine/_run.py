@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 
 from linktools.core import environ
+from linktools.types import MISSING, MissingType
 
+from ...core.defaults import DEFAULTS
 from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
 from ...errors import AIError, ErrorCode, ObservationError
 from ...task import (
@@ -66,7 +68,9 @@ class TaskGraphRun(Generic[AppT]):
     graph_id: str
     _principal: Principal
     _watch_tree: _ExecutionTreeWatcher
-    _model_refresh_interval_seconds: float = 1.0
+    _model_refresh_interval_seconds: float = DEFAULTS["task"]["model_refresh_interval_seconds"]
+    _stream_reconnect_attempts: int = DEFAULTS["task"]["stream_reconnect_attempts"]
+    _observation_close_timeout_seconds: float = DEFAULTS["stream"]["close_timeout_seconds"]
 
     async def budget_usage(self) -> BudgetUsage | None:
         """Read the budget shared by all graph nodes and their descendants."""
@@ -79,8 +83,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[False] = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo]: ...
 
     @overload
@@ -88,8 +92,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[True],
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphState]: ...
 
     @overload
@@ -97,38 +101,80 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]: ...
 
     async def wait(
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]:
         """Wait for an authoritative graph snapshot, optionally observing events.
 
         include_content selects raw node inputs in the result; include_event_content
         controls callback payloads only. Neither option reads node outputs.
+        Strict observation may reconnect from the last acknowledged cursor
+        after a transport failure, within the original wait budget.
         """
         if not isinstance(include_content, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        if close_timeout_seconds is MISSING:
+            close_timeout_seconds = self._observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
-        initial_ready = asyncio.Event()
-        outcome = await wait_for_result(
-            scope="task_graph", resource_id=self.graph_id,
-            waiter=lambda: self._graph.wait(self.graph_id, principal=self._principal),
-            watch=lambda ready: self._watch_prepared(cursor, include_event_content, ready, initial_ready),
-            on_event=on_event, cursor=cursor, timeout_seconds=timeout_seconds,
-            close_timeout_seconds=close_timeout_seconds,
-            raise_on_stream_error=raise_on_stream_error,
-            register=self._engine._register_observation, release=self._engine._release_observation,
-            finalize=lambda result, acknowledged: self._final_projection(acknowledged, include_event_content),
-            handover_ready=initial_ready,
-        )
+        if stream_reconnect_attempts is MISSING:
+            stream_reconnect_attempts = self._stream_reconnect_attempts if raise_on_stream_error else 0
+        if type(stream_reconnect_attempts) is not int or stream_reconnect_attempts < 0 or (
+            stream_reconnect_attempts and not raise_on_stream_error
+        ):
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "stream_reconnect_attempts"})
+
+        clock = asyncio.get_running_loop().time
+        deadline = None if timeout_seconds is None else clock() + timeout_seconds
+        remaining = timeout_seconds
+        for attempt in range(stream_reconnect_attempts + 1):
+            try:
+                initial_ready = asyncio.Event()
+                outcome = await wait_for_result(
+                    scope="task_graph", resource_id=self.graph_id,
+                    waiter=lambda: self._graph.wait(self.graph_id, principal=self._principal),
+                    watch=lambda ready: self._watch_prepared(cursor, include_event_content, ready, initial_ready),
+                    on_event=on_event, cursor=cursor, timeout_seconds=remaining,
+                    close_timeout_seconds=close_timeout_seconds,
+                    raise_on_stream_error=raise_on_stream_error,
+                    register=self._engine._register_observation, release=self._engine._release_observation,
+                    finalize=lambda result, acknowledged: self._final_projection(acknowledged, include_event_content),
+                    handover_ready=initial_ready,
+                )
+                break
+            except ObservationError as error:
+                if (
+                    not stream_reconnect_attempts or error.origin != "stream"
+                    or error.safe_details.get("phase") == "cleanup"
+                    or error.safe_details.get("cleanup_pending")
+                ):
+                    raise
+                delay = 0.25 * 2 ** min(attempt, 4)
+                if attempt < stream_reconnect_attempts and (
+                    deadline is None or clock() + delay < deadline
+                ):
+                    await asyncio.sleep(delay)
+                    remaining = None if deadline is None else deadline - clock()
+                    if remaining is None or remaining > 0:
+                        cursor = error.cursor
+                        continue
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={
+                        "phase": "task_graph_observer_reconnect",
+                        "graph_id": self.graph_id,
+                        "reason": "stream_retry_exhausted" if attempt == stream_reconnect_attempts else "wait_deadline",
+                        "reconnect_attempts": attempt,
+                    },
+                ) from error
         result = outcome.result if include_content else TaskGraphInfo.from_state(outcome.result)
         return WaitResult(result, outcome.cursor, outcome.observation_error)
 
@@ -1263,13 +1309,24 @@ class _CancelSettlement:
             return None
         self.phase = "readback"
         while not self.stopping and self.remaining():
-            self.state = await self.run._state()
+            try:
+                self.state = await self.run._state()
+            except AIError as error:
+                if error.code not in {
+                    ErrorCode.STORAGE_UNAVAILABLE, ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                }:
+                    raise
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={
+                        "phase": "cancel_settlement", "graph_id": self.run.graph_id,
+                        "reason": "state_read_failed", "cause_code": error.code.value,
+                    },
+                ) from error
             if not self.remaining():
                 return None
-            if self.state.status in {
-                TaskStatus.SUCCEEDED, TaskStatus.FAILED,
-                TaskStatus.CANCELLED, TaskStatus.BLOCKED,
-            }:
+            if self.state.settled:
                 return _state_result(self.state)
             await asyncio.sleep(min(0.05, self.remaining()))
         return None
@@ -1306,9 +1363,7 @@ class _CancelSettlement:
 
     def deadline_error(self) -> AIError:
         pending = self.task is not None and not self.task.done()
-        terminal = self.state is not None and self.state.status in {
-            TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED,
-        }
+        terminal = self.state is not None and self.state.settled
         reason = (
             "control_pending" if self.phase == "control" else
             "cleanup_pending" if terminal and pending else

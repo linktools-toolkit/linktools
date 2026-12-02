@@ -15,6 +15,7 @@ from linktools.ai.core import Principal, TaskStatus
 from linktools.ai.errors import AIError, ErrorCode, ObservationError
 from linktools.ai.evaluation.engine import EvaluationRun
 from linktools.ai.execution import TaskGraphRunEvent, TaskGraphProjection, TaskModelProjection
+from linktools.ai.core.defaults import DEFAULTS
 from linktools.ai.observe.cursors import (
     decode_evaluation_watch_cursor, decode_graph_watch_cursor, encode_graph_watch_cursor,
 )
@@ -42,6 +43,9 @@ class ObservationFixture:
     _namespace = "eval-watch"
 
     def __init__(self, members=(), completion="running"):
+        self._engine_owner = SimpleNamespace(
+            observation_close_timeout_seconds=DEFAULTS["stream"]["close_timeout_seconds"],
+        )
         self.members = list(members)
         self.completion = completion
         self.streams = []

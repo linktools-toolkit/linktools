@@ -132,6 +132,12 @@ _TERMINAL_TASK_STATUSES = frozenset(
 )
 
 
+def _graph_settled(
+    status: TaskStatus, nodes: "tuple[TaskNodeView | TaskNodeResult | TaskNodeInspection, ...]",
+) -> bool:
+    return status in _TERMINAL_TASK_STATUSES and all(node.status in _TERMINAL_TASK_STATUSES for node in nodes)
+
+
 @dataclass(frozen=True)
 class TaskResultRef(Generic[_ResultT]):
     """Stable reference to a retained successful Task result."""
@@ -890,6 +896,11 @@ class TaskGraphResult:
     node_results: "tuple[TaskNodeResult, ...]" = ()
 
     @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_results)
+
+    @property
     def wait_status(self) -> TaskStatus:
         return _wait_status(self.status, self.node_results)
 
@@ -1017,6 +1028,36 @@ class TaskNodeInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskNodeInspection:
+    """A node's status and safe diagnostics, without its definition."""
+
+    node_id: str
+    status: TaskStatus
+    error_code: str | None
+    safe_error_details: Mapping[str, JsonValue]
+    execution_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskGraphInspection:
+    """A read-only snapshot of graph and node outcomes, without task definitions."""
+
+    graph_id: str
+    status: TaskStatus
+    node_states: tuple[TaskNodeInspection, ...]
+    event_seq: int
+
+    @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_states)
+
+    @property
+    def wait_status(self) -> TaskStatus:
+        return _wait_status(self.status, self.node_states)
+
+
+@dataclass(frozen=True, slots=True)
 class TaskGraphInfo:
     """Safe public task graph view without raw node inputs."""
 
@@ -1025,6 +1066,11 @@ class TaskGraphInfo:
     nodes: tuple[TaskNodeInfo, ...]
     node_states: tuple[TaskNodeView, ...]
     event_seq: int = 0
+
+    @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_states)
 
     @property
     def wait_status(self) -> TaskStatus:
@@ -1049,6 +1095,11 @@ class TaskGraphState:
     nodes: "tuple[TaskNode[object], ...]"
     node_states: "tuple[TaskNodeView, ...]"
     event_seq: int = 0
+
+    @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_states)
 
     @property
     def wait_status(self) -> TaskStatus:
@@ -1122,6 +1173,7 @@ __all__ = [
     "TaskGraphAdmission",
     "TaskGraphHandle",
     "TaskGraphInfo",
+    "TaskGraphInspection",
     "TaskGraphLaunch",
     "TaskGraphLimits",
     "TaskGraphRequest",
@@ -1132,6 +1184,7 @@ __all__ = [
     "TaskLease",
     "TaskNode",
     "TaskNodeInfo",
+    "TaskNodeInspection",
     "TaskExpanderRef",
     "TaskNodeResult",
     "TaskNodeView",
@@ -1146,7 +1199,7 @@ __all__ = [
 
 def _wait_status(
     status: TaskStatus,
-    states: tuple[TaskNodeView | TaskNodeResult, ...] = (),
+    states: "tuple[TaskNodeView | TaskNodeResult | TaskNodeInspection, ...]" = (),
 ) -> TaskStatus:
     if status is not TaskStatus.RUNNING:
         return status

@@ -26,6 +26,7 @@ from ..agent import (
 from ._features import RuntimeFeatures, RuntimeFeaturesSource
 from ..execution.handle import ExecutionBinding
 from ..execution.tree import ExecutionTreeStreamer
+from ..core.defaults import DEFAULTS
 from ..core import (
     RunBudget,
     CorrelationData,
@@ -58,7 +59,7 @@ from .agent_execution import AgentExecutionPort
 from ._agent import Agent, Session
 from ..execution import Execution
 from ._agent_binding_resolver import _AgentBindingResolver
-from ..observe.stream import ObservationSession, await_stream_cleanup
+from ..observe.stream import ObservationSession, await_stream_cleanup, validate_timeout
 from ._domains import RuntimeAgents, RuntimeExecutions, RuntimeMetrics, RuntimeSessions
 from ..core import ExecutionContext
 from ..model import normalize_input_files
@@ -172,6 +173,8 @@ class Runtime(Generic[AppT]):
         self._context = ExecutionContext(None) if context is None else context
         self._features = features
         self._feature_source: RuntimeFeaturesSource[AppT] | None = None
+        self._defaults: Mapping[str, JsonValue] = MappingProxyType({})
+        self._observation_close_timeout_seconds = DEFAULTS["stream"]["close_timeout_seconds"]
         self._asset_sources: Mapping[str, "AssetStoreReader"] = MappingProxyType({})
         self._owned_assets: AssetCapability[AppT] | None = None
         self._metrics_dataset = metrics
@@ -280,6 +283,12 @@ class Runtime(Generic[AppT]):
                         wake_graph=self._wake_owned_graph,
                     )
                     self._asset_sources = MappingProxyType(dict(components.asset_sources))
+                    self._defaults = components.defaults
+                    stream = self._defaults.get("stream", {})
+                    assert isinstance(stream, dict)
+                    close_timeout = stream.get("close_timeout_seconds", DEFAULTS["stream"]["close_timeout_seconds"])
+                    validate_timeout(close_timeout, positive=True)
+                    self._observation_close_timeout_seconds = float(close_timeout)
                     if components.metric_control is not None:
                         components.metric_control.configure_runtime_dimensions(self.context.metric_dimensions)
                     self._bind_agent_components(
@@ -325,10 +334,18 @@ class Runtime(Generic[AppT]):
 
         async with self._close_lock:
             self._ensure_open()
+            defaults = self._defaults.get("task", {})
+            assert isinstance(defaults, dict)
             engine = TaskEngine(
                 *definitions, persistence=self._state, context=self.context,
                 authorization=self._authorization, metrics=self._metrics_dataset,
-                asset_sources=self._asset_sources,
+                asset_sources=self._asset_sources, observation_close_timeout_seconds=self._observation_close_timeout_seconds,
+                model_refresh_interval_seconds=defaults.get(
+                    "model_refresh_interval_seconds", DEFAULTS["task"]["model_refresh_interval_seconds"],
+                ),
+                stream_reconnect_attempts=defaults.get(
+                    "stream_reconnect_attempts", DEFAULTS["task"]["stream_reconnect_attempts"],
+                ),
             )
             self._task_engines[engine] = None
             engine.add_close_callback(self._release_task_engine)
@@ -439,6 +456,7 @@ class Runtime(Generic[AppT]):
             history=history, list_events=None if history is None else history.list_execution_events,
             retry=self._retry_execution, fork=self._fork_execution,
             share_tree_capture=type(tree_streamer) is ExecutionTreeStreamer,
+            observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
         self._agent_ready = True
 

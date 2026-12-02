@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Awaitable, Callable, Generic, TypeVar
 
 from pydantic import BaseModel
+from linktools.types import MISSING, MissingType
 from ..session import SessionContext
 from ..core import ExecutionMode, RunBudget, JsonValue, Page, Principal, ThinkingValue
 from ..observe import WaitResult
@@ -106,7 +107,7 @@ class Session(Generic[AppT]):
         timeout_seconds: "float | None" = None,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         include_event_content: bool = False,
-        close_timeout_seconds: float = 5.0,
+        close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> "WaitResult[ExecutionResult] | WaitResult[_NativeTurnResult]":
         """Run and wait; planning enables a capability, while include_event_content only controls observation."""
@@ -134,7 +135,7 @@ class Session(Generic[AppT]):
         timeout_seconds: "float | None" = None,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         include_event_content: bool = False,
-        close_timeout_seconds: float = 5.0,
+        close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> "WaitResult[ExecutionResult] | WaitResult[_NativeTurnResult]":
         """Execute plan mode with plan-safe tools and wait. This can call models and tools; it is not a dry run."""
@@ -207,7 +208,7 @@ class Session(Generic[AppT]):
         timeout_seconds: "float | None" = None,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         include_event_content: bool = False,
-        close_timeout_seconds: float = 5.0,
+        close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> "WaitResult[ExecutionResult] | WaitResult[_NativeTurnResult]":
         """Run and wait, optionally delivering a live callback.
@@ -215,6 +216,8 @@ class Session(Generic[AppT]):
         Native SQL sessions project metadata only. include_event_content has
         no effect without a callback and is rejected for native callbacks.
         """
+        if close_timeout_seconds is MISSING:
+            close_timeout_seconds = self._runtime._observation_close_timeout_seconds
         validate_wait(on_event, None, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
         from ._native_session import _NativeSessionTurn
@@ -462,10 +465,12 @@ class Agent(Generic[AppT]):
         input_context: ExecutionInputContext | None = None,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         include_event_content: bool = False,
-        close_timeout_seconds: float = 5.0,
+        close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> "WaitResult[ExecutionResult]":
         """Start an independent execution and wait for its result."""
+        if close_timeout_seconds is MISSING:
+            close_timeout_seconds = self._runtime._observation_close_timeout_seconds
         validate_wait(on_event, None, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
         execution = await self.start(
@@ -511,10 +516,12 @@ class Agent(Generic[AppT]):
         timeout_seconds: "float | None" = None,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         include_event_content: bool = False,
-        close_timeout_seconds: float = 5.0,
+        close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> "WaitResult[ExecutionResult]":
         """Execute an independent plan with plan-safe tools and wait."""
+        if close_timeout_seconds is MISSING:
+            close_timeout_seconds = self._runtime._observation_close_timeout_seconds
         validate_wait(on_event, None, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
         execution = await self.start_plan(

@@ -6,7 +6,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -16,6 +16,8 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.workspaces import WorkspaceBackend
 
 from ..asset import AssetStoreReader
+from ..core import JsonValue
+from ..core.defaults import DEFAULTS
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
@@ -134,6 +136,7 @@ class _RuntimeComponents:
     input_captures: InputCaptures
     memory_scope: str | None
     asset_sources: Mapping[str, AssetStoreReader]
+    defaults: Mapping[str, JsonValue] = field(default_factory=dict)
 
 
 class _AgentLifecycle:
@@ -224,10 +227,10 @@ async def compose_runtime_components(
     captured = None if source is None else await source.resolve()
     execution_defaults = {} if captured is None else captured.defaults.get("execution", {})
     assert isinstance(execution_defaults, dict)  # Resolution validates defaults namespaces.
-    auto_recover = execution_defaults.get("auto_recover", False)
+    auto_recover = execution_defaults.get("auto_recover", DEFAULTS["execution"]["auto_recover"])
     if not isinstance(auto_recover, bool):
         raise TypeError("execution.auto_recover must be bool")
-    execution_checkpoints = execution_defaults.get("checkpoints", False)
+    execution_checkpoints = execution_defaults.get("checkpoints", DEFAULTS["execution"]["checkpoints"])
     if not isinstance(execution_checkpoints, bool):
         raise TypeError("execution.checkpoints must be bool")
     step_contribution = None
@@ -245,13 +248,14 @@ async def compose_runtime_components(
 
     session_defaults = {} if captured is None else captured.defaults.get("session", {})
     assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
-    turn_phase_logging = session_defaults.get("phase_logging", False)
+    turn_phase_logging = session_defaults.get("phase_logging", DEFAULTS["session"]["phase_logging"])
     if not isinstance(turn_phase_logging, bool):
         raise TypeError("session.phase_logging must be bool")
 
     stream_defaults = {} if captured is None else captured.defaults.get("stream", {})
     assert isinstance(stream_defaults, dict)  # Resolution validates defaults namespaces.
-    output_preview_field = stream_defaults.get("output_preview_field")
+    live_buffer_max_bytes = stream_defaults.get("live_buffer_max_bytes", DEFAULTS["stream"]["live_buffer_max_bytes"])
+    output_preview_field = stream_defaults.get("output_preview_field", DEFAULTS["stream"]["output_preview_field"])
     if output_preview_field is not None and (not isinstance(output_preview_field, str) or not output_preview_field):
         raise ValueError("stream.output_preview_field must be a non-empty field name")
     selected_limits = PromptLimits() if captured is None else captured.limits
@@ -477,12 +481,13 @@ async def compose_runtime_components(
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
+            live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
             wake_graph=wake_graph,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
-        return components
+        return replace(components, defaults={} if captured is None else captured.defaults)
     except BaseException as primary_error:
         if owns_lifecycle:
             try:
@@ -652,6 +657,7 @@ async def _build_local_components(
     session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
+    live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
@@ -716,7 +722,7 @@ async def _build_local_components(
         stream_cache = (state.turn_stream
                         if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
                         else None)
-        live_broker = LiveExecutionEventBroker(shared=(
+        live_broker = LiveExecutionEventBroker(max_bytes=live_buffer_max_bytes, shared=(
             None if stream_cache is None else SharedStreamPublisher(
                 stream_cache, namespace, tenant_id,
             )

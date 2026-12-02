@@ -15,11 +15,11 @@ from ..capability import (
     tool_class_from_metadata,
 )
 from ..core import ImmutableJsonMapping, JsonValue, validate_agent_id
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..model import ModelBinding
 from ._model_resolver import _ModelResolver
 from ..spec import (
-    DEFAULT_AGENT_RETRIES,
     AgentSpec,
     RepositoryInstructions,
     AgentSpecCodec,
@@ -43,8 +43,8 @@ CapabilityFilter: TypeAlias = Callable[[AgentSpec, CapabilityContribution[object
 
 @dataclass(frozen=True)
 class _AgentDefaults:
-    tool_retries: int = DEFAULT_AGENT_RETRIES
-    output_retries: int = DEFAULT_AGENT_RETRIES
+    tool_retries: int = DEFAULTS["agent"]["tool_retries"]
+    output_retries: int = DEFAULTS["agent"]["output_retries"]
 
     def __post_init__(self) -> None:
         if self.tool_retries is None or self.output_retries is None:
@@ -77,7 +77,7 @@ class AgentCompiler:
         execution_settings = settings.get("execution", {})
         if not isinstance(execution_settings, dict):
             raise TypeError("execution defaults must be a JSON object")
-        self._retain_history = execution_settings.get("retain_history", False)
+        self._retain_history = execution_settings.get("retain_history", DEFAULTS["execution"]["retain_history"])
         if not isinstance(self._retain_history, bool):
             raise TypeError("execution.retain_history must be bool")
         self._repository_instructions = repository_instructions

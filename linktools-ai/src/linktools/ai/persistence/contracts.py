@@ -109,6 +109,7 @@ from ..task import (
     TaskGraphAdmission,
     TaskGraphSubmission,
     TaskSubmissionRef,
+    TaskGraphInspection,
     TaskGraphLaunch,
     TaskGraphState,
     TaskGraphView,
@@ -2094,6 +2095,10 @@ class OperationLedgerRepository(RuntimeRepository, Protocol):
 
 
 class TaskRepository(RuntimeRepository, Protocol):
+    async def inspect_graph_state(
+        self, graph_id: str, *, tenant_id: str
+    ) -> TaskGraphInspection | None: ...
+
     async def get_header(
         self, graph_id: str, *, tenant_id: str
     ) -> ResourceRef | None: ...

@@ -5,6 +5,7 @@
 from collections.abc import Mapping, Sequence
 
 from ..core import JsonValue
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ._contract import ModelBinding
 
@@ -17,10 +18,10 @@ def create_model_binding(
     model_settings: Mapping[str, JsonValue] | None = None,
     base_url: "str | None" = None,
     api_key: "str | None" = None,
-    max_retries: int = 2,
-    retry_delay: "int | float" = 1.0,
-    retry_max_delay: "int | float" = 60.0,
-    retry_backoff_factor: "int | float" = 2.0,
+    max_retries: int = DEFAULTS["model_transport"]["max_retries"],
+    retry_delay: "int | float" = DEFAULTS["model_transport"]["retry_delay"],
+    retry_max_delay: "int | float" = DEFAULTS["model_transport"]["retry_max_delay"],
+    retry_backoff_factor: "int | float" = DEFAULTS["model_transport"]["retry_backoff_factor"],
     context_window: "int | None" = None,
 ) -> ModelBinding:
     """Construct a binding without creating a client or resolving credentials.

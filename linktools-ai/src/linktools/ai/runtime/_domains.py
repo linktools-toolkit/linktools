@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar, cast, overload
+from linktools.types import MISSING, MissingType
 
 from ..session import SessionTurnNotice, SessionAdmission, SessionTurnAdmission, PublishedSessionTurn, SessionService, SessionContext, normalize_session_context
 from ..agent import AgentBindingContract
@@ -120,7 +121,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[False] = False,
     ) -> WaitResult[ExecutionResult]: ...
@@ -130,7 +131,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[True],
     ) -> WaitResult[ExecutionResult]: ...
@@ -140,7 +141,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent | ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool,
     ) -> WaitResult[ExecutionResult]: ...
@@ -149,7 +150,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool = False,
     ) -> WaitResult[ExecutionResult]:
@@ -505,7 +506,7 @@ class RuntimeSessions(Generic[AppT]):
         return await runner.start_session(
             session_id, agent_id=agent_id, prompt=prompt, principal=principal, namespace=runtime.namespace,
             tenant_id=runtime.tenant_id, app=runtime.app, authorization=runtime._authorization,
-            resolver=resolver, request_key=idempotency_key, limits=PromptLimits(),
+            resolver=resolver, request_key=idempotency_key, limits=runner.attachment_limits,
             event_sink=_discard_turn_emission, thinking=thinking, files=files, output=output,
             session_context=normalize_session_context(session_context), selected_binding=selected_binding,
             mode=mode, planning=planning, budget=budget,
@@ -557,7 +558,7 @@ class RuntimeSessions(Generic[AppT]):
         return await runner.recover_session_turn(
             SessionTurnKey(session_id, turn_id), principal=principal, namespace=runtime.namespace,
             tenant_id=runtime.tenant_id, app=runtime.app, authorization=runtime._authorization,
-            resolver=resolver, limits=PromptLimits(), event_sink=_discard_turn_emission,
+            resolver=resolver, limits=runner.attachment_limits, event_sink=_discard_turn_emission,
         )
 
     def observe_turn_session(

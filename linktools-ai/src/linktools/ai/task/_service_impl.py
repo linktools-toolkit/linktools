@@ -37,6 +37,7 @@ from ._graph import (
     RecoverGraphRequest,
     TaskGraph,
     TaskGraphAdmission,
+    TaskGraphInspection,
     TaskGraphLaunch,
     TaskGraphRequest,
     TaskGraphResult,
@@ -158,6 +159,10 @@ class _TaskRepository(Protocol):
         *,
         tenant_id: str,
     ) -> TaskGraphView | None: ...
+
+    async def inspect_graph_state(
+        self, graph_id: str, *, tenant_id: str
+    ) -> TaskGraphInspection | None: ...
 
     async def graph_state(
         self,
@@ -1749,6 +1754,27 @@ class DefaultTaskGraphService(TaskGraphService):
                     safe_details={"phase": "task_pending_cancel_operations", "reason": "pending_cancel_operation_mismatch"},
                 )
         return result
+
+    async def inspect_state(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+    ) -> TaskGraphInspection | None:
+        header = await self._persistence.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        await self._authorization.authorize(
+            principal, AuthorizationAction.TASK_READ,
+            header if header is not None else ResourceRef(ResourceKind.TASK_GRAPH, graph_id, principal.tenant_id),
+        )
+        if header is None:
+            return None
+        state = await self._persistence.tasks.inspect_graph_state(graph_id, tenant_id=principal.tenant_id)
+        if state is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_inspect_state", "reason": "graph_state_missing"},
+            )
+        return state
 
     async def inspect(
         self,

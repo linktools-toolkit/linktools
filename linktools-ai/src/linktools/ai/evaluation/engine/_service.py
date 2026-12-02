@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, TypeVar
 
 from linktools.core import environ
+from linktools.types import MISSING, MissingType
 from pydantic_ai.messages import BinaryContent
 
 from ...agent import AgentInputCaptureRef
@@ -186,16 +187,19 @@ class Evaluations:
         tenant_id: str = "default", context: ExecutionContext[AppT] | None = None,
         authorization: AuthorizationPolicy | None = None, metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = 1.0,
+        model_refresh_interval_seconds: float | MissingType = MISSING,
     ) -> AsyncIterator["Evaluations"]:
-        """Borrow an engine, or own standalone Task execution and its storage lifetime."""
+        """Borrow an engine, or own standalone Task execution and its storage lifetime.
+
+        Configure the model refresh interval on the TaskEngine when borrowing one.
+        """
         from ...task.engine import TaskEngine
 
         engine_context = None
         if engine is not None:
             if (definitions or storage is not None or namespace is not None or tenant_id != "default"
                     or context is not None or authorization is not None or metrics is not None
-                    or asset_sources is not None or model_refresh_interval_seconds != 1.0):
+                    or asset_sources is not None or model_refresh_interval_seconds is not MISSING):
                 raise ValueError("an existing engine cannot be combined with standalone engine options")
         else:
             engine_context = TaskEngine.open(
@@ -2025,9 +2029,11 @@ class EvaluationRun:
     async def wait(
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> WaitResult[EvaluationView]:
+        if close_timeout_seconds is MISSING:
+            close_timeout_seconds = self._evaluations._engine_owner.observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
 

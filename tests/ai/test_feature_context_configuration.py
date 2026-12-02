@@ -247,3 +247,36 @@ async def test_restored_history_ignores_source_routes_and_cache(tmp_path, monkey
             await history.result(execution_id, principal=principal)
         assert caught.value.code is ErrorCode.AUTHORIZATION_DENIED
     assert not source.exists()
+
+
+@pytest.mark.asyncio
+async def test_native_session_start_and_resume_use_configured_prompt_limits(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from linktools.ai.runtime._regenerable_turn import _SessionTurnStartReceipt
+
+    limits = PromptLimits(max_binary_input_parts=1, max_file_output_bytes=1024)
+    features = model_features(_FeatureModels(), RuntimeFeatures("native-limits", limits=limits))
+    features.agent("default", model="default", allow_tools=())
+    async with Runtime.open(
+        "native-limits", storage=PersistenceStorage.from_root(tmp_path), features=features,
+        authorization=Policy(),
+    ) as runtime:
+        runner = runtime.sessions._turn_runner
+        start = AsyncMock(return_value=_SessionTurnStartReceipt("turn", False))
+        resume = AsyncMock(return_value=True)
+        monkeypatch.setattr(runner, "start_session", start)
+        monkeypatch.setattr(runner, "recover_session_turn", resume)
+
+        handle = await runtime.sessions.start_turn(
+            "session", "hello", agent="default", principal=runtime.default_principal,
+            idempotency_key="request",
+        )
+        assert await runtime.sessions.recover_turn(
+            "session", handle.key.turn_id, principal=runtime.default_principal, mode="resume",
+        )
+        effective = runtime.sessions.turn_attachment_limits
+        assert effective.max_binary_input_parts == 1
+        assert effective.max_file_output_bytes == 1024
+        assert start.await_args.kwargs["limits"] is effective
+        assert resume.await_args.kwargs["limits"] is effective

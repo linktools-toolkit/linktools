@@ -98,3 +98,16 @@ async def test_standalone_evaluation_retries_owned_engine_close_after_context_fa
     await evaluations.close()
     assert not engine.persistence.ready
     assert evaluations._closed
+
+
+@pytest.mark.asyncio
+async def test_borrowed_evaluation_rejects_an_explicit_standalone_refresh_interval() -> None:
+    async with TaskEngine.open(
+        storage=PersistenceStorage.in_memory(), namespace="evaluation-borrowed-refresh",
+        model_refresh_interval_seconds=2.5,
+    ) as engine:
+        async with Evaluations.open(engine):
+            assert engine.model_refresh_interval_seconds == 2.5
+        with pytest.raises(ValueError, match="cannot be combined with standalone engine options"):
+            async with Evaluations.open(engine, model_refresh_interval_seconds=1.0):
+                pytest.fail("an explicit refresh interval must not be silently ignored")

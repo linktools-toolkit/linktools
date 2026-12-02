@@ -1875,7 +1875,7 @@ async def restore_snapshot(
         facts = tuple(decode_fact(value) for value in raw_facts)
         operations = tuple(decode_operation(value) for value in raw_operations)
         sequences = _decode_snapshot_sequences(raw_sequences)
-        validate_snapshot_domain(
+        missing_task_summaries = validate_snapshot_domain(
             namespace=namespace,
             tenant_id=tenant_id,
             domain=domain,
@@ -1911,6 +1911,12 @@ async def restore_snapshot(
                         },
                     )
                 closure.mark(native_root.store_key, native_root.slices)
+        if missing_task_summaries:
+            records = tuple(
+                missing_task_summaries[record.key].attach(record)
+                if record.key in missing_task_summaries else record
+                for record in records
+            )
         decoded_domains[domain] = (
             records,
             facts,

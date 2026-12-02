@@ -93,3 +93,152 @@ def test_removed_retry_keywords_have_no_alias(name):
     with pytest.raises(TypeError):
         AgentCompiler(models={"default": create_model_binding(api='openai', model="gpt-test")},
                       candidates=(), agents={}, **{name: 3})
+
+
+@pytest.mark.asyncio
+async def test_task_feature_defaults_apply_to_runtime_bound_engines(monkeypatch):
+    from linktools.ai import Runtime
+    from linktools.ai.core import TaskStatus
+    from linktools.ai.errors import AIError, ErrorCode, ObservationError
+    from linktools.types import MISSING
+    from linktools.ai.observe import WaitResult
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.task import TaskGraphInfo, TaskGraphState
+    from linktools.ai.task.engine import _run
+
+    features = RuntimeFeatures(defaults={"task": {
+        "model_refresh_interval_seconds": 2.5, "stream_reconnect_attempts": 1,
+    }})
+    async with Runtime.open("task-defaults", storage=PersistenceStorage.in_memory(), features=features) as runtime:
+        engine = await runtime.tasks.bind()
+        assert engine.model_refresh_interval_seconds == 2.5
+
+        async def inspect(graph_id, *, principal):
+            return TaskGraphInfo(graph_id, TaskStatus.PENDING, (), ())
+
+        monkeypatch.setattr(engine._graph_service, "inspect", inspect)
+        graph = await engine.get("graph")
+        attempts = []
+
+        async def observe(**kwargs):
+            attempts.append(kwargs["cursor"])
+            if kwargs["cursor"] is None:
+                raise ObservationError("stream", cursor="acked")
+            return WaitResult(TaskGraphState("graph", TaskStatus.SUCCEEDED, (), ()), "acked")
+
+        monkeypatch.setattr(_run, "wait_for_result", observe)
+        await graph.wait(raise_on_stream_error=True)
+        assert attempts == [None, "acked"]
+        attempts.clear()
+        await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=MISSING)
+        assert attempts == [None, "acked"]
+
+        attempts.clear()
+        with pytest.raises(ObservationError):
+            await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=0)
+        assert attempts == [None]
+
+        with pytest.raises(AIError) as caught:
+            await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=None)
+        assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+
+
+@pytest.mark.asyncio
+async def test_stream_feature_default_is_shared_and_explicit_timeout_wins(monkeypatch):
+    from linktools.ai import Runtime
+    from linktools.ai.core import TaskStatus
+    from linktools.ai.errors import AIError, ErrorCode
+    from linktools.types import MISSING
+    from linktools.ai.evaluation.engine import EvaluationRun
+    from linktools.ai.evaluation.engine import _service as evaluation_service
+    from linktools.ai.execution import handle
+    from linktools.ai.observe import WaitResult
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.task import TaskGraphInfo, TaskGraphState
+    from linktools.ai.task.engine import _run
+
+    async def wait_for_result(**kwargs):
+        return WaitResult(TaskGraphState("graph", TaskStatus.SUCCEEDED, (), ()), None)
+
+    seen = []
+
+    async def observe(**kwargs):
+        seen.append((kwargs["scope"], kwargs["close_timeout_seconds"]))
+        return await wait_for_result(**kwargs)
+
+    for module in (_run, handle, evaluation_service):
+        monkeypatch.setattr(module, "wait_for_result", observe)
+    features = RuntimeFeatures(defaults={"stream": {"close_timeout_seconds": 2.0}})
+    async with Runtime.open("stream-defaults", storage=PersistenceStorage.in_memory(), features=features) as runtime:
+        engine = await runtime.tasks.bind()
+
+        async def inspect(graph_id, *, principal):
+            return TaskGraphInfo(graph_id, TaskStatus.PENDING, (), ())
+
+        monkeypatch.setattr(engine._graph_service, "inspect", inspect)
+        graph = await engine.get("graph")
+        evaluation = EvaluationRun(await runtime.evaluations.bind(engine), "evaluation", runtime.default_principal)
+        execution = runtime._execution_handle("execution", runtime.default_principal)
+        for observer in (graph, execution, evaluation):
+            await observer.wait()
+            await observer.wait(close_timeout_seconds=0.5)
+            await observer.wait(close_timeout_seconds=MISSING)
+            for value in (None, "default"):
+                with pytest.raises(AIError) as caught:
+                    await observer.wait(close_timeout_seconds=value)
+                assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+
+    assert seen == [
+        ("task_graph", 2.0), ("task_graph", 0.5), ("task_graph", 2.0),
+        ("execution", 2.0), ("execution", 0.5), ("execution", 2.0),
+        ("evaluation", 2.0), ("evaluation", 0.5), ("evaluation", 2.0),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [False, 0, None, "5"])
+async def test_stream_default_requires_positive_seconds(value):
+    from linktools.ai import Runtime
+    from linktools.ai.errors import AIError, ErrorCode
+    from linktools.ai.persistence import PersistenceStorage
+
+    features = RuntimeFeatures(defaults={"stream": {"close_timeout_seconds": value}})
+    with pytest.raises(AIError) as caught:
+        async with Runtime.open("invalid-stream-default", storage=PersistenceStorage.in_memory(), features=features):
+            pytest.fail("invalid feature defaults must not open a ready Runtime")
+    assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+
+
+@pytest.mark.asyncio
+async def test_shared_builtin_defaults_do_not_leak_runtime_overrides():
+    from linktools.types import MISSING
+
+    from linktools.ai import Runtime
+    from linktools.ai.core.defaults import DEFAULTS
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.task.engine import TaskEngine
+
+    assert isinstance(DEFAULTS, dict)
+    assert DEFAULTS["task"] == {"model_refresh_interval_seconds": 1.0, "stream_reconnect_attempts": 0}
+    assert DEFAULTS["stream"]["close_timeout_seconds"] == 5.0
+
+    features = RuntimeFeatures(defaults={
+        "task": {"model_refresh_interval_seconds": 2.5},
+        "stream": {"close_timeout_seconds": 2.0},
+    })
+    async with (
+        Runtime.open("configured", storage=PersistenceStorage.in_memory(), features=features) as configured,
+        Runtime.open("unconfigured", storage=PersistenceStorage.in_memory()) as unconfigured,
+        TaskEngine.open(
+            storage=PersistenceStorage.in_memory(), namespace="standalone",
+            model_refresh_interval_seconds=MISSING, observation_close_timeout_seconds=MISSING,
+            stream_reconnect_attempts=MISSING,
+        ) as standalone,
+    ):
+        configured_engine = await configured.tasks.bind()
+        assert configured_engine.model_refresh_interval_seconds == 2.5
+        assert configured_engine.observation_close_timeout_seconds == 2.0
+
+        for engine in (await unconfigured.tasks.bind(), standalone):
+            assert engine.model_refresh_interval_seconds == DEFAULTS["task"]["model_refresh_interval_seconds"]
+            assert engine.observation_close_timeout_seconds == DEFAULTS["stream"]["close_timeout_seconds"]

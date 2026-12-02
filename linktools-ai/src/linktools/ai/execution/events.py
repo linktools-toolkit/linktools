@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from linktools.core import environ
+from linktools.types import MISSING, MissingType
 
 from ..core import (
     AuthorizationAction,
@@ -28,6 +29,7 @@ from ..core import (
     ResourceRef,
     TenantAuthorizationPolicy,
 )
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..storage import StreamBatch
 from ..execution.stream import (
@@ -44,7 +46,6 @@ if TYPE_CHECKING:
     from ..storage import StreamBackend
 
 _logger = environ.get_logger("ai.execution.event")
-_DEFAULT_BUFFER_BYTES = 1024 * 1024
 _QUEUE_LIMIT = 256
 _TERMINAL_EVENT_TYPES = frozenset(
     {
@@ -297,9 +298,13 @@ class _LiveSubscription:
 
 
 class LiveExecutionEventBroker:
-    def __init__(self, *, max_bytes: int = _DEFAULT_BUFFER_BYTES, shared: SharedStreamPublisher | None = None) -> None:
-        if max_bytes < 1:
-            raise ValueError("live broker buffer must be positive")
+    def __init__(
+        self, *, max_bytes: int | MissingType = MISSING, shared: SharedStreamPublisher | None = None,
+    ) -> None:
+        if max_bytes is MISSING:
+            max_bytes = DEFAULTS["stream"]["live_buffer_max_bytes"]
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("live broker buffer must be a positive integer")
         self._shared = shared
         self._max_bytes = max_bytes
         self._buffers: dict[str, deque[tuple[ExecutionDelta | _LiveEvent, int]]] = {}

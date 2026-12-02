@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Validate logical Runtime snapshot identities and cross-domain references."""
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import cast
@@ -251,8 +252,8 @@ def validate_snapshot_domain(
     facts: tuple[StoredFact, ...],
     operations: tuple[StoredOperation, ...],
     sequences: Mapping[bytes, int],
-) -> None:
-    """Reject physical identities that cannot represent the decoded v1 facts."""
+) -> dict[bytes, _TaskSummary]:
+    """Validate snapshot facts and derive summaries missing from archived Task graphs."""
     _validate_turn_snapshot(records, namespace=namespace, tenant_id=tenant_id)
     records_by_key, values = _decode_snapshot_records(domain, records)
 
@@ -270,18 +271,28 @@ def validate_snapshot_domain(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "snapshot_validation", "reason": "snapshot_domain_wire_decode_failed"},
         ) from error
+    missing_summaries: dict[bytes, _TaskSummary] = {}
     if domain is PersistenceDomain.TASK:
+        states_by_graph: dict[str, list[TaskNodeView]] = defaultdict(list)
+        definitions_by_parent: dict[bytes | None, list[TaskNode]] = defaultdict(list)
+        for record in records:
+            value = values[record.key]
+            if isinstance(value, TaskNodeView):
+                states_by_graph[value.graph_id].append(value)
+            elif record.kind == "task_node_definition":
+                definitions_by_parent[record.parent_key].append(value)
         for record in records:
             if record.kind != "task_graph":
                 continue
+            graph = values[record.key]
+            definition_parent = parent_key(namespace, tenant_id, domain.value, "task_node_definition", "graph", (graph.graph_id,))
+            states = tuple(states_by_graph.get(graph.graph_id, ()))
+            definitions = tuple(definitions_by_parent.get(definition_parent, ()))
             summary = _TaskSummary.read(record)
             if summary is None:
-                continue
-            graph = values[record.key]
-            states = tuple(value for value in values.values() if isinstance(value, TaskNodeView) and value.graph_id == graph.graph_id)
-            definition_parent = parent_key(namespace, tenant_id, domain.value, "task_node_definition", "graph", (graph.graph_id,))
-            definitions = tuple(values[item.key] for item in records if item.kind == "task_node_definition" and item.parent_key == definition_parent)
-            summary.validate(states, definitions)
+                missing_summaries[record.key] = _TaskSummary.build(states, definitions)
+            else:
+                summary.validate(states, definitions)
     _validate_trace_events(domain, facts, values)
     for record in records:
         if record.kind in _TURN_RECORD_KINDS:
@@ -340,6 +351,7 @@ def validate_snapshot_domain(
             },
         )
 
+    return missing_summaries
 
 def validate_snapshot_references(
     records: Mapping[PersistenceDomain, tuple[StoredRecord, ...]],

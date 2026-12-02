@@ -28,7 +28,8 @@ AppT = TypeVar("AppT")
 class TraceCapability(AbstractCapability[AgentContext[AppT]]):
     """Retain model, transcript and tool evidence without enabling recovery.
 
-    Omitted batch timing resolves to 128 entries and 3 seconds at construction.
+    Runtime supplies defaults for omitted batch timing. A standalone declaration
+    uses the built-in Trace defaults.
     A borrowed write buffer supports optional batch publication. Without one,
     batch observation boundaries await publication. Terminal mode retains observations
     until Runtime seals the final tail or a required safety boundary publishes them.
@@ -53,6 +54,7 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
         self._record_http_bodies = record_http_bodies
         if not isinstance(commit, CommitPolicy) or commit.mode not in {"sync", "batch", "terminal"}:
             raise ValueError("Trace requires sync, batch or terminal commit")
+        self._declared_commit = commit
         self._commit = commit.resolve_batch(
             batch_size=DEFAULT_TRACE_BATCH_SIZE, flush_interval=DEFAULT_TRACE_FLUSH_INTERVAL,
         )
@@ -65,6 +67,15 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
     @property
     def commit(self) -> CommitPolicy:
         return self._commit
+
+    def with_commit_defaults(self, *, batch_size: int, flush_interval: float) -> TraceCapability[AppT]:
+        """Resolve omitted timing without modifying the reusable declaration."""
+        commit = self._declared_commit.resolve_batch(batch_size=batch_size, flush_interval=flush_interval)
+        if commit == self._commit:
+            return self
+        resolved = copy(self)
+        resolved._commit = commit
+        return resolved
 
     def bind(
         self, service: AbstractCapability[AgentContext[AppT]], *,

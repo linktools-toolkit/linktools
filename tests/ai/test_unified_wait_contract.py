@@ -223,6 +223,8 @@ class _Bundle:
         self.engine = object.__new__(TaskEngine)
         self.engine._persistence = persistence
         self.engine._model_refresh_interval_seconds = 1.0
+        self.engine._stream_reconnect_attempts = 0
+        self.engine._observation_close_timeout_seconds = 5.0
         self.engine._release_persistence = persistence.bind_task_engine()
         self.engine._owner = self.engine
         self.engine._evaluation_borrowers = {}
@@ -428,7 +430,7 @@ async def test_convenience_wait_arguments_are_validated_before_start(owner, meth
         starts.append((args, kwargs))
         raise AssertionError("invalid wait options must not start an execution")
 
-    runtime = SimpleNamespace(_agent_execution_port=lambda *_args, derivations=(), observed_binding=None: SimpleNamespace(start=start))
+    runtime = SimpleNamespace(_observation_close_timeout_seconds=5.0, _agent_execution_port=lambda *_args, derivations=(), observed_binding=None: SimpleNamespace(start=start))
     handle = Agent(runtime, "agent", 1) if owner == "agent" else Session(runtime, "agent", 1, "session")
     with pytest.raises(AIError) as raised:
         await getattr(handle, method)("prompt", **invalid)
@@ -454,6 +456,7 @@ async def test_convenience_wait_preserves_container_and_all_options(owner, metho
         return SimpleNamespace(wait=wait)
 
     runtime = SimpleNamespace(
+        _observation_close_timeout_seconds=5.0,
         _agent_execution_port=lambda *_args, derivations=(), observed_binding=None: SimpleNamespace(start=start),
         sessions=SimpleNamespace(_uses_turn_sessions=False),
     )
