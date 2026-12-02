@@ -211,13 +211,16 @@ async def test_stream_default_requires_positive_seconds(value):
 
 @pytest.mark.asyncio
 async def test_shared_builtin_defaults_do_not_leak_runtime_overrides():
+    from linktools.types import MISSING
+
     from linktools.ai import Runtime
-    from linktools.ai.core.defaults import (
-        DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
-        DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-    )
+    from linktools.ai.core.defaults import DEFAULTS
     from linktools.ai.persistence import PersistenceStorage
     from linktools.ai.task.engine import TaskEngine
+
+    assert isinstance(DEFAULTS, dict)
+    assert DEFAULTS["task"] == {"model_refresh_interval_seconds": 1.0, "stream_reconnect_attempts": 0}
+    assert DEFAULTS["stream"]["close_timeout_seconds"] == 5.0
 
     features = RuntimeFeatures(defaults={
         "task": {"model_refresh_interval_seconds": 2.5},
@@ -226,12 +229,16 @@ async def test_shared_builtin_defaults_do_not_leak_runtime_overrides():
     async with (
         Runtime.open("configured", storage=PersistenceStorage.in_memory(), features=features) as configured,
         Runtime.open("unconfigured", storage=PersistenceStorage.in_memory()) as unconfigured,
-        TaskEngine.open(storage=PersistenceStorage.in_memory(), namespace="standalone") as standalone,
+        TaskEngine.open(
+            storage=PersistenceStorage.in_memory(), namespace="standalone",
+            model_refresh_interval_seconds=MISSING, observation_close_timeout_seconds=MISSING,
+            stream_reconnect_attempts=MISSING,
+        ) as standalone,
     ):
         configured_engine = await configured.tasks.bind()
         assert configured_engine.model_refresh_interval_seconds == 2.5
         assert configured_engine.observation_close_timeout_seconds == 2.0
 
         for engine in (await unconfigured.tasks.bind(), standalone):
-            assert engine.model_refresh_interval_seconds == DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS
-            assert engine.observation_close_timeout_seconds == DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+            assert engine.model_refresh_interval_seconds == DEFAULTS["task"]["model_refresh_interval_seconds"]
+            assert engine.observation_close_timeout_seconds == DEFAULTS["stream"]["close_timeout_seconds"]

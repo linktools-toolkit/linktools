@@ -25,7 +25,7 @@ from pydantic_ai.messages import BinaryContent
 from ...agent import AgentInputCaptureRef
 
 from ...asset import AssetStoreReader, AssetVersionRef
-from ...core.defaults import DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS
+from ...core.defaults import DEFAULTS
 from ...core import (
     AuthorizationAction, AuthorizationPolicy, CursorPayload, CursorSigner, HmacCursorSigner,
     ExecutionContext, ExecutionStatus, IdempotencyStatus, JsonValue, Page, Principal,
@@ -188,7 +188,7 @@ class Evaluations:
         tenant_id: str = "default", context: ExecutionContext[AppT] | None = None,
         authorization: AuthorizationPolicy | None = None, metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+        model_refresh_interval_seconds: float | MissingType = MISSING,
     ) -> AsyncIterator["Evaluations"]:
         """Borrow an engine, or own standalone Task execution and its storage lifetime."""
         from ...task.engine import TaskEngine
@@ -197,7 +197,9 @@ class Evaluations:
         if engine is not None:
             if (definitions or storage is not None or namespace is not None or tenant_id != "default"
                     or context is not None or authorization is not None or metrics is not None
-                    or asset_sources is not None or model_refresh_interval_seconds != DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS):
+                    or asset_sources is not None or model_refresh_interval_seconds not in (
+                        MISSING, DEFAULTS["task"]["model_refresh_interval_seconds"],
+                    )):
                 raise ValueError("an existing engine cannot be combined with standalone engine options")
         else:
             engine_context = TaskEngine.open(

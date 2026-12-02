@@ -13,7 +13,7 @@ from typing import Literal, overload, TYPE_CHECKING, Awaitable, Callable, Generi
 
 from pydantic import BaseModel
 from linktools.types import MISSING, MissingType
-from ..core.defaults import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+from ..core.defaults import DEFAULTS
 from ..core import BudgetUsage, RunBudget, JsonValue, Page, Principal, ThinkingValue
 from ..errors import AIError, ErrorCode, ObservationError
 from .stream import SharedStreamEvent
@@ -67,7 +67,7 @@ class ExecutionBinding:
     retry: Callable[..., Awaitable[Execution[object]]] | None = None
     fork: Callable[..., Awaitable[Execution[object]]] | None = None
     share_tree_capture: bool = False
-    observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+    observation_close_timeout_seconds: float = DEFAULTS["stream"]["close_timeout_seconds"]
     model_progress: ModelProgress = field(default_factory=ModelProgress, compare=False, repr=False)
 
 

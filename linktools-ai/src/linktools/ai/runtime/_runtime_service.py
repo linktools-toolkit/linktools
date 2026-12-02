@@ -26,11 +26,7 @@ from ..agent import (
 from ._features import RuntimeFeatures, RuntimeFeaturesSource
 from ..execution.handle import ExecutionBinding
 from ..execution.tree import ExecutionTreeStreamer
-from ..core.defaults import (
-    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
-    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
-)
+from ..core.defaults import DEFAULTS
 from ..core import (
     RunBudget,
     CorrelationData,
@@ -178,7 +174,7 @@ class Runtime(Generic[AppT]):
         self._features = features
         self._feature_source: RuntimeFeaturesSource[AppT] | None = None
         self._defaults: Mapping[str, JsonValue] = MappingProxyType({})
-        self._observation_close_timeout_seconds = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+        self._observation_close_timeout_seconds = DEFAULTS["stream"]["close_timeout_seconds"]
         self._asset_sources: Mapping[str, "AssetStoreReader"] = MappingProxyType({})
         self._owned_assets: AssetCapability[AppT] | None = None
         self._metrics_dataset = metrics
@@ -290,7 +286,7 @@ class Runtime(Generic[AppT]):
                     self._defaults = components.defaults
                     stream = self._defaults.get("stream", {})
                     assert isinstance(stream, dict)
-                    close_timeout = stream.get("close_timeout_seconds", DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS)
+                    close_timeout = stream.get("close_timeout_seconds", DEFAULTS["stream"]["close_timeout_seconds"])
                     validate_timeout(close_timeout, positive=True)
                     self._observation_close_timeout_seconds = float(close_timeout)
                     if components.metric_control is not None:
@@ -345,10 +341,10 @@ class Runtime(Generic[AppT]):
                 authorization=self._authorization, metrics=self._metrics_dataset,
                 asset_sources=self._asset_sources, observation_close_timeout_seconds=self._observation_close_timeout_seconds,
                 model_refresh_interval_seconds=defaults.get(
-                    "model_refresh_interval_seconds", DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+                    "model_refresh_interval_seconds", DEFAULTS["task"]["model_refresh_interval_seconds"],
                 ),
                 stream_reconnect_attempts=defaults.get(
-                    "stream_reconnect_attempts", DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
+                    "stream_reconnect_attempts", DEFAULTS["task"]["stream_reconnect_attempts"],
                 ),
             )
             self._task_engines[engine] = None

@@ -1,13 +1,30 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Built-in defaults shared by Runtime and standalone SDK entry points."""
+"""Built-in application defaults, using the RuntimeFeatures namespace layout."""
 
-DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS = 5.0
-DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS = 1.0
-DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS = 0
+from typing import Final
 
-__all__ = [
-    "DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS",
-    "DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS",
-    "DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS",
-]
+DEFAULTS: Final = {
+    "agent": {
+        "tool_retries": 3,
+        "output_retries": 3,
+    },
+    "execution": {
+        "auto_recover": False,
+        "checkpoints": False,
+        "retain_history": False,
+    },
+    "session": {
+        "phase_logging": False,
+    },
+    "stream": {
+        "close_timeout_seconds": 5.0,
+        "output_preview_field": None,
+    },
+    "task": {
+        "model_refresh_interval_seconds": 1.0,
+        "stream_reconnect_attempts": 0,
+    },
+}
+
+__all__ = ["DEFAULTS"]

@@ -17,6 +17,7 @@ from pydantic_ai.workspaces import WorkspaceBackend
 
 from ..asset import AssetStoreReader
 from ..core import JsonValue
+from ..core.defaults import DEFAULTS
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
@@ -226,10 +227,10 @@ async def compose_runtime_components(
     captured = None if source is None else await source.resolve()
     execution_defaults = {} if captured is None else captured.defaults.get("execution", {})
     assert isinstance(execution_defaults, dict)  # Resolution validates defaults namespaces.
-    auto_recover = execution_defaults.get("auto_recover", False)
+    auto_recover = execution_defaults.get("auto_recover", DEFAULTS["execution"]["auto_recover"])
     if not isinstance(auto_recover, bool):
         raise TypeError("execution.auto_recover must be bool")
-    execution_checkpoints = execution_defaults.get("checkpoints", False)
+    execution_checkpoints = execution_defaults.get("checkpoints", DEFAULTS["execution"]["checkpoints"])
     if not isinstance(execution_checkpoints, bool):
         raise TypeError("execution.checkpoints must be bool")
     step_contribution = None
@@ -247,13 +248,13 @@ async def compose_runtime_components(
 
     session_defaults = {} if captured is None else captured.defaults.get("session", {})
     assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
-    turn_phase_logging = session_defaults.get("phase_logging", False)
+    turn_phase_logging = session_defaults.get("phase_logging", DEFAULTS["session"]["phase_logging"])
     if not isinstance(turn_phase_logging, bool):
         raise TypeError("session.phase_logging must be bool")
 
     stream_defaults = {} if captured is None else captured.defaults.get("stream", {})
     assert isinstance(stream_defaults, dict)  # Resolution validates defaults namespaces.
-    output_preview_field = stream_defaults.get("output_preview_field")
+    output_preview_field = stream_defaults.get("output_preview_field", DEFAULTS["stream"]["output_preview_field"])
     if output_preview_field is not None and (not isinstance(output_preview_field, str) or not output_preview_field):
         raise ValueError("stream.output_preview_field must be a non-empty field name")
     selected_limits = PromptLimits() if captured is None else captured.limits

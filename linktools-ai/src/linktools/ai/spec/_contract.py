@@ -21,9 +21,10 @@ from ..core import (
     normalize_thinking,
     validate_logical_id,
 )
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 
-DEFAULT_AGENT_RETRIES = 3
+DEFAULT_AGENT_RETRIES = DEFAULTS["agent"]["tool_retries"]
 
 
 _SELECTOR_SAFE_BYTES = frozenset(

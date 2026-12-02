@@ -13,11 +13,7 @@ from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 from linktools.core import environ
 from linktools.types import MISSING, MissingType
 
-from ...core.defaults import (
-    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
-    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
-)
+from ...core.defaults import DEFAULTS
 from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
 from ...errors import AIError, ErrorCode, ObservationError
 from ...task import (
@@ -72,9 +68,9 @@ class TaskGraphRun(Generic[AppT]):
     graph_id: str
     _principal: Principal
     _watch_tree: _ExecutionTreeWatcher
-    _model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS
-    _stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS
-    _observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+    _model_refresh_interval_seconds: float = DEFAULTS["task"]["model_refresh_interval_seconds"]
+    _stream_reconnect_attempts: int = DEFAULTS["task"]["stream_reconnect_attempts"]
+    _observation_close_timeout_seconds: float = DEFAULTS["stream"]["close_timeout_seconds"]
 
     async def budget_usage(self) -> BudgetUsage | None:
         """Read the budget shared by all graph nodes and their descendants."""

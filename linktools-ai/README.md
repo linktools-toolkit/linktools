@@ -144,9 +144,11 @@ Task observer reconnect applies to strict stream observation
 (`raise_on_stream_error=True`); an explicit zero turns reconnect off for that wait.
 The stream close timeout is a cleanup budget, not an execution deadline. It
 applies to Runtime-bound execution, session, task and evaluation observers.
-Runtime and standalone entry points share the built-in values in
-`linktools.ai.core.defaults`. Runtime feature overrides are scoped to one Runtime;
-standalone engines can still be configured directly.
+Runtime and standalone entry points read the same namespaced dictionary,
+`linktools.ai.core.defaults.DEFAULTS`. For example,
+`DEFAULTS["task"]["stream_reconnect_attempts"]` shows the SDK's built-in value.
+Treat this dictionary as a reference; override it per Runtime with
+`RuntimeFeatures(defaults=...)` or pass options to a standalone engine.
 For the cleanup timeout and reconnect count, omit the argument or pass
 `linktools.types.MISSING` to inherit the default. `None` is not a numeric setting.
 Keep authorization, backend resources, per-run budgets, and durable graph

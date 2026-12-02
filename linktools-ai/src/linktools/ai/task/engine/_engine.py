@@ -12,13 +12,11 @@ from copy import copy
 from contextlib import aclosing, asynccontextmanager
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
+from linktools.types import MISSING, MissingType
+
 from ...asset import AssetStoreReader
 from ...execution.handle import ExecutionBinding
-from ...core.defaults import (
-    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
-    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
-)
+from ...core.defaults import DEFAULTS
 from ...core import (AuthorizationPolicy, CorrelationData, ExecutionContext, PrincipalKind, PromptLimits, ToolEffects,
     TenantAuthorizationPolicy, canonical_sha256, overlay_correlation, principal_identity_payload, validate_idempotency_key, validate_tenant_id)
 from ...persistence import Persistence, PersistenceDomain, PersistenceStorage
@@ -98,9 +96,9 @@ class TaskEngine(Generic[AppT]):
         authorization: AuthorizationPolicy | None = None,
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-        stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
-        observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+        model_refresh_interval_seconds: float | MissingType = MISSING,
+        stream_reconnect_attempts: int | MissingType = MISSING,
+        observation_close_timeout_seconds: float | MissingType = MISSING,
     ) -> None:
         if not isinstance(persistence, Persistence) or not persistence.ready:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -108,6 +106,12 @@ class TaskEngine(Generic[AppT]):
             raise TypeError("context must be ExecutionContext")
         if metrics is not None and not isinstance(metrics, MetricRecorderProvider):
             raise TypeError("metrics must be MetricRecorderProvider or None")
+        if model_refresh_interval_seconds is MISSING:
+            model_refresh_interval_seconds = DEFAULTS["task"]["model_refresh_interval_seconds"]
+        if stream_reconnect_attempts is MISSING:
+            stream_reconnect_attempts = DEFAULTS["task"]["stream_reconnect_attempts"]
+        if observation_close_timeout_seconds is MISSING:
+            observation_close_timeout_seconds = DEFAULTS["stream"]["close_timeout_seconds"]
         if (isinstance(model_refresh_interval_seconds, bool)
                 or not isinstance(model_refresh_interval_seconds, (int, float))
                 or not math.isfinite(model_refresh_interval_seconds)
@@ -260,9 +264,9 @@ class TaskEngine(Generic[AppT]):
         authorization: AuthorizationPolicy | None = None,
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
-        stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
-        observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+        model_refresh_interval_seconds: float | MissingType = MISSING,
+        stream_reconnect_attempts: int | MissingType = MISSING,
+        observation_close_timeout_seconds: float | MissingType = MISSING,
     ) -> AsyncIterator["TaskEngine[AppT]"]:
         """Borrow supplied persistence or own storage explicitly opened here."""
         owned = persistence is None
