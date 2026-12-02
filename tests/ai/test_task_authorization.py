@@ -187,3 +187,51 @@ async def test_wait_timeout_includes_graph_authorization(stage: str) -> None:
         await asyncio.wait_for(service.wait(_GRAPH_ID, principal=_PRINCIPAL, timeout_seconds=0.01), 1)
     assert caught.value.code is ErrorCode.TASK_WAIT_TIMEOUT
     assert interrupted.is_set()
+
+
+@pytest.mark.asyncio
+async def test_inspect_state_distinguishes_absence_only_after_authorization() -> None:
+    events = []
+    service = DefaultTaskGraphService(
+        SimpleNamespace(tasks=_Headers(None, events)),
+        _Authorization(events, None),
+    )
+    assert await service.inspect_state(_GRAPH_ID, principal=_PRINCIPAL) is None
+    assert events == [
+        ("header", _GRAPH_ID, "tenant"),
+        ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ,
+         ResourceRef(ResourceKind.TASK_GRAPH, _GRAPH_ID, "tenant")),
+    ]
+    denial = AIError(ErrorCode.AUTHORIZATION_DENIED)
+    service = DefaultTaskGraphService(
+        SimpleNamespace(tasks=_Headers(_HEADER, [])),
+        _Authorization([], denial),
+    )
+    with pytest.raises(AIError) as caught:
+        await service.inspect_state(_GRAPH_ID, principal=_PRINCIPAL)
+    assert caught.value is denial
+
+
+@pytest.mark.asyncio
+async def test_inspect_state_projects_metadata_without_returning_inputs() -> None:
+    from linktools.ai.task import TaskGraphState, TaskNode, TaskNodeView
+
+    events = []
+    repo = _Headers(_HEADER, events)
+
+    async def graph_state(graph_id, *, tenant_id):
+        events.append(("state", graph_id, tenant_id))
+        return TaskGraphState(graph_id, TaskStatus.RUNNING,
+            (TaskNode("node", input={"private": "value"}),),
+            (TaskNodeView(graph_id, "node", (), TaskStatus.PENDING, None, 0, None, None, None, None),))
+
+    repo.graph_state = graph_state
+    service = DefaultTaskGraphService(SimpleNamespace(tasks=repo), _Authorization(events, None))
+    view = await service.inspect_state(_GRAPH_ID, principal=_PRINCIPAL)
+    assert view is not None and view.status is TaskStatus.RUNNING and not view.settled
+    assert view.nodes[0].node_id == "node" and not hasattr(view.nodes[0], "input")
+    assert events == [
+        ("header", _GRAPH_ID, "tenant"),
+        ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),
+        ("state", _GRAPH_ID, "tenant"),
+    ]

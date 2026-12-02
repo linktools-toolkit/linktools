@@ -20,6 +20,7 @@ from ._graph import (
     RecoverGraphRequest,
     TaskInputSupplyRequest,
     TaskGraphHandle,
+    TaskGraphInfo,
     TaskGraphLaunch,
     TaskGraph,
     TaskGraphRequest,
@@ -51,6 +52,13 @@ class TaskEffectResolutionRequest:
 
 
 class TaskGraphQueryService(Protocol):
+    async def inspect_state(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+    ) -> TaskGraphInfo | None: ...
+
     async def inspect(
         self,
         graph_id: str,

@@ -1263,13 +1263,24 @@ class _CancelSettlement:
             return None
         self.phase = "readback"
         while not self.stopping and self.remaining():
-            self.state = await self.run._state()
+            try:
+                self.state = await self.run._state()
+            except AIError as error:
+                if error.code not in {
+                    ErrorCode.STORAGE_UNAVAILABLE, ErrorCode.STORAGE_COMMIT_UNKNOWN,
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                }:
+                    raise
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={
+                        "phase": "cancel_settlement", "graph_id": self.run.graph_id,
+                        "reason": "state_read_failed", "cause_code": error.code.value,
+                    },
+                ) from error
             if not self.remaining():
                 return None
-            if self.state.status in {
-                TaskStatus.SUCCEEDED, TaskStatus.FAILED,
-                TaskStatus.CANCELLED, TaskStatus.BLOCKED,
-            }:
+            if self.state.settled:
                 return _state_result(self.state)
             await asyncio.sleep(min(0.05, self.remaining()))
         return None
@@ -1306,9 +1317,7 @@ class _CancelSettlement:
 
     def deadline_error(self) -> AIError:
         pending = self.task is not None and not self.task.done()
-        terminal = self.state is not None and self.state.status in {
-            TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED,
-        }
+        terminal = self.state is not None and self.state.settled
         reason = (
             "control_pending" if self.phase == "control" else
             "cleanup_pending" if terminal and pending else

@@ -59,6 +59,7 @@ from ...task import (
     TaskExpander,
     TaskExpanderRef,
     TaskGraph,
+    TaskGraphInfo,
     TaskGraphLimits,
     TaskGraphResult,
     TaskNode,
@@ -647,6 +648,18 @@ class TaskEngine(Generic[AppT]):
         return await self._graph_service.cancel_submission(
             submission, principal=self._resolve_principal(principal),
             idempotency_key=idempotency_key,
+        )
+
+    async def inspect(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal | None = None,
+    ) -> TaskGraphInfo | None:
+        """Inspect an authorized graph without opening a run or activating its tasks."""
+        self._ensure_open()
+        return await self._graph_service.inspect_state(
+            graph_id, principal=self._resolve_principal(principal),
         )
 
     async def get(

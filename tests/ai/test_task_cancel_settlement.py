@@ -425,3 +425,42 @@ async def test_budget_expired_before_scheduling_does_not_start_activation() -> N
         assert not bundle.engine._cancel_settlements
     finally:
         await bundle.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_requires_terminal_nodes_even_with_terminal_graph() -> None:
+    from linktools.ai.task import TaskNode, TaskNodeView
+
+    bundle = await _Bundle.create()
+    try:
+        node = TaskNodeView("graph", "node", (), TaskStatus.RUNNING, None, 0, None, None, None, None)
+
+        async def cancel(graph_id, request, *, admission_guard=None):
+            if admission_guard is not None:
+                admission_guard()
+            bundle.graph.result = TaskGraphState(graph_id, TaskStatus.CANCELLED, (TaskNode("node"),), (node,), 1)
+
+        bundle.graph.cancel = cancel
+        with pytest.raises(AIError) as caught:
+            await bundle.graph_run.cancel(settle_timeout_seconds=0.05)
+        assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert caught.value.safe_details["reason"] == "deadline_nonterminal"
+    finally:
+        await bundle.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_cannot_claim_terminal_outcome_when_readback_fails() -> None:
+    bundle = await _Bundle.create()
+    try:
+        async def failed_state(graph_id, *, principal):
+            raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
+
+        bundle.graph.state = failed_state
+        with pytest.raises(AIError) as caught:
+            await bundle.graph_run.cancel(idempotency_key="control", settle_timeout_seconds=1)
+        assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert caught.value.safe_details["reason"] == "state_read_failed"
+        assert caught.value.safe_details["cause_code"] == ErrorCode.STORAGE_UNAVAILABLE.value
+    finally:
+        await bundle.close()

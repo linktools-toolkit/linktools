@@ -37,6 +37,7 @@ from ._graph import (
     RecoverGraphRequest,
     TaskGraph,
     TaskGraphAdmission,
+    TaskGraphInfo,
     TaskGraphLaunch,
     TaskGraphRequest,
     TaskGraphResult,
@@ -1749,6 +1750,27 @@ class DefaultTaskGraphService(TaskGraphService):
                     safe_details={"phase": "task_pending_cancel_operations", "reason": "pending_cancel_operation_mismatch"},
                 )
         return result
+
+    async def inspect_state(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+    ) -> TaskGraphInfo | None:
+        header = await self._persistence.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        await self._authorization.authorize(
+            principal, AuthorizationAction.TASK_READ,
+            header if header is not None else ResourceRef(ResourceKind.TASK_GRAPH, graph_id, principal.tenant_id),
+        )
+        if header is None:
+            return None
+        state = await self._persistence.tasks.graph_state(graph_id, tenant_id=principal.tenant_id)
+        if state is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_inspect_state", "reason": "graph_state_missing"},
+            )
+        return TaskGraphInfo.from_state(state)
 
     async def inspect(
         self,

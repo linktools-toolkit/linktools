@@ -132,6 +132,12 @@ _TERMINAL_TASK_STATUSES = frozenset(
 )
 
 
+def _graph_settled(
+    status: TaskStatus, nodes: "tuple[TaskNodeView | TaskNodeResult, ...]",
+) -> bool:
+    return status in _TERMINAL_TASK_STATUSES and all(node.status in _TERMINAL_TASK_STATUSES for node in nodes)
+
+
 @dataclass(frozen=True)
 class TaskResultRef(Generic[_ResultT]):
     """Stable reference to a retained successful Task result."""
@@ -890,6 +896,11 @@ class TaskGraphResult:
     node_results: "tuple[TaskNodeResult, ...]" = ()
 
     @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_results)
+
+    @property
     def wait_status(self) -> TaskStatus:
         return _wait_status(self.status, self.node_results)
 
@@ -1027,6 +1038,11 @@ class TaskGraphInfo:
     event_seq: int = 0
 
     @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_states)
+
+    @property
     def wait_status(self) -> TaskStatus:
         return _wait_status(self.status, self.node_states)
 
@@ -1049,6 +1065,11 @@ class TaskGraphState:
     nodes: "tuple[TaskNode[object], ...]"
     node_states: "tuple[TaskNodeView, ...]"
     event_seq: int = 0
+
+    @property
+    def settled(self) -> bool:
+        """Whether the graph and every node have a terminal outcome."""
+        return _graph_settled(self.status, self.node_states)
 
     @property
     def wait_status(self) -> TaskStatus:
