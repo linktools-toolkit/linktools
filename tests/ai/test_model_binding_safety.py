@@ -129,3 +129,23 @@ async def test_model_transport_retry_stops_after_stream_entry(
     else:
         await request()
         assert provider.attempts == 2
+
+
+@pytest.mark.parametrize("api", ["openai", "openai-responses", "anthropic"])
+def test_model_transport_builtins_preserve_explicit_policy_and_binding_contract(api):
+    from linktools.ai.core.defaults import DEFAULTS
+
+    binding = create_model_binding(api=api, model="test-model")
+    settings = DEFAULTS["model_transport"]
+    assert (
+        binding.max_retries, binding.retry_delay,
+        binding.retry_max_delay, binding.retry_backoff_factor,
+    ) == (settings["max_retries"], settings["retry_delay"],
+          settings["retry_max_delay"], settings["retry_backoff_factor"])
+    explicit = create_model_binding(
+        api=api, model="test-model", max_retries=0, retry_delay=0,
+        retry_max_delay=3, retry_backoff_factor=1,
+    )
+    assert explicit.max_retries == 0 and explicit.retry_delay == 0
+    assert explicit.retry_max_delay == 3 and explicit.retry_backoff_factor == 1
+    assert explicit.contract == binding.contract

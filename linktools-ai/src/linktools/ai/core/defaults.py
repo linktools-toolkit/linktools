@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Built-in application defaults, using the RuntimeFeatures namespace layout."""
+"""Built-in SDK defaults; Runtime overrides apply only to Runtime-owned options."""
 
 from typing import Final
 
@@ -13,6 +13,12 @@ DEFAULTS: Final = {
         "auto_recover": False,
         "checkpoints": False,
         "retain_history": False,
+    },
+    "model_transport": {
+        "max_retries": 2,
+        "retry_delay": 1.0,
+        "retry_max_delay": 60.0,
+        "retry_backoff_factor": 2.0,
     },
     "session": {
         "phase_logging": False,

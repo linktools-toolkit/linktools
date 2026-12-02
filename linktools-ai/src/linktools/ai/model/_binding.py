@@ -20,6 +20,7 @@ from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.usage import RequestUsage
 
 from ..core import ImmutableJsonMapping, JsonValue
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ._contract import ModelBinding
 from ._errors import _is_context_window_error, _is_quota_error
@@ -39,10 +40,10 @@ class _ProviderModelBinding:
     model: str
     base_url: "str | None" = None
     api_key: "str | None" = field(default=None, repr=False, compare=False)
-    max_retries: int = 2
-    retry_delay: "int | float" = 1.0
-    retry_max_delay: "int | float" = 60.0
-    retry_backoff_factor: "int | float" = 2.0
+    max_retries: int = DEFAULTS["model_transport"]["max_retries"]
+    retry_delay: "int | float" = DEFAULTS["model_transport"]["retry_delay"]
+    retry_max_delay: "int | float" = DEFAULTS["model_transport"]["retry_max_delay"]
+    retry_backoff_factor: "int | float" = DEFAULTS["model_transport"]["retry_backoff_factor"]
 
     context_window: int | None = None
     model_settings: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
@@ -258,8 +259,8 @@ class _RetryingModel(WrapperModel):
         max_retries: int,
         retry_delay: "int | float",
         *,
-        retry_max_delay: "int | float" = 60.0,
-        retry_backoff_factor: "int | float" = 2.0,
+        retry_max_delay: "int | float" = DEFAULTS["model_transport"]["retry_max_delay"],
+        retry_backoff_factor: "int | float" = DEFAULTS["model_transport"]["retry_backoff_factor"],
         input_binding: ModelBinding | None = None,
     ) -> None:
         super().__init__(wrapped)

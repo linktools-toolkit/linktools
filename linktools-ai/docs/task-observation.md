@@ -42,6 +42,8 @@ read-only graph status check. It returns `TaskGraphInspection` with graph and
 node status, safe node diagnostics, execution IDs, and the event sequence; authorized absence
 returns `None`. This path does not activate the graph or fetch task definitions,
 inputs, or output bodies. Use `run.state()` for definition metadata.
+Snapshot restore derives the graph summary if the archive omits it; inspection
+does not lazily reconstruct it from definitions.
 
 `WaitResult[T]` contains only `result`, `cursor`, and `observation_error`.
 The result never changes shape based on whether `on_event` is supplied:

@@ -94,3 +94,39 @@ async def test_snapshot_restore_rejects_disagreeing_submission_digest_before_wri
                                            object_store=objects, root=restored, limits=_LIMITS)
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
     assert not restored.exists()
+
+
+@pytest.mark.asyncio
+async def test_snapshot_without_graph_summary_restores_lightweight_inspection(tmp_path: Path) -> None:
+    from linktools.ai.core import TaskStatus
+    from linktools.ai.task.engine import TaskEngine
+
+    objects = InMemoryObjectStore("snapshots")
+    reference, submission = await _snapshot(tmp_path / "source", objects, phase="admitted")
+    manifest = json.loads(await read_object(objects, reference.key, expected_digest=reference.digest,
+                                          expected_size=reference.size))
+    records = manifest["domains"]["task"]["records"]
+    for index, item in enumerate(records):
+        if item["kind"] == "task_graph":
+            record = decode_record(item)
+            data = dict(record.data)
+            del data["task_summary"]
+            records[index] = encode_record(replace(record, data=data))
+            break
+    else:
+        pytest.fail("snapshot has no graph")
+    payload = canonical_json_bytes(manifest)
+    digest = hashlib.sha256(payload).hexdigest()
+    key = "legacy/" + digest
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield payload
+
+    await objects.put(key, chunks(), expected_size=len(payload), expected_digest=digest)
+    restored = tmp_path / "restored"
+    await Persistence.restore_snapshot(ObjectRef(objects.store_id, key, digest, len(payload)),
+                                       object_store=objects, root=restored, limits=_LIMITS)
+    async with Persistence.open("structured-identity", storage=PersistenceStorage.from_root(restored), tenant_id="tenant") as state:
+        async with TaskEngine.open(persistence=state) as engine:
+            view = await engine.inspect("structured", principal=submission.ref.principal)
+            assert view is not None and view.status is TaskStatus.PENDING and not view.settled

@@ -147,12 +147,15 @@ applies to Runtime-bound execution, session, task and evaluation observers.
 `stream.live_buffer_max_bytes` sets the process-local Execution replay buffer
 budget; the default is 1 MiB. It does not change shared stream retention.
 `trace.batch_size` and `trace.flush_interval` fill omitted batch timing on
-Runtime Trace declarations; explicit commit timing takes precedence.
+Trace declarations for independent Runtime executions; explicit commit timing
+takes precedence. Native Session Trace staging does not use these batch options.
 Runtime and standalone entry points read the same namespaced dictionary,
 `linktools.ai.core.defaults.DEFAULTS`. For example,
 `DEFAULTS["task"]["stream_reconnect_attempts"]` shows the SDK's built-in value.
 Treat this dictionary as a reference; override it per Runtime with
 `RuntimeFeatures(defaults=...)` or pass options to a standalone engine.
+The `model_transport` section describes standalone binding defaults; override
+those on `create_model_binding`, not on a Runtime that borrows the binding.
 For the cleanup timeout and reconnect count, omit the argument or pass
 `linktools.types.MISSING` to inherit the default. `None` is not a numeric setting.
 Keep authorization, backend resources, per-run budgets, and durable graph
