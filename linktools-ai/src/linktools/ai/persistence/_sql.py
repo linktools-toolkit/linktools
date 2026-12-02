@@ -2557,7 +2557,8 @@ class _SqlTransaction:
         from sqlalchemy import insert
 
         table = self._table(owners[0])
-        rows = _record_insert_rows(owners[0], sorted(values, key=lambda value: value.key), self._store_key)
+        rows = _record_insert_rows(owners[0], sorted(values, key=lambda value: value.key), self._store_key,
+                                   dialect=self._context.dialect.name)
         projected = any(column in rows[0] for column in CONTENT_REFERENCE_COLUMNS.get(owners[0], ()))
         batch_size = (_GROUP_RECORD_BIND_BUDGET // len(rows[0])
                       if projected and self._context.dialect.name == "sqlite" else len(rows))
@@ -2627,7 +2628,8 @@ class _SqlTransaction:
                 raise ValueError("insert_immutable_records contains duplicate keys")
             for record in values:
                 validate_record_identity(record)
-            prepared = _record_insert_rows(owners[0], values, self._store_key)
+            prepared = _record_insert_rows(owners[0], values, self._store_key,
+                                           dialect=self._context.dialect.name)
             batch_size = _IMMUTABLE_RECORD_BATCH_SIZE
             if self._context.dialect.name == "sqlite":
                 batch_size = min(batch_size, _GROUP_RECORD_BIND_BUDGET // len(prepared[0]))
@@ -2759,7 +2761,9 @@ class _SqlTransaction:
         from sqlalchemy import and_, bindparam, case, literal, or_, update
 
         table = self._table(owners[0])
-        prepared = tuple(record_owner_values(owners[0], _record_values(value.record)) for value in ordered)
+        mysql_state_blob = self._context.dialect.name == "mysql" and table.name == "ai_state_records"
+        prepared = tuple(record_owner_values(owners[0], _record_values(value.record, mysql_state_blob=mysql_state_blob))
+                         for value in ordered)
         columns = ("state", "scan_kind", "storage_revision", "lease_owner", "lease_fence",
                    "lease_expires_at", "payload_json", "payload_bytes",
                    *(column for column in CONTENT_REFERENCE_COLUMNS.get(owners[0], ())
@@ -3888,7 +3892,18 @@ class _SqlTransaction:
         )
 
 
-def _record_values(record: StoredRecord) -> dict[str, object]:
+_MYSQL_STATE_BLOB_MAX_BYTES = 65_535
+
+
+def _record_values(record: StoredRecord, *, mysql_state_blob: bool = False) -> dict[str, object]:
+    payload = record.payload_bytes
+    if mysql_state_blob and payload is not None and len(payload) > _MYSQL_STATE_BLOB_MAX_BYTES:
+        raise AIError(
+            ErrorCode.STORAGE_PAYLOAD_TOO_LARGE,
+            "MySQL State binary payload exceeds the BLOB capacity",
+            safe_details={"phase": "state_record_write", "column": "payload_bytes",
+                          "size_bytes": len(payload), "max_bytes": _MYSQL_STATE_BLOB_MAX_BYTES},
+        )
     data = dict(record.data)
     if record.kind == "execution" and record_owner_table(record.key) == "ai_execution_records":
         stored_data, references = pack_execution_references(data)
@@ -3921,8 +3936,12 @@ def _record_values(record: StoredRecord) -> dict[str, object]:
     return values
 
 
-def _record_insert_rows(owner: str, records: Sequence[StoredRecord], store_key: bytes) -> list[dict[str, object]]:
-    rows = [{**record_owner_values(owner, _record_values(record)), "store_key": store_key}
+def _record_insert_rows(
+    owner: str, records: Sequence[StoredRecord], store_key: bytes, *, dialect: str | None = None,
+) -> list[dict[str, object]]:
+    mysql_state_blob = dialect == "mysql" and owner == "ai_state_records"
+    rows = [{**record_owner_values(owner, _record_values(record, mysql_state_blob=mysql_state_blob)),
+             "store_key": store_key}
             for record in records]
     if owner == "ai_execution_records":
         for row in rows:

@@ -51,8 +51,8 @@ async def test_mysql_text_sort_key_keeps_both_long_prefix_rows_in_byte_order(_my
             await provision_database(engine)
             await store.initialize()
             prefix = b"\x00" + b"\xff" * 600
-            first = replace(_record(2), kind="sample", sort_key=prefix + b"\x00")
-            second = replace(_record(1), kind="sample", sort_key=prefix + b"\xff")
+            first = replace(_record(1), kind="sample", sort_key=prefix + b"\x00")
+            second = replace(_record(2), kind="sample", sort_key=prefix + b"\xff")
             await store.mutate(lambda tx: tx.insert_records((second, first)))
             async def read(query):
                 return await store.read(lambda tx: tx.list_records(query))

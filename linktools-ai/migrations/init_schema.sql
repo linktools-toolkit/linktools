@@ -18,7 +18,7 @@ CREATE TABLE ai_state_records (
 	lease_fence BIGINT NOT NULL COMMENT 'Monotonic fencing token for the current durable record lease.' DEFAULT 0,
 	lease_expires_at DATETIME(6) NULL COMMENT 'Database-authoritative expiry time of the current durable lease.',
 	payload_json JSON NOT NULL COMMENT 'Canonical domain JSON object.',
-	payload_bytes LONGBLOB NULL COMMENT 'Optional binary content body owned by this record; ordinary domain state remains JSON.',
+	payload_bytes BLOB NULL COMMENT 'Optional binary content body owned by this record; ordinary domain state remains JSON.',
 	key_locator CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Single SHA-256 lookup projection of the complete key; raw identity must also match.',
 	scope_locator CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL COMMENT 'Single SHA-256 lookup projection of the complete scope_key; raw identity must also match.',
 	parent_locator CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL COMMENT 'Single SHA-256 lookup projection of the complete parent_key; raw identity must also match.',

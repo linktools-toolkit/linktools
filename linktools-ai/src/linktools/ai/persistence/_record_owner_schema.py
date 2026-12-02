@@ -132,7 +132,8 @@ def build_record_owner_table(metadata: "MetaData", *, name: str, comment: str) -
                 "Canonical domain JSON object."
             ),
         ),
-        Column("payload_bytes", sql_blob(), nullable=True,
+        Column("payload_bytes", LargeBinary().with_variant(mysql.BLOB(), "mysql")
+               if name == "ai_state_records" else sql_blob(), nullable=True,
                comment="Optional binary content body owned by this record; ordinary domain state remains JSON."),
         Column("key_locator", sql_sha256(), nullable=False,
                comment="Single SHA-256 lookup projection of the complete key; raw identity must also match."),
