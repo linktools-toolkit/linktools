@@ -3,7 +3,7 @@
 """Polling evaluation reports does not publish durable report artifacts."""
 
 from linktools.ai.persistence import Persistence
-from linktools.ai.task.engine import TaskEngine
+from linktools.ai.task.engine import TaskEngine, TaskGraphRun
 from linktools.ai.evaluation.engine import Evaluations
 
 from pathlib import Path
@@ -55,7 +55,23 @@ async def test_repeated_report_previews_preserve_state_and_objects(
             (item.key, item.digest, item.size)
             async for item in persistence_35.object_store(PersistenceDomain.EVALUATION).list_objects()
         }
-        previews = [await run.preview_report() for _ in range(3)]
+        scorer_graphs = {
+            intent.submission.graph.graph_id
+            for intent in before_record.intents if intent.scorer_slot_id is not None
+        }
+        assert scorer_graphs
+        full_graph_reads = []
+        read_state = TaskGraphRun.state
+
+        async def track_state(self, *, include_content=False):
+            if self.graph_id in scorer_graphs and include_content:
+                full_graph_reads.append(self.graph_id)
+            return await read_state(self, include_content=include_content)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(TaskGraphRun, "state", track_state)
+            previews = [await run.preview_report() for _ in range(3)]
+        assert not full_graph_reads
         assert await records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id) == before_record
         assert await records.state_store.read(
             lambda transaction: transaction.list_records(RecordQuery(kind="evaluation_report"))
@@ -90,3 +106,19 @@ async def test_repeated_report_previews_preserve_state_and_objects(
                 with pytest.raises(AIError) as denied:
                     await report()
                 assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
+
+        authorize = TenantAuthorizationPolicy.authorize
+
+        async def deny_scorer_graph(
+            self: TenantAuthorizationPolicy, principal: Principal,
+            action: AuthorizationAction, resource: ResourceRef,
+        ) -> None:
+            if action is AuthorizationAction.TASK_READ and resource.id in scorer_graphs:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            await authorize(self, principal, action, resource)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(TenantAuthorizationPolicy, "authorize", deny_scorer_graph)
+            with pytest.raises(AIError) as denied:
+                await run.preview_report()
+            assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED

@@ -1118,14 +1118,16 @@ class Evaluations:
             target_usage[item.trial.trial_id] = evidence.usage_complete
         scorer_usage = {scorer.slot_id: {item.trial.trial_id: True for item in trials} for scorer in record.manifest.scorers}
         for intent in record.intents:
-            if intent.scorer_slot_id is not None:
-                state = await self._graph_state(intent, principal)
-                if state is not None:
-                    revisions[f"graph:{state.graph_id}"] = state.event_seq
-                    blocked |= state.status is TaskStatus.RECOVERY_REQUIRED
-                    summary = await self._history.graph_usage(state.graph_id, principal=principal)
-                    _, complete = await self._model_usage(summary, principal)
-                    scorer_usage[intent.scorer_slot_id][intent.trial.trial_id] = complete
+            if intent.scorer_slot_id is None or not intent.confirmed:
+                continue
+            state = await self._engine_owner.inspect(intent.submission.graph.graph_id, principal=principal)
+            if state is None:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            revisions[f"graph:{state.graph_id}"] = state.event_seq
+            blocked |= state.status is TaskStatus.RECOVERY_REQUIRED
+            summary = await self._history.graph_usage(state.graph_id, principal=principal)
+            _, complete = await self._model_usage(summary, principal)
+            scorer_usage[intent.scorer_slot_id][intent.trial.trial_id] = complete
         cutoff = EvaluationReadCutoff(experiment_id, record.manifest_digest, revisions,
             score_selections=tuple(ScoreSelection(scorer.slot_id, dimension.name, experiment_id)
                 for scorer in record.manifest.scorers for dimension in scorer.dimensions),
