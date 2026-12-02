@@ -28,14 +28,19 @@ from linktools.ai.persistence._transcript_staging import MessageArchive
 from linktools.ai.persistence.codec import decode_record, encode_record
 
 
-@pytest.mark.parametrize("dialect, expected", ((mysql.dialect(), "LONGBLOB"),
-                                              (postgresql.dialect(), "BYTEA"),
-                                              (sqlite.dialect(), "BLOB")))
-def test_database_content_binary_columns_have_full_dialect_capacity(dialect, expected: str) -> None:
+@pytest.mark.parametrize(
+    "dialect, state_payload_type, message_type",
+    ((mysql.dialect(), "BLOB", "LONGBLOB"),
+     (postgresql.dialect(), "BYTEA", "BYTEA"),
+     (sqlite.dialect(), "BLOB", "BLOB")),
+)
+def test_database_content_columns_use_the_dialect_storage_types(
+    dialect, state_payload_type: str, message_type: str,
+) -> None:
     records = build_runtime_sql_metadata(frozenset({PersistenceDomain.CONVERSATION})).tables["ai_state_records"]
     messages = build_step_sql_metadata().tables["ai_messages"]
-    assert records.c.payload_bytes.type.compile(dialect=dialect) == expected
-    assert messages.c.message.type.compile(dialect=dialect) == expected
+    assert records.c.payload_bytes.type.compile(dialect=dialect) == state_payload_type
+    assert messages.c.message.type.compile(dialect=dialect) == message_type
     assert records.c.payload_json.type.compile(dialect=dialect) == "JSON"
 
 

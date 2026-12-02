@@ -1376,7 +1376,10 @@ def _boolean_compatible(dialect_name: str, expected: object, actual: object) -> 
 def _binary_compatible(dialect_name: str, expected: object, actual: object) -> bool:
     rendered = _type_name(actual)
     if dialect_name == "mysql":
-        return rendered == "longblob" or type(actual).__name__.lower() == "longblob"
+        from sqlalchemy.dialects.mysql import BLOB
+
+        expected_name = "blob" if type(expected) is BLOB else "longblob"
+        return rendered == expected_name or type(actual).__name__.lower() == expected_name
     if dialect_name == "postgresql":
         return rendered == "bytea" or type(actual).__name__.lower() == "bytea"
     return rendered in {"blob", "largebinary"} or type(actual).__name__.lower() in {

@@ -34,6 +34,7 @@ from ._content_reference_projection import (
     tool_content_reference_values, unpack_execution_references,
 )
 from ._record_owner import EXECUTION_SHELL_KIND, RECORD_OWNER_TABLES, record_owner_table, record_owner_edge, record_owner_names, record_owner_rows, record_owner_values, record_owner_columns, record_scan_kinds
+from ._state_sort_sql import binary_sort_key
 from ._schema import build_runtime_sql_metadata
 from ._record_cache import StateRecordCache
 from ._turn_sql_schema import TURN_REQUEST_MAX_BYTES, unoccupied_turn_route
@@ -2471,7 +2472,7 @@ class _SqlTransaction:
             body_keys = tuple(validate_record_key(item.key) for item in requests if item.content_slots & slot)
             if not metadata_keys and not body_keys:
                 continue
-            identity = current.c.sort_key if field is None else self._archive_link(current.c.payload_json, field)
+            identity = binary_sort_key(current.c.sort_key) if field is None else self._archive_link(current.c.payload_json, field)
             if metadata_keys:
                 branches.append(select(literal("archive_sequence").label("kind"), identity.label("identity")).where(
                     current_scope, _keys_match(current.c.key, metadata_keys),
@@ -2485,7 +2486,7 @@ class _SqlTransaction:
                     node.c.store_key == self._store_key, _key_matches(node.c.scope_key, scope_key),
                     node.c.kind == "archive_sequence",
                     node.c.scan_kind == literal("k:archive_sequence", literal_execute=True), node.c.sort_prefix == func.substr(identity, 1, 128),
-                    node.c.sort_key == identity,
+                    binary_sort_key(node.c.sort_key) == identity,
                 ))
             branches.append(select(literal("archive_content").label("kind"),
                                    self._archive_link(node.c.payload_json, "content").label("identity"))
@@ -2501,7 +2502,7 @@ class _SqlTransaction:
                     targets.c.store_key == self._store_key, _key_matches(targets.c.scope_key, scope_key),
                     targets.c.kind == keys.c.kind, targets.c.scan_kind == literal("k:", literal_execute=True) + keys.c.kind,
                     targets.c.sort_prefix == func.substr(keys.c.identity, 1, 128),
-                    targets.c.sort_key == keys.c.identity,
+                    binary_sort_key(targets.c.sort_key) == keys.c.identity,
                 )))
                 selections.append(lookup)
         # Direct content addresses already identify their physical owner. Do not
@@ -2556,7 +2557,8 @@ class _SqlTransaction:
         from sqlalchemy import insert
 
         table = self._table(owners[0])
-        rows = _record_insert_rows(owners[0], sorted(values, key=lambda value: value.key), self._store_key)
+        rows = _record_insert_rows(owners[0], sorted(values, key=lambda value: value.key), self._store_key,
+                                   dialect=self._context.dialect.name)
         projected = any(column in rows[0] for column in CONTENT_REFERENCE_COLUMNS.get(owners[0], ()))
         batch_size = (_GROUP_RECORD_BIND_BUDGET // len(rows[0])
                       if projected and self._context.dialect.name == "sqlite" else len(rows))
@@ -2626,7 +2628,8 @@ class _SqlTransaction:
                 raise ValueError("insert_immutable_records contains duplicate keys")
             for record in values:
                 validate_record_identity(record)
-            prepared = _record_insert_rows(owners[0], values, self._store_key)
+            prepared = _record_insert_rows(owners[0], values, self._store_key,
+                                           dialect=self._context.dialect.name)
             batch_size = _IMMUTABLE_RECORD_BATCH_SIZE
             if self._context.dialect.name == "sqlite":
                 batch_size = min(batch_size, _GROUP_RECORD_BIND_BUDGET // len(prepared[0]))
@@ -2758,7 +2761,9 @@ class _SqlTransaction:
         from sqlalchemy import and_, bindparam, case, literal, or_, update
 
         table = self._table(owners[0])
-        prepared = tuple(record_owner_values(owners[0], _record_values(value.record)) for value in ordered)
+        mysql_state_blob = self._context.dialect.name == "mysql" and table.name == "ai_state_records"
+        prepared = tuple(record_owner_values(owners[0], _record_values(value.record, mysql_state_blob=mysql_state_blob))
+                         for value in ordered)
         columns = ("state", "scan_kind", "storage_revision", "lease_owner", "lease_fence",
                    "lease_expires_at", "payload_json", "payload_bytes",
                    *(column for column in CONTENT_REFERENCE_COLUMNS.get(owners[0], ())
@@ -3856,6 +3861,8 @@ class _SqlTransaction:
             if self._context.dialect.name == "mysql" and name == "kind":
                 # SQL compares bytes; Python parameters remain text, not BLOBs.
                 column = type_coerce(cast(column, BINARY), column.type)
+            elif name == "sort_key":
+                column = binary_sort_key(column)
             conditions.append(column.is_not_distinct_from(values[name]))
         return tuple(conditions)
 
@@ -3885,7 +3892,18 @@ class _SqlTransaction:
         )
 
 
-def _record_values(record: StoredRecord) -> dict[str, object]:
+_MYSQL_STATE_BLOB_MAX_BYTES = 65_535
+
+
+def _record_values(record: StoredRecord, *, mysql_state_blob: bool = False) -> dict[str, object]:
+    payload = record.payload_bytes
+    if mysql_state_blob and payload is not None and len(payload) > _MYSQL_STATE_BLOB_MAX_BYTES:
+        raise AIError(
+            ErrorCode.STORAGE_PAYLOAD_TOO_LARGE,
+            "MySQL State binary payload exceeds the BLOB capacity",
+            safe_details={"phase": "state_record_write", "column": "payload_bytes",
+                          "size_bytes": len(payload), "max_bytes": _MYSQL_STATE_BLOB_MAX_BYTES},
+        )
     data = dict(record.data)
     if record.kind == "execution" and record_owner_table(record.key) == "ai_execution_records":
         stored_data, references = pack_execution_references(data)
@@ -3918,8 +3936,12 @@ def _record_values(record: StoredRecord) -> dict[str, object]:
     return values
 
 
-def _record_insert_rows(owner: str, records: Sequence[StoredRecord], store_key: bytes) -> list[dict[str, object]]:
-    rows = [{**record_owner_values(owner, _record_values(record)), "store_key": store_key}
+def _record_insert_rows(
+    owner: str, records: Sequence[StoredRecord], store_key: bytes, *, dialect: str | None = None,
+) -> list[dict[str, object]]:
+    mysql_state_blob = dialect == "mysql" and owner == "ai_state_records"
+    rows = [{**record_owner_values(owner, _record_values(record, mysql_state_blob=mysql_state_blob)),
+             "store_key": store_key}
             for record in records]
     if owner == "ai_execution_records":
         for row in rows:

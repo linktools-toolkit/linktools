@@ -57,7 +57,7 @@ from ._message_root import NativeMessageRoot, NativeUserInputReference
 from ._split_step_snapshot import (PairedSplitTerminalRestore, capture_split_source_pins,
                                    require_no_unpaired_split_pins)
 from ..model.messages import canonical_structured_output, decode_model_message_payloads
-from ..model.attachments import read_attachment_payload, attachment_payload_objects
+from ..model.attachments import attachment_payload_objects
 from ._archive_closure import (
     ArchiveClosure,
     NativeMessageClosure,
@@ -1299,7 +1299,7 @@ async def _export_snapshot(
         for record in retained:
             if record.kind == "archive_content":
                 content = ContentRecord.from_record(record)
-                encoded = await _read_content_payload(content, lambda ref: read_object(
+                encoded = await content.read_encoded(lambda ref: read_object(
                     source.archive_object_store(domain), ref.key, expected_digest=ref.digest, expected_size=ref.size))
                 _validate_archive_content(content, encoded)
         archives.append({"scope_id": scope, "domain": domain.value,
@@ -1759,7 +1759,7 @@ async def restore_snapshot(
                 content_ref = decoded[2]
                 return await read_object(object_store, content_ref.key,
                                          expected_digest=content_ref.digest, expected_size=content_ref.size)
-            encoded = await _read_content_payload(content, resolve)
+            encoded = await content.read_encoded(resolve)
             _validate_archive_content(content, encoded)
             native_encoded_payloads[group_id][(row["store_key"], row["sha256"])] = encoded
             if group_id in native_checkpoints or group_id in ordinary_group_ids:
@@ -2077,7 +2077,7 @@ async def restore_snapshot(
                     )
                 content_ref = decoded[2]
                 return await read_object(object_store, content_ref.key, expected_digest=content_ref.digest, expected_size=content_ref.size)
-            encoded = await _read_content_payload(content, resolve)
+            encoded = await content.read_encoded(resolve)
             _validate_archive_content(content, encoded)
             if scope == ordinary_binding_archive and content.identity in ordinary_bindings:
                 from .codec import decode_agent_binding_content
@@ -3167,7 +3167,7 @@ async def _capture_native_payloads(
     encoded_payloads, raw_payloads = {}, {}
     for row, content in zip(messages, contents, strict=True):
         validate_native_message_content(row, group_id=group_id, verify_inline=False)
-        encoded = await _read_content_payload(content, lambda ref: read_object(
+        encoded = await content.read_encoded(lambda ref: read_object(
             objects, ref.key, expected_digest=ref.digest, expected_size=ref.size))
         raw = decode_payload_bytes(encoded, codec=content.compression,
                                    raw_digest=content.raw_digest, raw_size=content.raw_size)
@@ -3320,14 +3320,6 @@ def _mark_archive_value(closures: Mapping[str, ArchiveClosure], value: object) -
                 safe_details={"phase": "storage_snapshot", "reason": "archive_payload_scope_not_declared"},
             )
         closure.mark_content(scope, content_scope, identity)
-
-
-async def _read_content_payload(
-    content: ContentRecord, reader: Callable[[ObjectRef], Awaitable[bytes]],
-) -> bytes:
-    if content.payload is None:
-        return cast(bytes, content.body)
-    return await read_attachment_payload(content.payload, read_object=reader)
 
 
 def _validate_archive_content(content: ContentRecord, encoded: object) -> None:

@@ -32,7 +32,6 @@ from ..core import validate_resource_id
 from ..errors import AIError, ErrorCode
 from ..storage import SqlStorageContext, create_sql_storage_context, sql_audit_now
 from ._archive import ContentArchive, ContentRecord, PreparedArchive
-from ..model.attachments import read_attachment_payload
 from ._archive_closure import NativeMessageClosure, validate_native_message_content
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
 from ._step_message_content import (
@@ -1157,15 +1156,9 @@ class SqlStepStore:
                 content = validate_native_message_content(row,
                     group_id=None if self._message_archive is None else self._message_archive.scope_id,
                     verify_inline=False)
-                if content.payload is None:
-                    encoded = content.body
-                elif content.payload.encoding == "json-attachments":
-                    if self._message_archive is None:
-                        raise ValueError("native message ObjectStore resolver is required")
-                    encoded = await read_attachment_payload(content.payload,
-                                                            read_object=self._message_archive.read_payload_object)
-                else:
-                    raise ValueError("native message payload is not an attachment manifest")
+                encoded = await content.read_encoded(
+                    None if self._message_archive is None else self._message_archive.read_payload_object,
+                )
                 raw = decode_payload_bytes(encoded, codec=content.compression,
                                            raw_digest=content.raw_digest, raw_size=content.raw_size)
                 decode_model_message_payloads((raw,))

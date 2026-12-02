@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from ._content_reference_projection import EXECUTION_REFERENCE_COLUMNS, content_reference_slot
 from ._record_owner import RUN_COUNTER_COLUMNS, record_owner_rows, record_owner_columns, record_owner_table
+from ._state_sort_sql import binary_sort_key
 from ._archive import archive_scope_parts
 from ._step_payload_owner import payload_store_key, payload_store_locator
 
@@ -98,7 +99,7 @@ def content_reference_statement(
         content.c.scope_locator == hashlib.sha256(content_scope_key).hexdigest(),
         content.c.scope_key == content_scope_key, content.c.kind == "archive_content",
         content.c.scan_kind == literal("k:archive_content", literal_execute=True),
-        content.c.sort_prefix == func.substr(binary_identity, 1, 128), content.c.sort_key == binary_identity,
+        content.c.sort_prefix == func.substr(binary_identity, 1, 128), binary_sort_key(content.c.sort_key) == binary_identity,
     ))
     native = metadata.tables.get("ai_messages") if typed_payloads else None
     native_nulls = (() if native is None else tuple(

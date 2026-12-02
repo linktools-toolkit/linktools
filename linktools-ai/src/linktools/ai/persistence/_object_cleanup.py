@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, cast
 from ..core import JsonValue, RUNTIME_OBJECT_STORE_ID, validate_page_limit
 from ..steps import native_store_locator, native_store_key
 from ..errors import AIError, ErrorCode
-from ..model.attachments import read_attachment_payload
 from ..storage import (
     ObjectRef,
     ObjectStat,
@@ -551,8 +550,7 @@ async def _purge_unreferenced_objects(
                 )
             content = validate_native_message_content(row, group_id=root.group_id,
                 content_scope=archive_content_scope(parts[1], parts[2]))
-            encoded = (content.body if content.payload is None else
-                       await read_attachment_payload(content.payload, read_object=read_native_object))
+            encoded = await content.read_encoded(read_native_object)
             raw = decode_payload_bytes(encoded, codec=content.compression,
                                        raw_digest=content.raw_digest, raw_size=content.raw_size)
             if is_execution:
@@ -698,7 +696,7 @@ async def _purge_unreferenced_objects(
                     safe_details={"phase": "object_cleanup", "reason": "retained_object_group_missing"},
                 )
 
-            encoded = await read_attachment_payload(content.payload, read_object=read_native_object)
+            encoded = await content.read_encoded(read_native_object)
             if len(encoded) != content.payload.size or hashlib.sha256(encoded).hexdigest() != content.payload.digest:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,

@@ -64,6 +64,14 @@ async def _assert_reads(engine: AsyncEngine) -> None:
             await store.put(opaque_key, _chunks(value), expected_size=len(value), expected_digest=digest)
             assert b"".join([part async for part in store.open(opaque_key)]) == value
         assert b"".join([part async for part in store.open("name")]) == b"one"
+        assert {item.key async for item in store.list_objects()} >= {"name", "name ", "../路径/", "🪷" * 256}
+        trailing_digest = hashlib.sha256(b"two").hexdigest()
+        assert (await store.stat("name ")).digest == trailing_digest
+        assert await store.put("name ", _chunks(b"two"), expected_size=3,
+                               expected_digest=trailing_digest) == await store.stat("name ")
+        assert await store.delete_object("name ", expected_digest=trailing_digest)
+        assert await store.stat("name ") is None
+        assert await store.stat("name") is not None
 
         with pytest.raises(AIError) as missing:
             _ = [part async for part in store.open("missing")]
@@ -108,9 +116,10 @@ async def _assert_corruption(engine: AsyncEngine) -> None:
         ("digest", (0, 1, 2)), ("empty_digest", ()),
     ):
         key = f"corrupt:{fault}"
+        stored_key = key if engine.dialect.name == "mysql" else key.encode("utf-8")
         async with engine.begin() as connection:
             result = await connection.execute(insert(objects).values(
-                store_id=store.store_id, object_key=key.encode("utf-8"),
+                store_id=store.store_id, object_key=stored_key,
                 object_locator=hashlib.sha256(key.encode("utf-8")).hexdigest(),
                 content_digest=hashlib.sha256(b"wrong" if fault == "digest" else b"abc").hexdigest(),
                 size=4 if fault == "size" else 0 if fault == "empty_digest" else 3,
@@ -125,12 +134,13 @@ async def _assert_corruption(engine: AsyncEngine) -> None:
         assert corrupt.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR, fault
 
     key = "duplicate-index"
+    stored_key = key if engine.dialect.name == "mysql" else key.encode("utf-8")
     digest = hashlib.sha256(b"x").hexdigest()
     await store.put(key, _chunks(b"x"), expected_size=1, expected_digest=digest)
     with pytest.raises(IntegrityError):
         async with engine.begin() as connection:
             object_id = await connection.scalar(select(objects.c.id).where(
-                objects.c.store_id == store.store_id, objects.c.object_key == key.encode("utf-8"),
+                objects.c.store_id == store.store_id, objects.c.object_key == stored_key,
             ))
             await connection.execute(insert(chunks).values(
                 object_id=object_id, chunk_index=0, content=b"duplicate",

@@ -313,6 +313,14 @@ class ContentRecord:
             raise _integrity("content_record_metadata_mismatch")
         return content
 
+    async def read_encoded(self, read_object: Callable[[ObjectRef], Awaitable[bytes]] | None) -> bytes:
+        """Resolve the one stored representation before its codec is decoded."""
+        if self.body is not None:
+            return self.body
+        if read_object is None:
+            raise ValueError("archive content ObjectStore resolver is required")
+        return await read_attachment_payload(self.payload, read_object=read_object)
+
     def to_native_values(self) -> dict[str, object]:
         return {"message": self.body, "compression": self.compression, "raw_size": self.raw_size,
                 "payload_json": None if self.payload is None else self.payload.to_json()}
@@ -1196,8 +1204,7 @@ class ContentArchive:
         return raw
 
     async def _read_content(self, content: ContentRecord) -> bytes:
-        raw = (content.body if content.payload is None else
-               await read_attachment_payload(content.payload, read_object=self.read_payload_object))
+        raw = await content.read_encoded(self.read_payload_object)
         return decode_payload_bytes(raw, codec=content.compression,
                                     raw_digest=content.raw_digest, raw_size=content.raw_size)
 

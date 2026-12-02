@@ -81,12 +81,12 @@ async def test_binary_sort_prefix_and_pagination_match_byte_order(tmp_path: Path
             await engine.dispose()
 
 
-def test_sort_columns_use_binary_types_for_supported_backends() -> None:
+def test_sort_key_column_uses_the_dialect_storage_type() -> None:
     metadata = build_runtime_sql_metadata(frozenset({PersistenceDomain.EXECUTION}))
     column_type = metadata.tables["ai_state_records"].c.sort_key.type
     assert column_type.compile(dialect=postgresql.dialect()) == "BYTEA"
     assert column_type.compile(dialect=sqlite.dialect()) == "BLOB"
-    assert column_type.compile(dialect=mysql.dialect()) == "LONGBLOB"
+    assert column_type.compile(dialect=mysql.dialect()) == "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
 
 
 @pytest.mark.parametrize("sort", (b"\x00", bytes(range(256)), b"\xff" * 1205, b"x" * 65536))
