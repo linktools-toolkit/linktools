@@ -47,7 +47,10 @@ def _sort_key_expression():
 
     @compiles(BinarySortKey, "mysql")
     def compile_mysql(element, compiler, **kwargs):
-        return "UNHEX(" + compiler.process(next(iter(element.clauses)), **kwargs) + ")"
+        column = compiler.process(next(iter(element.clauses)), **kwargs)
+        # MySQL 5.7 overflows UNHEX's declared result width for utf8mb4 LONGTEXT.
+        # The persisted hex alphabet is ASCII; converting it keeps the bytes unchanged.
+        return f"UNHEX(CONVERT({column} USING ascii))"
 
     return BinarySortKey
 

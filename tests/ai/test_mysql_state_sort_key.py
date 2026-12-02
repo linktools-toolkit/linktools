@@ -33,7 +33,7 @@ def test_mysql_text_column_roundtrips_encoded_binary_and_pages_by_raw_bytes() ->
     query = RecordQuery(kind="task_graph", after_sort_key=raw, limit=1)
     stmt = _record_query_statement(metadata, b"store", query, dialect="mysql")
     mysql_sql = str(stmt.compile(dialect=dialect))
-    assert "UNHEX(ai_state_records.sort_key)" in mysql_sql
+    assert "UNHEX(CONVERT(ai_state_records.sort_key USING ascii))" in mysql_sql
     assert "sort_key >" in mysql_sql and "ORDER BY" in mysql_sql
     assert "UNHEX" not in str(stmt.compile(dialect=sqlite.dialect()))
 
@@ -50,17 +50,19 @@ async def test_mysql_text_sort_key_keeps_both_long_prefix_rows_in_byte_order(_my
         try:
             await provision_database(engine)
             await store.initialize()
-            prefix = b"\x00" + b"\xff" * 600
+            prefix = bytes((0, 39, 92, 255)) + b"\xff" * 600
             first = replace(_record(1), kind="sample", sort_key=prefix + b"\x00")
             second = replace(_record(2), kind="sample", sort_key=prefix + b"\xff")
-            await store.mutate(lambda tx: tx.insert_records((second, first)))
+            trailing_zero = replace(_record(3), kind="sample", sort_key=first.sort_key + b"\x00")
+            await store.mutate(lambda tx: tx.insert_records((second, trailing_zero, first)))
             async def read(query):
                 return await store.read(lambda tx: tx.list_records(query))
 
             query = RecordQuery(kind="sample", sort_key_prefix=prefix, limit=1)
-            assert await read(query) == (first,)
-            assert await read(replace(query, after_sort_key=first.sort_key, after_key=first.key)) == (second,)
-            assert await read(replace(query, after_sort_key=second.sort_key, after_key=second.key)) == ()
+            for expected in (first, trailing_zero, second):
+                assert await read(query) == (expected,)
+                query = replace(query, after_sort_key=expected.sort_key, after_key=expected.key)
+            assert await read(query) == ()
         finally:
             await store.close()
             await engine.dispose()
