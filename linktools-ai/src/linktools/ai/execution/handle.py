@@ -12,6 +12,7 @@ import sys
 from typing import Literal, overload, TYPE_CHECKING, Awaitable, Callable, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
+from linktools.types import MISSING, MissingType
 from ..core import BudgetUsage, RunBudget, JsonValue, Page, Principal, ThinkingValue
 from ..errors import AIError, ErrorCode, ObservationError
 from .stream import SharedStreamEvent
@@ -100,7 +101,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[False] = False,
     ) -> WaitResult[ExecutionResult]: ...
@@ -109,7 +110,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[True],
     ) -> WaitResult[ExecutionResult]: ...
@@ -118,7 +119,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent | ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool,
     ) -> WaitResult[ExecutionResult]: ...
@@ -126,12 +127,12 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool = False,
     ) -> WaitResult[ExecutionResult]:
         """Wait for the full execution result; include_event_content only selects callback payloads."""
-        if close_timeout_seconds == "default":
+        if close_timeout_seconds is MISSING:
             close_timeout_seconds = self._binding.observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 
 from linktools.core import environ
+from linktools.types import MISSING, MissingType
 
 from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
 from ...errors import AIError, ErrorCode, ObservationError
@@ -81,8 +82,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[False] = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo]: ...
 
     @overload
@@ -90,8 +91,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[True],
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphState]: ...
 
     @overload
@@ -99,16 +100,16 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]: ...
 
     async def wait(
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | MissingType = MISSING,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]:
         """Wait for an authoritative graph snapshot, optionally observing events.
 
@@ -119,11 +120,11 @@ class TaskGraphRun(Generic[AppT]):
         """
         if not isinstance(include_content, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if close_timeout_seconds == "default":
+        if close_timeout_seconds is MISSING:
             close_timeout_seconds = self._observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
-        if stream_reconnect_attempts is None:
+        if stream_reconnect_attempts is MISSING:
             stream_reconnect_attempts = self._stream_reconnect_attempts if raise_on_stream_error else 0
         if type(stream_reconnect_attempts) is not int or stream_reconnect_attempts < 0 or (
             stream_reconnect_attempts and not raise_on_stream_error

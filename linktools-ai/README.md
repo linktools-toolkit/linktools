@@ -145,6 +145,8 @@ Task observer reconnect applies to strict stream observation
 The stream close timeout is a cleanup budget, not an execution deadline. It
 applies to Runtime-bound execution, session, task and evaluation observers.
 Standalone engines keep their own built-in defaults unless configured directly.
+For the cleanup timeout and reconnect count, omit the argument or pass
+`linktools.types.MISSING` to inherit the default. `None` is not a numeric setting.
 Keep authorization, backend resources, per-run budgets, and durable graph
 declarations in their owning APIs rather than placing them in defaults.
 

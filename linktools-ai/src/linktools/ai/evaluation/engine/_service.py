@@ -16,9 +16,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from typing import Literal, TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from linktools.core import environ
+from linktools.types import MISSING, MissingType
 from pydantic_ai.messages import BinaryContent
 
 from ...agent import AgentInputCaptureRef
@@ -2025,10 +2026,10 @@ class EvaluationRun:
     async def wait(
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
     ) -> WaitResult[EvaluationView]:
-        if close_timeout_seconds == "default":
+        if close_timeout_seconds is MISSING:
             close_timeout_seconds = self._evaluations._engine_owner.observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)

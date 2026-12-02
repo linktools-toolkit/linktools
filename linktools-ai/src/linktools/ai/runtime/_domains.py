@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar, cast, overload
+from linktools.types import MISSING, MissingType
 
 from ..session import SessionTurnNotice, SessionAdmission, SessionTurnAdmission, PublishedSessionTurn, SessionService, SessionContext, normalize_session_context
 from ..agent import AgentBindingContract
@@ -120,7 +121,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[False] = False,
     ) -> WaitResult[ExecutionResult]: ...
@@ -130,7 +131,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[True],
     ) -> WaitResult[ExecutionResult]: ...
@@ -140,7 +141,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent | ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool,
     ) -> WaitResult[ExecutionResult]: ...
@@ -149,7 +150,7 @@ class RuntimeExecutions(Generic[AppT]):
         self, execution_id: str, *, principal: Principal,
         on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        timeout_seconds: float | None = None, close_timeout_seconds: float | MissingType = MISSING,
         raise_on_stream_error: bool = False,
         include_model_interactions: bool = False,
     ) -> WaitResult[ExecutionResult]:

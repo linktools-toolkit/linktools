@@ -99,7 +99,8 @@ def test_removed_retry_keywords_have_no_alias(name):
 async def test_task_feature_defaults_apply_to_runtime_bound_engines(monkeypatch):
     from linktools.ai import Runtime
     from linktools.ai.core import TaskStatus
-    from linktools.ai.errors import ObservationError
+    from linktools.ai.errors import AIError, ErrorCode, ObservationError
+    from linktools.types import MISSING
     from linktools.ai.observe import WaitResult
     from linktools.ai.persistence import PersistenceStorage
     from linktools.ai.task import TaskGraphInfo, TaskGraphState
@@ -128,17 +129,26 @@ async def test_task_feature_defaults_apply_to_runtime_bound_engines(monkeypatch)
         monkeypatch.setattr(_run, "wait_for_result", observe)
         await graph.wait(raise_on_stream_error=True)
         assert attempts == [None, "acked"]
+        attempts.clear()
+        await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=MISSING)
+        assert attempts == [None, "acked"]
 
         attempts.clear()
         with pytest.raises(ObservationError):
             await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=0)
         assert attempts == [None]
 
+        with pytest.raises(AIError) as caught:
+            await graph.wait(raise_on_stream_error=True, stream_reconnect_attempts=None)
+        assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+
 
 @pytest.mark.asyncio
 async def test_stream_feature_default_is_shared_and_explicit_timeout_wins(monkeypatch):
     from linktools.ai import Runtime
     from linktools.ai.core import TaskStatus
+    from linktools.ai.errors import AIError, ErrorCode
+    from linktools.types import MISSING
     from linktools.ai.evaluation.engine import EvaluationRun
     from linktools.ai.evaluation.engine import _service as evaluation_service
     from linktools.ai.execution import handle
@@ -172,11 +182,16 @@ async def test_stream_feature_default_is_shared_and_explicit_timeout_wins(monkey
         for observer in (graph, execution, evaluation):
             await observer.wait()
             await observer.wait(close_timeout_seconds=0.5)
+            await observer.wait(close_timeout_seconds=MISSING)
+            for value in (None, "default"):
+                with pytest.raises(AIError) as caught:
+                    await observer.wait(close_timeout_seconds=value)
+                assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
 
     assert seen == [
-        ("task_graph", 2.0), ("task_graph", 0.5),
-        ("execution", 2.0), ("execution", 0.5),
-        ("evaluation", 2.0), ("evaluation", 0.5),
+        ("task_graph", 2.0), ("task_graph", 0.5), ("task_graph", 2.0),
+        ("execution", 2.0), ("execution", 0.5), ("execution", 2.0),
+        ("evaluation", 2.0), ("evaluation", 0.5), ("evaluation", 2.0),
     ]
 
 
