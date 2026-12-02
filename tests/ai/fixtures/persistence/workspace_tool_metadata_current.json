@@ -1,6 +1,6 @@
 {
   "list_files": {
-    "description": "List names and type hints; only ** globs recurse below path.",
+    "description": "List names and types.",
     "metadata": {
       "linktools.ai.effect_policy": "none",
       "linktools.ai.path_fields": [
@@ -14,10 +14,12 @@
       "properties": {
         "include_glob": {
           "default": "*",
+          "description": "Relative glob; \"*\" matches one level, \"**\" recurses.",
           "type": "string"
         },
         "path": {
           "default": ".",
+          "description": "Workspace-relative directory; \".\" is the root.",
           "type": "string"
         }
       },
@@ -31,7 +33,7 @@
     "version": 1
   },
   "read_file": {
-    "description": "Read text or supported media; as_file sends whole files. Lists are atomic batches.\n\nRanges/metadata require one text preview: zero-based offset, default 200 lines.\ncursor excludes offset; full_metadata scans for SHA-256 and line count.",
+    "description": "Read text or supported media. Lists are atomic batches.",
     "metadata": {
       "linktools.ai.context_dedupe": "workspace_file_read_v1",
       "linktools.ai.effect_policy": "none",
@@ -46,6 +48,7 @@
       "properties": {
         "as_file": {
           "default": false,
+          "description": "Send whole files, not text previews.",
           "type": "boolean"
         },
         "cursor": {
@@ -57,10 +60,12 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Same file's next_cursor; omit offset."
         },
         "full_metadata": {
           "default": false,
+          "description": "Scan one text file for SHA-256 and total lines.",
           "type": "boolean"
         },
         "limit": {
@@ -72,7 +77,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Lines for one text preview; defaults to 200."
         },
         "offset": {
           "anyOf": [
@@ -83,7 +89,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Zero-based start for one text preview."
         },
         "path": {
           "anyOf": [
@@ -96,7 +103,8 @@
               },
               "type": "array"
             }
-          ]
+          ],
+          "description": "Workspace-relative path or batch of paths."
         }
       },
       "required": [
@@ -110,7 +118,7 @@
     "version": 1
   },
   "search_files": {
-    "description": "Search text recursively by regex, returning matching lines and coverage limits.\n\ninclude_glob is relative to path: * stays in one level; ** spans zero or more.",
+    "description": "Search text and report matching lines and coverage limits.",
     "metadata": {
       "linktools.ai.effect_policy": "none",
       "linktools.ai.path_fields": [
@@ -131,13 +139,16 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Optional relative glob; \"*\" stays local, \"**\" spans directories."
         },
         "path": {
           "default": ".",
+          "description": "Workspace-relative search directory.",
           "type": "string"
         },
         "pattern": {
+          "description": "Regex to match text lines.",
           "type": "string"
         }
       },
@@ -154,7 +165,7 @@
     "version": 1
   },
   "write_file": {
-    "description": "Create/overwrite with content, or replace one unique nonempty old_text.\n\nEmpty content is valid. Optional expected_hash checks current raw-byte SHA-256.",
+    "description": "Create, overwrite, or edit one file.",
     "metadata": {
       "linktools.ai.effect_policy": "non_replay_safe",
       "linktools.ai.path_fields": [
@@ -166,6 +177,7 @@
       "additionalProperties": false,
       "properties": {
         "content": {
+          "description": "Whole file or replacement text. May be empty.",
           "type": "string"
         },
         "expected_hash": {
@@ -177,7 +189,8 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Optional SHA-256 of the current file bytes."
         },
         "old_text": {
           "anyOf": [
@@ -188,9 +201,11 @@
               "type": "null"
             }
           ],
-          "default": null
+          "default": null,
+          "description": "Unique nonempty text to replace; omit for a whole-file write."
         },
         "path": {
+          "description": "Workspace-relative file path.",
           "type": "string"
         }
       },
