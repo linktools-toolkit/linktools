@@ -19,6 +19,7 @@ from pydantic_ai.workspaces import WorkspaceBackend
 
 from ..asset import AssetStoreReader
 from ..core import CommitPolicy, ImmutableJsonMapping, JsonValue, PromptLimits
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..model import ModelBinding
 from ..spec import (
@@ -40,6 +41,7 @@ from ..capability import (
     CapabilityContribution,
     CapabilityLoadContext,
     ToolEffectPolicy,
+    TraceCapability,
     is_tool_effect_policy,
     tool_metadata,
 )
@@ -101,6 +103,36 @@ class RuntimeFeaturesResolution(Generic[AppT]):
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "runtime_feature_source", "reason": "invalid_source_revision_type"},
             )
+        trace_defaults = self.defaults.get("trace")
+        if trace_defaults:
+            assert isinstance(trace_defaults, dict)  # _freeze_defaults validates the namespaces.
+            builtin = DEFAULTS["trace"]
+            timing = CommitPolicy.batch().resolve_batch(
+                batch_size=trace_defaults.get("batch_size", builtin["batch_size"]),
+                flush_interval=trace_defaults.get("flush_interval", builtin["flush_interval"]),
+            )
+
+            def resolve_trace(capability: AbstractCapability[AgentContext[AppT]]) -> AbstractCapability[AgentContext[AppT]]:
+                if isinstance(capability, TraceCapability):
+                    return capability.with_commit_defaults(
+                        batch_size=timing.batch_size, flush_interval=timing.flush_interval,
+                    )
+                if isinstance(capability, WrapperCapability):
+                    wrapped = capability.wrapped.visit_and_replace(resolve_trace)
+                    if wrapped is not capability.wrapped:
+                        rebound = copy(capability)
+                        rebound.wrapped = wrapped
+                        return rebound
+                return capability
+
+            resolved = []
+            for item in contributions:
+                if item.scope == "runtime" and isinstance(item.value, AbstractCapability):
+                    capability = item.value.visit_and_replace(resolve_trace)
+                    if capability is not item.value:
+                        item = replace(item, value=capability)
+                resolved.append(item)
+            contributions = tuple(resolved)
         object.__setattr__(self, "contributions", contributions)
 
     @property

@@ -1035,6 +1035,7 @@ class TaskNodeInspection:
     status: TaskStatus
     error_code: str | None
     safe_error_details: Mapping[str, JsonValue]
+    execution_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

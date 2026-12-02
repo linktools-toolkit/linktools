@@ -50,6 +50,7 @@ async def test_inspection_reads_only_graph_and_node_state(tmp_path, monkeypatch,
                 running = await inspect()
                 assert running.status is TaskStatus.RUNNING and not running.settled
                 if outcome == "recover":
+                    await repository.bind_execution(lease, tenant_id="tenant", execution_id="task-execution")
                     await repository.mark_recovery_required(
                         lease, tenant_id="tenant", error_code=ErrorCode.TOOL_EFFECT_UNKNOWN.value,
                         error_digest="b" * 64, safe_error_details={"reason": "test_recovery"},
@@ -65,5 +66,6 @@ async def test_inspection_reads_only_graph_and_node_state(tmp_path, monkeypatch,
             assert current.status is expected.status and current.event_seq == expected.event_seq
             assert current.settled is (outcome != "recover")
             assert current.node_states[0].status is expected.node_states[0].status
+            assert current.node_states[0].execution_id == ("task-execution" if outcome == "recover" else None)
             assert current.node_states[0].error_code == expected.node_states[0].error_code
             assert current.node_states[0].safe_error_details == expected.node_states[0].safe_error_details

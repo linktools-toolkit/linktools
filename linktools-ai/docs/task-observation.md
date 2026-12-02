@@ -39,7 +39,7 @@ and its UI/storage implementation are outside this repository.
 
 Use `await engine.inspect(graph_id, principal=principal)` for an authorized,
 read-only graph status check. It returns `TaskGraphInspection` with graph and
-node status, safe node diagnostics, and the event sequence; authorized absence
+node status, safe node diagnostics, execution IDs, and the event sequence; authorized absence
 returns `None`. This path does not activate the graph or fetch task definitions,
 inputs, or output bodies. Use `run.state()` for definition metadata.
 

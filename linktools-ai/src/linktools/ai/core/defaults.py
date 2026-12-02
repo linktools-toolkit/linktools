@@ -19,7 +19,12 @@ DEFAULTS: Final = {
     },
     "stream": {
         "close_timeout_seconds": 5.0,
+        "live_buffer_max_bytes": 1024 * 1024,
         "output_preview_field": None,
+    },
+    "trace": {
+        "batch_size": 128,
+        "flush_interval": 3.0,
     },
     "task": {
         "model_refresh_interval_seconds": 1.0,

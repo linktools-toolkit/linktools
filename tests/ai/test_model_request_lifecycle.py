@@ -1436,23 +1436,6 @@ def test_history_refresh_survives_event_buffer_fallback_for_blocked_request(
     async def scenario() -> None:
         if buffer_limit == "items":
             monkeypatch.setattr(runtime_event, "_QUEUE_LIMIT", 1)
-        else:
-            original_init = runtime_event.LiveExecutionEventBroker.__init__
-
-            def small_buffer(
-                broker: runtime_event.LiveExecutionEventBroker,
-                *,
-                max_bytes: int = runtime_event._DEFAULT_BUFFER_BYTES,
-                shared: runtime_event.SharedStreamPublisher | None = None,
-            ) -> None:
-                del max_bytes
-                original_init(broker, max_bytes=1, shared=shared)
-
-            monkeypatch.setattr(
-                runtime_event.LiveExecutionEventBroker,
-                "__init__",
-                small_buffer,
-            )
 
         replays: list[str] = []
         original_replay = runtime_event.LiveExecutionEventBroker._require_replay
@@ -1470,7 +1453,10 @@ def test_history_refresh_survives_event_buffer_fallback_for_blocked_request(
             note_replay,
         )
         models = _BlockingModels(first_tool=True)
-        group = RuntimeFeatures[object]("application")
+        group = RuntimeFeatures[object](
+            "application",
+            defaults={"stream": {"live_buffer_max_bytes": 1}} if buffer_limit == "bytes" else None,
+        )
         group.capability(TraceCapability(), scope="runtime")
 
         def complete(_context: object) -> str:

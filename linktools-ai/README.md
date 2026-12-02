@@ -144,6 +144,10 @@ Task observer reconnect applies to strict stream observation
 (`raise_on_stream_error=True`); an explicit zero turns reconnect off for that wait.
 The stream close timeout is a cleanup budget, not an execution deadline. It
 applies to Runtime-bound execution, session, task and evaluation observers.
+`stream.live_buffer_max_bytes` sets the process-local Execution replay buffer
+budget; the default is 1 MiB. It does not change shared stream retention.
+`trace.batch_size` and `trace.flush_interval` fill omitted batch timing on
+Runtime Trace declarations; explicit commit timing takes precedence.
 Runtime and standalone entry points read the same namespaced dictionary,
 `linktools.ai.core.defaults.DEFAULTS`. For example,
 `DEFAULTS["task"]["stream_reconnect_attempts"]` shows the SDK's built-in value.

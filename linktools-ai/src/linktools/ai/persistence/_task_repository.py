@@ -1241,7 +1241,7 @@ class TaskRepositoryImpl(RepositoryBase):
                         safe_details={"phase": "task_state_store", "reason": "graph_inspection_node_identity_mismatch"},
                     )
                 nodes[node.node_id] = TaskNodeInspection(
-                    node.node_id, node.status, node.error_code, node.safe_error_details,
+                    node.node_id, node.status, node.error_code, node.safe_error_details, node.execution_id,
                 )
             counts = Counter(node.status for node in nodes.values())
             if counts != Counter(summary.counts):
