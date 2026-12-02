@@ -18,7 +18,7 @@ from weakref import WeakKeyDictionary, WeakSet
 
 from ..core import canonical_json_bytes
 from ..steps import native_store_locator, validate_native_store_key
-from ..model.attachments import read_attachment_payload, validate_attachment_payload
+from ..model.attachments import validate_attachment_payload
 from ..errors import AIError
 from ..storage import ObjectRef, SqlStorageContext, StoredPayload
 from ._archive import ContentRecord, ImmutableSequenceNode, PreparedArchive
@@ -837,14 +837,7 @@ class NativeMessageContent:
                         if previous != content:
                             raise ValueError("native message has conflicting stored representations")
                         if node.content_id not in bodies:
-                            if content.payload is None:
-                                encoded = content.body
-                            elif content.payload.encoding == "json-attachments":
-                                if read_object is None:
-                                    raise ValueError("native message ObjectStore resolver is required")
-                                encoded = await read_attachment_payload(content.payload, read_object=read_object)
-                            else:
-                                raise ValueError("native message payload is not an attachment manifest")
+                            encoded = await content.read_encoded(read_object)
                             bodies[node.content_id] = decode_payload_bytes(
                                 encoded, codec=content.compression, raw_digest=content.raw_digest, raw_size=content.raw_size,
                             )
