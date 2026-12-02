@@ -456,6 +456,11 @@ async def test_cancel_cannot_claim_terminal_outcome_when_readback_fails() -> Non
         async def failed_state(graph_id, *, principal):
             raise AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
+        async def cancel(graph_id, request, *, admission_guard=None):
+            if admission_guard is not None:
+                admission_guard()
+
+        bundle.graph.cancel = cancel
         bundle.graph.state = failed_state
         with pytest.raises(AIError) as caught:
             await bundle.graph_run.cancel(idempotency_key="control", settle_timeout_seconds=1)
