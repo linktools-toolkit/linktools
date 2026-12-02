@@ -214,22 +214,21 @@ async def test_inspect_state_distinguishes_absence_only_after_authorization() ->
 
 @pytest.mark.asyncio
 async def test_inspect_state_projects_metadata_without_returning_inputs() -> None:
-    from linktools.ai.task import TaskGraphState, TaskNode, TaskNodeView
+    from linktools.ai.task import TaskGraphInspection, TaskNodeInspection
 
     events = []
     repo = _Headers(_HEADER, events)
 
-    async def graph_state(graph_id, *, tenant_id):
+    async def inspect_graph_state(graph_id, *, tenant_id):
         events.append(("state", graph_id, tenant_id))
-        return TaskGraphState(graph_id, TaskStatus.RUNNING,
-            (TaskNode("node", input={"private": "value"}),),
-            (TaskNodeView(graph_id, "node", (), TaskStatus.PENDING, None, 0, None, None, None, None),))
+        return TaskGraphInspection(graph_id, TaskStatus.RUNNING,
+            (TaskNodeInspection("node", TaskStatus.PENDING, None, {}),), 1)
 
-    repo.graph_state = graph_state
+    repo.inspect_graph_state = inspect_graph_state
     service = DefaultTaskGraphService(SimpleNamespace(tasks=repo), _Authorization(events, None))
     view = await service.inspect_state(_GRAPH_ID, principal=_PRINCIPAL)
     assert view is not None and view.status is TaskStatus.RUNNING and not view.settled
-    assert view.nodes[0].node_id == "node" and not hasattr(view.nodes[0], "input")
+    assert view.node_states[0].node_id == "node"
     assert events == [
         ("header", _GRAPH_ID, "tenant"),
         ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Pure Task durable-state status helpers."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from ..core import TaskStatus
 from ..errors import AIError, ErrorCode
@@ -55,21 +55,27 @@ def _effective_graph_status(
         nodes,
         graph.nodes if definitions is None else definitions,
     )
+    return _apply_graph_cancellation(graph.status, isolated, (node.status for node in nodes))
+
+
+def _apply_graph_cancellation(
+    header_status: TaskStatus, isolated: TaskStatus, node_statuses: Iterable[TaskStatus],
+) -> TaskStatus:
     if isolated is TaskStatus.RECOVERY_REQUIRED:
         return isolated
-    if graph.status is TaskStatus.CANCELLED:
+    if header_status is TaskStatus.CANCELLED:
+        statuses = set(node_statuses)
         if (
             all(
-                node.status
-                in {
+                status in {
                     TaskStatus.SUCCEEDED,
                     TaskStatus.FAILED,
                     TaskStatus.BLOCKED,
                     TaskStatus.CANCELLED,
                 }
-                for node in nodes
+                for status in statuses
             )
-            and any(node.status is TaskStatus.CANCELLED for node in nodes)
+            and TaskStatus.CANCELLED in statuses
         ):
             return TaskStatus.CANCELLED
         raise AIError(

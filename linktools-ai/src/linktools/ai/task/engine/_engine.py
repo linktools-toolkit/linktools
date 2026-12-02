@@ -62,7 +62,7 @@ from ...task import (
     TaskExpander,
     TaskExpanderRef,
     TaskGraph,
-    TaskGraphInfo,
+    TaskGraphInspection,
     TaskGraphLimits,
     TaskGraphResult,
     TaskNode,
@@ -683,7 +683,7 @@ class TaskEngine(Generic[AppT]):
         graph_id: str,
         *,
         principal: Principal | None = None,
-    ) -> TaskGraphInfo | None:
+    ) -> TaskGraphInspection | None:
         """Inspect an authorized graph without opening a run or activating its tasks."""
         self._ensure_open()
         return await self._graph_service.inspect_state(

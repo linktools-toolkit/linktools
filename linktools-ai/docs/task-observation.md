@@ -37,6 +37,12 @@ and its UI/storage implementation are outside this repository.
 
 ## Results and stopping states
 
+Use `await engine.inspect(graph_id, principal=principal)` for an authorized,
+read-only graph status check. It returns `TaskGraphInspection` with graph and
+node status, safe node diagnostics, and the event sequence; authorized absence
+returns `None`. This path does not activate the graph or fetch task definitions,
+inputs, or output bodies. Use `run.state()` for definition metadata.
+
 `WaitResult[T]` contains only `result`, `cursor`, and `observation_error`.
 The result never changes shape based on whether `on_event` is supplied:
 
