@@ -80,7 +80,7 @@ class TaskGraphRun(Generic[AppT]):
         cursor: str | None = None, include_content: Literal[False] = False,
         include_event_content: bool = False,
         timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
     ) -> WaitResult[TaskGraphInfo]: ...
 
     @overload
@@ -89,7 +89,7 @@ class TaskGraphRun(Generic[AppT]):
         cursor: str | None = None, include_content: Literal[True],
         include_event_content: bool = False,
         timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
     ) -> WaitResult[TaskGraphState]: ...
 
     @overload
@@ -98,7 +98,7 @@ class TaskGraphRun(Generic[AppT]):
         cursor: str | None = None, include_content: bool,
         include_event_content: bool = False,
         timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]: ...
 
     async def wait(
@@ -106,29 +106,67 @@ class TaskGraphRun(Generic[AppT]):
         cursor: str | None = None, include_content: bool = False,
         include_event_content: bool = False,
         timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False,
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]:
         """Wait for an authoritative graph snapshot, optionally observing events.
 
         include_content selects raw node inputs in the result; include_event_content
         controls callback payloads only. Neither option reads node outputs.
+        Strict observation may reconnect from the last acknowledged cursor
+        after a transport failure, within the original wait budget.
         """
         if not isinstance(include_content, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
-        initial_ready = asyncio.Event()
-        outcome = await wait_for_result(
-            scope="task_graph", resource_id=self.graph_id,
-            waiter=lambda: self._graph.wait(self.graph_id, principal=self._principal),
-            watch=lambda ready: self._watch_prepared(cursor, include_event_content, ready, initial_ready),
-            on_event=on_event, cursor=cursor, timeout_seconds=timeout_seconds,
-            close_timeout_seconds=close_timeout_seconds,
-            raise_on_stream_error=raise_on_stream_error,
-            register=self._engine._register_observation, release=self._engine._release_observation,
-            finalize=lambda result, acknowledged: self._final_projection(acknowledged, include_event_content),
-            handover_ready=initial_ready,
-        )
+        if type(stream_reconnect_attempts) is not int or stream_reconnect_attempts < 0 or (
+            stream_reconnect_attempts and not raise_on_stream_error
+        ):
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "stream_reconnect_attempts"})
+
+        clock = asyncio.get_running_loop().time
+        deadline = None if timeout_seconds is None else clock() + timeout_seconds
+        remaining = timeout_seconds
+        for attempt in range(stream_reconnect_attempts + 1):
+            try:
+                initial_ready = asyncio.Event()
+                outcome = await wait_for_result(
+                    scope="task_graph", resource_id=self.graph_id,
+                    waiter=lambda: self._graph.wait(self.graph_id, principal=self._principal),
+                    watch=lambda ready: self._watch_prepared(cursor, include_event_content, ready, initial_ready),
+                    on_event=on_event, cursor=cursor, timeout_seconds=remaining,
+                    close_timeout_seconds=close_timeout_seconds,
+                    raise_on_stream_error=raise_on_stream_error,
+                    register=self._engine._register_observation, release=self._engine._release_observation,
+                    finalize=lambda result, acknowledged: self._final_projection(acknowledged, include_event_content),
+                    handover_ready=initial_ready,
+                )
+                break
+            except ObservationError as error:
+                if (
+                    not stream_reconnect_attempts or error.origin != "stream"
+                    or error.safe_details.get("phase") == "cleanup"
+                    or error.safe_details.get("cleanup_pending")
+                ):
+                    raise
+                delay = 0.25 * 2 ** min(attempt, 4)
+                if attempt < stream_reconnect_attempts and (
+                    deadline is None or clock() + delay < deadline
+                ):
+                    await asyncio.sleep(delay)
+                    remaining = None if deadline is None else deadline - clock()
+                    if remaining is None or remaining > 0:
+                        cursor = error.cursor
+                        continue
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={
+                        "phase": "task_graph_observer_reconnect",
+                        "graph_id": self.graph_id,
+                        "reason": "stream_retry_exhausted" if attempt == stream_reconnect_attempts else "wait_deadline",
+                        "reconnect_attempts": attempt,
+                    },
+                ) from error
         result = outcome.result if include_content else TaskGraphInfo.from_state(outcome.result)
         return WaitResult(result, outcome.cursor, outcome.observation_error)
 

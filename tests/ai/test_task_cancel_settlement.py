@@ -469,3 +469,80 @@ async def test_cancel_cannot_claim_terminal_outcome_when_readback_fails() -> Non
         assert caught.value.safe_details["cause_code"] == ErrorCode.STORAGE_UNAVAILABLE.value
     finally:
         await bundle.close()
+
+
+@pytest.mark.asyncio
+async def test_graph_wait_reconnects_from_acknowledged_cursor_within_one_budget(monkeypatch) -> None:
+    from linktools.ai.errors import ObservationError
+    from linktools.ai.observe import WaitResult
+    from linktools.ai.task.engine import _run
+
+    bundle = await _Bundle.create()
+    calls = []
+
+    async def wait_for_result(**kwargs):
+        calls.append((kwargs["cursor"], kwargs["timeout_seconds"]))
+        if len(calls) == 1:
+            raise ObservationError("stream", cursor="last-seen")
+        return WaitResult(TaskGraphState("graph", TaskStatus.SUCCEEDED, (), ()), "last-seen")
+
+    monkeypatch.setattr(_run, "wait_for_result", wait_for_result)
+    try:
+        outcome = await bundle.graph_run.wait(
+            on_event=lambda event: asyncio.sleep(0), cursor="initial", timeout_seconds=1, raise_on_stream_error=True, stream_reconnect_attempts=1,
+        )
+        assert outcome.result.status is TaskStatus.SUCCEEDED
+        assert [cursor for cursor, _ in calls] == ["initial", "last-seen"]
+        assert 0 < calls[1][1] < calls[0][1] == 1
+    finally:
+        await bundle.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin,details", [
+    ("callback", {}), ("stream", {"phase": "cleanup"}), ("stream", {"cleanup_pending": True}),
+])
+async def test_graph_wait_does_not_reconnect_an_unsettled_observer(monkeypatch, origin, details) -> None:
+    from linktools.ai.errors import ObservationError
+    from linktools.ai.task.engine import _run
+
+    bundle = await _Bundle.create()
+    error = ObservationError(origin, cursor="last-seen", safe_details=details)
+    calls = []
+
+    async def wait_for_result(**kwargs):
+        calls.append(kwargs["cursor"])
+        raise error
+
+    monkeypatch.setattr(_run, "wait_for_result", wait_for_result)
+    try:
+        with pytest.raises(ObservationError) as caught:
+            await bundle.graph_run.wait(raise_on_stream_error=True, stream_reconnect_attempts=3)
+        assert caught.value is error and calls == [None]
+    finally:
+        await bundle.close()
+
+
+@pytest.mark.asyncio
+async def test_graph_wait_reports_unconfirmed_when_backoff_cannot_fit(monkeypatch) -> None:
+    from linktools.ai.errors import ObservationError
+    from linktools.ai.task.engine import _run
+
+    bundle = await _Bundle.create()
+    calls = []
+
+    async def wait_for_result(**kwargs):
+        calls.append(kwargs["timeout_seconds"])
+        raise ObservationError("stream", cursor="last-seen")
+
+    monkeypatch.setattr(_run, "wait_for_result", wait_for_result)
+    try:
+        with pytest.raises(AIError) as caught:
+            await bundle.graph_run.wait(
+                timeout_seconds=0.01, raise_on_stream_error=True, stream_reconnect_attempts=3,
+            )
+        assert calls == [0.01]
+        assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert caught.value.safe_details["reason"] == "wait_deadline"
+    finally:
+        await bundle.close()
