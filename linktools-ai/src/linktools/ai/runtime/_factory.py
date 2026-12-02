@@ -6,7 +6,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -16,6 +16,7 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.workspaces import WorkspaceBackend
 
 from ..asset import AssetStoreReader
+from ..core import JsonValue
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
@@ -134,6 +135,7 @@ class _RuntimeComponents:
     input_captures: InputCaptures
     memory_scope: str | None
     asset_sources: Mapping[str, AssetStoreReader]
+    defaults: Mapping[str, JsonValue] = field(default_factory=dict)
 
 
 class _AgentLifecycle:
@@ -482,7 +484,7 @@ async def compose_runtime_components(
             wake_graph=wake_graph,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
-        return components
+        return replace(components, defaults={} if captured is None else captured.defaults)
     except BaseException as primary_error:
         if owns_lifecycle:
             try:

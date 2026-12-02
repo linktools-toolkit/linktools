@@ -36,7 +36,7 @@ from ...observe.stream import wait_for_result, validate_wait, validate_timeout, 
 from ...observe import WaitResult
 from ...observe.cursors import decode_graph_watch_cursor, decode_task_results_cursor, encode_execution_watch_cursor, encode_graph_watch_cursor, encode_task_results_cursor
 from ...execution import ExecutionTreeEvent, ExecutionView, TaskGraphRunEvent, TaskGraphProjection, TaskGraphProjectionCoverage
-from ...observe.stream import ExecutionStreamFailure
+from ...observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ExecutionStreamFailure
 
 if TYPE_CHECKING:
     from ...execution import Execution
@@ -67,6 +67,8 @@ class TaskGraphRun(Generic[AppT]):
     _principal: Principal
     _watch_tree: _ExecutionTreeWatcher
     _model_refresh_interval_seconds: float = 1.0
+    _stream_reconnect_attempts: int = 0
+    _observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
 
     async def budget_usage(self) -> BudgetUsage | None:
         """Read the budget shared by all graph nodes and their descendants."""
@@ -79,8 +81,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[False] = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
     ) -> WaitResult[TaskGraphInfo]: ...
 
     @overload
@@ -88,8 +90,8 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: Literal[True],
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
     ) -> WaitResult[TaskGraphState]: ...
 
     @overload
@@ -97,16 +99,16 @@ class TaskGraphRun(Generic[AppT]):
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]: ...
 
     async def wait(
         self, *, on_event: Callable[[TaskGraphRunEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_content: bool = False,
         include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
-        raise_on_stream_error: bool = False, stream_reconnect_attempts: int = 0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
+        raise_on_stream_error: bool = False, stream_reconnect_attempts: int | None = None,
     ) -> WaitResult[TaskGraphInfo | TaskGraphState]:
         """Wait for an authoritative graph snapshot, optionally observing events.
 
@@ -117,8 +119,12 @@ class TaskGraphRun(Generic[AppT]):
         """
         if not isinstance(include_content, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        if close_timeout_seconds == "default":
+            close_timeout_seconds = self._observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
+        if stream_reconnect_attempts is None:
+            stream_reconnect_attempts = self._stream_reconnect_attempts if raise_on_stream_error else 0
         if type(stream_reconnect_attempts) is not int or stream_reconnect_attempts < 0 or (
             stream_reconnect_attempts and not raise_on_stream_error
         ):

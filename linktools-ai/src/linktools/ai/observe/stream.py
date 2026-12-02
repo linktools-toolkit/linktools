@@ -126,6 +126,9 @@ async def await_stream_cleanup(
         raise cancellation
 
 
+DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS = 5.0
+
+
 def validate_timeout(value: float | None, *, positive: bool = False) -> None:
     if value is None and not positive:
         return
@@ -669,4 +672,4 @@ async def owned_watch(
                 raise
 
 
-__all__ = ['ObservationSession', 'report_observation_error', 'is_observation_cleanup', 'drain_stream_tasks', 'await_stream_cleanup', 'validate_timeout', 'validate_wait', 'call_observer', 'consume_events', 'consume_finalized_events', 'owned_watch', 'ExecutionStreamFailure', 'wait_for_result']
+__all__ = ['DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS', 'ObservationSession', 'report_observation_error', 'is_observation_cleanup', 'drain_stream_tasks', 'await_stream_cleanup', 'validate_timeout', 'validate_wait', 'call_observer', 'consume_events', 'consume_finalized_events', 'owned_watch', 'ExecutionStreamFailure', 'wait_for_result']

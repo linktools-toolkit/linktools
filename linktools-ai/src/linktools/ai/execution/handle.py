@@ -25,7 +25,7 @@ from ..observe.cursors import decode_execution_watch_cursor, get_preview_positio
 from ._recovery import ExecutionRecoveryEffect, ResolveToolEffectRequest, ToolEffectResolution, ToolEffectResolutionResult
 from ._service_api import CancelExecutionRequest, CancelExecutionResult, ExecutionEvent, ExecutionHistoryItem, ExecutionResult, ExecutionTraceItem, ExecutionTreeEvent, ExecutionObservationEvent, ModelInteractionItem, TranscriptItem, UsageReadCutoff
 from ..session import SessionHistoryItem, SessionTurn, SessionView
-from ..observe.stream import ExecutionStreamFailure
+from ..observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ExecutionStreamFailure
 
 if TYPE_CHECKING:
     from ..agent import CompiledAgent
@@ -65,6 +65,7 @@ class ExecutionBinding:
     retry: Callable[..., Awaitable[Execution[object]]] | None = None
     fork: Callable[..., Awaitable[Execution[object]]] | None = None
     share_tree_capture: bool = False
+    observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
     model_progress: ModelProgress = field(default_factory=ModelProgress, compare=False, repr=False)
 
 
@@ -99,7 +100,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[False] = False,
     ) -> WaitResult[ExecutionResult]: ...
@@ -108,7 +109,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
         raise_on_stream_error: bool = False,
         include_model_interactions: Literal[True],
     ) -> WaitResult[ExecutionResult]: ...
@@ -117,7 +118,7 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent | ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
         raise_on_stream_error: bool = False,
         include_model_interactions: bool,
     ) -> WaitResult[ExecutionResult]: ...
@@ -125,11 +126,13 @@ class Execution(Generic[AppT]):
     async def wait(
         self, *, on_event: Callable[[ExecutionTreeEvent], Awaitable[None]] | Callable[[ExecutionObservationEvent], Awaitable[None]] | None = None,
         cursor: str | None = None, include_event_content: bool = False,
-        timeout_seconds: float | None = None, close_timeout_seconds: float = 5.0,
+        timeout_seconds: float | None = None, close_timeout_seconds: float | Literal["default"] = "default",
         raise_on_stream_error: bool = False,
         include_model_interactions: bool = False,
     ) -> WaitResult[ExecutionResult]:
         """Wait for the full execution result; include_event_content only selects callback payloads."""
+        if close_timeout_seconds == "default":
+            close_timeout_seconds = self._binding.observation_close_timeout_seconds
         validate_wait(on_event, cursor, include_event_content, timeout_seconds, close_timeout_seconds,
                       raise_on_stream_error=raise_on_stream_error)
         if not isinstance(include_model_interactions, bool):

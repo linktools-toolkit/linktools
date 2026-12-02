@@ -127,6 +127,27 @@ counts, observed tokens, and an admission deadline across the execution tree.
 See [shared run budgets](docs/run-budgets.md) for concurrency, unknown usage,
 continuation, and durable recovery guarantees.
 
+## Application defaults
+
+Place host-owned behavior defaults in the named domains of
+`RuntimeFeatures(defaults=...)`. Explicit operation parameters take precedence;
+omitting both keeps the SDK's built-in behavior. For example:
+
+```python
+features = RuntimeFeatures(defaults={
+    "task": {"stream_reconnect_attempts": 3, "model_refresh_interval_seconds": 2.0},
+    "stream": {"close_timeout_seconds": 5.0},
+})
+```
+
+Task observer reconnect applies to strict stream observation
+(`raise_on_stream_error=True`); an explicit zero turns reconnect off for that wait.
+The stream close timeout is a cleanup budget, not an execution deadline. It
+applies to Runtime-bound execution, session, task and evaluation observers.
+Standalone engines keep their own built-in defaults unless configured directly.
+Keep authorization, backend resources, per-run budgets, and durable graph
+declarations in their owning APIs rather than placing them in defaults.
+
 ## Turn phase diagnostics
 
 Canonical Session phase logs are off unless enabled in Runtime defaults:

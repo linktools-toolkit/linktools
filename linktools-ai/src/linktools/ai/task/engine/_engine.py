@@ -37,7 +37,7 @@ from ...persistence.objects import ObjectKeyFactory
 from ._runner import TaskNodeExecutor
 from ...inputs import TaskGraphBindingCaptureStore
 from ...inputs import InputCaptures
-from ...observe.stream import ObservationSession, await_stream_cleanup
+from ...observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ObservationSession, await_stream_cleanup, validate_timeout
 from ._run import _CancelSettlement
 from ...execution import Execution
 from ...execution import ExecutionView, ExecutionTreeEvent, CancelExecutionResult, CancelExecutionRequest
@@ -94,6 +94,8 @@ class TaskEngine(Generic[AppT]):
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
         model_refresh_interval_seconds: float = 1.0,
+        stream_reconnect_attempts: int = 0,
+        observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
     ) -> None:
         if not isinstance(persistence, Persistence) or not persistence.ready:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -107,6 +109,11 @@ class TaskEngine(Generic[AppT]):
                 or model_refresh_interval_seconds <= 0):
             raise ValueError("model_refresh_interval_seconds must be finite and positive")
         self._model_refresh_interval_seconds = float(model_refresh_interval_seconds)
+        if type(stream_reconnect_attempts) is not int or stream_reconnect_attempts < 0:
+            raise ValueError("stream_reconnect_attempts must be a non-negative integer")
+        self._stream_reconnect_attempts = stream_reconnect_attempts
+        validate_timeout(observation_close_timeout_seconds, positive=True)
+        self._observation_close_timeout_seconds = float(observation_close_timeout_seconds)
         self._persistence = persistence
         self._context = ExecutionContext(None) if context is None else context
         self._authorization = TenantAuthorizationPolicy() if authorization is None else authorization
@@ -198,8 +205,14 @@ class TaskEngine(Generic[AppT]):
             ensure_open=self._ensure_open, register_observation=self._register_observation,
             release_observation=self._release_observation,
             capture_tree=self._capture_execution_tree, replay_tree=self._replay_execution_tree,
+            observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
         self._release_persistence = persistence.bind_task_engine()
+
+    @property
+    def observation_close_timeout_seconds(self) -> float:
+        """Default cleanup budget for observing runs owned by this engine."""
+        return self._observation_close_timeout_seconds
 
     @property
     def model_refresh_interval_seconds(self) -> float:
@@ -243,6 +256,8 @@ class TaskEngine(Generic[AppT]):
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
         model_refresh_interval_seconds: float = 1.0,
+        stream_reconnect_attempts: int = 0,
+        observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
     ) -> AsyncIterator["TaskEngine[AppT]"]:
         """Borrow supplied persistence or own storage explicitly opened here."""
         owned = persistence is None
@@ -257,6 +272,8 @@ class TaskEngine(Generic[AppT]):
             engine = cls(
                 *definitions, persistence=persistence, context=context, authorization=authorization, metrics=metrics,
                 asset_sources=asset_sources, model_refresh_interval_seconds=model_refresh_interval_seconds,
+                stream_reconnect_attempts=stream_reconnect_attempts,
+                observation_close_timeout_seconds=observation_close_timeout_seconds,
             )
         except BaseException as primary_error:
             if owned:
@@ -514,6 +531,8 @@ class TaskEngine(Generic[AppT]):
             self, self._graph_service, graph.graph_id,
             submission.admission.principal, self._watch_execution_tree,
             _model_refresh_interval_seconds=self.model_refresh_interval_seconds,
+            _stream_reconnect_attempts=self._stream_reconnect_attempts,
+            _observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
 
     async def prepare_submission(
@@ -679,6 +698,8 @@ class TaskEngine(Generic[AppT]):
             resolved_principal,
             runtime._watch_execution_tree,
             _model_refresh_interval_seconds=self.model_refresh_interval_seconds,
+            _stream_reconnect_attempts=self._stream_reconnect_attempts,
+            _observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
 
     async def recover_pending(
