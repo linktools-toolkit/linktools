@@ -234,6 +234,16 @@ class _FileSystemToolSurface:
 
         Ranges/metadata require one text preview: zero-based offset, default 200 lines.
         cursor excludes offset; full_metadata scans for SHA-256 and line count.
+
+        Args:
+            path: One workspace-relative path or a list of paths for a batch.
+            as_file: Send the whole file instead of a text preview.
+            offset: Zero-based starting line for a single text preview.
+            limit: Maximum lines for a single text preview.
+            cursor: Opaque continuation token from next_cursor for the same file.
+                Do not supply it together with offset.
+            full_metadata: Include SHA-256 and the total line count for one text
+                file. Request only when needed because it scans the entire file.
         """
         return await self._call(
             self._read_files_bounded(path, as_file=as_file, offset=offset,
@@ -244,7 +254,13 @@ class _FileSystemToolSurface:
         )
 
     async def _read_text_preview(self, path: str, *, offset: int = 0, limit: int = 100) -> ToolReturn:
-        """Read one text file with a bounded preview (up to 200 lines)."""
+        """Read one text file with a bounded preview (up to 200 lines).
+
+        Args:
+            path: Workspace-relative path to one text file.
+            offset: Zero-based starting line.
+            limit: Maximum lines to return, from 1 to 200.
+        """
         if not isinstance(path, str) or type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
             raise ToolCallRetry("Supply one text path, a nonnegative offset and a limit between 1 and 200.")
         # A mandatory range makes the existing reader reject non-text after its
@@ -379,6 +395,14 @@ class _FileSystemToolSurface:
         """Create/overwrite with content, or replace one unique nonempty old_text.
 
         Empty content is valid. Optional expected_hash checks current raw-byte SHA-256.
+
+        Args:
+            path: Workspace-relative path of the file to create or edit.
+            content: Complete file content, or replacement text when old_text is supplied.
+            old_text: Exact nonempty text to replace; it must occur once.
+                Omit to create or overwrite the whole file.
+            expected_hash: SHA-256 of the current file bytes to verify before writing.
+                Omit when no check against a prior read is needed.
         """
         if not isinstance(content, str) or old_text is not None and (
             not isinstance(old_text, str) or not old_text
@@ -392,14 +416,26 @@ class _FileSystemToolSurface:
         return await self._call(operation, name="write_file", rejected_codes=rejected_codes)
 
     async def list_files(self, path: str = ".", include_glob: str = "*") -> str:
-        """List names and type hints; only ** globs recurse below path."""
+        """List names and type hints; only ** globs recurse below path.
+
+        Args:
+            path: Workspace-relative directory. Use "." for the workspace root.
+            include_glob: Pattern relative to path. "*" matches one level;
+                use "**" to include nested paths.
+        """
         return await self._call(self._require_backend().list_files(
             path, include_glob=include_glob), name="list_files")
 
 
 
     async def _list_files_preview(self, path: str = ".", include_glob: str = "*") -> str:
-        """List names and types in a bounded preview; narrow the path or glob if truncated."""
+        """List names and types in a bounded preview; narrow the path or glob if truncated.
+
+        Args:
+            path: Workspace-relative directory. Use "." for the workspace root.
+            include_glob: Pattern relative to path. "*" matches one level;
+                use "**" to include nested paths.
+        """
         listing = await self.list_files(path, include_glob)
         limit = min(self._limits.max_file_output_bytes, _ORDINARY_FILE_RESULT_BYTES)
         if len(json.dumps(listing, ensure_ascii=False).encode("utf-8")) <= limit:
@@ -428,6 +464,12 @@ class _FileSystemToolSurface:
         """Search text recursively by regex, returning matching lines and coverage limits.
 
         include_glob is relative to path: * stays in one level; ** spans zero or more.
+
+        Args:
+            pattern: Regular expression to match against text lines.
+            path: Workspace-relative directory in which to search.
+            include_glob: Optional file filter relative to path. Omit to search
+                without a glob filter.
         """
         return await self._call(
             self._require_backend().search_text(

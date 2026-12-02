@@ -90,7 +90,16 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             task: str,
             files: tuple[str, ...] = (),
         ) -> dict[str, PydanticJsonValue]:
-            """Delegate one task and an explicit file subset to a selected subagent."""
+            """Delegate one task and an explicit file subset to a selected subagent.
+
+            Args:
+                subagent_id: ID of an available subagent, as shown in the subagent list.
+                task: Briefly state the goal, relevant constraints, and expected result.
+                    Include only necessary context. Reference files instead of pasting
+                    their contents or repeating the parent conversation.
+                files: Workspace-relative file paths to give the subagent. Omit when
+                    the task needs no files; do not put file contents in this list.
+            """
             if not ctx.tool_call_id:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                     "phase": "subagent_invocation", "reason": "tool_call_id_missing",

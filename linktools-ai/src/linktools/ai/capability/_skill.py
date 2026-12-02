@@ -145,7 +145,13 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             skill_id: str,
             path: str | None = None,
         ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load skill instructions or one relative text resource."""
+            """Load skill instructions or one relative text resource.
+
+            Args:
+                skill_id: ID of a skill from the available skill list.
+                path: Relative path of a text resource inside the skill.
+                    Omit to load the skill's main instructions and resource list.
+            """
             try:
                 result, receipt = await self._read_skill(skill_id, path)
                 return ToolReturn(return_value=result, metadata={SKILL_READ_METADATA_KEY: receipt.to_payload()})

@@ -306,6 +306,11 @@ async def test_runtime_file_selectors_expose_only_unified_model_schemas(
     def model(messages, info):
         schemas = {tool.name: tool.parameters_json_schema for tool in info.function_tools}
         assert set(schemas) == expected
+        assert all(
+            field.get("description")
+            for schema in schemas.values()
+            for field in schema["properties"].values()
+        )
         if "list_files" in schemas:
             assert set(schemas["list_files"]["properties"]) == {"path", "include_glob"}
         if "search_files" in schemas:
