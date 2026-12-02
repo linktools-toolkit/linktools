@@ -177,7 +177,7 @@ async def test_mysql_identity_conditions_compare_bytes_and_bind_text(
                 compiled = [condition.compile(dialect=compiler_dialect) for condition in conditions]
                 sql = " AND ".join(str(condition) for condition in compiled)
                 assert "CAST(ai_state_records.kind AS BINARY) <=>" in sql
-                assert "ai_state_records.sort_key <=>" in sql
+                assert "UNHEX(ai_state_records.sort_key) <=>" in sql
                 processed = []
                 for condition in compiled:
                     parameters = condition.construct_params(values if bound else None)

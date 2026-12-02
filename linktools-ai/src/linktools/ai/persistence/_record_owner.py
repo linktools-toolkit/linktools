@@ -13,6 +13,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ._content_reference_projection import CONTENT_REFERENCE_COLUMN_NAMES, CONTENT_REFERENCE_COLUMNS, EXECUTION_REFERENCE_COLUMNS
 from ._record_key import RECORD_KEY_MAX_BYTES, decode_key_components, encode_key_components
+from ._state_sort_sql import binary_sort_key
 
 if TYPE_CHECKING:
     from sqlalchemy import MetaData
@@ -73,7 +74,8 @@ def record_owner_columns(table: "FromClause", *, pad_execution: bool = False) ->
     """Return the common wire row and any canonical execution digest cells."""
     from sqlalchemy import String, cast, null
 
-    base = tuple(column for column in table.c if column.name != "scan_kind"
+    base = tuple(binary_sort_key(column) if column.name == "sort_key" else column
+                 for column in table.c if column.name != "scan_kind"
                  and column.name not in CONTENT_REFERENCE_COLUMN_NAMES and column.name not in EXECUTION_AUTHORITY_COLUMNS)
     return base + tuple(
         table.c[name] if name in table.c else cast(null(), String(64)).label(name)
@@ -210,7 +212,8 @@ def record_owner_rows(metadata: "MetaData", *, keys: Sequence[bytes] | None = No
         selection = select(*(
             (cast(null(), String(column.type.length) if isinstance(column.type, String) else column.type) if constants[column.name] is None else
              literal(constants[column.name], type_=column.type, literal_execute=True)).label(column.name)
-            if column.name in constants else table.c[column.name]
+            if column.name in constants else (binary_sort_key(table.c.sort_key) if column.name == "sort_key"
+                                             else table.c[column.name])
             for column in record_owner_columns(canonical)), *(
                 (table.c[name] if name in table.c else cast(null(), BigInteger)).label(name)
                 for name in RUN_COUNTER_COLUMNS if include_run_counters

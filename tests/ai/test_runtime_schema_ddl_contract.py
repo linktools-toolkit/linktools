@@ -108,7 +108,7 @@ def test_mysql_runtime_sort_key_ddl_matches_canonical_metadata() -> None:
     assert "partition_digest" not in records.c
     assert (
         records.c.sort_key.type.compile(dialect=dialect)
-        == "LONGBLOB"
+        == "LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
     )
 
     assert records.c.sort_prefix.type.compile(dialect=dialect) == "VARBINARY(128)"
@@ -136,7 +136,7 @@ def test_mysql_runtime_sort_key_ddl_matches_canonical_metadata() -> None:
         / "init_schema.sql"
     ).read_text(encoding="utf-8")
     assert (
-        "sort_key LONGBLOB NOT NULL"
+        "sort_key LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL"
         in migration
     )
     assert "sort_key VARCHAR(128)" not in migration

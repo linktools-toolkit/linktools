@@ -196,7 +196,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             admissions.c.store_key == self._store.store_key,
             _key_matches(admissions.c.key, owner),
         )).outerjoin(page, admissions.c.key.is_not(None))
-        statement = select(admissions.c[column].label("interaction_watermark"), *page.c).select_from(joined).order_by(page.c.sort_key)
+        statement = select(admissions.c[column].label("interaction_watermark"), *page.c).select_from(joined).order_by(page.c.sort_prefix)
         rows = await transaction.read_sql_rows(self._store.context, statement)
         raw_watermark = rows[0]["interaction_watermark"]
         high_water = 0 if raw_watermark is None else _row_nonnegative_int(raw_watermark)

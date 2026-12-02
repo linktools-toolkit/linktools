@@ -29,6 +29,7 @@ from ._record_owner import (
     EXECUTION_RECORD_KEY_MAX_BYTES, EXECUTION_SORT_KEY_MAX_BYTES, RECORD_OWNER_RELATION_WIDTHS, SCAN_KIND_OWNERS,
     TOOL_OPERATION_KEY_MAX_BYTES,
 )
+from ._state_sort_sql import state_sort_key_type
 from ._turn_sql_schema import TURN_REQUEST_MAX_BYTES, TURN_SESSION_MAX_BYTES
 
 
@@ -84,7 +85,9 @@ def build_record_owner_table(metadata: "MetaData", *, name: str, comment: str) -
         ),
         Column(
             "sort_key",
-            sql_binary_key(EXECUTION_SORT_KEY_MAX_BYTES) if name == "ai_execution_records" else sql_blob(),
+            state_sort_key_type() if name == "ai_state_records" else (
+                sql_binary_key(EXECUTION_SORT_KEY_MAX_BYTES) if name == "ai_execution_records" else sql_blob()
+            ),
             nullable=False,
             comment="Stable canonical ordering token used for deterministic keyset pagination.",
         ),

@@ -34,6 +34,7 @@ from ._content_reference_projection import (
     tool_content_reference_values, unpack_execution_references,
 )
 from ._record_owner import EXECUTION_SHELL_KIND, RECORD_OWNER_TABLES, record_owner_table, record_owner_edge, record_owner_names, record_owner_rows, record_owner_values, record_owner_columns, record_scan_kinds
+from ._state_sort_sql import binary_sort_key
 from ._schema import build_runtime_sql_metadata
 from ._record_cache import StateRecordCache
 from ._turn_sql_schema import TURN_REQUEST_MAX_BYTES, unoccupied_turn_route
@@ -2471,7 +2472,7 @@ class _SqlTransaction:
             body_keys = tuple(validate_record_key(item.key) for item in requests if item.content_slots & slot)
             if not metadata_keys and not body_keys:
                 continue
-            identity = current.c.sort_key if field is None else self._archive_link(current.c.payload_json, field)
+            identity = binary_sort_key(current.c.sort_key) if field is None else self._archive_link(current.c.payload_json, field)
             if metadata_keys:
                 branches.append(select(literal("archive_sequence").label("kind"), identity.label("identity")).where(
                     current_scope, _keys_match(current.c.key, metadata_keys),
@@ -2485,7 +2486,7 @@ class _SqlTransaction:
                     node.c.store_key == self._store_key, _key_matches(node.c.scope_key, scope_key),
                     node.c.kind == "archive_sequence",
                     node.c.scan_kind == literal("k:archive_sequence", literal_execute=True), node.c.sort_prefix == func.substr(identity, 1, 128),
-                    node.c.sort_key == identity,
+                    binary_sort_key(node.c.sort_key) == identity,
                 ))
             branches.append(select(literal("archive_content").label("kind"),
                                    self._archive_link(node.c.payload_json, "content").label("identity"))
@@ -2501,7 +2502,7 @@ class _SqlTransaction:
                     targets.c.store_key == self._store_key, _key_matches(targets.c.scope_key, scope_key),
                     targets.c.kind == keys.c.kind, targets.c.scan_kind == literal("k:", literal_execute=True) + keys.c.kind,
                     targets.c.sort_prefix == func.substr(keys.c.identity, 1, 128),
-                    targets.c.sort_key == keys.c.identity,
+                    binary_sort_key(targets.c.sort_key) == keys.c.identity,
                 )))
                 selections.append(lookup)
         # Direct content addresses already identify their physical owner. Do not
@@ -3856,6 +3857,8 @@ class _SqlTransaction:
             if self._context.dialect.name == "mysql" and name == "kind":
                 # SQL compares bytes; Python parameters remain text, not BLOBs.
                 column = type_coerce(cast(column, BINARY), column.type)
+            elif name == "sort_key":
+                column = binary_sort_key(column)
             conditions.append(column.is_not_distinct_from(values[name]))
         return tuple(conditions)
 
