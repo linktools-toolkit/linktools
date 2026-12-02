@@ -65,6 +65,7 @@ class _Components:
     asset_sources = {}
 
     def __init__(self, close_callback) -> None:
+        self.defaults = {}
         self.close_callback = close_callback
 
 
