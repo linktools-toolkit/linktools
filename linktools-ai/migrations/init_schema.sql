@@ -383,7 +383,7 @@ CREATE TABLE ai_asset_batch_receipts (
 CREATE TABLE ai_objects (
 	id BIGINT NOT NULL COMMENT 'Surrogate row identifier used only by the SQL backend.' AUTO_INCREMENT,
 	store_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Logical ObjectStore identifier that namespaces object keys.',
-	object_key VARBINARY(1024) NOT NULL COMMENT 'Exact UTF-8 bytes of the opaque ObjectStore key.',
+	object_key TEXT NOT NULL COMMENT 'Exact opaque ObjectStore key, limited to 1024 UTF-8 bytes.',
 	content_digest CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'SHA-256 digest of the immutable object bytes.',
 	size BIGINT NOT NULL COMMENT 'Exact immutable object size in bytes.',
 	object_locator CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL COMMENT 'Single SHA-256 lookup projection of the complete object_key; raw identity must also match.',

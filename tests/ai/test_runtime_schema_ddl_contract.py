@@ -574,6 +574,9 @@ def test_raw_address_capacity_and_locator_types_match_reviewed_storage_contract(
                 assert isinstance(column.type, CHAR) and column.type.length == 64
                 if dialect_name == "mysql":
                     assert column.type.compile(dialect=dialect) == "CHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+    assert metadata.tables["ai_objects"].c.object_key.type.compile(dialect=dialect) == {
+        "mysql": "TEXT", "postgresql": "BYTEA", "sqlite": "BLOB",
+    }[dialect_name]
     records = metadata.tables["ai_state_records"]
     assert records.c.sort_key.type.length is None
     assert records.c.sort_prefix.type.length == 128 and not records.c.sort_prefix.nullable

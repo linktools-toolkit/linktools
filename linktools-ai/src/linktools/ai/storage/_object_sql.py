@@ -129,12 +129,15 @@ class SqlObjectStore:
         finally:
             await asyncio.to_thread(shutil.rmtree, temporary_root, ignore_errors=True)
 
+    def _stored_key(self, key: str) -> str | bytes:
+        return key if self._context.engine.dialect.name == "mysql" else key.encode("utf-8")
+
     async def _insert(self, key: str, path: Path, size: int, digest: str) -> None:
         from sqlalchemy import insert, select
 
         table = self._metadata.tables["ai_objects"]
         chunks = self._metadata.tables["ai_object_chunks"]
-        key_bytes = key.encode("utf-8")
+        stored_key = self._stored_key(key)
         locator = _object_locator(key)
         identity = ("store_id", "object_locator")
         contents = ("object_key", "content_digest", "size")
@@ -145,7 +148,7 @@ class SqlObjectStore:
                 table=table,
                 values={
                     "store_id": self.store_id,
-                    "object_key": key_bytes,
+                    "object_key": stored_key,
                     "object_locator": locator,
                     "content_digest": digest,
                     "size": size,
@@ -162,7 +165,7 @@ class SqlObjectStore:
                             table.c.object_locator == locator,
                         )
                     ))).mappings().one_or_none()
-                if (existing is None or bytes(existing["object_key"]) != key_bytes
+                if (existing is None or existing["object_key"] != stored_key
                         or existing["content_digest"] != digest or existing["size"] != size):
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
                 return
@@ -211,7 +214,7 @@ class SqlObjectStore:
                 await session.close()
         if row is None:
             return None
-        if bytes(row["object_key"]) != key.encode("utf-8"):
+        if row["object_key"] != self._stored_key(key):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         return ObjectStat(key, str(row["content_digest"]), int(row["size"]))
 
@@ -276,7 +279,7 @@ class SqlObjectStore:
 
             for header in headers:
                 try:
-                    object_key = bytes(header["object_key"]).decode("utf-8")
+                    object_key = _object_key_text(header["object_key"])
                     _validate_key(object_key)
                     if header["object_locator"] != _object_locator(object_key):
                         raise AIError(
@@ -321,7 +324,7 @@ class SqlObjectStore:
                 with self._context.observe_failure("storage.object.list", "close"):
                     await session.close()
             for row in rows:
-                key = bytes(row["object_key"]).decode("utf-8")
+                key = _object_key_text(row["object_key"])
                 if row["object_locator"] != _object_locator(key):
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -359,7 +362,7 @@ class SqlObjectStore:
             ).one_or_none()
             if current is None:
                 return False
-            if bytes(current.object_key) != key.encode("utf-8"):
+            if current.object_key != self._stored_key(key):
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if str(current.content_digest) != expected_digest:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -448,7 +451,7 @@ class SqlObjectStore:
                         safe_details={"phase": "object_read", "reason": "chunk_sequence_invalid"},
                     )
                 if header is None:
-                    if bytes(row["object_key"]) != key.encode("utf-8"):
+                    if row["object_key"] != self._stored_key(key):
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
                     header = ObjectStat(key, str(row["content_digest"]), int(row["size"]))
                 if row["chunk_index"] is None:
@@ -489,9 +492,13 @@ class SqlObjectStore:
         return self._open(key)
 
 
+def _object_key_text(key: str | bytes) -> str:
+    return key if isinstance(key, str) else key.decode("utf-8")
+
+
 def build_object_sql_metadata(metadata: "MetaData | None" = None) -> "MetaData":
     from sqlalchemy import BigInteger, Column, LargeBinary, MetaData, Table
-    from sqlalchemy.dialects.mysql import VARBINARY
+    from sqlalchemy.dialects.mysql import TEXT
 
     if metadata is None:
         metadata = MetaData()
@@ -510,9 +517,9 @@ def build_object_sql_metadata(metadata: "MetaData | None" = None) -> "MetaData":
         ),
         Column(
             "object_key",
-            LargeBinary(_OBJECT_KEY_MAX_BYTES).with_variant(VARBINARY(_OBJECT_KEY_MAX_BYTES), "mysql"),
+            LargeBinary(_OBJECT_KEY_MAX_BYTES).with_variant(TEXT(), "mysql"),
             nullable=False,
-            comment="Exact UTF-8 bytes of the opaque ObjectStore key.",
+            comment="Exact opaque ObjectStore key, limited to 1024 UTF-8 bytes.",
         ),
         Column(
             "content_digest",
