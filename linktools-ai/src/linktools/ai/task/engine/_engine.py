@@ -14,6 +14,11 @@ from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from ...asset import AssetStoreReader
 from ...execution.handle import ExecutionBinding
+from ...core.defaults import (
+    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
+)
 from ...core import (AuthorizationPolicy, CorrelationData, ExecutionContext, PrincipalKind, PromptLimits, ToolEffects,
     TenantAuthorizationPolicy, canonical_sha256, overlay_correlation, principal_identity_payload, validate_idempotency_key, validate_tenant_id)
 from ...persistence import Persistence, PersistenceDomain, PersistenceStorage
@@ -37,7 +42,7 @@ from ...persistence.objects import ObjectKeyFactory
 from ._runner import TaskNodeExecutor
 from ...inputs import TaskGraphBindingCaptureStore
 from ...inputs import InputCaptures
-from ...observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ObservationSession, await_stream_cleanup, validate_timeout
+from ...observe.stream import ObservationSession, await_stream_cleanup, validate_timeout
 from ._run import _CancelSettlement
 from ...execution import Execution
 from ...execution import ExecutionView, ExecutionTreeEvent, CancelExecutionResult, CancelExecutionRequest
@@ -93,8 +98,8 @@ class TaskEngine(Generic[AppT]):
         authorization: AuthorizationPolicy | None = None,
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = 1.0,
-        stream_reconnect_attempts: int = 0,
+        model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+        stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
         observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
     ) -> None:
         if not isinstance(persistence, Persistence) or not persistence.ready:
@@ -255,8 +260,8 @@ class TaskEngine(Generic[AppT]):
         authorization: AuthorizationPolicy | None = None,
         metrics: MetricRecorderProvider | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
-        model_refresh_interval_seconds: float = 1.0,
-        stream_reconnect_attempts: int = 0,
+        model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+        stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
         observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
     ) -> AsyncIterator["TaskEngine[AppT]"]:
         """Borrow supplied persistence or own storage explicitly opened here."""

@@ -15,7 +15,7 @@ from linktools.ai.core import Principal, TaskStatus
 from linktools.ai.errors import AIError, ErrorCode, ObservationError
 from linktools.ai.evaluation.engine import EvaluationRun
 from linktools.ai.execution import TaskGraphRunEvent, TaskGraphProjection, TaskModelProjection
-from linktools.ai.observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
+from linktools.ai.core.defaults import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
 from linktools.ai.observe.cursors import (
     decode_evaluation_watch_cursor, decode_graph_watch_cursor, encode_graph_watch_cursor,
 )

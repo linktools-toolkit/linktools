@@ -13,6 +13,11 @@ from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 from linktools.core import environ
 from linktools.types import MISSING, MissingType
 
+from ...core.defaults import (
+    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
+)
 from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
 from ...errors import AIError, ErrorCode, ObservationError
 from ...task import (
@@ -37,7 +42,7 @@ from ...observe.stream import wait_for_result, validate_wait, validate_timeout, 
 from ...observe import WaitResult
 from ...observe.cursors import decode_graph_watch_cursor, decode_task_results_cursor, encode_execution_watch_cursor, encode_graph_watch_cursor, encode_task_results_cursor
 from ...execution import ExecutionTreeEvent, ExecutionView, TaskGraphRunEvent, TaskGraphProjection, TaskGraphProjectionCoverage
-from ...observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ExecutionStreamFailure
+from ...observe.stream import ExecutionStreamFailure
 
 if TYPE_CHECKING:
     from ...execution import Execution
@@ -67,8 +72,8 @@ class TaskGraphRun(Generic[AppT]):
     graph_id: str
     _principal: Principal
     _watch_tree: _ExecutionTreeWatcher
-    _model_refresh_interval_seconds: float = 1.0
-    _stream_reconnect_attempts: int = 0
+    _model_refresh_interval_seconds: float = DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS
+    _stream_reconnect_attempts: int = DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS
     _observation_close_timeout_seconds: float = DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
 
     async def budget_usage(self) -> BudgetUsage | None:

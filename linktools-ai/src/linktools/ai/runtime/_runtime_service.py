@@ -26,6 +26,11 @@ from ..agent import (
 from ._features import RuntimeFeatures, RuntimeFeaturesSource
 from ..execution.handle import ExecutionBinding
 from ..execution.tree import ExecutionTreeStreamer
+from ..core.defaults import (
+    DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+    DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+    DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
+)
 from ..core import (
     RunBudget,
     CorrelationData,
@@ -58,7 +63,7 @@ from .agent_execution import AgentExecutionPort
 from ._agent import Agent, Session
 from ..execution import Execution
 from ._agent_binding_resolver import _AgentBindingResolver
-from ..observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ObservationSession, await_stream_cleanup, validate_timeout
+from ..observe.stream import ObservationSession, await_stream_cleanup, validate_timeout
 from ._domains import RuntimeAgents, RuntimeExecutions, RuntimeMetrics, RuntimeSessions
 from ..core import ExecutionContext
 from ..model import normalize_input_files
@@ -335,16 +340,16 @@ class Runtime(Generic[AppT]):
             self._ensure_open()
             defaults = self._defaults.get("task", {})
             assert isinstance(defaults, dict)
-            task_options = {
-                key: defaults[key]
-                for key in ("model_refresh_interval_seconds", "stream_reconnect_attempts")
-                if key in defaults
-            }
             engine = TaskEngine(
                 *definitions, persistence=self._state, context=self.context,
                 authorization=self._authorization, metrics=self._metrics_dataset,
                 asset_sources=self._asset_sources, observation_close_timeout_seconds=self._observation_close_timeout_seconds,
-                **task_options,
+                model_refresh_interval_seconds=defaults.get(
+                    "model_refresh_interval_seconds", DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+                ),
+                stream_reconnect_attempts=defaults.get(
+                    "stream_reconnect_attempts", DEFAULT_TASK_STREAM_RECONNECT_ATTEMPTS,
+                ),
             )
             self._task_engines[engine] = None
             engine.add_close_callback(self._release_task_engine)

@@ -13,6 +13,7 @@ from typing import Literal, overload, TYPE_CHECKING, Awaitable, Callable, Generi
 
 from pydantic import BaseModel
 from linktools.types import MISSING, MissingType
+from ..core.defaults import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
 from ..core import BudgetUsage, RunBudget, JsonValue, Page, Principal, ThinkingValue
 from ..errors import AIError, ErrorCode, ObservationError
 from .stream import SharedStreamEvent
@@ -26,7 +27,7 @@ from ..observe.cursors import decode_execution_watch_cursor, get_preview_positio
 from ._recovery import ExecutionRecoveryEffect, ResolveToolEffectRequest, ToolEffectResolution, ToolEffectResolutionResult
 from ._service_api import CancelExecutionRequest, CancelExecutionResult, ExecutionEvent, ExecutionHistoryItem, ExecutionResult, ExecutionTraceItem, ExecutionTreeEvent, ExecutionObservationEvent, ModelInteractionItem, TranscriptItem, UsageReadCutoff
 from ..session import SessionHistoryItem, SessionTurn, SessionView
-from ..observe.stream import DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS, ExecutionStreamFailure
+from ..observe.stream import ExecutionStreamFailure
 
 if TYPE_CHECKING:
     from ..agent import CompiledAgent

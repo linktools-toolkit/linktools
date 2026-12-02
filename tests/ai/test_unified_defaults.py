@@ -207,3 +207,31 @@ async def test_stream_default_requires_positive_seconds(value):
         async with Runtime.open("invalid-stream-default", storage=PersistenceStorage.in_memory(), features=features):
             pytest.fail("invalid feature defaults must not open a ready Runtime")
     assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+
+
+@pytest.mark.asyncio
+async def test_shared_builtin_defaults_do_not_leak_runtime_overrides():
+    from linktools.ai import Runtime
+    from linktools.ai.core.defaults import (
+        DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS,
+        DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS,
+    )
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.task.engine import TaskEngine
+
+    features = RuntimeFeatures(defaults={
+        "task": {"model_refresh_interval_seconds": 2.5},
+        "stream": {"close_timeout_seconds": 2.0},
+    })
+    async with (
+        Runtime.open("configured", storage=PersistenceStorage.in_memory(), features=features) as configured,
+        Runtime.open("unconfigured", storage=PersistenceStorage.in_memory()) as unconfigured,
+        TaskEngine.open(storage=PersistenceStorage.in_memory(), namespace="standalone") as standalone,
+    ):
+        configured_engine = await configured.tasks.bind()
+        assert configured_engine.model_refresh_interval_seconds == 2.5
+        assert configured_engine.observation_close_timeout_seconds == 2.0
+
+        for engine in (await unconfigured.tasks.bind(), standalone):
+            assert engine.model_refresh_interval_seconds == DEFAULT_TASK_MODEL_REFRESH_INTERVAL_SECONDS
+            assert engine.observation_close_timeout_seconds == DEFAULT_OBSERVATION_CLOSE_TIMEOUT_SECONDS
