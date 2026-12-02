@@ -336,10 +336,6 @@ class _RepositoryBase:
         owner = value.owner_principal_id if isinstance(value, SessionRecord) else None
         return ResourceRef(kind, identity, self._tenant_id, owner)
 
-    def _mark_changed(self) -> None:
-        raise RuntimeError("storage mutation outside transaction")
-
-
 class _ResourceRepository(_RepositoryBase, Generic[ValueT]):
     def __init__(
         self,

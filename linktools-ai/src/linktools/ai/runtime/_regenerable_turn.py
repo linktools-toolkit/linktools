@@ -1789,7 +1789,7 @@ class _RegenerableTurnRunner:
             projected = positions[0].compacted_context
             if binary_content_usage(projected)[0]:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, "The admitted compaction context contains media")
-            remaining -= len(encode_model_messages(projected))
+            remaining -= positions[0].compacted_context_bytes
             if remaining < 0:
                 raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE)
             history.extend(projected)

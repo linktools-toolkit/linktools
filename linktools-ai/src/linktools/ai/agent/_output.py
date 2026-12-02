@@ -40,8 +40,16 @@ _TEXT_OUTPUT_SCHEMA: dict[str, JsonValue] = {
 
 
 OutputMode = Literal["text", "structured"]
+
+
+class _OutputBindingState:
+    # Derived state is not part of the dataclass's value or pickle format.
+    __slots__ = ("_validator",)
+    _validator: Draft202012Validator
+
+
 @dataclass(frozen=True, slots=True)
-class OutputBinding:
+class OutputBinding(_OutputBindingState):
     """Bind the model output mode to one self-contained durable JSON schema."""
 
     mode: OutputMode
@@ -58,6 +66,17 @@ class OutputBinding:
             raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={
                 "phase": "output_contract", "reason": "text_mode_schema_mismatch",
             })
+
+        object.__setattr__(self, "_validator", Draft202012Validator(schema))
+
+    def _payload_validator(self) -> Draft202012Validator:
+        # Frozen slotted dataclasses restore only their value fields when unpickled.
+        try:
+            return self._validator
+        except AttributeError:
+            validator = Draft202012Validator(self.schema_definition)
+            object.__setattr__(self, "_validator", validator)
+            return validator
 
     @classmethod
     def create(cls, mode: OutputMode, schema: Mapping[str, JsonValue]) -> "OutputBinding":
@@ -81,19 +100,24 @@ class OutputBinding:
 
     def validate_payload(self, value: JsonValue) -> None:
         """Validate one final JSON payload against this durable output contract."""
+        validator = self._payload_validator()
         try:
-            Draft202012Validator(self.schema_definition).validate(value)
+            validator.validate(value)
         except JsonSchemaValidationError as error:
             diagnostic = _OutputSchemaDiagnostic.from_schema_error(
-                error, _declared_property_names(self.schema_definition)
+                error, _declared_property_names(validator.schema)
             )
-            raise diagnostic.to_error(ErrorCode.OUTPUT_VALIDATION_FAILED, error) from None
+            failure = diagnostic.to_error(ErrorCode.OUTPUT_VALIDATION_FAILED, error)
+        else:
+            return
+        # The raw exception points at the cached schema. Only expose diagnostics.
+        raise failure from None
 
     @property
     def runtime_output_type(self) -> "type[object]":
         if self.mode == "text":
             return AssistantTextOutput
-        return _durable_runtime_type(self.schema_definition)
+        return _durable_runtime_type(self._payload_validator().schema)
 
 
 def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
@@ -120,19 +144,25 @@ def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
 def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
     """Restore an output binding only from its historical v1 semantics."""
     if mode not in {"text", "structured"} or not isinstance(schema, Mapping):
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+        raise AIError(
+            ErrorCode.AGENT_BINDING_UNAVAILABLE,
+            safe_details={"phase": "agent_output_binding", "reason": "output_binding_shape_invalid"},
+        )
     try:
         binding = OutputBinding.create(
             cast(OutputMode, mode),
             cast(Mapping[str, JsonValue], schema),
         )
         if binding.mode == "structured":
-            _durable_runtime_type(binding.schema_definition)
+            binding.runtime_output_type
         return binding
     except AIError:
         raise
     except Exception as error:
-        raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE) from error
+        raise AIError(
+            ErrorCode.AGENT_BINDING_UNAVAILABLE,
+            safe_details={"phase": "agent_output_binding", "reason": "output_binding_restore_failed"},
+        ) from error
 
 
 def _durable_runtime_type(

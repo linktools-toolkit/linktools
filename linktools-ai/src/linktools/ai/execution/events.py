@@ -208,7 +208,7 @@ class _LiveSubscription:
     ) -> None:
         self._broker = broker
         self._execution_id = execution_id
-        self._queue: deque[_OrderedItem] = deque()
+        self._queue: deque[tuple[_OrderedItem, int]] = deque()
         self._max_bytes = max_bytes
         self._queue_bytes = 0
         self._truncated_pending = False
@@ -223,8 +223,8 @@ class _LiveSubscription:
     async def __anext__(self) -> _OrderedItem:
         while True:
             if self._queue:
-                value = self._queue.popleft()
-                self._queue_bytes -= _live_item_size(value)
+                value, size = self._queue.popleft()
+                self._queue_bytes -= size
                 return value
             if self._closed or self._completed:
                 raise StopAsyncIteration
@@ -242,14 +242,9 @@ class _LiveSubscription:
     def replay_required(self) -> bool:
         return self._replay_required
 
-    def put_delta(self, value: ExecutionDelta) -> bool:
+    def put_delta(self, value: ExecutionDelta, value_size: int) -> bool:
         if self._closed or self._replay_required:
             return False
-        value = _bounded_delta(value, self._max_bytes)
-        if not value.preview_span:
-            self._truncated_pending = True
-            return False
-        value_size = len(value.content.encode("utf-8"))
         while len(self._queue) >= _QUEUE_LIMIT or self._queue_bytes + value_size > self._max_bytes:
             if not self._drop_oldest_delta():
                 self.require_replay()
@@ -257,20 +252,19 @@ class _LiveSubscription:
         truncated = value.stream_truncated or self._truncated_pending
         self._truncated_pending = False
         value = replace(value, stream_truncated=truncated)
-        self._queue.append(value)
+        self._queue.append((value, value_size))
         self._queue_bytes += value_size
         self._wakeup.set()
         return True
 
-    def put_event(self, value: _LiveEvent) -> bool:
+    def put_event(self, value: _LiveEvent, value_size: int) -> bool:
         if self._closed or self._replay_required:
             return False
-        value_size = _live_item_size(value)
         while len(self._queue) >= _QUEUE_LIMIT or self._queue_bytes + value_size > self._max_bytes:
             if not self._drop_oldest_delta():
                 self.require_replay()
                 return False
-        self._queue.append(value)
+        self._queue.append((value, value_size))
         self._queue_bytes += value_size
         self._wakeup.set()
         return True
@@ -281,7 +275,7 @@ class _LiveSubscription:
         self._queue.clear()
         self._queue_bytes = 0
         self._replay_required = True
-        self._queue.append(_LiveReplayRequired(self._execution_id, discard_uncommitted))
+        self._queue.append((_LiveReplayRequired(self._execution_id, discard_uncommitted), 0))
         self._wakeup.set()
 
     def finish(self) -> None:
@@ -291,12 +285,10 @@ class _LiveSubscription:
         self._wakeup.set()
 
     def _drop_oldest_delta(self) -> bool:
-        for index, value in enumerate(self._queue):
+        for index, (value, size) in enumerate(self._queue):
             if isinstance(value, ExecutionDelta):
-                values = list(self._queue)
-                removed = values.pop(index)
-                self._queue = deque(values)
-                self._queue_bytes -= _live_item_size(removed)
+                del self._queue[index]
+                self._queue_bytes -= size
                 self._truncated_pending = True
                 return True
         return False
@@ -310,7 +302,7 @@ class LiveExecutionEventBroker:
             raise ValueError("live broker buffer must be positive")
         self._shared = shared
         self._max_bytes = max_bytes
-        self._buffers: dict[str, deque[_OrderedItem]] = {}
+        self._buffers: dict[str, deque[tuple[ExecutionDelta | _LiveEvent, int]]] = {}
         self._buffer_bytes: dict[str, int] = {}
         self._truncated: set[str] = set()
         self._last_type: dict[str, ExecutionDeltaType] = {}
@@ -369,7 +361,7 @@ class LiveExecutionEventBroker:
         head = self._preview_offsets.get(execution_id, 0)
         if offset > head:
             return False
-        for item in self._buffers.get(execution_id, ()):
+        for item, _ in self._buffers.get(execution_id, ()):
             if not isinstance(item, ExecutionDelta):
                 continue
             end = item.start_offset + item.preview_span
@@ -395,67 +387,45 @@ class LiveExecutionEventBroker:
         start = self._preview_offsets.get(delta.execution_id, 0)
         self._preview_offsets[delta.execution_id] = start + delta.preview_span
         delta = replace(delta, start_offset=start)
-        delta = _bounded_delta(delta, self._max_bytes)
+        delta, size = _bounded_delta(delta, self._max_bytes)
         if not delta.preview_span:
             self._truncated.add(delta.execution_id)
             self._signal(delta.execution_id)
             return
         execution_id = delta.execution_id
         buffer = self._buffers.setdefault(execution_id, deque())
-        size = len(delta.content.encode("utf-8"))
-        if (self._last_type.get(execution_id) is delta.event_type and buffer
-                and isinstance(buffer[-1], ExecutionDelta)
-                and buffer[-1].position == delta.position
+        previous, previous_size = buffer[-1] if buffer else (None, 0)
+        published = delta
+        if execution_id in self._truncated and not delta.stream_truncated:
+            published = replace(delta, stream_truncated=True)
+        if (self._last_type.get(execution_id) is delta.event_type
+                and isinstance(previous, ExecutionDelta)
+                and previous.position == delta.position
                 and not (delta.position and delta.position.get("part_start"))
-                and buffer[-1].start_offset + buffer[-1].preview_span == delta.start_offset):
-            previous = buffer.pop()
-            if not isinstance(previous, ExecutionDelta):
-                raise RuntimeError("live broker delta ordering is corrupt")
-            merged = _bounded_delta(
-                ExecutionDelta(
-                    execution_id,
-                    delta.event_type,
-                    previous.content + delta.content,
-                    previous.stream_truncated
-                    or delta.stream_truncated
-                    or execution_id in self._truncated,
-                    previous.start_offset,
-                    delta.position,
-                ),
-                self._max_bytes,
+                and previous.start_offset + previous.preview_span == delta.start_offset):
+            merged = replace(
+                published,
+                content=previous.content + delta.content,
+                stream_truncated=previous.stream_truncated or published.stream_truncated,
+                start_offset=previous.start_offset,
             )
-            buffer.append(merged)
-            self._buffer_bytes[execution_id] += (
-                len(merged.content.encode("utf-8"))
-                - len(previous.content.encode("utf-8"))
-            )
+            merged_size = previous_size + size
+            if merged_size > self._max_bytes:
+                merged, merged_size = _bounded_delta(merged, self._max_bytes)
+            buffer[-1] = merged, merged_size
+            self._buffer_bytes[execution_id] += merged_size - previous_size
         else:
-            buffer.append(
-                ExecutionDelta(
-                    execution_id,
-                    delta.event_type,
-                    delta.content,
-                    delta.stream_truncated or execution_id in self._truncated,
-                    delta.start_offset,
-                    delta.position,
-                )
-            )
+            buffer.append((published, size))
             self._buffer_bytes[execution_id] = self._buffer_bytes.get(execution_id, 0) + size
         self._last_type[execution_id] = delta.event_type
         while len(buffer) > _QUEUE_LIMIT or self._buffer_bytes[execution_id] > self._max_bytes:
             if not self._drop_oldest_delta(buffer, execution_id):
                 self._require_replay(execution_id)
                 return
-        published = ExecutionDelta(
-            execution_id,
-            delta.event_type,
-            delta.content,
-            delta.stream_truncated or execution_id in self._truncated,
-            delta.start_offset,
-            delta.position,
-        )
+        if execution_id in self._truncated and not published.stream_truncated:
+            published = replace(published, stream_truncated=True)
         for subscription in tuple(self._subscriptions.get(execution_id, ())):
-            subscription.put_delta(published)
+            subscription.put_delta(published, size)
         self._signal(execution_id)
 
     def publish_event(
@@ -488,7 +458,7 @@ class LiveExecutionEventBroker:
 
         buffer = self._buffers.setdefault(execution_id, deque())
         if durable_seq is not None:
-            for previous in buffer:
+            for previous, _ in buffer:
                 if (
                     isinstance(previous, _LiveEvent)
                     and previous.durable_seq == durable_seq
@@ -507,7 +477,7 @@ class LiveExecutionEventBroker:
         if self._shared is not None:
             self._shared.event(execution_id, event_name, payload, durable_seq)
         event = _LiveEvent(execution_id, event_name, payload, durable_seq)
-        value_size = _live_item_size(event)
+        value_size = _live_event_size(event)
         self._buffer_bytes.setdefault(execution_id, 0)
         while (
             len(buffer) >= _QUEUE_LIMIT
@@ -516,11 +486,11 @@ class LiveExecutionEventBroker:
             if not self._drop_oldest_delta(buffer, execution_id):
                 self._require_replay(execution_id)
                 return
-        buffer.append(event)
+        buffer.append((event, value_size))
         self._buffer_bytes[execution_id] += value_size
         self._last_type.pop(execution_id, None)
         for subscription in tuple(self._subscriptions.get(execution_id, ())):
-            subscription.put_event(event)
+            subscription.put_event(event, value_size)
         self._signal(execution_id)
 
     def confirm_events(
@@ -545,7 +515,7 @@ class LiveExecutionEventBroker:
         if execution_id not in self._replay_required:
             sequence = first_event_seq
             confirmed = 0
-            for value in self._buffers.get(execution_id, ()):
+            for value, _ in self._buffers.get(execution_id, ()):
                 if not isinstance(value, _LiveEvent) or value.durable_seq is not None:
                     continue
                 value.durable_seq = sequence
@@ -672,31 +642,20 @@ class LiveExecutionEventBroker:
         if execution_id in self._replay_required:
             subscription.require_replay()
             return
-        for item in self._buffers.get(execution_id, ()):
+        truncated = execution_id in self._truncated
+        for item, size in self._buffers.get(execution_id, ()):
             if isinstance(item, ExecutionDelta):
-                subscription.put_delta(
-                    ExecutionDelta(
-                        item.execution_id,
-                        item.event_type,
-                        item.content,
-                        item.stream_truncated or execution_id in self._truncated,
-                        item.start_offset,
-                        item.position,
-                    )
-                )
-            elif isinstance(item, _LiveEvent):
-                subscription.put_event(item)
+                if truncated and not item.stream_truncated:
+                    item = replace(item, stream_truncated=True)
+                subscription.put_delta(item, size)
             else:
-                raise RuntimeError("live broker replay marker leaked into retained buffer")
+                subscription.put_event(item, size)
 
-    def _drop_oldest_delta(self, buffer: deque[_OrderedItem], execution_id: str) -> bool:
-        for index, value in enumerate(buffer):
+    def _drop_oldest_delta(self, buffer: deque[tuple[ExecutionDelta | _LiveEvent, int]], execution_id: str) -> bool:
+        for index, (value, size) in enumerate(buffer):
             if isinstance(value, ExecutionDelta):
-                values = list(buffer)
-                removed = values.pop(index)
-                buffer.clear()
-                buffer.extend(values)
-                self._buffer_bytes[execution_id] -= _live_item_size(removed)
+                del buffer[index]
+                self._buffer_bytes[execution_id] -= size
                 self._truncated.add(execution_id)
                 return True
         return False
@@ -732,32 +691,24 @@ class LiveExecutionEventBroker:
         self._pending_event_counts.pop(execution_id, None)
 
 
-def _live_item_size(value: _OrderedItem) -> int:
-    if isinstance(value, ExecutionDelta):
-        return len(value.content.encode("utf-8"))
-    if isinstance(value, _LiveEvent):
-        return (
-            len(value.execution_id.encode("utf-8"))
-            + len(value.event_type.encode("utf-8"))
-            + len(canonical_json_bytes(value.payload))
-            + 32
-        )
-    return 0
+def _live_event_size(value: _LiveEvent) -> int:
+    return (
+        len(value.execution_id.encode("utf-8"))
+        + len(value.event_type.encode("utf-8"))
+        + len(canonical_json_bytes(value.payload))
+        + 32
+    )
 
 
-def _bounded_delta(delta: ExecutionDelta, max_bytes: int) -> ExecutionDelta:
-    content = delta.content
-    if len(content.encode("utf-8")) <= max_bytes:
-        return delta
-    parts: list[str] = []
-    size = 0
-    for character in content:
-        character_size = len(character.encode("utf-8"))
-        if size + character_size > max_bytes:
-            break
-        parts.append(character)
-        size += character_size
-    return replace(delta, content="".join(parts), stream_truncated=True)
+def _bounded_delta(delta: ExecutionDelta, max_bytes: int) -> tuple[ExecutionDelta, int]:
+    encoded = delta.content.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return delta, len(encoded)
+    # Back up to the start of the omitted character if the limit splits it.
+    end = max_bytes
+    while encoded[end] & 0xC0 == 0x80:
+        end -= 1
+    return replace(delta, content=encoded[:end].decode("utf-8"), stream_truncated=True), end
 
 
 class _ExecutionWorkerFailureProbe(Protocol):

@@ -12,12 +12,13 @@ from pydantic_ai_harness.step_persistence import InMemoryStepStore, StepPersiste
 from linktools.ai.capability import AgentContext, SessionCapability
 from linktools.ai.core import ExecutionStatus, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.model.messages import encode_model_messages
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistencePlan, PersistenceStorage
 from linktools.ai.persistence._archive import PreparedArchive
 from linktools.ai.persistence._native_content_index import stage_owner
 from linktools.ai.persistence._session_transcript import SESSION_TURN_TABLE, scan_ordinary_message_roots
 from linktools.ai.persistence.snapshots import SnapshotLimits
-from linktools.ai.runtime import Runtime, RuntimeFeatures
+from linktools.ai.runtime import Runtime, RuntimeFeatures, _regenerable_turn
 from linktools.ai.runtime._regenerable_turn import _RegenerableTurnRunner
 from linktools.ai.storage import InMemoryObjectStore, StorageRoute
 
@@ -31,7 +32,7 @@ class _HostAuthorization(TenantAuthorizationPolicy):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ("memory", "sqlite-warm", "sqlite-cold", "sqlite-snapshot"))
-async def test_native_checkpoint_does_not_replace_conversation_compaction(tmp_path, backend) -> None:
+async def test_native_checkpoint_does_not_replace_conversation_compaction(tmp_path, backend, monkeypatch) -> None:
     sql = backend != "memory"
     steps = InMemoryStepStore()
     summaries = []
@@ -147,6 +148,16 @@ async def test_native_checkpoint_does_not_replace_conversation_compaction(tmp_pa
             }
             assert await runner._read_admitted_history(second.key, **request) == positions[0].compacted_context
             if backend == "sqlite-cold":
+                context = positions[0].compacted_context
+                budget = len(encode_model_messages(context)) + len(request["prompt"].encode("utf-8"))
+                with monkeypatch.context() as limits:
+                    limits.setattr(_regenerable_turn, "_CONTEXT_BYTES", budget)
+                    assert await runner._read_admitted_history(second.key, **request) == context
+                    limits.setattr(_regenerable_turn, "_CONTEXT_BYTES", budget - 1)
+                    with pytest.raises(AIError) as exceeded:
+                        await runner._read_admitted_history(second.key, **request)
+                    assert exceeded.value.code is ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE
+
                 original = (await turns.get_turn(first.key))["result_json"]
                 async with turns._context.engine.begin() as connection:
                     await connection.execute(turns._turns.update().filter_by(

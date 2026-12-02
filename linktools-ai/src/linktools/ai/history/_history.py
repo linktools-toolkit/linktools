@@ -503,7 +503,7 @@ class History:
     ) -> ExecutionInfo:
         if not isinstance(include_usage, bool):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        record = await self._authorized_record(execution_id, principal)
+        record = await self._authorized_record(execution_id, principal, metadata_only=not include_usage)
         return _project_execution_info(
             record,
             usage=(await self._service.usage(execution_id, principal=principal)
@@ -1843,7 +1843,9 @@ class History:
         source_read = committed or pending is not None and isinstance(executions, ExecutionRepositoryImpl)
         async def read_source() -> ExecutionRecord | ExecutionResultRecord | ExecutionMetadataRecord | None:
             if metadata_only and type(executions) is ExecutionRepositoryImpl:
-                return await executions.get_metadata_record(execution_id, tenant_id=principal.tenant_id, fresh=True)
+                return await executions.get_metadata_record(
+                    execution_id, tenant_id=principal.tenant_id, fresh=True, include_result=refresh_terminal,
+                )
             if result_only and type(executions) is ExecutionRepositoryImpl:
                 return await executions.get_result_record(execution_id, tenant_id=principal.tenant_id, fresh=True)
             if isinstance(executions, ExecutionRepositoryImpl):

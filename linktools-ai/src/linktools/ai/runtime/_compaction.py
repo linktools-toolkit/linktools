@@ -561,6 +561,17 @@ class CompactionCapability(AbstractCapability[None]):
                         instructions=InstructionPart.join(parameters.instruction_parts),
                     )
                     break
+        # Auto output can describe the same schema as both a tool and an object.
+        # Parameters may change between requests; reuse only exact objects here.
+        schema_json: dict[int, str] = {}
+
+        def encode_schema(schema: Mapping[str, Any]) -> str:
+            key = id(schema)
+            encoded = schema_json.get(key)
+            if encoded is None:
+                encoded = schema_json[key] = json.dumps(schema, sort_keys=True)
+            return encoded
+
         schema_text: list[str] = []
         for tool in parameters.function_tools:
             if (
@@ -571,28 +582,26 @@ class CompactionCapability(AbstractCapability[None]):
             schema_text.extend((
                 tool.name,
                 tool.description or "",
-                json.dumps(tool.parameters_json_schema, sort_keys=True),
+                encode_schema(tool.parameters_json_schema),
             ))
         output_text = "".join(
             tool.name + (tool.description or "")
-            + json.dumps(tool.parameters_json_schema, sort_keys=True)
+            + encode_schema(tool.parameters_json_schema)
             for tool in parameters.output_tools
         )
         if output := parameters.output_object:
             object_text = parameters.prompted_output_instructions or "".join((
                 output.name or "",
                 output.description or "",
-                json.dumps(output.json_schema, sort_keys=True),
+                encode_schema(output.json_schema),
             ))
             # Auto output carries both alternatives until the provider selects a mode.
             output_text = max(output_text, object_text, key=len)
         schema_text.append(output_text)
         # Provider usage already includes schemas and instructions. Use the current
         # request's text/schema estimate as a floor, not an extra charge on that anchor.
-        current_estimate = estimate_token_count([
-            *messages,
-            ModelRequest(parts=[UserPromptPart("".join(schema_text))]),
-        ])
+        messages.append(ModelRequest(parts=[UserPromptPart("".join(schema_text))]))
+        current_estimate = estimate_token_count(messages)
         anchored_estimate = estimate_context_tokens(
             request.messages,
             model_request_parameters=parameters,

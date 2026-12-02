@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Static exports for the domain-independent storage kernel."""
+"""Public exports for the domain-independent storage kernel."""
+
+from typing import TYPE_CHECKING
+
+from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._cache import (
     CacheBackend,
@@ -48,47 +52,6 @@ from ._contracts import (
     VersionSummary,
     normalize_storage_metadata,
 )
-from ._database import (
-    SqlSnapshotConflict,
-    SqlStorageContext,
-    create_sql_storage_context,
-    create_sqlite_storage_context,
-    provision_sql,
-    validate_sql,
-)
-from ._dialects import (
-    InsertResult,
-    IntegrityViolationKind,
-    MySQLDialect,
-    PostgreSQLDialect,
-    SqlAlchemyDialect,
-    SqlErrorKind,
-    SQLiteDialect,
-    SqlTransactionDisposition,
-    SqlTransactionPhase,
-    SqlValue,
-    classify_integrity_error_by_message,
-    classify_sql_error,
-    dialect_for_name,
-    is_retryable_sql_transaction,
-    resolve_dialect,
-    sql_audit_columns,
-    sql_audit_now,
-    sql_audit_indexes,
-    sql_binary_key,
-    sql_blob,
-    sql_digest,
-    sql_epoch_seconds,
-    sql_id_column,
-    sql_integer_id,
-    sql_query_index,
-    sql_sha256,
-    sql_sort_key,
-    sql_state,
-    sql_table_options,
-    sql_text_key,
-    sql_unique,
-)
 from ._files import (
     Sha256Digest,
     StorageId,
@@ -121,7 +84,6 @@ from ._object import (
 )
 from ._object_filesystem import FilesystemObjectStore
 from ._object_memory import InMemoryObjectStore, TransientObjectStore
-from ._object_sql import SqlObjectStore, build_object_sql_metadata
 from ._payload import PayloadPolicy, StoredPayload, payload_fits_inline
 from ._revision import LayerMetadataView, RevisionSource, StorageRevisionSource
 
@@ -130,6 +92,50 @@ from ._turn import TurnAdmissionReader, TurnCoordination, TurnCoordinationBacken
 from ._turn_scope import RenewingTurnScope
 
 from ._write_cache import StorageBuffer, StorageReadCache, BatchWriteFlushResult, BatchWriteScope, BatchWriteScopeFactory, BatchWriteStatus
+
+if TYPE_CHECKING:
+    from ._database import (
+        SqlSnapshotConflict,
+        SqlStorageContext,
+        create_sql_storage_context,
+        create_sqlite_storage_context,
+        provision_sql,
+        validate_sql,
+    )
+    from ._dialects import (
+        InsertResult,
+        IntegrityViolationKind,
+        MySQLDialect,
+        PostgreSQLDialect,
+        SqlAlchemyDialect,
+        SqlErrorKind,
+        SQLiteDialect,
+        SqlTransactionDisposition,
+        SqlTransactionPhase,
+        SqlValue,
+        classify_integrity_error_by_message,
+        classify_sql_error,
+        dialect_for_name,
+        is_retryable_sql_transaction,
+        resolve_dialect,
+        sql_audit_columns,
+        sql_audit_now,
+        sql_audit_indexes,
+        sql_binary_key,
+        sql_blob,
+        sql_digest,
+        sql_epoch_seconds,
+        sql_id_column,
+        sql_integer_id,
+        sql_query_index,
+        sql_sha256,
+        sql_sort_key,
+        sql_state,
+        sql_table_options,
+        sql_text_key,
+        sql_unique,
+    )
+    from ._object_sql import SqlObjectStore, build_object_sql_metadata
 
 __all__ = [
     "current_sql_observation",
@@ -268,3 +274,47 @@ __all__ = [
     "write_bytes_atomic",
     "write_json_atomic",
 ]
+
+_EXPORT_MODULES = {
+    "SqlSnapshotConflict": "._database",
+    "SqlStorageContext": "._database",
+    "create_sql_storage_context": "._database",
+    "create_sqlite_storage_context": "._database",
+    "provision_sql": "._database",
+    "validate_sql": "._database",
+    "InsertResult": "._dialects",
+    "IntegrityViolationKind": "._dialects",
+    "MySQLDialect": "._dialects",
+    "PostgreSQLDialect": "._dialects",
+    "SqlAlchemyDialect": "._dialects",
+    "SqlErrorKind": "._dialects",
+    "SQLiteDialect": "._dialects",
+    "SqlTransactionDisposition": "._dialects",
+    "SqlTransactionPhase": "._dialects",
+    "SqlValue": "._dialects",
+    "classify_integrity_error_by_message": "._dialects",
+    "classify_sql_error": "._dialects",
+    "dialect_for_name": "._dialects",
+    "is_retryable_sql_transaction": "._dialects",
+    "resolve_dialect": "._dialects",
+    "sql_audit_columns": "._dialects",
+    "sql_audit_now": "._dialects",
+    "sql_audit_indexes": "._dialects",
+    "sql_binary_key": "._dialects",
+    "sql_blob": "._dialects",
+    "sql_digest": "._dialects",
+    "sql_epoch_seconds": "._dialects",
+    "sql_id_column": "._dialects",
+    "sql_integer_id": "._dialects",
+    "sql_query_index": "._dialects",
+    "sql_sha256": "._dialects",
+    "sql_sort_key": "._dialects",
+    "sql_state": "._dialects",
+    "sql_table_options": "._dialects",
+    "sql_text_key": "._dialects",
+    "sql_unique": "._dialects",
+    "SqlObjectStore": "._object_sql",
+    "build_object_sql_metadata": "._object_sql",
+}
+
+__getattr__, __dir__ = _lazy_exports(globals(), _EXPORT_MODULES)

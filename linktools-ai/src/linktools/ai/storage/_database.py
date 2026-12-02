@@ -464,11 +464,14 @@ def create_sqlite_storage_context(path: str | Path) -> SqlStorageContext:
 
 
 def create_sql_storage_context(engine: "AsyncEngine", *, owns_engine: bool = False) -> SqlStorageContext:
-    dialect = dialect_for_name(engine.dialect.name)
     from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
     if not isinstance(engine, AsyncEngine):
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        raise AIError(
+            ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+            safe_details={"phase": "sql_storage_context", "reason": "async_engine_required"},
+        )
+    dialect = dialect_for_name(engine.dialect.name)
     return SqlStorageContext(
         engine=engine,
         sessions=async_sessionmaker(engine, expire_on_commit=False),

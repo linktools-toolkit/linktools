@@ -2176,12 +2176,6 @@ class SqlStepStore:
             self._seed_snapshot_baseline(run_id, readback.root, integrity)
         return results
 
-    def _sequence_query(self, snapshots: "Sequence[RowMapping]") -> "Select | None":
-        sequences = tuple(self.snapshot_message_sequence(row) for row in snapshots)
-        if not any(sequence.count for sequence in sequences):
-            return None
-        return self._message_content.range_query(sequences).statement
-
     @classmethod
     def validate_backup_snapshot_tail(
         cls, data: Mapping[str, object], payload: bytes | None,
@@ -2305,9 +2299,6 @@ class SqlStepStore:
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
-
-def _message_body(value: object, *, sort_keys: bool = False) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=sort_keys, separators=(",", ":"))
 
 
 def _snapshot_descriptor_json(value: Mapping[str, object]) -> str:

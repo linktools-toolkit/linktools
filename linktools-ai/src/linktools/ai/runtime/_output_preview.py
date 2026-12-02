@@ -50,22 +50,31 @@ class OutputPreview:
             self.parts.pop(event.index, None)
             if isinstance(event.part, ToolCallPart):
                 self.parts[event.index] = event.part
+            if not reset:
+                return None
         elif isinstance(event, PartDeltaEvent) and isinstance(event.delta, ToolCallPartDelta):
             part = self.parts.get(event.index)
-            if part is not None:
-                updated = event.delta.apply(part)
-                if self.selected == event.index and (updated.tool_name != part.tool_name or updated.tool_call_id != part.tool_call_id):
-                    self.selected = None
-                    reset = True
-                self.parts[event.index] = updated
+            if part is None:
+                return None
+            updated = event.delta.apply(part)
+            self.parts[event.index] = updated
+            if self.selected != event.index:
+                return None
+            if updated.tool_name != part.tool_name or updated.tool_call_id != part.tool_call_id:
+                self.selected = None
+                reset = True
+            elif event.delta.args_delta is None:
+                return None
         elif isinstance(event, FinalResultEvent):
             # None is also emitted for deferred tools. It is not proof of native JSON output.
             matches = [index for index, part in self.parts.items()
                        if event.tool_name is not None and event.tool_call_id is not None
                        and (part.tool_name, part.tool_call_id) == (event.tool_name, event.tool_call_id)]
             selected = matches[0] if len(matches) == 1 else None
-            reset = selected != self.selected
+            if selected == self.selected:
+                return None
             self.selected = selected
+            reset = True
         else:
             return None
         text = ""

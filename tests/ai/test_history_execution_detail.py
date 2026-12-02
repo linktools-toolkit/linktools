@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from linktools.ai.core import AuthorizationAction, ExecutionStatus, Principal, TenantAuthorizationPolicy
+from linktools.ai.core import AuthorizationAction, ExecutionLineageKind, ExecutionStatus, Principal, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.history import ExecutionDetail, History
+from linktools.ai.history._history import _project_execution_info
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.storage import InMemoryCacheBackend, StoredPayload
 
@@ -81,6 +82,56 @@ async def test_execution_detail_projects_session_state_and_committed_result(
             with pytest.raises(AIError) as error:
                 await reader.result("execution", principal=_OWNER)
             assert error.value.code is ErrorCode.MODEL_API_ERROR
+    finally:
+        await state.close()
+
+
+@pytest.mark.parametrize("pending_seen", (False, True))
+async def test_inspect_without_usage_does_not_read_execution_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending_seen: bool,
+) -> None:
+    state = Persistence(PersistenceStorage.sqlite(tmp_path / "inspection.db"))
+    await state.initialize(namespace="execution-inspection", tenant_id="tenant")
+    try:
+        repository = state.execution.executions
+        execution = _execution("execution", status=ExecutionStatus.SUCCEEDED, prompt="question")
+        execution = replace(
+            execution, session_id=None, lineage_kind=ExecutionLineageKind.RUN,
+            started_at=execution.created_at,
+        )
+        result = replace(execution.result, output=StoredPayload.inline_json({"text": "x" * (512 * 1024)}))
+        await repository.create_execution(replace(execution, result=result))
+
+        async def pending(execution_id, *, tenant_id):
+            assert (execution_id, tenant_id) == ("execution", "tenant")
+            return _execution("execution", status=ExecutionStatus.PENDING_START, prompt="question")
+        record = await repository.get("execution", tenant_id="tenant")
+        assert record is not None
+        expected = _project_execution_info(record)
+
+        async def unexpected_body_read(*args, **kwargs):
+            pytest.fail("metadata inspection must not hydrate execution input or result")
+
+        monkeypatch.setattr(repository, "get", unexpected_body_read)
+        monkeypatch.setattr(repository._execution_content, "read_payloads", unexpected_body_read)
+        class OwnerOnlyExecutionRead(TenantAuthorizationPolicy):
+            async def authorize(self, principal, action, resource):
+                await super().authorize(principal, action, resource)
+                if action is AuthorizationAction.EXECUTION_READ and principal != _OWNER:
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+
+        reader = _reader(
+            state, authorization=OwnerOnlyExecutionRead(),
+            pending_execution=pending if pending_seen else None,
+        )
+        assert await reader.inspect_execution(
+            "execution", principal=_OWNER, include_usage=False,
+        ) == expected
+        with pytest.raises(AIError) as error:
+            await reader.inspect_execution(
+                "execution", principal=Principal("other", "tenant"), include_usage=False,
+            )
+        assert error.value.code is ErrorCode.AUTHORIZATION_DENIED
     finally:
         await state.close()
 
@@ -288,10 +339,10 @@ async def test_execution_detail_never_returns_a_stale_terminal_record(
                 await _commit_empty_turn(state, fresh)
 
         metadata_reads = []
-        async def get_metadata(execution_id, *, tenant_id, fresh=False):
+        async def get_metadata(execution_id, *, tenant_id, fresh=False, include_result=True):
             assert (execution_id, tenant_id) == ("execution", "tenant")
             metadata_reads.append(fresh)
-            return (await read_metadata(execution_id, tenant_id=tenant_id, fresh=True)
+            return (await read_metadata(execution_id, tenant_id=tenant_id, fresh=True, include_result=include_result)
                     if fresh else cached_metadata)
 
         async def get_owned_header(execution_id, *, tenant_id):

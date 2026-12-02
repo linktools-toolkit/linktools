@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 """Opt-in structured output previews never replace validated, durable results."""
 
+import asyncio
+
 import pytest
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -129,13 +131,45 @@ def test_parallel_tool_proposal_keeps_preview_until_final_result_changes():
     assert current.observe(PartDeltaEvent(index=1, delta=ToolCallPartDelta(args_delta=' '))) is None
 
 
-def test_output_preview_never_writes_shared_stream_and_keeps_local_order():
+def test_preview_does_not_reparse_for_unrelated_parts(monkeypatch):
+    from linktools.ai.runtime import _output_preview
+
+    parse = _output_preview.from_json
+    calls = []
+
+    def counted(args, **kwargs):
+        calls.append(args)
+        return parse(args, **kwargs)
+
+    monkeypatch.setattr(_output_preview, "from_json", counted)
+    current = preview()
+    current.observe(PartStartEvent(index=0, part=ToolCallPart("output", '{"message":"first', "call")))
+    select_first = FinalResultEvent(tool_name="output", tool_call_id="call")
+    assert current.observe(select_first)[0] == "first"
+    assert current.observe(select_first) is None
+
+    current.observe(PartStartEvent(index=1, part=ToolCallPart("output", '{"message":"second', "other")))
+    for _ in range(100):
+        assert current.observe(PartDeltaEvent(index=1, delta=ToolCallPartDelta(args_delta="x"))) is None
+    assert len(calls) == 1
+
+    assert current.observe(PartDeltaEvent(index=0, delta=ToolCallPartDelta(args_delta=' end"}')))[0] == "first end"
+    select_second = FinalResultEvent(tool_name="output", tool_call_id="other")
+    assert current.observe(select_second)[0] == "second" + "x" * 100
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_output_preview_never_writes_shared_stream_and_keeps_local_order() -> None:
     from linktools.ai.execution.events import LiveExecutionEventBroker
 
     class Shared:
         calls = []
         def delta(self, *args):
             self.calls.append(args)
+
+        def complete(self, execution_id: str) -> None:
+            pass
 
     shared = Shared()
     broker = LiveExecutionEventBroker(shared=shared)
@@ -144,14 +178,21 @@ def test_output_preview_never_writes_shared_stream_and_keeps_local_order():
                                   position={"preview_field": "message", "preview_seq": 1}))
     broker.publish(ExecutionDelta("e", ExecutionDeltaType.ASSISTANT_TEXT_DELTA, "two"))
     assert [args[2] for args in shared.calls] == ["one", "two"]
-    assert [item.start_offset for item in broker._buffers["e"]] == [0, 3, 4]
-    assert [item.content for item in broker._buffers["e"]] == ["one", "secret snapshot", "two"]
+    local = broker.subscribe("e")
+    broker.complete("e")
+    try:
+        async with asyncio.timeout(1):
+            items = [item async for item in local]
+        assert [(item.start_offset, item.content) for item in items] == [
+            (0, "one"), (3, "secret snapshot"), (4, "two"),
+        ]
+    finally:
+        await local.close()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured", [False, True])
 async def test_runtime_watch_preview_opt_in_does_not_change_other_output(structured):
-    import asyncio
     from linktools.ai.persistence import Persistence, PersistenceStorage
     from linktools.ai.runtime import Runtime, RuntimeFeatures
     from ._runtime_test_helpers import _Models, model_features

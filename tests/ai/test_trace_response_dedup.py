@@ -77,7 +77,8 @@ async def _message_ids(
     archive: StateStepArchive, roots: Sequence[ArchiveRoot | NativeMessageRoot],
 ) -> tuple[tuple[str, ...], ...]:
     repository = archive.transcript_repository
-    groups = await repository._read_message_roots(roots)
+    load = await repository.read_content(lambda: repository._capture_message_roots(roots))
+    groups = await load()
     return tuple(tuple(hashlib.sha256(raw).hexdigest() for raw in group) for group in groups)
 
 
@@ -343,7 +344,7 @@ async def test_compaction_response_retains_independent_evidence(
             transcript_ids = await _transcript_content_ids(archive, run_id)
             assert summary_ids[0] not in transcript_ids
             assert answer_ids[0] in transcript_ids
-            assert (await archive.transcript_repository._read_message_roots((blocks[0].root,)))[0]
+            assert summary_ids[0]
             resolved = await archive.resolve_model_interactions(records)
             assert [value[1][0].parts[0].content for value in resolved] == ["retained summary"] * 2
             public = await execution.model_interactions(include_content=True)

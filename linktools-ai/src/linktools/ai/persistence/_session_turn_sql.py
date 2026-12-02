@@ -110,6 +110,7 @@ class SessionContextTurn:
     messages: tuple[ModelMessage, ...]
     size: int
     transcript_bytes: int
+    compacted_context_bytes: int
     reset_context: bool = False
     interrupted: bool = False
     seed_checkpoint_prefix: Callable[[str, Sequence[ModelMessage]], bool] | None = None
@@ -1147,11 +1148,12 @@ class SqlSessionTurnReader:
     ) -> SessionContextTurn:
         request = {"prompt": prompt, **({"input": stored_input} if stored_input is not None else {})}
         transcript_bytes = len(encode_model_messages(messages))
-        size = max(1024, len(canonical_json_bytes(request)) + transcript_bytes)
-        if compacted_context:
-            size += len(encode_model_messages(compacted_context))
-        return SessionContextTurn(turn_id, turn_no, request, tuple(messages), size, transcript_bytes, reset_context, interrupted,
-                                  seed_checkpoint_prefix, compacted_context)
+        compacted_context_bytes = len(encode_model_messages(compacted_context)) if compacted_context else 0
+        size = max(1024, len(canonical_json_bytes(request)) + transcript_bytes) + compacted_context_bytes
+        return SessionContextTurn(
+            turn_id, turn_no, request, tuple(messages), size, transcript_bytes, compacted_context_bytes,
+            reset_context, interrupted, seed_checkpoint_prefix, compacted_context,
+        )
 
     def _remember_context(
         self, session_id: str, *, after: int, through: int, turns: tuple[SessionContextTurn, ...],

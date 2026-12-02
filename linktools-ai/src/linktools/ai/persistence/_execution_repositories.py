@@ -335,13 +335,16 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         return values
 
     async def get_metadata_record(self, execution_id: str, *, tenant_id: str,
-                                  fresh: bool = False) -> ExecutionMetadataRecord | None:
+                                  fresh: bool = False, include_result: bool = True) -> ExecutionMetadataRecord | None:
+        """Read metadata and optionally retain the result of a fresh terminal observation."""
         if tenant_id != self._tenant_id:
             return None
         key = self._key("execution", (execution_id,))
+        read_result = fresh and include_result
+
         async def read():
             await self._execution_content.prefetch_projection_owners(
-                (key,), bindings=True, result=True, result_body=fresh,
+                (key,), bindings=True, result=True, result_body=read_result,
             )
             record = ((await self._refresh_records((key,))).get(key) if fresh else
                       await self._store.read_record(key))
@@ -357,7 +360,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             record, = await self._execution_content.expand_projection_components(
                 (record,), result=True, terminal_details=True)
             metadata = decode_execution_metadata(record.data, tenant_id=tenant_id)
-            if fresh and metadata.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+            if read_result and metadata.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
                 payloads = await self._execution_content.read_payloads((record,), result_only=True)
                 metadata = replace(metadata, result_record=decode_execution_content(record.data, payloads, result=True))
             return metadata

@@ -2,8 +2,10 @@
 # -*- coding: utf-8 -*-
 """Model windows guide compaction without turning estimates into request limits."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from pydantic_ai import Agent
@@ -27,6 +29,7 @@ from pydantic_ai.tools import RunContext, ToolDefinition
 from pydantic_ai.usage import RequestUsage, RunUsage
 
 from linktools.ai.core import PromptLimits
+from linktools.ai.runtime import _compaction
 from linktools.ai.runtime._compaction import CompactionCapability
 from linktools.ai.observe.journal import ModelRequestJournal
 
@@ -140,8 +143,19 @@ async def test_usage_anchor_is_not_charged_for_the_same_schemas_twice() -> None:
 
 
 @pytest.mark.asyncio
-async def test_auto_output_schema_alternatives_are_not_charged_twice() -> None:
+async def test_auto_output_schema_alternatives_are_not_charged_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     schema = {"type": "object", "description": "d" * 2000}
+    encodes = 0
+
+    def dumps(value, **options):
+        nonlocal encodes
+        if value is schema:
+            encodes += 1
+        return json.dumps(value, **options)
+
+    monkeypatch.setattr(_compaction, "json", SimpleNamespace(dumps=dumps))
     parameters = ModelRequestParameters(
         output_mode="auto",
         output_tools=[ToolDefinition(name="answer", parameters_json_schema=schema, kind="output")],
@@ -152,6 +166,15 @@ async def test_auto_output_schema_alternatives_are_not_charged_twice() -> None:
         TestModel(profile={"context_window": 750}), messages=messages, parameters=parameters,
     )
     assert projected == messages
+    assert encodes == 1
+
+    # A reused request can carry an updated schema; do not cache across requests.
+    schema["description"] = "d" * 5000
+    projected = await _project(
+        TestModel(profile={"context_window": 750}), messages=messages, parameters=parameters,
+    )
+    assert "[tool result cleared]" in str(projected)
+    assert encodes == 2
 
 
 @pytest.mark.asyncio
