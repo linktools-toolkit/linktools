@@ -14,9 +14,12 @@ from linktools.ai.core import (
     ExecutionLineageKind,
     ExecutionStatus,
     HmacCursorSigner,
+    ResourceKind,
+    ResourceRef,
     agent_conversation_id as make_agent_conversation_id,
     agent_run_id as make_agent_run_id,
 )
+from linktools.ai.execution import ExecutionView, project_execution_view
 from linktools.ai.history._projection import StepExecutionHistoryReader
 from linktools.ai.persistence.contracts import ExecutionRecord
 from linktools.ai.persistence._step_contracts import AgentRunRecord
@@ -82,12 +85,18 @@ class _Executions:
             return None
         return self._record
 
-    async def list_children(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-    ) -> tuple[ExecutionRecord, ...]:
+    async def get_view(
+        self, execution_id: str, *, tenant_id: str,
+    ) -> tuple[ResourceRef, ExecutionView] | None:
+        record = await self.get(execution_id, tenant_id=tenant_id)
+        if record is None:
+            return None
+        return (
+            ResourceRef(ResourceKind.EXECUTION, execution_id, tenant_id, record.principal_id),
+            project_execution_view(record),
+        )
+
+    async def list_child_views(self, execution_id: str, *, tenant_id: str) -> tuple[ExecutionView, ...]:
         assert execution_id == self._record.execution_id
         assert tenant_id == self.tenant_id
         return ()
