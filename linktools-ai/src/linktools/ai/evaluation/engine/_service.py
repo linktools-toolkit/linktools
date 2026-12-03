@@ -1964,10 +1964,14 @@ class Evaluations:
             "evidence": evidence.ref.to_mapping(), "score": request.score.to_mapping()})
         decision = EvaluationHumanDecision(intent.slot_id, uuid.uuid4().hex, principal, _now(), digest,
                                            request.idempotency_key, request.score)
-        header = await self._task_repositories.tasks.get_header(
-            intent.submission.graph.graph_id, tenant_id=principal.tenant_id)
-        native = (None if header is None else
-                  await self._read_graph(intent.submission.graph.graph_id, principal=principal))
+        graph_id = intent.submission.graph.graph_id
+        # A decision can be reserved before the scorer graph is published.
+        header = await self._task_repositories.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        native = None
+        if header is not None:
+            native = await self._engine_owner.inspect(graph_id, principal=principal)
+            if native is None:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         terminal = native is not None and (native.status in _TERMINAL or any(
             node.node_id == "score" and node.status in _TERMINAL for node in native.node_states))
         def reserve(value: EvaluationRecord) -> EvaluationRecord:

@@ -1647,6 +1647,7 @@ async def _materialize_agent(
         model_journal=model_journal,
         model_request_recorder=model_observation.record_external_model_request,
         recorder=run_recorder,
+        callbacks=callbacks,
         stage_session_trace=scope.stage_session_trace,
         budget=scope.budget,
     )

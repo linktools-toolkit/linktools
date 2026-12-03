@@ -42,7 +42,6 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
     id = "runtime.trace"
     _service: AbstractCapability[AgentContext[AppT]] | None = None
     _flush: Callable[[], Awaitable[None]] | None = None
-    _model_request_seq: Callable[[str], int | None] | None = None
 
     def __init__(
         self, *,
@@ -80,12 +79,10 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
     def bind(
         self, service: AbstractCapability[AgentContext[AppT]], *,
         flush: Callable[[], Awaitable[None]] | None = None,
-        model_request_seq: Callable[[str], int | None] | None = None,
     ) -> TraceCapability[AppT]:
         bound = copy(self)
         bound._service = service
         bound._flush = flush
-        bound._model_request_seq = model_request_seq
         return bound
 
     @classmethod
@@ -108,10 +105,6 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
                 "phase": "checkpoint_persistence", "reason": "checkpoint_flush_not_bound",
             })
         await self._flush()
-
-    def model_request_seq_for_tool_call(self, tool_call_id: str) -> int | None:
-        """Return the captured originating request, including restored calls."""
-        return None if self._model_request_seq is None else self._model_request_seq(tool_call_id)
 
     def _bound_service(self) -> AbstractCapability[AgentContext[AppT]]:
         if self._service is None:

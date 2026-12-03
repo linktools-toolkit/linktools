@@ -26,7 +26,7 @@ from ..capability import MemoryCapability, tool_effect_policy_from_metadata
 from ..capability.planning import HarnessPlanning, PlanningStore
 from pydantic_ai_harness.memory import MemoryStore
 from ._tool_boundary import require_tool_effects
-from ..capability import RunCallbackScope, TraceCapability
+from ..capability import RunCallbacks, RunCallbackScope, TraceCapability
 from ._run_hooks import AgentRunCapture
 from ..spec import CapabilityRef
 from ._conversation_service import ConversationService
@@ -124,6 +124,7 @@ async def compose_platform_capabilities(
     tool_operations: ToolOperationBridge | None = None,
     stage_session_trace: bool = False,
     retain_history: bool = False,
+    callbacks: RunCallbacks | None = None,
 ) -> tuple[AbstractCapability[None], ...]:
     capabilities: list[AbstractCapability[None]] = []
     run_recorder = recorder or AgentRunRecorder(
@@ -252,10 +253,7 @@ async def compose_platform_capabilities(
                     bound_types.add(feature)
                     # Transport capture would buffer full HTTP bodies before the observer limit.
                     trace = TraceCapability(commit=capability.commit) if capability.record_http_bodies else capability
-                    return trace.bind(
-                        service(persistence, canonical_lifecycle=True),
-                        model_request_seq=run_recorder.model_request_seq_for_tool_call,
-                    )
+                    return trace.bind(service(persistence, canonical_lifecycle=True))
                 if not enabled:
                     return None
                 bound_types.add(feature)
@@ -266,10 +264,7 @@ async def compose_platform_capabilities(
                         batch_size=capability.commit.batch_size or DEFAULT_TRACE_BATCH_SIZE,
                         flush_interval=capability.commit.flush_interval or DEFAULT_TRACE_FLUSH_INTERVAL,
                     )
-                return capability.bind(
-                    service(persistence), flush=flush_trace,
-                    model_request_seq=run_recorder.model_request_seq_for_tool_call,
-                )
+                return capability.bind(service(persistence), flush=flush_trace)
         return capability
 
     for template in runtime_capabilities:
@@ -280,10 +275,9 @@ async def compose_platform_capabilities(
         capabilities.append(ConversationService(persistence))
     for enabled, feature, service in ((guarantees[2], TraceCapability, TraceService),):
         if enabled and feature not in bound_types:
-            capabilities.append(feature().bind(
-                service(persistence), flush=flush_trace,
-                model_request_seq=run_recorder.model_request_seq_for_tool_call,
-            ))
+            capabilities.append(feature().bind(service(persistence), flush=flush_trace))
+    if callbacks is not None and (guarantees[2] or TraceCapability in bound_types):
+        callbacks.bind_tool_request_sequence(run_recorder.model_request_seq_for_tool_call)
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
         if memory_store is None:

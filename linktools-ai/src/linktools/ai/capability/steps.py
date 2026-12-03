@@ -362,21 +362,10 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
                 parent_run_id=bound.parent_run_id, agent_name=bound.agent_name,
             )
             bound.run_registration.bind_registration(bound._atomic_registration_seed)
-        wrappers: list[type[AbstractCapability[Any]]] = []
-
-        def collect(capability: AbstractCapability[Any]) -> None:
-            cls = type(capability)
-            if (not isinstance(capability, AtomicStepPersistence)
-                    and cls.get_wrapper_model is not AbstractCapability.get_wrapper_model
-                    and cls not in wrappers):
-                wrappers.append(cls)
-
         root = ctx.root_capability
         if root is None and ctx.agent is not None:
             root = ctx.agent.root_capability
-        if root is not None:
-            root.apply(collect)
-        bound._atomic_model_wrappers = tuple(wrappers)
+        bound._atomic_model_wrappers = () if root is None else _model_wrapper_types(root)
         return bound
 
     def get_ordering(self) -> CapabilityOrdering:
@@ -768,25 +757,29 @@ def bind_step_persistence(
     )
 
 
+def _model_wrapper_types(root: AbstractCapability[Any]) -> tuple[type[AbstractCapability[Any]], ...]:
+    wrappers: dict[type[AbstractCapability[Any]], None] = {}
+
+    def collect(capability: AbstractCapability[Any]) -> None:
+        cls = type(capability)
+        if (not isinstance(capability, AtomicStepPersistence)
+                and cls.get_wrapper_model is not AbstractCapability.get_wrapper_model):
+            wrappers[cls] = None
+
+    root.apply(collect)
+    return tuple(wrappers)
+
+
 class StepBoundaryCapabilities(CombinedCapability[AgentDepsT]):
     """Resolve native run capabilities before placing the model publication leaf."""
 
     async def for_run(self, ctx: RunContext[AgentDepsT]) -> AbstractCapability[AgentDepsT]:
         resolved = await super().for_run(ctx)
-        wrappers: list[type[AbstractCapability[Any]]] = []
-
-        def collect(capability: AbstractCapability[Any]) -> None:
-            cls = type(capability)
-            if (not isinstance(capability, AtomicStepPersistence)
-                    and cls.get_wrapper_model is not AbstractCapability.get_wrapper_model
-                    and cls not in wrappers):
-                wrappers.append(cls)
-
-        resolved.apply(collect)
+        wrappers = _model_wrapper_types(resolved)
 
         def bind(capability: AbstractCapability[AgentDepsT]) -> AbstractCapability[AgentDepsT]:
             if isinstance(capability, AtomicStepPersistence):
-                return replace(capability, _atomic_model_wrappers=tuple(wrappers))
+                return replace(capability, _atomic_model_wrappers=wrappers)
             return capability
 
         rebound = resolved.visit_and_replace(bind)
