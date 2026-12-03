@@ -1613,7 +1613,7 @@ class _RegenerableTurnRunner:
                     if item.status == "FAILED" and error_code is None:
                         error_code = ErrorCode.TOOL_EXECUTION_FAILED
                     item = replace(item, error_code=error_code, error_message=emission.live_error_message)
-                    notice: dict[str, JsonValue] = {**fields, "type": "tool", "item": asdict(item)}
+                    notice: dict[str, JsonValue] = {**fields, "type": "tool", "item": {**asdict(item), "duration_ms": item.duration_ms}}
                     if item.position is not None and isinstance(emission.payload, Mapping):
                         run, request = emission.payload.get("agent_run_seq"), emission.payload.get("tool_model_request_seq")
                         if type(run) is int and run > 0 and type(request) is int and request > 0:
@@ -1625,11 +1625,11 @@ class _RegenerableTurnRunner:
                                    part_index=None if item.position is None else item.position[1])
                     self._publish(session_id, notice)
                 elif (emission.event_type is ExecutionEventType.ASSISTANT_PART_COMPLETED
-                      and isinstance(emission.payload, Mapping)):
+                      and isinstance(emission.payload, Mapping) and emission.payload.get("part_type") == "thinking"):
                     payload = emission.payload
                     key = model_key(payload)
                     attempt, index = payload.get("stream_attempt_seq"), payload.get("part_index")
-                    elapsed = payload.get("thinking_elapsed_ms")
+                    elapsed = payload.get("duration_ms")
                     if (key is not None and type(attempt) is int and attempts.get(key) == attempt
                             and type(index) is int and index >= 0 and type(elapsed) is int and elapsed >= 0):
                         self._publish(session_id, {
@@ -1657,15 +1657,14 @@ class _RegenerableTurnRunner:
                             attempt = attempts.pop(key, None)
                             if status != "SUCCEEDED" and attempt is not None:
                                 reset_preview(key, attempt)
-                        elapsed = ({"elapsed_ms": duration // 1_000_000}
-                                   if status != "RUNNING" and type(duration) is int and duration >= 0 else {})
+                        elapsed = duration // 1_000_000 if status != "RUNNING" and type(duration) is int and duration >= 0 else None
                         log_turn_event("model", turn_id=fields["turn_id"], generation=fields["generation"],
-                                       status=status, model_request_seq=payload["model_request_seq"], **elapsed)
+                                       status=status, model_request_seq=payload["model_request_seq"], elapsed_ms=elapsed)
                         self._publish(session_id, {
                             **fields, "type": "progress",
                             "item": {
-                                "kind": "model", "key": key, "status": status, **elapsed,
-                                "started_at": payload.get("started_at"), "duration_ms": elapsed.get("elapsed_ms"),
+                                "kind": "model", "key": key, "status": status,
+                                "started_at": payload.get("started_at"), "duration_ms": elapsed,
                             },
                         })
             await event_sink(emission)

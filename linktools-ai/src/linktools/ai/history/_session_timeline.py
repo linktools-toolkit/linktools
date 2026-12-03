@@ -108,7 +108,7 @@ def _timeline_items(messages: tuple[ModelMessage, ...]) -> tuple[SessionTurnItem
                     item.content,
                     item.tool_name,
                     item.tool_call_id,
-                    elapsed, start, elapsed,
+                    elapsed, start,
                 )
             )
     return tuple(values)
@@ -894,7 +894,7 @@ def _project_turn_tool_process(messages: tuple[ModelMessage, ...]) -> tuple[Tool
                 reason = (ErrorCode.AUTHORIZATION_DENIED if part.outcome == "denied"
                           else ErrorCode.TOOL_RETRY_REQUIRED if part.outcome == "retried" else None)
                 calls[part.tool_call_id] = replace(
-                    call, status=status, elapsed_ms=elapsed, started_at=start, duration_ms=elapsed,
+                    call, status=status, elapsed_ms=elapsed, started_at=start,
                     error_code=reason,
                     error_message=tool_error_message(part),
                 )

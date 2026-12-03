@@ -37,7 +37,7 @@ from ..session import CreateSessionRequest, ListSessionRequest
 from ..execution.stream import local_execution_stream
 from ..runtime import Runtime
 from ..runtime.turn_clients import start_bound_execution, uses_turn_sessions
-from ..session import SessionTurn, ToolProcessItem, project_tool_process_event
+from ..session import SessionTurn, SessionTurnItem, ToolProcessItem, project_tool_process_event
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -112,6 +112,8 @@ def _wire(value: object) -> object:
         result = {field.name: _wire(getattr(value, field.name)) for field in fields(value)}
         if isinstance(value, ModelInteractionItem):
             result["duration_ms"] = None if value.duration_ns is None else value.duration_ns / 1_000_000
+        if isinstance(value, (SessionTurnItem, ToolProcessItem)):
+            result["duration_ms"] = value.duration_ms
         if isinstance(value, ToolProcessItem):
             if value.elapsed_ms is None:
                 result.pop("elapsed_ms")
@@ -154,7 +156,7 @@ _CHAT_TEXT_FIELDS = _CHAT_STREAM_POSITION | {"text", "part_index", "part_start",
 _CHAT_STREAM_FIELDS = {
     "ASSISTANT_TEXT_DELTA": _CHAT_TEXT_FIELDS,
     "ASSISTANT_THINKING_DELTA": _CHAT_TEXT_FIELDS,
-    "ASSISTANT_PART_COMPLETED": _CHAT_STREAM_POSITION | {"part_index", "thinking_elapsed_ms"},
+    "ASSISTANT_PART_COMPLETED": _CHAT_STREAM_POSITION | {"part_index", "started_at", "duration_ms", "thinking_elapsed_ms"},
     "MODEL_ATTEMPT_STARTED": _CHAT_STREAM_POSITION,
     "MODEL_ATTEMPT_FINISHED": _CHAT_STREAM_POSITION | {"status"},
     "MODEL_REQUEST_FINISHED": _CHAT_STREAM_POSITION | {"status"},
@@ -191,9 +193,10 @@ def _chat_frame(item: ExecutionTreeEvent) -> _ExecutionFrame | None:
         return None
     source = event.payload
     if event.event_type == "ASSISTANT_PART_COMPLETED":
-        elapsed = source.get("thinking_elapsed_ms")
+        elapsed = source.get("duration_ms", source.get("thinking_elapsed_ms"))
         if source.get("part_type") != "thinking" or type(elapsed) is not int or elapsed < 0:
             return None
+        source = {**source, "thinking_elapsed_ms": elapsed, "duration_ms": elapsed}
     kind = _CHAT_DELTA_EVENTS.get(event.event_type)
     if kind:
         text = source.get("text")

@@ -1394,7 +1394,8 @@ async def test_chat_transport_uses_public_tool_progress_and_excludes_native_cont
         assert turn["items"][1]["tool_call_id"] == "id"
         assert turn["items"][1]["tool_name"] is None
         assert turn["process"] == [{"kind": "tool", "key": "tool:id", "tool_name": "lookup",
-                                    "status": "SUCCEEDED", "position": [2, 1], "elapsed_ms": 19}]
+                                    "status": "SUCCEEDED", "position": [2, 1], "elapsed_ms": 19,
+                                    "started_at": None, "duration_ms": 19}]
         removed = await http.get("/api/executions/execution/events?view=chat")
         assert removed.status_code == 400
         assert removed.json()["error_code"] == "REQUEST_FIELD_INVALID"

@@ -19,14 +19,10 @@ from typing import get_args
 from pydantic_ai.messages import (
     BinaryContent, CompactionPart, FilePart, InstructionBaselinePart, InstructionDeltaPart, InstructionDigest,
     InstructionId, InstructionPart, SerializedInstructionId, ModelMessage, ModelMessagesTypeAdapter, ModelRequest,
-    ModelRequestAttempt, ModelResponse, NativeToolReturnPart,
-    SpeechPart, SystemPromptPart, TextContent, TextPart, ToolCallPart, ToolReturn, ToolReturnPart, UserContent, UserPromptPart,
+    ModelRequestAttempt, ModelResponse, NativeToolReturnPart, RetryFeedbackCause, RetryFeedbackPart, RetryInfo,
+    SpeechPart, SystemPromptPart, TextContent, TextPart, ToolCallPart, ToolRetryCause, ToolReturn, ToolReturnPart,
+    UserContent, UserPromptPart,
 )
-
-try:
-    from pydantic_ai.messages import RetryFeedbackCause, RetryFeedbackPart, RetryInfo, ToolRetryCause
-except ImportError:
-    RetryFeedbackCause = RetryFeedbackPart = RetryInfo = ToolRetryCause = None
 
 try:
     from pydantic_ai.messages import ModelSettingsDeltaPart
@@ -58,10 +54,8 @@ def message_part_timing(message: ModelMessage, key: str) -> tuple[str | None, in
     )
     metadata = message.metadata or {}
     timings = metadata.get(current)
-    if isinstance(timings, Mapping):
-        value = timings.get(key)
-        if not isinstance(value, Mapping):
-            return None, None
+    value = timings.get(key) if isinstance(timings, Mapping) else None
+    if isinstance(value, Mapping):
         start = value.get("started_at")
         duration = value.get("duration_ms")
     else:
@@ -679,10 +673,10 @@ def _validate_message_facts(message: ModelMessage) -> None:
                 raise ValueError("speech interruption position is invalid")
         retry = getattr(part, "retry", None)
         if retry is not None:
-            if RetryInfo is None or not isinstance(retry, RetryInfo):
+            if not isinstance(retry, RetryInfo):
                 raise TypeError("retry information is invalid")
             cause_type = (RetryFeedbackCause
-                          if RetryFeedbackPart is not None and isinstance(part, RetryFeedbackPart)
+                          if isinstance(part, RetryFeedbackPart)
                           else ToolRetryCause)
             if retry.cause not in get_args(cause_type):
                 raise ValueError("retry cause is invalid")

@@ -82,6 +82,7 @@ def test_terminal_tool_process_includes_known_reason_without_raw_diagnostic() ->
         "error_code": "STORAGE_NOT_FOUND", "error": "a raw internal diagnostic",
     })
     assert item == ToolProcessItem("tool:a", "read_file", "FAILED", elapsed_ms=0, error_code=ErrorCode.STORAGE_NOT_FOUND)
+    assert item.duration_ms == 0
 
 
 def test_native_tool_registrations_declare_only_the_public_identifier() -> None:

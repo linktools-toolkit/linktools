@@ -1820,13 +1820,13 @@ def _event_stream_capability(
                     raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "Generated content exceeds the turn output budget")
             if isinstance(event, (PartStartEvent, PartDeltaEvent, PartEndEvent)):
                 position["part_index"] = event.index
+            timing = None
             if isinstance(event, (PartStartEvent, PartEndEvent)) and isinstance(event.part, ThinkingPart):
                 timing = recorder.observe_thinking_part(
                     event.part, event.index, complete=isinstance(event, PartEndEvent),
                 )
                 if timing is not None:
                     position.update(timing)
-                    position["thinking_elapsed_ms"] = timing["duration_ms"]
             if preview is not None and "message_seq" not in position:
                 request_seq = position.get("model_request_seq")
                 if type(request_seq) is int:
@@ -1859,11 +1859,11 @@ def _event_stream_capability(
                     event.part, _ctx.run_step, elapsed_ms=tool_elapsed_ms, started_at=started[0] if started else None,
                 )
                 if elapsed_ms is not None:
-                    position["tool_elapsed_ms"] = position["duration_ms"] = elapsed_ms
+                    position["duration_ms"] = elapsed_ms
             # Synthesized deltas for an already captured response have a
             # transcript message sequence, not a live preview coordinate.
             live_preview = isinstance(emission, LiveDelta) and "message_seq" not in position
-            if live_preview or "thinking_elapsed_ms" in position:
+            if live_preview or timing is not None:
                 request_seq = position.get("model_request_seq")
                 if type(request_seq) is int:
                     direct_attempt_seq = recorder.direct_stream_attempt_seq(request_seq)

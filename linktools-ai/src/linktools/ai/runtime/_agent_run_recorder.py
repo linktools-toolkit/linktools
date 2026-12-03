@@ -47,8 +47,9 @@ from ..observe.journal import (
     await_request_handoff,
 )
 from ..model.messages import (
-    THINKING_TIMING_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, TOOL_TIMING_METADATA_KEY, message_part_timing,
-    freeze_model_messages, model_response_usage,
+    THINKING_ELAPSED_MS_METADATA_KEY, THINKING_TIMING_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
+    TOOL_ELAPSED_MS_METADATA_KEY, TOOL_TIMING_METADATA_KEY, freeze_model_messages, message_part_timing,
+    model_response_usage,
 )
 from ._run_context import RunContextProjection
 from ._trace_capture import ModelInteractionCapture, TraceStagingPort
@@ -446,18 +447,38 @@ class AgentRunRecorder:
             for key, pending in self._pending_parts.items()
         )
 
-    def _attach_tool_timings(self, request: ModelRequest) -> None:
-        if not self._tool_timings:
+    @staticmethod
+    def _attach_part_timings(
+        message: ModelMessage, current: str, legacy: str, measured: dict[str, dict[str, JsonValue]],
+    ) -> None:
+        metadata = message.metadata or {}
+        if not measured and legacy not in metadata:
             return
-        durations = {
+        stored = metadata.get(current)
+        timings = dict(stored) if isinstance(stored, Mapping) else {}
+        durations = metadata.get(legacy)
+        if isinstance(durations, Mapping):
+            for key in durations.keys() - timings.keys() - measured.keys():
+                _, duration = message_part_timing(message, key)
+                if duration is not None:
+                    timings[key] = {"started_at": None, "duration_ms": duration}
+        timings.update(measured)
+        metadata = {key: value for key, value in metadata.items() if key != legacy}
+        if timings:
+            metadata[current] = timings
+        # Preserve the SDK message used for the native checkpoint as well as Trace.
+        message.metadata = metadata or None
+
+    def _attach_tool_timings(self, request: ModelRequest) -> None:
+        if not self._tool_timings and TOOL_ELAPSED_MS_METADATA_KEY not in (request.metadata or {}):
+            return
+        timings = {
             part.tool_call_id: self._tool_timings[part.tool_call_id]
             for part in request.parts
             if (isinstance(part, ToolReturnPart) and part.tool_call_id in self._tool_timings
                 and not self._is_interrupted_tool_placeholder(part))
         }
-        if durations:
-            # Preserve the SDK request used for the native checkpoint as well.
-            request.metadata = {**(request.metadata or {}), TOOL_TIMING_METADATA_KEY: durations}
+        self._attach_part_timings(request, TOOL_TIMING_METADATA_KEY, TOOL_ELAPSED_MS_METADATA_KEY, timings)
 
     def append_transcript_message(self, message: ModelMessage) -> ModelMessage:
         if isinstance(message, ModelRequest):
@@ -893,16 +914,13 @@ class AgentRunRecorder:
             for index, part in enumerate(response.parts)
             if (measurement := self._thinking_elapsed.get(index)) is not None and measurement[0] == part
         }
-        projections = ((THINKING_TIMING_METADATA_KEY, elapsed),
-                       (TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, previews))
-        if any(value or key in (response.metadata or {}) for key, value in projections):
+        self._attach_part_timings(response, THINKING_TIMING_METADATA_KEY, THINKING_ELAPSED_MS_METADATA_KEY, elapsed)
+        if previews or TOOL_ARGUMENT_PREVIEWS_METADATA_KEY in (response.metadata or {}):
             metadata = dict(response.metadata or {})
-            for key, value in projections:
-                if value:
-                    metadata[key] = value
-                else:
-                    metadata.pop(key, None)
-            # The SDK retains this response for both the final checkpoint and our transcript.
+            if previews:
+                metadata[TOOL_ARGUMENT_PREVIEWS_METADATA_KEY] = previews
+            else:
+                metadata.pop(TOOL_ARGUMENT_PREVIEWS_METADATA_KEY)
             response.metadata = metadata or None
         self.append_transcript_message(response)
         message_seq = len(self._transcript_messages)

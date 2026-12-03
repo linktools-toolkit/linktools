@@ -313,7 +313,7 @@ if(process.argv[3]==='native-model-messages') {
   const next=deferred('GET /api/sessions/b'),more=node('detail-more').click();
   await next.requested;
   assert.equal(calls.at(-1).query.cursor,'more-trace');
-  next({items:[event(3,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:1,duration_ns:250000000}),
+  next({items:[event(3,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:1,duration_ns:250000000,duration_ms:250}),
     event(4,'MODEL_REQUEST','STARTED',{model_request_seq:2}),
     event(5,'TOOL_RESULT','SUCCEEDED',{tool_name:'trace only tool',tool_call_id:'t1'})],next_cursor:null});await more;
   assert.equal(models().length,0,'paging Trace does not load model bodies');
@@ -393,8 +393,8 @@ if(process.argv[3]==='native-model-messages') {
   const tied='2026-01-01T00:00:10.000Z';
   priorPage({items:[
     event(1,'MODEL_REQUEST','STARTED',{model_request_seq:3,occurred_at:tied}),
-    event(2,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:3,occurred_at:tied,duration_ns:255000000}),
-    event(3,'TOOL_RESULT','SUCCEEDED',{tool_name:'Measured without start or ID',occurred_at:tied,duration_ns:42000000}),
+    event(2,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:3,occurred_at:tied,duration_ns:255000000,duration_ms:255}),
+    event(3,'TOOL_RESULT','SUCCEEDED',{tool_name:'Measured without start or ID',occurred_at:tied,duration_ns:42000000,duration_ms:42}),
     event(4,'TOOL_RESULT','SUCCEEDED',{tool_name:'No measurement',occurred_at:tied}),
   ],next_cursor:null});await prior;
   assert.equal(log().scrollTop,0,'changing turns starts the new event log at the top');
@@ -537,7 +537,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.equal(Boolean(liveThought.open),false);
   assert.ok(liveThought.className.split(' ').includes('process-running'));
   liveThought.open=true;
-  emitTurn({type:'thinking_completed',...live,part_index:0,elapsed_ms:421});
+  emitTurn({type:'thinking_completed',...live,part_index:0,duration_ms:421});
   assert.ok(liveThought.className.split(' ').includes('process-running'),'discard timing from a superseded attempt');
   emitTurn({type:'delta',...live,attempt:2,delta_kind:'thinking',part_index:1,text:'Second thought'});
   emitTurn({type:'delta',...live,attempt:2,delta_kind:'thinking',part_index:0,text:' continues'});
@@ -547,7 +547,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.equal(thoughtCards()[0],liveThought);
   assert.equal(liveThought.open,true);
   assert.ok(liveThought.className.split(' ').includes('process-running'),'an interleaved part does not complete the first one');
-  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,elapsed_ms:15});
+  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,duration_ms:15});
   assert.equal(liveThought.className.split(' ').includes('process-running'),false);
   assert.equal(liveThought.elapsedNode.textContent,'15 ms');
   emitTurn({type:'delta',...live,attempt:2,delta_kind:'text',part_index:2,text:'**Native preview'});
@@ -592,7 +592,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.doesNotMatch(node('conversation').textContent,/disconnected suffix|Completed/);
 
   emitTurn({type:'terminal',turn_id:ordinaryTurn,turn_no:1,revision:2,generation:1,state:'succeeded',
-    prompt:'Native question',items:[{item_kind:'thinking',content:'Native thought continues',elapsed_ms:15}, {item_kind:'assistant',content:'Native finished'}]});
+    prompt:'Native question',items:[{item_kind:'thinking',content:'Native thought continues',duration_ms:15}, {item_kind:'assistant',content:'Native finished'}]});
   assert.match(node('conversation').textContent,/Native question.*Thinking.*Native thought.*Native finished/s);
   assert.equal(nativeThought().open,true);
   assert.equal(nativeThought().elapsedNode.textContent,'15 ms');
@@ -1331,7 +1331,7 @@ if(process.argv[3]==='tools') {
   await until('retry current thinking spins',()=>spinningThoughts().some(item=>item.body.textContent===initialThinking));
   delta('thinking','1.2.2.0',{text:'complete phase'},'thinking-more');
   delta('thinking','1.2.1.0',{text:'Late stale thought'},'discarded-attempt');
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:2,stream_attempt_seq:1,part_index:0,thinking_elapsed_ms:999});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:2,stream_attempt_seq:1,part_index:0,duration_ms:999});
   delta('text','1.2.2.1',{start:true,text:'Intermediate'},'intermediate');
   delta('text','1.4.1.0',{start:true,text:'Final reply'},'final');
   emit('process',laterTool,'later-tool-cursor',[1,3,0]);emit('process',tool,'tool-cursor',[1,1,1]);
@@ -1361,7 +1361,7 @@ if(process.argv[3]==='tools') {
   assert.equal(processArea().hidden,true,'positioned tools are not repeated in Process');
   assert.equal(first.children[1].getAttribute('aria-live'),'polite');
   const unranked={...tool,position:null};
-  emit('process',{...unranked,status:'SUCCEEDED',elapsed_ms:125,argument_preview:undefined});emit('process',unranked);
+  emit('process',{...unranked,status:'SUCCEEDED',duration_ms:125,argument_preview:undefined});emit('process',unranked);
   const modelError='Correct the <workspace> path.\nThen retry.';
   emit('process',{...laterTool,status:'FAILED',error_code:'AUTHORIZATION_DENIED',error_message:modelError,exception:'internal stack trace'});
   await until('safe failure reason is displayed on its tool',()=>liveParts().children[4]?.textContent.includes(modelError));
@@ -1381,7 +1381,7 @@ if(process.argv[3]==='tools') {
   const completedThinking=sdkThinking+' + continuation';
   delta('thinking','1.2.2.0',{text:' + continuation'},'resume-thinking');
   await until('stable native part continues after reconnect',()=>liveThought.body.textContent===completedThinking);
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:2,stream_attempt_seq:2,part_index:0,thinking_elapsed_ms:375});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:2,stream_attempt_seq:2,part_index:0,duration_ms:375});
   await until('server timing populates exact observed segment',()=>liveThought.children[0].textContent==='Thinking375 ms');
   emit('process',unranked);await settle();
   assert.deepEqual(mixedOrder(liveParts()),['First answer','lookup · README.md',completedThinking,'Intermediate','secondary','Final reply']);
@@ -1390,12 +1390,12 @@ if(process.argv[3]==='tools') {
   const saved={...turn,status:'SUCCEEDED',conversation_committed:true,items:[
     {item_kind:'assistant',content:'First answer'},
     {item_kind:'tool_call',tool_call_id:'call',content:null},
-    {item_kind:'thinking',content:completedThinking,elapsed_ms:375},
+    {item_kind:'thinking',content:completedThinking,duration_ms:375},
     {item_kind:'assistant',content:'Intermediate'},
     {item_kind:'tool_call',tool_call_id:'later',content:null},
     {item_kind:'tool_result',content:'Private saved result'},
     {item_kind:'assistant',content:'Final reply'},
-  ],process:[{...tool,status:'SUCCEEDED',elapsed_ms:140},{...laterTool,status:'FAILED',error_code:'AUTHORIZATION_DENIED',error_message:modelError}]};
+  ],process:[{...tool,status:'SUCCEEDED',duration_ms:140},{...laterTool,status:'FAILED',error_code:'AUTHORIZATION_DENIED',error_message:modelError}]};
   const modelReads=()=>calls.filter(call=>call.key==='/api/executions/'+id+'/models').length;
   const readsBeforeCommit=modelReads();
   event('MODEL_REQUEST_FINISHED',{agent_run_seq:1,model_request_seq:1,stream_attempt_seq:1,status:'SUCCEEDED'});
@@ -1417,11 +1417,11 @@ if(process.argv[3]==='tools') {
   let paintQueued=false;globalThis.requestAnimationFrame=()=>{paintQueued=true;return -1;};
   globalThis.cancelAnimationFrame=id=>{if(id!==-1)cancel(id);};
   delta('thinking','1.4.1.1',{text:' span'},'final-thinking-tail');
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,thinking_elapsed_ms:0});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0});
   event('MODEL_ATTEMPT_FINISHED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,status:'SUCCEEDED'});
   await until('last thinking timing is queued',()=>paintQueued);
   assert.doesNotMatch(previousLive.textContent,/Final thinking span/);
-  saved.items.push({item_kind:'thinking',content:finalThought,elapsed_ms:0});
+  saved.items.push({item_kind:'thinking',content:finalThought,duration_ms:0});
   expectedOrder.push(finalThought);
   timelineOverrides.set('a',{items:[older,saved],next_cursor:null});
   executions.set(id,info(id,'a'));sessions.get('a').active_execution_id=null;
@@ -1466,7 +1466,7 @@ if(process.argv[3]==='tools') {
   const readCount=()=>calls.filter(call=>call.key==='/api/sessions/a' && call.method==='GET').length;
   const remoteArticle=id=>descendants(node('conversation')).find(item=>item.dataset.execution===id);
   const remoteTool={...tool,key:'tool:remote',tool_name:'External lookup',argument_preview:null};
-  const remoteResult={...remoteTool,status:'SUCCEEDED',elapsed_ms:240};
+  const remoteResult={...remoteTool,status:'SUCCEEDED',duration_ms:240};
   const historyRelease=deferred('GET /api/sessions/a'),source=sessionSources.at(-1);
   source.process(remote,{...remoteTool,key:'tool:too-early',tool_name:'Before occupancy'});
   session.local_execution=false;executions.set(remote,{...info(remote,'a'),status:'STARTED'});
@@ -1794,7 +1794,7 @@ if(process.argv[3]==='minimal') {
   assert.ok(descendants(node('conversation')).some(item=>item.tagName==='PRE' && item.textContent===storedThinking));
   assert.equal(node('detail-turn').value,'a-two');assert.deepEqual(node('detail-turn').children.map(item=>item.value),['a-run','a-two']);
   node('detail-turn').value='a-run';await node('detail-turn').onchange();assert.match(node('execution-meta').textContent,/a-run/);
-  const records=[{execution_id:'a-run',step_event_seq:9,payload:{kind:'TOOL_CALL',tool_name:'search',agent_run_seq:3,step_index:2,call_id:'call-a',child_execution_id:'child-run',status:'SUCCEEDED',duration_ns:2000000}},{execution_id:'child-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',agent_run_seq:1,model_request_seq:4,status:'SUCCEEDED'}}];
+  const records=[{execution_id:'a-run',step_event_seq:9,payload:{kind:'TOOL_CALL',tool_name:'search',agent_run_seq:3,step_index:2,call_id:'call-a',child_execution_id:'child-run',status:'SUCCEEDED',duration_ns:2000000,duration_ms:2}},{execution_id:'child-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',agent_run_seq:1,model_request_seq:4,status:'SUCCEEDED'}}];
   detailResponses.set('/api/executions/a-run/trace',url=>({items:url.searchParams.has('cursor')?[{execution_id:'a-run',step_event_seq:11,payload:{kind:'TOOL_RETURN',tool_name:'search'}}]:records,next_cursor:url.searchParams.has('cursor')?null:'trace-more'}));
   await tab('trace').click();
   const rows=()=>node('inspector-content').children.filter(item=>item.className==='trace-item');
@@ -1912,7 +1912,7 @@ if(process.argv[3]==='native') {
   const messages=[{role:'developer',content:'<script>native only</script>',unknown:{preserve:null}},{role:'assistant',content:'',tool_calls:[{id:'call',function:{name:'read',arguments:'{"x":1}'}}]},{role:'tool',tool_call_id:'call',content:[{type:'text',text:'result'},{type:'image_url',image_url:{url:'https://invalid.example/pixel.png'}},{type:'unrecognized',value:17},{type:'text',text:'last block'}]},{role:'future-role',content:null,unknown_member:{keep:true}},{role:'user',content:[]},{role:'assistant'}];
   const source=JSON.stringify({messages,extra_body_field:{arbitrary:true}}).slice(0,-1)+',"large_integer":9007199254740993,"duplicate":1,"duplicate":2}';
   const responseText='data: {"choices":[{"delta":{"role":"assistant","content":"<img src=x onerror=alert(1)>"}}]}\n\n';
-  const item={execution_id:'a-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'CANCELLED',step_index:4,output_retry_index:2,started_at:'2026-01-01T00:00:00Z',finished_at:'2026-01-01T00:00:01Z',duration_ns:1000000000,usage:{input_tokens:41,output_tokens:7,cache_read_tokens:3,cache_write_tokens:2},model:{},content_included:false,request:{instructions:['DO NOT SYNTHESIZE SYSTEM']},client_requests_included:true,client_requests:[
+  const item={execution_id:'a-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'CANCELLED',step_index:4,output_retry_index:2,started_at:'2026-01-01T00:00:00Z',finished_at:'2026-01-01T00:00:01Z',duration_ns:1000000000,duration_ms:1000,usage:{input_tokens:41,output_tokens:7,cache_read_tokens:3,cache_write_tokens:2},model:{},content_included:false,request:{instructions:['DO NOT SYNTHESIZE SYSTEM']},client_requests_included:true,client_requests:[
     {api:'openai.chat.completions',...bytes(source),response:{...bytes('{"error":"retry"}'),status_code:429,format:'json',content_encoding:null,complete:true}},
     {api:'openai.chat.completions',...bytes(source),response:{...bytes(responseText),status_code:200,format:'sse',content_encoding:null,complete:false}},
   ]};
@@ -2852,7 +2852,7 @@ assert.doesNotMatch(node('inspector-content').textContent,/SDK prompt architectu
 
 // Former history/trace summaries remain human-readable without an eager trace fetch.
 const beforeTrace=calls.filter(call=>call.key.endsWith('/trace')).length;
-detailResponses.set('/api/executions/b-run/models',{items:[{execution_id:'b-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{model_name:'Recorded model'},duration_ns:1000,usage:{input_tokens:10,output_tokens:4,cache_read_tokens:3,cache_write_tokens:2},request:{messages:[{parts:[{part_kind:'system-prompt',content:'real system prompt'}]}],parameters:{instruction_parts:[{name:'workspace',content:'fixed',dynamic:false}],output_mode:'text'}},content_included:true}],next_cursor:null});
+detailResponses.set('/api/executions/b-run/models',{items:[{execution_id:'b-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{model_name:'Recorded model'},duration_ns:1000,duration_ms:0.001,usage:{input_tokens:10,output_tokens:4,cache_read_tokens:3,cache_write_tokens:2},request:{messages:[{parts:[{part_kind:'system-prompt',content:'real system prompt'}]}],parameters:{instruction_parts:[{name:'workspace',content:'fixed',dynamic:false}],output_mode:'text'}},content_included:true}],next_cursor:null});
 await detail('sdkmodels',/Recorded model · 1.000 us/);
 assert.match(node('inspector-content').textContent,/Recorded model · 1.000 us/);
 assert.match(node('inspector-content').textContent,/3 cache read \/ 2 cache write/);
@@ -2860,7 +2860,7 @@ assert.match(node('inspector-content').textContent,/SDK prompt architecture/);
 assert.match(node('inspector-content').textContent,/System Prompt1 part\(s\) · ~18 chars/);
 assert.match(node('inspector-content').textContent,/Fixed Instructions \(F0\/F1\)/);
 assert.equal(calls.filter(call=>call.key.endsWith('/trace')).length,beforeTrace);
-detailResponses.set('/api/executions/b-run/trace',{items:[{execution_id:'b-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',status:'SUCCEEDED',scope:'root',agent_run_seq:1,step_index:0,model_request_seq:1,purpose:'agent',duration_ns:2000000,token_usage:{input_tokens:10,output_tokens:4}}}],next_cursor:null});
+detailResponses.set('/api/executions/b-run/trace',{items:[{execution_id:'b-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',status:'SUCCEEDED',scope:'root',agent_run_seq:1,step_index:0,model_request_seq:1,purpose:'agent',duration_ns:2000000,duration_ms:2,token_usage:{input_tokens:10,output_tokens:4}}}],next_cursor:null});
 await detail('trace',/Read SDK content/);
 assert.match(node('inspector-content').textContent,/request #1/);
 assert.match(node('inspector-content').textContent,/agent · 2.000 ms · 10 in \/ 4 out/);

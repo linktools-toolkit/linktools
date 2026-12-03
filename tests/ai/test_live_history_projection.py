@@ -210,6 +210,23 @@ def test_default_boundary_metadata_keeps_locators_but_omits_unrequested_body(
     assert project_event_payload(event_type, payload, include_content=True) == payload
 
 
+@pytest.mark.parametrize("kind,legacy", [
+    ("TOOL_CALL_FINISHED", "tool_elapsed_ms"),
+    ("ASSISTANT_PART_COMPLETED", "thinking_elapsed_ms"),
+])
+@pytest.mark.parametrize("include_content", [False, True])
+def test_event_timing_alias_is_derived_only_at_projection(kind, legacy, include_content):
+    new = {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
+    expected = {**new, legacy: 7}
+    assert project_event_payload(kind, new, include_content=include_content) == expected
+    assert project_event_payload(kind, {**new, legacy: 9}, include_content=include_content) == expected
+    old = {legacy: 5}
+    assert project_event_payload(kind, old, include_content=include_content) == {**old, "duration_ms": 5}
+    assert new == {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
+    assert old == {legacy: 5}
+
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method, count", [("history", 2), ("transcript", 2), ("trace", 1)]

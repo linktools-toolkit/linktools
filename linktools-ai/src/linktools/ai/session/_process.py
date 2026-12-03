@@ -23,9 +23,11 @@ class ToolProcessItem:
     argument_preview: str | None = None
     error_message: str | None = None
     started_at: str | None = None
-    duration_ms: int | None = None
     kind: Literal["tool"] = field(default="tool", init=False)
 
+    @property
+    def duration_ms(self) -> int | None:
+        return self.elapsed_ms
 
     @classmethod
     def from_notice(cls, row: Mapping[str, object]) -> "ToolProcessItem | None":
@@ -58,7 +60,7 @@ class ToolProcessItem:
             elapsed,
             reason, preview if isinstance(preview, str) else None,
             message if isinstance(message, str) and message else None,
-            started_at=start if isinstance(start, str) else None, duration_ms=elapsed,
+            started_at=start if isinstance(start, str) else None,
         )
 
 

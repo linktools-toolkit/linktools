@@ -131,7 +131,7 @@ def project_ordinary_turn_activity(
                 start, elapsed = message_part_timing(message, str(index))
                 item = SessionTurnItem(
                     ordinal, "thinking", part.content,
-                    elapsed_ms=elapsed, started_at=start, duration_ms=elapsed,
+                    elapsed_ms=elapsed, started_at=start,
                 )
             elif isinstance(part, ToolCallPart):
                 if part.tool_name != CANONICAL_OUTPUT_TOOL_NAME:
@@ -142,13 +142,16 @@ def project_ordinary_turn_activity(
                     continue
             else:
                 continue
-            items.append(asdict(item))
+            items.append({**asdict(item), "duration_ms": item.duration_ms})
     process = [
-        asdict(replace(
-            item, error_message=item.error_message if local_tool_feedback else None,
-            error_code=(item.error_code or ErrorCode.TOOL_EXECUTION_FAILED)
-            if item.status == "FAILED" else item.error_code,
-        ))
+        {
+            **asdict(replace(
+                item, error_message=item.error_message if local_tool_feedback else None,
+                error_code=(item.error_code or ErrorCode.TOOL_EXECUTION_FAILED)
+                if item.status == "FAILED" else item.error_code,
+            )),
+            "duration_ms": item.duration_ms,
+        }
         for item in _project_turn_tool_process(messages) if item.tool_name != CANONICAL_OUTPUT_TOOL_NAME
     ]
     return {"items": items, "process": process}
