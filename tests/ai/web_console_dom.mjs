@@ -547,7 +547,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.equal(thoughtCards()[0],liveThought);
   assert.equal(liveThought.open,true);
   assert.ok(liveThought.className.split(' ').includes('process-running'),'an interleaved part does not complete the first one');
-  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,duration_ms:15});
+  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,elapsed_ms:15});
   assert.equal(liveThought.className.split(' ').includes('process-running'),false);
   assert.equal(liveThought.elapsedNode.textContent,'15 ms');
   emitTurn({type:'delta',...live,attempt:2,delta_kind:'text',part_index:2,text:'**Native preview'});
@@ -592,7 +592,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.doesNotMatch(node('conversation').textContent,/disconnected suffix|Completed/);
 
   emitTurn({type:'terminal',turn_id:ordinaryTurn,turn_no:1,revision:2,generation:1,state:'succeeded',
-    prompt:'Native question',items:[{item_kind:'thinking',content:'Native thought continues',duration_ms:15}, {item_kind:'assistant',content:'Native finished'}]});
+    prompt:'Native question',items:[{item_kind:'thinking',content:'Native thought continues',elapsed_ms:15}, {item_kind:'assistant',content:'Native finished'}]});
   assert.match(node('conversation').textContent,/Native question.*Thinking.*Native thought.*Native finished/s);
   assert.equal(nativeThought().open,true);
   assert.equal(nativeThought().elapsedNode.textContent,'15 ms');
@@ -1361,7 +1361,7 @@ if(process.argv[3]==='tools') {
   assert.equal(processArea().hidden,true,'positioned tools are not repeated in Process');
   assert.equal(first.children[1].getAttribute('aria-live'),'polite');
   const unranked={...tool,position:null};
-  emit('process',{...unranked,status:'SUCCEEDED',duration_ms:125,argument_preview:undefined});emit('process',unranked);
+  emit('process',{...unranked,status:'SUCCEEDED',elapsed_ms:125,argument_preview:undefined});emit('process',unranked);
   const modelError='Correct the <workspace> path.\nThen retry.';
   emit('process',{...laterTool,status:'FAILED',error_code:'AUTHORIZATION_DENIED',error_message:modelError,exception:'internal stack trace'});
   await until('safe failure reason is displayed on its tool',()=>liveParts().children[4]?.textContent.includes(modelError));
@@ -1417,7 +1417,7 @@ if(process.argv[3]==='tools') {
   let paintQueued=false;globalThis.requestAnimationFrame=()=>{paintQueued=true;return -1;};
   globalThis.cancelAnimationFrame=id=>{if(id!==-1)cancel(id);};
   delta('thinking','1.4.1.1',{text:' span'},'final-thinking-tail');
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0,thinking_elapsed_ms:999});
   event('MODEL_ATTEMPT_FINISHED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,status:'SUCCEEDED'});
   await until('last thinking timing is queued',()=>paintQueued);
   assert.doesNotMatch(previousLive.textContent,/Final thinking span/);
@@ -2852,7 +2852,7 @@ assert.doesNotMatch(node('inspector-content').textContent,/SDK prompt architectu
 
 // Former history/trace summaries remain human-readable without an eager trace fetch.
 const beforeTrace=calls.filter(call=>call.key.endsWith('/trace')).length;
-detailResponses.set('/api/executions/b-run/models',{items:[{execution_id:'b-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{model_name:'Recorded model'},duration_ns:1000,duration_ms:0.001,usage:{input_tokens:10,output_tokens:4,cache_read_tokens:3,cache_write_tokens:2},request:{messages:[{parts:[{part_kind:'system-prompt',content:'real system prompt'}]}],parameters:{instruction_parts:[{name:'workspace',content:'fixed',dynamic:false}],output_mode:'text'}},content_included:true}],next_cursor:null});
+detailResponses.set('/api/executions/b-run/models',{items:[{execution_id:'b-run',agent_run_seq:1,depth:0,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{model_name:'Recorded model'},duration_ns:1000,usage:{input_tokens:10,output_tokens:4,cache_read_tokens:3,cache_write_tokens:2},request:{messages:[{parts:[{part_kind:'system-prompt',content:'real system prompt'}]}],parameters:{instruction_parts:[{name:'workspace',content:'fixed',dynamic:false}],output_mode:'text'}},content_included:true}],next_cursor:null});
 await detail('sdkmodels',/Recorded model · 1.000 us/);
 assert.match(node('inspector-content').textContent,/Recorded model · 1.000 us/);
 assert.match(node('inspector-content').textContent,/3 cache read \/ 2 cache write/);
@@ -2860,7 +2860,7 @@ assert.match(node('inspector-content').textContent,/SDK prompt architecture/);
 assert.match(node('inspector-content').textContent,/System Prompt1 part\(s\) · ~18 chars/);
 assert.match(node('inspector-content').textContent,/Fixed Instructions \(F0\/F1\)/);
 assert.equal(calls.filter(call=>call.key.endsWith('/trace')).length,beforeTrace);
-detailResponses.set('/api/executions/b-run/trace',{items:[{execution_id:'b-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',status:'SUCCEEDED',scope:'root',agent_run_seq:1,step_index:0,model_request_seq:1,purpose:'agent',duration_ns:2000000,duration_ms:2,token_usage:{input_tokens:10,output_tokens:4}}}],next_cursor:null});
+detailResponses.set('/api/executions/b-run/trace',{items:[{execution_id:'b-run',step_event_seq:1,payload:{kind:'MODEL_RESPONSE',status:'SUCCEEDED',scope:'root',agent_run_seq:1,step_index:0,model_request_seq:1,purpose:'agent',duration_ns:2000000,token_usage:{input_tokens:10,output_tokens:4}}}],next_cursor:null});
 await detail('trace',/Read SDK content/);
 assert.match(node('inspector-content').textContent,/request #1/);
 assert.match(node('inspector-content').textContent,/agent · 2.000 ms · 10 in \/ 4 out/);

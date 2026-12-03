@@ -70,7 +70,7 @@ send('MODEL_ATTEMPT_STARTED',1,{model_request_seq:3});
 send('ASSISTANT_TEXT_DELTA',1,{model_request_seq:3,text:'after cancel'});
 assert.equal(request(1,3).attempts.get(1).status,'CANCELLED');assert.equal(request(1,3).attempts.get(1).text,'');
 send('ASSISTANT_THINKING_DELTA',1,{model_request_seq:8,part_index:0,part_start:true,text:'completed thought'});
-send('ASSISTANT_PART_COMPLETED',1,{model_request_seq:8,part_index:0,duration_ms:375});
+send('ASSISTANT_PART_COMPLETED',1,{model_request_seq:8,part_index:0,thinking_elapsed_ms:375});
 send('MODEL_REQUEST_FINISHED',1,{model_request_seq:8,status:'SUCCEEDED'});
 send('ASSISTANT_TEXT_DELTA',1,{model_request_seq:4,text:'truncated'});
 updateStreamAttempts(requests,{execution_id:'root',event:{event_type:'STREAM_RESET',payload:{}}});
