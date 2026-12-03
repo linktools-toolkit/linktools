@@ -379,6 +379,49 @@ def _principal():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stalled", [False, True])
+async def test_shared_poll_watchdog_distinguishes_idle_backend_from_stall(monkeypatch, stalled) -> None:
+    from linktools.ai.storage import StreamBatch
+
+    entered = asyncio.Event()
+    stopped = asyncio.Event()
+
+    class PollingBackend(InMemoryStreamBackend):
+        async def read_stream(self, key, after, *, limit, wait_seconds):
+            entered.set()
+            try:
+                if stalled:
+                    await asyncio.Future()
+                return await super().read_stream(key, after, limit=limit, wait_seconds=wait_seconds)
+            finally:
+                stopped.set()
+
+    loop = asyncio.get_running_loop()
+    monotonic = loop.time
+    advance = 0.0
+    monkeypatch.setattr(loop, "time", lambda: monotonic() + advance)
+    backend = PollingBackend(max_bytes=10000)
+    await backend.open_stream(b"open", b"owner")
+    service, _, _ = _event_service(backend)
+    reading = asyncio.create_task(service._read_shared_batch(backend, b"open", 0, wait_seconds=1.0))
+    try:
+        await entered.wait()
+        # Make the healthy backend deadline and its outer watchdog due in the
+        # same scheduler turn. No frame arrives on this idle stream.
+        advance += 3.0
+        if stalled:
+            with pytest.raises(TimeoutError):
+                await reading
+        else:
+            assert await reading == StreamBatch((), gap=False, sealed=False)
+        assert stopped.is_set()
+    finally:
+        if not reading.done():
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_commit_marker_cursor_only_advances_after_entire_durable_range() -> None:
     from linktools.ai.core import canonical_json_bytes
     from linktools.ai.execution.stream import stream_key, shared_stream_positions

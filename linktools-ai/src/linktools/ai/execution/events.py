@@ -811,10 +811,19 @@ class DefaultEventService:
         joined = read is not None
         if read is None:
             async def fetch() -> StreamBatch:
-                # The backend's healthy long-poll expiry must get a scheduling
-                # turn before a stalled call is treated as transport loss.
-                async with asyncio.timeout(wait_seconds + 1.0):
-                    return await backend.read_stream(key, after, limit=100, wait_seconds=wait_seconds)
+                task = asyncio.create_task(backend.read_stream(key, after, limit=100, wait_seconds=wait_seconds))
+                try:
+                    # A late loop turn can make both deadlines ready together.
+                    # The watchdog must not cancel an already settled transport read.
+                    await asyncio.wait((task,), timeout=wait_seconds + 1.0)
+                    if not task.done():
+                        raise TimeoutError("preview transport timed out")
+                    return task.result()
+                except BaseException:
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    raise
 
             read = _SharedRead(asyncio.create_task(fetch()))
             self._shared_reads[identity] = read
