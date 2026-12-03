@@ -24,9 +24,9 @@ from pydantic_ai.messages import (
 )
 
 try:
-    from pydantic_ai.messages import RetryFeedbackPart, RetryInfo
+    from pydantic_ai.messages import RetryFeedbackCause, RetryFeedbackPart, RetryInfo, ToolRetryCause
 except ImportError:
-    RetryFeedbackPart = RetryInfo = None
+    RetryFeedbackCause = RetryFeedbackPart = RetryInfo = ToolRetryCause = None
 
 try:
     from pydantic_ai.messages import ModelSettingsDeltaPart
@@ -658,10 +658,10 @@ def _validate_message_facts(message: ModelMessage) -> None:
         if retry is not None:
             if RetryInfo is None or not isinstance(retry, RetryInfo):
                 raise TypeError("retry information is invalid")
-            causes = ({"validation_error", "model_retry", "no_output"}
-                      if RetryFeedbackPart is not None and isinstance(part, RetryFeedbackPart)
-                      else {"validation_error", "model_retry", "unknown_tool", "unavailable_tool"})
-            if retry.cause not in causes:
+            cause_type = (RetryFeedbackCause
+                          if RetryFeedbackPart is not None and isinstance(part, RetryFeedbackPart)
+                          else ToolRetryCause)
+            if retry.cause not in get_args(cause_type):
                 raise ValueError("retry cause is invalid")
             for budget in (retry.attempt, retry.max_retries):
                 if budget is not None and type(budget) is not int:
@@ -960,7 +960,7 @@ def _encode_model_attempts(attempts: Sequence[object]) -> JsonValue:
             raise ValueError("model request attempt timestamp must include a timezone")
         if attempt.outcome not in {"error", "rejected"}:
             raise ValueError("model request attempt outcome is invalid")
-        values.append({
+        details: dict[str, JsonValue] = {
             "model_name": attempt.model_name,
             "provider_name": attempt.provider_name,
             "outcome": attempt.outcome,
@@ -969,7 +969,13 @@ def _encode_model_attempts(attempts: Sequence[object]) -> JsonValue:
             "duration_us": ((duration.days * 86400 + duration.seconds) * 1000000
                             + duration.microseconds),
             "usage": None if attempt.usage is None else _encode_usage(attempt.usage),
-        })
+        }
+        # These facts are not available on every supported SDK.
+        if (kind := getattr(attempt, "kind", None)) is not None:
+            details["kind"] = kind
+        if (retry_after := getattr(attempt, "retry_after", None)) is not None:
+            details["retry_after"] = retry_after
+        values.append(details)
     return values
 
 
