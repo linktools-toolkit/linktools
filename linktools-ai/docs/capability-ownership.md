@@ -74,6 +74,15 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 | Compaction / repository instructions | Current rules and explicit compaction policy feed execution | Context projection and model-request hooks remain separate from provider identity and raw history | Execution owns requests, usage, budgets and retained history; Asset owns source rules | Clarify capability projection separately from authoritative model facts; no observation-layer dependency on an SDK producer |
 | Metrics / Evaluation / Task | Metrics is independently usable; Evaluation declares Task targets; Task owns DAG declarations | Evaluation reuses Task; an Agent node calls the original Agent producer | Each producer owns its recorder; Task owns scheduling/graph recovery; Persistence owns shared transactions | Optional metrics cannot change execution truth; ordinary Task and Evaluation must not activate an Agent producer |
 
+## Tool identity borrows a run-local association
+
+The execution recorder associates accepted tool calls with model request
+sequences. Runtime binds that association to the current callback scope only
+when Trace is active. Tool identity reads the scope, not a Trace instance or
+its storage; without an association the sequence remains absent. A restored
+deferred tool reuses the original request sequence. Trace still owns emission
+and explicit flushing, not tool identity or tool effects.
+
 ## Model request facts are not optional metrics
 
 The model-request capability remains installed when `metrics=None`.
@@ -165,7 +174,7 @@ consumes the following paths:
 | Start and get | Overridable `start(...)` / `get(execution_id, principal)` → `Execution` | Original principal, output contract, correlation, graph budget scope, invocation-capture requirement and dependency hold |
 | Invocation capture | `record_invocation(execution_id, invocation)` → None | The producer selects its optional capture owner; persist Task-to-execution capture before releasing the handoff obligation |
 | Authorized reads | `inspect`, `result`, `result_payload_size`, `wait`, `list_children`, `budget_usage` | Existing authorization and exact producer service. Port `wait` returns `ExecutionResult`, not the observer's `WaitResult` |
-| History and live observation | `capture_model_interaction_cutoffs`, `read_model_interaction_updates`, `read_model_interaction_metadata`, `subscribe_model_interactions`; `watch_tree` | Root/child producer routing, cursors, readiness, stream cleanup and observation lifetime |
+| History and live observation | `capture_model_interaction_cutoffs`, `read_model_interaction_updates`, `read_model_interaction_metadata`, `subscribe_model_interactions`; `watch_tree` | Authorize and observe through the same selected producer for each stream, with root/child routing, cursors, readiness and stream cleanup |
 | Task execution handle | `get(execution_id, principal, cancel=...)` with Task-owned cancel callback | Node cancellation must also settle the graph. Omitting the callback loses graph-aware cancellation |
 | Cancellation | `cancel(execution_id, CancelExecutionRequest(principal, key, force))` → `CancelExecutionResult` | Graph settlement distinguishes confirmed, unconfirmed and unknown effects; observer cancellation does not imply producer cancellation |
 | Retention | `acquire_dependency_hold(..., tenant_id, hold_id)` → bool; release → None | Keep tenant-scoped hold identity and the boolean acquisition result; release uses `release_dependency_hold` |

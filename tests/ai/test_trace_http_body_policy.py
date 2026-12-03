@@ -144,3 +144,56 @@ async def test_runtime_policy_survives_checkpoint_and_cold_trace_read(
         assert attempt.capture_error is attempt.response.capture_error is None
         assert attempt.diagnostics is not None and "headers_received_ns" in attempt.diagnostics
         assert items.items[0].usage is not None
+
+
+@pytest.mark.asyncio
+async def test_session_trace_staging_preserves_declared_hook_but_disables_transport_bodies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from linktools.ai.core import TenantAuthorizationPolicy
+
+    class HostAuthorization(TenantAuthorizationPolicy):
+        """Authorize the synthetic host's native session."""
+
+    starts = []
+    bindings = []
+    body_policies = []
+
+    class CustomTrace(TraceCapability):
+        id = "host.trace"
+
+        def bind(self, service, *, flush=None):
+            bindings.append(self.record_http_bodies)
+            return super().bind(service, flush=flush)
+
+        async def before_run(self, ctx):
+            starts.append(self.id)
+            await super().before_run(ctx)
+
+    def handler(request):
+        recorder = ModelClientRequestRecorder.current()
+        assert recorder is not None
+        body_policies.append(recorder.record_http_bodies)
+        return _response(request)
+
+    models, _clients = _binding(monkeypatch, handler)
+    features = RuntimeFeatures("custom-trace")
+    features.agent("default", model="default")
+    declared = CustomTrace(record_http_bodies=True)
+    features.capability(WrapperCapability(declared, id="wrapped-trace"))
+    async with Runtime.open(
+        "custom-trace", storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True),
+        features=model_features(models, features), authorization=HostAuthorization(),
+    ) as runtime:
+        agent = runtime.agents.get()
+        execution = await agent.start("standalone")
+        assert (await execution.wait()).result.status is ExecutionStatus.SUCCEEDED
+        await agent.create_session("session", principal=runtime.default_principal)
+        turn = await runtime.sessions.start_turn(
+            "session", "turn", agent=agent, principal=runtime.default_principal, idempotency_key="turn",
+        )
+        assert (await turn.wait_final(timeout_seconds=5)).status is ExecutionStatus.SUCCEEDED
+
+    assert body_policies == bindings == [True, False]
+    assert starts == ["host.trace", "host.trace"]
+    assert declared.record_http_bodies

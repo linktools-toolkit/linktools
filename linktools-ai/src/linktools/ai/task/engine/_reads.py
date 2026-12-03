@@ -9,6 +9,7 @@ from ...core import BudgetUsage, ExecutionStatus, Principal
 from ...errors import AIError, ErrorCode
 from ...execution import ExecutionResult, ExecutionService, ExecutionView, TaskExecutionService
 if TYPE_CHECKING:
+    from ...execution.handle import ExecutionTreeWatcher
     from ...runtime.agent_execution import AgentExecutionPort
 
 
@@ -33,7 +34,7 @@ class TaskExecutionReads:
 
     async def _authorized(
         self, execution_id: str, principal: Principal,
-    ) -> tuple[ExecutionService | AgentExecutionPort[object], ExecutionView | None]:
+    ) -> tuple[TaskExecutionService | AgentExecutionPort[object], ExecutionView | None]:
         if not self._ports:
             return self._tasks, None
         view = await self._tasks.inspect(execution_id, principal=principal)
@@ -47,6 +48,15 @@ class TaskExecutionReads:
     async def inspect(self, execution_id: str, *, principal: Principal) -> ExecutionView:
         service, view = await self._authorized(execution_id, principal)
         return view if view is not None else await service.inspect(execution_id, principal=principal)
+
+    async def tree_watcher(
+        self, execution_id: str, *, principal: Principal, local: ExecutionTreeWatcher,
+    ) -> ExecutionTreeWatcher:
+        """Use the same producer for authorization and live observation."""
+        service, view = await self._authorized(execution_id, principal)
+        if view is None:
+            await service.inspect(execution_id, principal=principal)
+        return local if isinstance(service, TaskExecutionService) else service.watch_tree
 
     async def result(self, execution_id: str, *, principal: Principal) -> ExecutionResult:
         service, _ = await self._authorized(execution_id, principal)

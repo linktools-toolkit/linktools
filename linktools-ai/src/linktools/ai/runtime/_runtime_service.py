@@ -3,7 +3,6 @@
 """Public Runtime composition boundary and runtime-bound convenience behavior."""
 
 import asyncio
-import math
 import secrets
 from builtins import ExceptionGroup
 from dataclasses import replace
@@ -65,7 +64,7 @@ from ..core import ExecutionContext
 from ..model import normalize_input_files
 from ..inputs import CanonicalUserInput
 from ..observe import (MetricRecorderProvider, MetricRecorderStatus, MetricFlushResult, MetricsControl,
-                       RuntimeMetricsStatus, RuntimeMetricsFlushResult)
+                       RuntimeMetricsStatus)
 from ..observe.service import disabled_metric_status
 from ..execution import (
     ExecutionView,
@@ -587,16 +586,9 @@ class Runtime(Generic[AppT]):
     async def _flush_metrics(
         self,
         *,
-        timeout_seconds: float = 5.0,
+        timeout_seconds: float,
     ) -> MetricFlushResult:
         self._ensure_open()
-        if (
-            isinstance(timeout_seconds, bool)
-            or not isinstance(timeout_seconds, (int, float))
-            or not math.isfinite(timeout_seconds)
-            or timeout_seconds < 0
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         control = self._metric_control
         if control is None:
             return MetricFlushResult(True, disabled_metric_status())

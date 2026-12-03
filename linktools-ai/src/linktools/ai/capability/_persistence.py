@@ -76,6 +76,14 @@ class TraceCapability(AbstractCapability[AgentContext[AppT]]):
         resolved._commit = commit
         return resolved
 
+    def without_http_bodies(self) -> TraceCapability[AppT]:
+        """Suppress transport bodies without modifying the reusable declaration."""
+        if not self._record_http_bodies:
+            return self
+        resolved = copy(self)
+        resolved._record_http_bodies = False
+        return resolved
+
     def bind(
         self, service: AbstractCapability[AgentContext[AppT]], *,
         flush: Callable[[], Awaitable[None]] | None = None,

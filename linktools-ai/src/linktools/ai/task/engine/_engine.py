@@ -372,12 +372,9 @@ class TaskEngine(Generic[AppT]):
         ready: asyncio.Event | None = None, include_output_preview: bool = False,
         include_descendants: bool = True,
     ) -> AsyncIterator[ExecutionTreeEvent]:
-        view = await self._execution_reads.inspect(execution_id, principal=principal)
-        port = None if view.binding_kind == "task" else (
-            self._agent_execution_ports.get(execution_id)
-            or self._agent_execution_ports.get(view.root_execution_id)
+        watch = await self._execution_reads.tree_watcher(
+            execution_id, principal=principal, local=self._tree_streamer.stream,
         )
-        watch = self._tree_streamer.stream if port is None else port.watch_tree
         async with aclosing(watch(execution_id, principal=principal,
             after_event_seqs=after_event_seqs, include_content=include_content, ready=ready,
             include_output_preview=include_output_preview,

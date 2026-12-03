@@ -252,8 +252,7 @@ async def compose_platform_capabilities(
                 if stage_session_trace:
                     bound_types.add(feature)
                     # Transport capture would buffer full HTTP bodies before the observer limit.
-                    trace = TraceCapability(commit=capability.commit) if capability.record_http_bodies else capability
-                    return trace.bind(service(persistence, canonical_lifecycle=True))
+                    return capability.without_http_bodies().bind(service(persistence, canonical_lifecycle=True))
                 if not enabled:
                     return None
                 bound_types.add(feature)
