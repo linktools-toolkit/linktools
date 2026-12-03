@@ -16,7 +16,7 @@ from pydantic_ai_harness.step_persistence import (
 )
 
 from ._tool import RuntimeToolOperationBridge, ToolOperationBridge
-from ..core import ToolOperationStatus, deterministic_id
+from ..core import deterministic_id
 from ..errors import AIError, ErrorCode
 from ..model.messages import iter_native_checkpoint_messages, native_checkpoint_messages
 from ..observe.turn_diagnostics import turn_phase
@@ -135,17 +135,7 @@ class RuntimeStepStore:
                 native.confirm_prepared_step(receipt)
             elif resume_source is not None:
                 if store._split_resume_approval is not None:
-                    pending = store._split_resume_approval[2]
-                    observed = tool_operations._effect_receipts.get(pending.tool_call_id)
-                    settled = None if observed is None else observed.value
-                    if (settled is None or (settled.tool_operation_id, settled.owner, settled.fence,
-                                           settled.producer_generation)
-                            != (pending.tool_operation_id, tool_operations._owner, pending.fence + 1, generation)
-                            or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
-                        raise AIError(
-                            ErrorCode.TOOL_EFFECT_UNKNOWN,
-                            safe_details={"phase": "tool_checkpoint_resume", "reason": "settled_receipt_missing_or_mismatched"},
-                        )
+                    tool_operations.require_settled_split_approval(store._split_resume_approval[2], generation=generation)
                 receipt = await split_source.commit_resumed_checkpoint(prepared, source=resume_source)
                 store._split_resume_source = None
                 store._split_resume_approval = None

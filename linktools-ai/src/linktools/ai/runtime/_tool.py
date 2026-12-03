@@ -488,6 +488,19 @@ class RuntimeToolOperationBridge:
             self._require_active = require_active
         self._settled_split_resume = settled_only
 
+    def require_settled_split_approval(self, pending: ToolOperationRecord, *, generation: int) -> None:
+        """Require the recovered approval's exact terminal effect before publication."""
+        observed = self._effect_receipts.get(pending.tool_call_id)
+        settled = None if observed is None else observed.value
+        if (settled is None
+                or (settled.tool_operation_id, settled.owner, settled.fence, settled.producer_generation)
+                != (pending.tool_operation_id, self._owner, pending.fence + 1, generation)
+                or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_checkpoint_resume", "reason": "settled_receipt_missing_or_mismatched"},
+            )
+
     def finish_split_resume(self) -> None:
         """Stop accepting the recovered approval after checkpoint publication."""
         self._split_approved_operation = None
