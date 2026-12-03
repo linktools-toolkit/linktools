@@ -1691,6 +1691,11 @@ async def test_chat_tool_positions_match_history_when_parallel_results_finish_ou
         assert {item["key"]: tuple(item["position"]) for item in started} == saved
         assert {item["key"]: tuple(item["position"]) for item in finished} == saved
         assert {item["key"]: item["elapsed_ms"] for item in turn["process"]} == live_elapsed
+        assert {item["key"]: item["duration_ms"] for item in turn["process"]} == live_elapsed
+        assert {item["key"]: item["started_at"] for item in turn["process"]} == {
+            item["key"]: item["started_at"] for item in started
+        }
+        assert all(item["started_at"].endswith("+00:00") for item in turn["process"])
         assert "application metadata:" not in replay.text
 
     async with Persistence.open("web-tool-order", storage=storage) as persistence, Runtime.open(

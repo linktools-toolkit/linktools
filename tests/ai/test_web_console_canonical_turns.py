@@ -120,10 +120,13 @@ async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tm
                         assert thinking_timing is not None
                         assert set(thinking_timing) == {
                             "type", "turn_id", "generation", "model_key", "attempt", "part_index", "elapsed_ms",
+                            "duration_ms", "started_at",
                         }
                         assert thinking_timing["model_key"] == "model:1:1"
                         assert thinking_timing["attempt"] == 1 and thinking_timing["part_index"] == 0
                         assert isinstance(thinking_timing["elapsed_ms"], int) and thinking_timing["elapsed_ms"] >= 0
+                        assert thinking_timing["duration_ms"] == thinking_timing["elapsed_ms"]
+                        assert thinking_timing["started_at"].endswith("+00:00")
                         assert seen.index("thinking_completed") < seen.index("terminal")
             finally:
                 disconnect.set()
@@ -133,6 +136,11 @@ async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tm
             assert result.status_code == 200
             assert result.json()["turn_id"] == turn_id
             assert result.json()["conversation_committed"] is True
+            if thinking_timing is not None:
+                thought = next(item for item in result.json()["items"] if item["item_kind"] == "thinking")
+                assert (thought["started_at"], thought["duration_ms"]) == (
+                    thinking_timing["started_at"], thinking_timing["duration_ms"],
+                )
             if fails:
                 assert result.json()["safe_error_details"] == frame["safe_error_details"]
                 assert "private" not in result.text

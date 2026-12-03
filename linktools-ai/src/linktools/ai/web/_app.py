@@ -32,7 +32,7 @@ from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
 from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..history import History
-from ..execution import ExecutionTreeEvent, ListExecutionRequest, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
+from ..execution import ExecutionTreeEvent, ListExecutionRequest, ModelInteractionItem, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
 from ..session import CreateSessionRequest, ListSessionRequest
 from ..execution.stream import local_execution_stream
 from ..runtime import Runtime
@@ -110,6 +110,8 @@ def _wire(value: object) -> object:
         return result
     if is_dataclass(value) and not isinstance(value, type):
         result = {field.name: _wire(getattr(value, field.name)) for field in fields(value)}
+        if isinstance(value, ModelInteractionItem):
+            result["duration_ms"] = None if value.duration_ns is None else value.duration_ns / 1_000_000
         if isinstance(value, ToolProcessItem):
             if value.elapsed_ms is None:
                 result.pop("elapsed_ms")
@@ -303,9 +305,9 @@ def _native_turn_event_wire(
             if event_type == "progress":
                 if item["status"] == "RUNNING":
                     return None
-                fields = ("kind", "key", "status")
+                fields = ("kind", "key", "status", "started_at", "duration_ms")
             else:
-                fields = ("kind", "key", "tool_name", "status", "argument_preview", "elapsed_ms", "error_code")
+                fields = ("kind", "key", "tool_name", "status", "argument_preview", "elapsed_ms", "started_at", "duration_ms", "error_code")
                 if local_tool_feedback:
                     fields += ("error_message",)
             frame["item"] = {key: item[key] for key in fields if item.get(key) is not None}

@@ -35,7 +35,7 @@ from ..model import ModelClientRequest, ModelStreamAttempt
 from ..persistence import MessageArchive, MessageSnapshot
 from ..persistence.runs import StagedTranscript
 from ..observe.journal import (
-    DURATION_NS_METADATA_KEY,
+    DURATION_MS_METADATA_KEY,
     MODEL_REQUEST_SEQ_METADATA_KEY,
     REPLAYED_TOOL_CALL_INDICES_METADATA_KEY,
     MESSAGE_SEQ_METADATA_KEY,
@@ -47,7 +47,7 @@ from ..observe.journal import (
     await_request_handoff,
 )
 from ..model.messages import (
-    THINKING_ELAPSED_MS_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, TOOL_ELAPSED_MS_METADATA_KEY,
+    THINKING_TIMING_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, TOOL_TIMING_METADATA_KEY, message_part_timing,
     freeze_model_messages, model_response_usage,
 )
 from ._run_context import RunContextProjection
@@ -112,7 +112,7 @@ class AgentRunRecorder:
         self._tool_operation_ids: dict[str, str] = {}
         self._tool_execution_metadata: dict[str, tuple[dict[str, str], str | None]] = {}
         self._tool_results: dict[str, ToolReturnPart] = {}
-        self._tool_elapsed_ms: dict[str, int] = {}
+        self._tool_timings: dict[str, dict[str, JsonValue]] = {}
         self._restored_tool_results: set[str] = set()
         self._restored_tool_calls: dict[str, ToolCallPart] = {}
         self._restored_pending = False
@@ -130,8 +130,8 @@ class AgentRunRecorder:
         self._pending_parts: dict[str, ModelMessage] = {}
         self._stream_position: dict[str, JsonValue] = {}
         self._streaming = False
-        self._thinking_started: dict[int, int] = {}
-        self._thinking_elapsed: dict[int, tuple[ThinkingPart, int]] = {}
+        self._thinking_started: dict[int, tuple[str, int]] = {}
+        self._thinking_elapsed: dict[int, tuple[ThinkingPart, dict[str, JsonValue]]] = {}
         self._last_response_position: tuple[int, int] | None = None
 
     @property
@@ -164,18 +164,18 @@ class AgentRunRecorder:
                      and self._stream_position.get("model_request_seq") == model_request_seq
                      and "stream_attempt_seq" not in self._stream_position) else None
 
-    def observe_thinking_part(self, part: ThinkingPart, index: int, *, complete: bool) -> int | None:
+    def observe_thinking_part(self, part: ThinkingPart, index: int, *, complete: bool) -> dict[str, JsonValue] | None:
         if not self._streaming or "message_seq" in self._stream_position:
             return None
         if not complete:
-            self._thinking_started[index] = monotonic_ns()
+            self._thinking_started[index] = (datetime.now(timezone.utc).isoformat(), monotonic_ns())
             return None
         started = self._thinking_started.pop(index, None)
         if started is None:
             return None
-        elapsed_ms = (monotonic_ns() - started) // 1_000_000
-        self._thinking_elapsed[index] = (part, elapsed_ms)
-        return elapsed_ms
+        timing = {"started_at": started[0], "duration_ms": (monotonic_ns() - started[1]) // 1_000_000}
+        self._thinking_elapsed[index] = (part, timing)
+        return timing
 
     def response_message_seq(self, model_request_seq: int) -> int | None:
         position = self._last_response_position
@@ -223,13 +223,11 @@ class AgentRunRecorder:
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "agent_run_replay", "reason": "pending_parts_and_keys_count_mismatch"},
                     )
-                tool_timings = ((observed.pending.metadata or {}).get(TOOL_ELAPSED_MS_METADATA_KEY)
-                                if isinstance(observed.pending, ModelRequest) else None)
                 for key, part in zip(observed.pending_keys, observed.pending.parts):
-                    if isinstance(part, ToolReturnPart) and isinstance(tool_timings, Mapping):
-                        elapsed_ms = tool_timings.get(part.tool_call_id)
-                        if type(elapsed_ms) is int and elapsed_ms >= 0:
-                            self._tool_elapsed_ms[part.tool_call_id] = elapsed_ms
+                    if isinstance(part, ToolReturnPart):
+                        started_at, duration_ms = message_part_timing(observed.pending, part.tool_call_id)
+                        if duration_ms is not None:
+                            self._tool_timings[part.tool_call_id] = {"started_at": started_at, "duration_ms": duration_ms}
                     self._pending_parts[key] = freeze_model_messages((
                         ModelResponse(parts=[part])
                         if isinstance(observed.pending, ModelResponse)
@@ -449,17 +447,17 @@ class AgentRunRecorder:
         )
 
     def _attach_tool_timings(self, request: ModelRequest) -> None:
-        if not self._tool_elapsed_ms:
+        if not self._tool_timings:
             return
         durations = {
-            part.tool_call_id: self._tool_elapsed_ms[part.tool_call_id]
+            part.tool_call_id: self._tool_timings[part.tool_call_id]
             for part in request.parts
-            if (isinstance(part, ToolReturnPart) and part.tool_call_id in self._tool_elapsed_ms
+            if (isinstance(part, ToolReturnPart) and part.tool_call_id in self._tool_timings
                 and not self._is_interrupted_tool_placeholder(part))
         }
         if durations:
             # Preserve the SDK request used for the native checkpoint as well.
-            request.metadata = {**(request.metadata or {}), TOOL_ELAPSED_MS_METADATA_KEY: durations}
+            request.metadata = {**(request.metadata or {}), TOOL_TIMING_METADATA_KEY: durations}
 
     def append_transcript_message(self, message: ModelMessage) -> ModelMessage:
         if isinstance(message, ModelRequest):
@@ -607,11 +605,13 @@ class AgentRunRecorder:
 
     async def record_tool_result_boundary(
         self, part: ToolReturnPart, step_index: int, *, elapsed_ms: int | None = None,
+        started_at: str | None = None,
     ) -> int | None:
         if self._is_interrupted_tool_placeholder(part):
             elapsed_ms = None
         elif elapsed_ms is not None:
-            elapsed_ms = self._tool_elapsed_ms.setdefault(part.tool_call_id, elapsed_ms)
+            timing = self._tool_timings.setdefault(part.tool_call_id, {"started_at": started_at, "duration_ms": elapsed_ms})
+            elapsed_ms = cast(int, timing["duration_ms"])
         interrupted = await await_request_handoff(
             self._record_tool_result_boundary(part, step_index)
         )
@@ -893,7 +893,7 @@ class AgentRunRecorder:
             for index, part in enumerate(response.parts)
             if (measurement := self._thinking_elapsed.get(index)) is not None and measurement[0] == part
         }
-        projections = ((THINKING_ELAPSED_MS_METADATA_KEY, elapsed),
+        projections = ((THINKING_TIMING_METADATA_KEY, elapsed),
                        (TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, previews))
         if any(value or key in (response.metadata or {}) for key, value in projections):
             metadata = dict(response.metadata or {})
@@ -990,7 +990,7 @@ class AgentRunRecorder:
                 metadata[REPLAYED_TOOL_CALL_INDICES_METADATA_KEY] = json.dumps(replayed_indices)
             metadata[MESSAGE_SEQ_METADATA_KEY] = str(message_index + 1)
         if not include_observation:
-            metadata.pop(DURATION_NS_METADATA_KEY, None)
+            metadata.pop(DURATION_MS_METADATA_KEY, None)
         if usage is None and response is not None:
             usage = model_response_usage(response)
         if usage is not None:

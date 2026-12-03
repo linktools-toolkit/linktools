@@ -132,12 +132,12 @@ async def test_model_metric_and_trace_share_observation_id_and_duration() -> Non
     )
     assert model_observations[0].observation_id == expected
     assert event.metadata["linktools.ai.observation_id"] == expected
-    assert int(event.metadata["linktools.ai.duration_ns"]) >= 0
+    assert float(event.metadata["linktools.ai.duration_ms"]) >= 0
+    assert "linktools.ai.duration_ns" not in event.metadata
     trace = _trace(event)
     assert trace.payload["observation_id"] == expected
-    assert trace.payload["duration_ns"] == int(
-        event.metadata["linktools.ai.duration_ns"]
-    )
+    assert trace.payload["duration_ms"] == float(event.metadata["linktools.ai.duration_ms"])
+    assert trace.payload["duration_ns"] == round(trace.payload["duration_ms"] * 1_000_000)
 
 
 @pytest.mark.asyncio
@@ -195,12 +195,12 @@ async def test_failed_model_metric_and_trace_share_observation_id_and_duration()
     )
     assert model_observations[0].observation_id == expected
     assert event.metadata["linktools.ai.observation_id"] == expected
-    assert int(event.metadata["linktools.ai.duration_ns"]) >= 0
+    assert float(event.metadata["linktools.ai.duration_ms"]) >= 0
+    assert "linktools.ai.duration_ns" not in event.metadata
     trace = _trace(event)
     assert trace.payload["observation_id"] == expected
-    assert trace.payload["duration_ns"] == int(
-        event.metadata["linktools.ai.duration_ns"]
-    )
+    assert trace.payload["duration_ms"] == float(event.metadata["linktools.ai.duration_ms"])
+    assert trace.payload["duration_ns"] == round(trace.payload["duration_ms"] * 1_000_000)
 
 
 @pytest.mark.asyncio
@@ -331,5 +331,5 @@ async def test_model_trace_omits_metric_metadata_when_metrics_disabled() -> None
     ]
     assert len(completed) == 1
     assert "linktools.ai.observation_id" not in completed[0].metadata
-    assert "linktools.ai.duration_ns" not in completed[0].metadata
+    assert "linktools.ai.duration_ms" not in completed[0].metadata
     assert "linktools.ai.output_retry_index" not in completed[0].metadata

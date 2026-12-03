@@ -38,7 +38,7 @@ from ..execution.ranges import model_interaction_update_ranges, validate_model_m
 from ..core import decode_cursor as decode_runtime_cursor
 from ..core import encode_cursor as encode_runtime_cursor
 from ..observe.journal import (
-    DURATION_NS_METADATA_KEY,
+    trace_duration_ns,
     MODEL_USAGE_CACHE_READ_METADATA_KEY,
     MODEL_USAGE_CACHE_WRITE_METADATA_KEY,
     MODEL_USAGE_INPUT_METADATA_KEY,
@@ -1561,8 +1561,9 @@ class StepExecutionHistoryReader:
                     )
                 requests[call_id] = event_request_seq
             timestamp = _event_timestamp(event)
-            raw_duration = event.metadata.get(DURATION_NS_METADATA_KEY)
-            if raw_duration is not None and not raw_duration.isdigit():
+            try:
+                raw_duration = trace_duration_ns(event.metadata)
+            except ValueError:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "tool_history_events", "reason": "tool_duration_invalid"},
@@ -1588,7 +1589,7 @@ class StepExecutionHistoryReader:
                 )
             value[1] = timestamp
             if raw_duration is not None:
-                value[2] = int(raw_duration)
+                value[2] = raw_duration
             value[3] = "SUCCEEDED" if event.event_type == "TOOL_CALL_SUCCEEDED" else "FAILED"
 
         return {
@@ -2481,14 +2482,16 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     observation_id = event.metadata.get(OBSERVATION_ID_METADATA_KEY)
     if observation_id is not None:
         payload["observation_id"] = observation_id
-    duration_ns = event.metadata.get(DURATION_NS_METADATA_KEY)
+    try:
+        duration_ns = trace_duration_ns(event.metadata)
+    except ValueError:
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "history_trace_payload", "reason": "trace_duration_invalid"},
+        ) from None
     if duration_ns is not None:
-        if not duration_ns.isdigit():
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "history_trace_payload", "reason": "trace_duration_invalid"},
-            )
-        payload["duration_ns"] = int(duration_ns)
+        payload["duration_ms"] = duration_ns / 1_000_000
+        payload["duration_ns"] = duration_ns
     message_seq = event.metadata.get(MESSAGE_SEQ_METADATA_KEY)
     if message_seq is not None:
         if event.event_type != "MODEL_REQUEST_SUCCEEDED" or not message_seq.isdigit() or int(message_seq) < 1:

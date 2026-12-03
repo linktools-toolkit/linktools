@@ -51,7 +51,10 @@ def test_request_shape_round_trips_without_classification_fields() -> None:
     direct = _record(2, direct=True)
     for record in (ordinary, direct):
         wire = _encode_step_envelope(record)
-        assert "is_direct_result" not in wire["value"]["payload"]["fields"]
+        fields = wire["value"]["payload"]["fields"]
+        assert "is_direct_result" not in fields
+        assert "duration_ns" not in fields
+        assert fields["duration_ms"] == 0.000017
         assert _decode_step_envelope(wire) == record
     # Both omitted request fields mean no observed preparation; a partial pair is invalid.
     for field in ("request_context", "request_envelope", "response_context"):

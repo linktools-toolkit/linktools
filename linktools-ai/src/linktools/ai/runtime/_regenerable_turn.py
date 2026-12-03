@@ -1634,7 +1634,8 @@ class _RegenerableTurnRunner:
                             and type(index) is int and index >= 0 and type(elapsed) is int and elapsed >= 0):
                         self._publish(session_id, {
                             **fields, "type": "thinking_completed", "model_key": key, "attempt": attempt,
-                            "part_index": index, "elapsed_ms": elapsed,
+                            "part_index": index, "elapsed_ms": elapsed, "duration_ms": elapsed,
+                            "started_at": payload.get("started_at"),
                         })
                 elif isinstance(emission.payload, Mapping) and emission.event_type in {
                     ExecutionEventType.MODEL_REQUEST_STARTED, ExecutionEventType.MODEL_REQUEST_FINISHED,
@@ -1662,7 +1663,10 @@ class _RegenerableTurnRunner:
                                        status=status, model_request_seq=payload["model_request_seq"], **elapsed)
                         self._publish(session_id, {
                             **fields, "type": "progress",
-                            "item": {"kind": "model", "key": key, "status": status, **elapsed},
+                            "item": {
+                                "kind": "model", "key": key, "status": status, **elapsed,
+                                "started_at": payload.get("started_at"), "duration_ms": elapsed.get("elapsed_ms"),
+                            },
                         })
             await event_sink(emission)
 
