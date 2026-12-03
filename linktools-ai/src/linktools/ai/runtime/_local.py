@@ -2573,18 +2573,14 @@ class LocalExecutionBackend:
         )
 
     def _require_attached_graph_step_source(self, execution: ExecutionRecord, turns: "SqlSessionTurns") -> SqlStepStore:
-        binding = turns._transcript_write_binding
-        if (not isinstance(self._run_store, RuntimeAgentRunStore) or binding is None
-                or execution.durable_trace and not self._run_store._shares_graph_step_projection()):
+        if (not isinstance(self._run_store, RuntimeAgentRunStore) or turns.transcript_state_store is None
+                or execution.durable_trace and not self._run_store.can_join_graph_step_projection()):
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-        store, _, transcript_source = binding
         native = self._run_store.step_store
         state = self._execution.executions.state_store
         if (not isinstance(native, SqlStepStore) or native.backup_source is None
                 or execution.native_step_source != native.backup_source
-                or transcript_source.storage_context.engine is not native.storage_context.engine
-                or transcript_source.store_key != native.store_key
-                or store.storage_group is not state.storage_group):
+                or not turns.shares_transcript_checkpoint(native, state)):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         return native

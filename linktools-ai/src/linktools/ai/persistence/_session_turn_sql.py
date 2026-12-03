@@ -2076,6 +2076,16 @@ class SqlSessionTurns(SqlSessionTurnReader):
     def transcript_state_store(self) -> StateStore | None:
         return None if self._transcript_write_binding is None else self._transcript_write_binding[0]
 
+    def shares_transcript_checkpoint(self, step_store: SqlStepStore, state: StateStore) -> bool:
+        """Check whether the bound transcript writer joins this checkpoint and state."""
+        binding = self._transcript_write_binding
+        if binding is None:
+            return False
+        store, _, native = binding
+        return (native.storage_context.engine is step_store.storage_context.engine
+                and native.store_key == step_store.store_key
+                and store.storage_group is state.storage_group)
+
     async def with_claimed_subagent_parent(
         self, key: SessionTurnKey, *, generation: int, tools: ToolRepositoryImpl,
         operation_id: str, owner: str, fence: int, invocation_id: str,

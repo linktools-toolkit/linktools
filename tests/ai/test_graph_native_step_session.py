@@ -12,7 +12,7 @@ from pydantic_ai_harness.step_persistence import StepPersistence
 from linktools.ai.core import CommitPolicy, TaskStatus, TenantAuthorizationPolicy
 from linktools.ai.history import History
 from linktools.ai.inputs import AgentTaskInput
-from linktools.ai.persistence import Persistence, PersistenceStorage
+from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.session import CreateSessionRequest
@@ -25,7 +25,7 @@ from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("attachment", ("none", "file", "binary", "mixed", "cwd"))
+@pytest.mark.parametrize("attachment", ("none", "file", "binary", "mixed", "cwd", "foreign-transcript"))
 async def test_graph_step_reopens_exact_session_result_without_trace(
     tmp_path: Path, attachment: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -59,7 +59,7 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
             "following text", BinaryContent(tail, media_type="application/octet-stream"),
         )
     expected = {
-        "none": [], "cwd": [], "file": [b"workspace-file"], "binary": [binary],
+        "none": [], "cwd": [], "foreign-transcript": [], "file": [b"workspace-file"], "binary": [binary],
         "mixed": [b"workspace-file", b"second-file", binary, tail],
     }[attachment]
 
@@ -143,11 +143,21 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
             assert failed.node_states[0].error_code == "AUTHORIZATION_DENIED"
             assert state.conversation.sessions is None
             assert calls == 0
+        if attachment == "foreign-transcript":
+            turns = state.session_turns
+            transcript_state, archive, _ = turns._transcript_write_binding
+            foreign = SqlStepStore(native.storage_context, namespace="other-graph", tenant_id=principal.tenant_id)
+            stack.push_async_callback(foreign.close)
+            turns.bind_transcript_writer(transcript_state, archive, foreign)
         graph = TaskGraph("source-graph", (TaskNode(
             "agent", task=task, input=AgentTaskInput(prompt, files=files, session_id=created.session_id),
         ),))
         run = await engine.start(graph, principal=principal, idempotency_key="start-graph")
         completed = (await run.wait(timeout_seconds=10)).result
+        if attachment == "foreign-transcript":
+            assert completed.node_states[0].error_code == "STORAGE_OWNER_MISMATCH"
+            assert calls == 0
+            return
         assert completed.status is TaskStatus.SUCCEEDED
         execution_id = (await run.execution("agent")).execution_id
         session = await runtime.sessions.get(created.session_id, principal=principal)
