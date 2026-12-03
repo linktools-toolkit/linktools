@@ -399,7 +399,9 @@ async def test_agent_node_recovery_keeps_first_start_deadline(
             assert calls == 0
             return
         await run.recover(idempotency_key="recover")
-        result = (await run.wait(timeout_seconds=3)).result
+        # This observer also waits for durable cancellation settlement, which
+        # has a separate five-second budget after the original node deadline.
+        result = (await run.wait(timeout_seconds=10)).result
         current = await runtime.executions.inspect(execution_id, principal=runtime.default_principal)
         assert current.started_at == started_at
         assert calls == 0
