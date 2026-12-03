@@ -454,11 +454,11 @@ class StepExecutionHistoryReader:
             "step_index": step_index,
             "tool_call_id": tool_call_id,
         }
-        record = await self._read_execution(execution_id, tenant_id=tenant_id)
+        record = await self._read_execution_metadata(execution_id, tenant_id=tenant_id)
         if record is None:
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         limit = validate_page_limit(limit)
-        entries = await self._history_tree(record, tenant_id)
+        entries = await self._history_tree(record, tenant_id, metadata_only=True)
         return await self._trace_page(
             execution_id, tenant_id=tenant_id, entries=entries,
             cursor=cursor, limit=limit, filters=filters,
@@ -466,7 +466,7 @@ class StepExecutionHistoryReader:
 
     async def _trace_page(
         self, execution_id: str, *, tenant_id: str,
-        entries: Sequence[tuple[ExecutionRecord, int]], cursor: str | None,
+        entries: Sequence[tuple[ExecutionRecord | ExecutionView, int]], cursor: str | None,
         limit: int, filters: Mapping[str, JsonValue],
     ) -> Page[ExecutionTraceItem]:
         sources = await self._capture_sources(entries, tenant_id, cast("int | None", filters["agent_run_seq"]))
@@ -1962,14 +1962,14 @@ class StepExecutionHistoryReader:
         self, execution_id: str, *, tenant_id: str, cursor: str | None, limit: int
     ) -> Page[TranscriptItem]:
         limit = validate_page_limit(limit)
-        record = await self._read_execution(execution_id, tenant_id=tenant_id)
+        record = await self._read_execution_metadata(execution_id, tenant_id=tenant_id)
         if record is None:
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         if record.agent_run_seq == 0:
             if record.status is ExecutionStatus.SUCCEEDED:
                 raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
             return Page((), None)
-        await self._history_tree(record, tenant_id)
+        await self._history_tree(record, tenant_id, metadata_only=True)
         cursor_state = _decode_transcript_cursor(
             cursor,
             tenant_id=tenant_id,
@@ -2435,7 +2435,7 @@ class StepSessionHistoryReader:
 
 
 def _trace_item(
-    record: ExecutionRecord,
+    record: ExecutionRecord | ExecutionView,
     agent_run_seq: int,
     depth: int,
     ordinal: int,
