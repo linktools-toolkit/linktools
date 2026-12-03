@@ -87,8 +87,10 @@ class PersistenceStorage:
         object_store: "ObjectStore | None" = None,
         cache: CacheBackend | None = None,
         coordination: _Coordination | None = None,
+        wal: bool = False,
     ) -> "PersistenceStorage":
-        route = StorageRoute.sqlite(path, cache=cache)
+        """Open a file route; enable WAL only when creating a new local file."""
+        route = StorageRoute.sqlite(path, cache=cache, wal=wal)
         return cls(
             PersistencePlan.from_default(route),
             object_store=object_store, coordination=coordination,
@@ -99,13 +101,15 @@ class PersistenceStorage:
         cls, root: "str | Path", *, cache: CacheBackend | None = None,
         exclusive_writer: bool = False,
         coordination: _Coordination | None = None,
+        wal: bool = False,
     ) -> "PersistenceStorage":
+        """Open workspace storage; WAL applies only to a newly created local database."""
         if not isinstance(exclusive_writer, bool):
             raise TypeError("exclusive_writer must be a bool")
         base = _normalize_path(root)
         if not (base / "runtime.db").exists():
             _reject_filesystem_state_root(base)
-        route = StorageRoute.sqlite(base / "runtime.db", cache=cache, exclusive_writer=exclusive_writer)
+        route = StorageRoute.sqlite(base / "runtime.db", cache=cache, exclusive_writer=exclusive_writer, wal=wal)
         return cls(
             PersistencePlan.from_default(route),
             object_store=FilesystemObjectStore(base / "objects"), coordination=coordination,
