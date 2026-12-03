@@ -362,6 +362,42 @@ async def test_handoff_settles_tool_effect_once_before_recovery(handoff_storage,
             principal=successor.default_principal)).status is ExecutionStatus.SUCCEEDED
 
 
+@pytest.mark.asyncio
+async def test_tool_failure_reason_survives_recovery_required_readback(handoff_storage) -> None:
+    from linktools.ai.runtime import RuntimeFeatures
+    from linktools.ai.capability import AgentContext
+    from tests.ai._runtime_test_helpers import native_checkpoint
+    from .test_task_mixed_node_reliability import _TaskTestModels
+
+    calls = 0
+
+    async def write(context: AgentContext[None]) -> str:
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("provider outcome is unknown")
+
+    features = RuntimeFeatures("effect-diagnostic", defaults={"execution": {"retain_history": True}})
+    features.capability(native_checkpoint())
+    features.tool(write, effect_policy="non_replay_safe")
+    features.agent("default", allow_tools=("write",))
+    async with (
+        Persistence.open("effect-diagnostic", storage=handoff_storage()) as state,
+        Runtime.open(persistence=state, features=model_features(_TaskTestModels(), features)) as runtime,
+    ):
+        execution = await runtime.agents.get().start("Write once", idempotency_key="write")
+        with pytest.raises(AIError) as failure:
+            await execution.wait()
+        assert failure.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
+        record = await runtime.history.inspect_execution(
+            execution.execution_id, principal=runtime.default_principal, include_usage=False,
+        )
+        assert record.status is ExecutionStatus.RECOVERY_REQUIRED
+        assert record.safe_error_details["reason"] == "tool_started_without_confirmed_outcome"
+        assert record.safe_error_details["exception_type"] == "RuntimeError"
+        assert "provider outcome is unknown" not in repr(record.safe_error_details)
+        assert calls == 1
+
+
 @pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGKILL"])
 def test_process_shutdown_recovery_preserves_execution_id(tmp_path: Path, signal_name: str) -> None:
     import os
