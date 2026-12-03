@@ -421,6 +421,60 @@ async def test_bound_leaf_callbacks_keep_native_event_identity_and_permitted_pay
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ("completed", "unknown", "foreign_fence"))
+async def test_lost_terminal_ack_obeys_the_observed_tool_receipt(
+    state: Persistence, monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    bridge = _bridge(state)
+    repository = state.checkpoint.tools
+    call = ToolCallPart("inspect", {}, tool_call_id="call")
+    definition = ToolDefinition(name="inspect")
+    decision = await bridge.begin(tool_run_context(), call, definition, {}, False)
+    assert decision is not None and not decision.has_cached_result
+    writes = 0
+    complete = repository.complete_payload
+
+    async def lose_ack(_repository, operation_id, *, tenant_id, owner, fence, result_payload):
+        nonlocal writes
+        writes += 1
+        if outcome == "completed":
+            await complete(operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
+                           result_payload=result_payload)
+        else:
+            await repository.mark_effect_unknown(
+                operation_id, tenant_id=tenant_id, owner=decision.owner, fence=decision.fence,
+                error_code=ErrorCode.TOOL_EFFECT_UNKNOWN.value,
+            )
+        raise OSError("terminal response lost")
+
+    monkeypatch.setattr(type(repository), "complete_payload", lose_ack)
+    attempt = replace(decision, fence=decision.fence + 1) if outcome == "foreign_fence" else decision
+    if outcome == "completed":
+        assert not await bridge.complete(attempt, {"ready": True})
+    else:
+        with pytest.raises(AIError) as error:
+            await bridge.complete(attempt, {"ready": True})
+        assert error.value.code is (ErrorCode.TOOL_EFFECT_UNKNOWN if outcome == "unknown"
+                                    else ErrorCode.TOOL_OPERATION_CONFLICT)
+        if outcome == "unknown":
+            assert error.value.safe_details == {
+                "phase": "tool_terminal_readback",
+                "reason": "receipt_marked_effect_unknown",
+                "operation_id": decision.operation_id,
+            }
+
+    resumed = _bridge(state, run_id="resumed", source_run_id="run")
+    if outcome == "completed":
+        replay = await resumed.begin(tool_run_context(), call, definition, {}, False)
+        assert replay is not None and replay.has_cached_result and replay.cached_result == {"ready": True}
+    else:
+        with pytest.raises(AIError) as replay:
+            await resumed.begin(tool_run_context(), call, definition, {}, False)
+        assert replay.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
+    assert writes == 1
+
+
+@pytest.mark.asyncio
 async def test_failed_admission_retry_does_not_reassert_known_new(state: Persistence) -> None:
     bridge = _bridge(state)
     flags = []

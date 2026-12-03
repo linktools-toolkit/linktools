@@ -1994,21 +1994,19 @@ class RuntimeToolOperationBridge:
                     value=receipt,
                 )
             if observed.status in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}:
-                if (
-                    observed.owner == decision.owner
-                    and observed.fence == decision.fence
-                ):
+                if observed.owner != decision.owner or observed.fence != decision.fence:
+                    return CommitObservation(
+                        DurableCommitState.NOT_COMMITTED,
+                        error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
+                    )
+                if observed.status is ToolOperationStatus.CLAIMED:
                     return CommitObservation(DurableCommitState.NOT_COMMITTED)
-                return CommitObservation(
-                    DurableCommitState.NOT_COMMITTED,
-                    error=AIError(ErrorCode.TOOL_OPERATION_CONFLICT),
-                )
-            if observed.status is ToolOperationStatus.EFFECT_UNKNOWN:
                 return CommitObservation(
                     DurableCommitState.NOT_COMMITTED,
                     error=AIError(
                         ErrorCode.TOOL_EFFECT_UNKNOWN,
-                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown"},
+                        safe_details={"phase": "tool_terminal_readback", "reason": "receipt_marked_effect_unknown",
+                                      "operation_id": decision.operation_id},
                     ),
                 )
             return CommitObservation(

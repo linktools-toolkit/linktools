@@ -4,6 +4,7 @@
 
 import asyncio
 import hashlib
+import sqlite3
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -15,7 +16,7 @@ from uuid import uuid4
 from linktools.core import environ
 
 from ..core import validate_resource_id
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, current_error_log_id
 from ..storage import (
     CacheBackend,
     IntegrityViolationKind,
@@ -1025,8 +1026,11 @@ class SqlStateStorageGroup:
                 TimeoutError as SqlAlchemyTimeoutError,
             )
 
+            constraint = None
             if isinstance(error, IntegrityError):
                 violation = self._context.dialect.classify_integrity_error(error)
+                if violation is IntegrityViolationKind.UNIQUE_CONFLICT and self._context.dialect.name == "sqlite":
+                    constraint = _sqlite_unique_constraint(self._metadata, error.orig)
                 code = (
                     ErrorCode.STORAGE_CONFLICT
                     if violation is IntegrityViolationKind.UNIQUE_CONFLICT
@@ -1066,10 +1070,18 @@ class SqlStateStorageGroup:
                     "SQL Runtime storage mutation error mapped: error_type=%s code=%s at=%s",
                     type(error).__name__, code.value, location,
                 )
+            details: dict[str, str | list[str]] = {"phase": "runtime_storage_sql_mutation", "reason": reason}
+            if constraint is not None:
+                table, columns = constraint
+                details.update(table=table, constraint_columns=list(columns))
+                _logger.error(
+                    "SQLite Runtime state mutation unique conflict: table=%s constraint_columns=%s correlation_id=%r",
+                    table, ",".join(columns), current_error_log_id(),
+                )
             raise AIError(
                 code,
                 retryable=False if code is ErrorCode.INTERNAL_ERROR else None,
-                safe_details={"phase": "runtime_storage_sql_mutation", "reason": reason},
+                safe_details=details,
             ) from error
         finally:
             if lock is not None:
@@ -1118,6 +1130,31 @@ class SqlStateStorageGroup:
                 ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
                 safe_details={"phase": "sql_state", "reason": "storage_group_not_initialized"},
             )
+
+
+def _sqlite_unique_constraint(
+    metadata: "MetaData", original: BaseException,
+) -> tuple[str, tuple[str, ...]] | None:
+    from sqlalchemy import UniqueConstraint
+
+    if (not isinstance(original, sqlite3.IntegrityError)
+            or getattr(original, "sqlite_errorcode", None) != sqlite3.SQLITE_CONSTRAINT_UNIQUE):
+        return None
+    prefix = "UNIQUE constraint failed: "
+    detail = str(original)
+    if not detail.startswith(prefix):
+        return None
+    columns = tuple(detail[len(prefix):].split(", "))
+    table = metadata.tables.get(columns[0].partition(".")[0])
+    if table is None:
+        return None
+    # Report only identifiers defined by the owned schema, never driver text.
+    for constraint in table.constraints:
+        if isinstance(constraint, UniqueConstraint):
+            names = tuple(column.name for column in constraint.columns)
+            if columns == tuple(f"{table.name}.{name}" for name in names):
+                return table.name, names
+    return None
 
 
 class SqlStateStore:

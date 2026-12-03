@@ -89,7 +89,7 @@ from ..core import (
     agent_run_id as make_agent_run_id,
     validate_tenant_id,
 )
-from ..errors import AIError, ErrorCode, ErrorDiagnostics
+from ..errors import AIError, ErrorCode, ErrorDiagnostics, public_error_context
 from ..observe import MetricRecorder
 from ..storage import (
     ObjectRef,
@@ -7822,6 +7822,10 @@ class LocalExecutionBackend:
             selected = effects[0]
         if selected is not None:
             details.update(
+                (key, value) for key, value in public_error_context(error.safe_details).items()
+                if key in {"reason", "exception_type"}
+            )
+            details.update(
                 {
                     "operation_id": selected.operation_id,
                     "agent_run_id": selected.agent_run_id,
@@ -7999,6 +8003,7 @@ class LocalExecutionBackend:
         effects: tuple[ExecutionRecoveryEffect, ...],
         *,
         producer_generation: int | None = None,
+        terminal_details: Mapping[str, JsonValue] | None = None,
     ) -> ExecutionRecord:
         details: dict[str, JsonValue] = {
             "phase": "tool_effect_reconciliation",
@@ -8006,7 +8011,10 @@ class LocalExecutionBackend:
             "effect_count": len(effects),
         }
         if len(effects) == 1:
-            details["operation_id"] = effects[0].operation_id
+            operation_id = effects[0].operation_id
+            if terminal_details is not None and terminal_details.get("operation_id") == operation_id:
+                details = dict(terminal_details)
+            details["operation_id"] = operation_id
         return await self._commit_recovery_required(
             execution,
             AIError(
@@ -8023,6 +8031,7 @@ class LocalExecutionBackend:
         *,
         producer_generation: int | None = None,
         tool_operations: RuntimeToolOperationBridge | None = None,
+        terminal_details: Mapping[str, JsonValue] | None = None,
     ) -> ExecutionRecord | None:
         if execution.status is ExecutionStatus.RECOVERY_REQUIRED:
             return execution
@@ -8042,7 +8051,7 @@ class LocalExecutionBackend:
         )
         if effects:
             return await self._require_tool_effect_recovery(
-                execution, effects, producer_generation=producer_generation,
+                execution, effects, producer_generation=producer_generation, terminal_details=terminal_details,
             )
         if active_claims:
             raise AIError(
@@ -8790,6 +8799,7 @@ class LocalExecutionBackend:
         recovered = await self._check_reconcile_tool_effects(
             current, producer_generation=producer_generation,
             tool_operations=tool_operations,
+            terminal_details=safe_error_details if error_code == ErrorCode.TOOL_EFFECT_UNKNOWN.value else None,
         )
         if recovered is not None:
             return recovered

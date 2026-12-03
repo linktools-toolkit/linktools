@@ -1357,6 +1357,8 @@ class _CancelSettlement:
                 self.detached = True
 
     def stop(self) -> None:
+        if self.stopping:
+            return
         self.stopping = True
         if self.task is not None and not self.task.done() and self.phase != "control":
             self.task.cancel()
@@ -1390,13 +1392,17 @@ class _CancelSettlement:
                     self.run.graph_id, type(error).__name__,
                 )
 
-    async def close(self) -> None:
-        self.stop()
-        if self.task is not None:
-            if not self.task.done():
-                raise self.deadline_error()
-            if not self.task.cancelled():
-                self.task.result()
+    async def close(self, *, deadline: float) -> None:
+        task = self.task
+        if task is not None:
+            if not task.done():
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining > 0:
+                    await asyncio.wait({task}, timeout=remaining)
+                if not task.done():
+                    raise self.deadline_error()
+            if not task.cancelled():
+                task.result()
         self.run._engine._cancel_settlements.discard(self)
 
 
