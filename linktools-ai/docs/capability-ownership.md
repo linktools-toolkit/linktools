@@ -124,6 +124,27 @@ cancellation, for ordinary and externally dispatched requests),
 These obligations concern request truth; they do not turn optional metrics into
 a recovery authority or imply that every backend has been verified.
 
+## Inspecting task state from an evaluation
+
+Use the task owner for task state. An evaluation owns trial selection, score
+rules, and report publication; it does not decide whether a graph exists or
+whether the caller may read it.
+
+| Evaluation read | State it needs | Boundary to preserve |
+| --- | --- | --- |
+| Report preview and scoring summary | Graph status, score node state, and sequence | Use authorized lightweight inspection where these fields are sufficient. Preview must not publish a report or open graph definitions. |
+| Human score submission | Distinguish a graph not yet published from a graph already present and settled | Preserve prepublication scoring, authorization, and concurrent settlement. Do not turn absence into successful readback. |
+| Current trial list | Graph status and the subject execution identity | The current strict read denies a missing graph without asking host policy about a fabricated resource. Optional inspection can ask host policy when no graph exists. Do not interchange these paths merely because their projections agree for an existing graph. |
+| Evidence or recovery | Authoritative definitions, bindings, and retained outcomes as required | Keep the full read when callers actually consume these fields. Recovery authorization does not replace the producer's admitted execution identity. |
+
+In both SQLite layouts, a one-trial list decoded two node definitions, while
+optional inspection decoded none and returned the same existing graph state.
+That comparison does not make the substitution valid: a test policy that
+rejects inspection of an absent graph distinguishes the two read paths.
+Any lower-cost strict read must keep the Task domain responsible for
+authorization and preserve missing, denied, and existing-resource behavior.
+Do not duplicate the authorization check in Evaluation.
+
 ## Public calls exercised by the program
 
 | Call | Meaning, defaults and result | Ownership / failure |
