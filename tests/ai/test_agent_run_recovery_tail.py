@@ -7,10 +7,14 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ThinkingPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.test import TestModel
 
+from linktools.ai.model.messages import (
+    THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY,
+    TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, message_part_timing,
+)
 from linktools.ai.persistence import Persistence
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.storage import InMemoryCacheBackend
@@ -22,6 +26,54 @@ from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRu
 from linktools.ai.persistence.runs import OfficialStepReader, RuntimeAgentRunStore, StagingAgentRunStore
 
 from .test_step_projection import _execution
+
+
+@pytest.mark.asyncio
+async def test_timing_recovery_preserves_prior_durations_and_records_observed_starts() -> None:
+    recorder = AgentRunRecorder(StagingAgentRunStore(), execution_id="execution", agent_run_id="run")
+    await recorder.register_agent_run(AgentRunRecord("run", agent_id="agent", agent_conversation_id="conversation"))
+    start = "2026-12-03T00:00:00+00:00"
+    quick = ToolReturnPart("tool", "quick done", tool_call_id="quick")
+    slow = ToolReturnPart("tool", "slow done", tool_call_id="slow")
+    newest = ToolReturnPart("tool", "newest done", tool_call_id="newest")
+    await recorder.record_tool_result_boundary(newest, 1, duration_ms=0, started_at=start)
+    request = ModelRequest(run_id="run", parts=[quick, slow, newest], metadata={
+        TOOL_ELAPSED_MS_METADATA_KEY: {"quick": 37, "slow": 71},
+        TOOL_STARTED_AT_METADATA_KEY: {"quick": start},
+        "unrelated": True,
+    })
+    assert message_part_timing(request, "slow") == (None, 71)
+    assert message_part_timing(request, "quick") == (start, 37)
+    frozen = recorder.append_transcript_message(request)
+    assert request.metadata == frozen.metadata == {
+        TOOL_ELAPSED_MS_METADATA_KEY: {"quick": 37, "slow": 71, "newest": 0},
+        TOOL_STARTED_AT_METADATA_KEY: {"quick": start, "newest": start},
+        "unrelated": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_response_capture_keeps_recorded_thinking_timing_without_a_new_observation() -> None:
+    recorder = AgentRunRecorder(StagingAgentRunStore(), execution_id="execution", agent_run_id="run")
+    await recorder.register_agent_run(AgentRunRecord("run", agent_id="agent", agent_conversation_id="conversation"))
+    journal = ModelRequestJournal(
+        source_namespace="timing-recovery", tenant_id="tenant", execution_id="execution", agent_run_id="run",
+    )
+    fact = journal.begin(1)
+    fact = journal.finish(fact.model_request_seq, status="SUCCEEDED")
+    start = "2026-12-03T00:00:00+00:00"
+    response = ModelResponse(run_id="run", parts=[ThinkingPart("first"), ThinkingPart("second")], metadata={
+        THINKING_STARTED_AT_METADATA_KEY: {"0": start},
+        THINKING_ELAPSED_MS_METADATA_KEY: {"0": 0, "1": 71},
+        "unrelated": True,
+    })
+    assert message_part_timing(response, "1") == (None, 71)
+    await recorder.record_model_event(fact, phase="completed", response=response, include_observation=False)
+    assert response.metadata == {
+        THINKING_ELAPSED_MS_METADATA_KEY: {"0": 0, "1": 71},
+        THINKING_STARTED_AT_METADATA_KEY: {"0": start},
+        "unrelated": True,
+    }
 
 
 @pytest.mark.asyncio

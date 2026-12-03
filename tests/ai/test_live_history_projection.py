@@ -197,17 +197,30 @@ async def test_same_call_id_is_scoped_to_run_and_has_no_invented_result(
         ),
     ],
 )
-def test_default_boundary_metadata_keeps_locators_but_omits_unrequested_body(
+def test_default_boundary_projector_only_omits_content(
     event_type: str, metadata: dict
 ) -> None:
-    payload = {
-        **metadata,
-        "arguments": {"private": "body"},
-        "content": "body",
-        "result": "body",
-    }
+    metadata = {**metadata, "future_field": {"count": 2}}
+    payload = {**metadata, "content": {"error_message": "Private tool diagnostic"}}
     assert project_event_payload(event_type, payload, include_content=False) == metadata
     assert project_event_payload(event_type, payload, include_content=True) == payload
+
+
+@pytest.mark.parametrize("kind,legacy", [
+    ("TOOL_CALL_FINISHED", "tool_elapsed_ms"),
+    ("ASSISTANT_PART_COMPLETED", "thinking_elapsed_ms"),
+])
+@pytest.mark.parametrize("include_content", [False, True])
+def test_event_timing_projects_only_the_current_field(kind, legacy, include_content):
+    new = {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
+    expected = new
+    assert project_event_payload(kind, new, include_content=include_content) == expected
+    assert project_event_payload(kind, {**new, legacy: 9}, include_content=include_content) == expected
+    old = {legacy: 5}
+    assert project_event_payload(kind, old, include_content=include_content) == {"duration_ms": 5}
+    assert new == {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
+    assert old == {legacy: 5}
+
 
 
 @pytest.mark.asyncio

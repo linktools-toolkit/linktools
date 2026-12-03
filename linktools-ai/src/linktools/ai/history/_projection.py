@@ -2489,6 +2489,7 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
                 safe_details={"phase": "history_trace_payload", "reason": "trace_duration_invalid"},
             )
         payload["duration_ns"] = int(duration_ns)
+        payload["duration_ms"] = payload["duration_ns"] / 1_000_000
     message_seq = event.metadata.get(MESSAGE_SEQ_METADATA_KEY)
     if message_seq is not None:
         if event.event_type != "MODEL_REQUEST_SUCCEEDED" or not message_seq.isdigit() or int(message_seq) < 1:
