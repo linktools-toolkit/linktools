@@ -197,15 +197,11 @@ async def test_same_call_id_is_scoped_to_run_and_has_no_invented_result(
         ),
     ],
 )
-def test_default_boundary_metadata_keeps_locators_but_omits_unrequested_body(
+def test_default_boundary_projector_only_omits_content(
     event_type: str, metadata: dict
 ) -> None:
-    payload = {
-        **metadata,
-        "arguments": {"private": "body"},
-        "content": "body",
-        "result": "body",
-    }
+    metadata = {**metadata, "future_field": {"count": 2}}
+    payload = {**metadata, "content": {"error_message": "Private tool diagnostic"}}
     assert project_event_payload(event_type, payload, include_content=False) == metadata
     assert project_event_payload(event_type, payload, include_content=True) == payload
 

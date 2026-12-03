@@ -70,38 +70,11 @@ _SHARED_PRODUCER_STATUSES = frozenset(
 )
 
 
-_BOUNDARY_METADATA_FIELDS = {
-    ExecutionEventType.TOOL_CALL_STARTED.value: frozenset(
-        {"agent_run_seq", "call_id", "tool_name", "tool_position", "tool_model_request_seq",
-         "arguments_digest", "started_at"}
-    ),
-    ExecutionEventType.TOOL_CALL_FINISHED.value: frozenset(
-        {
-            "agent_run_seq",
-            "call_id",
-            "tool_name",
-            "tool_position",
-            "tool_model_request_seq",
-            "duration_ms", "started_at",
-            "result_digest",
-            "status",
-            "error_code",
-        }
-    ),
-    ExecutionEventType.ASSISTANT_PART_COMPLETED.value: frozenset(
-        {
-            "agent_run_seq",
-            "message_seq",
-            "model_request_seq",
-            "stream_attempt_seq",
-            "part_index",
-            "part_type",
-            "duration_ms", "started_at",
-            "digest",
-            "characters",
-        }
-    ),
-}
+_BOUNDARY_EVENT_TYPES = frozenset({
+    ExecutionEventType.TOOL_CALL_STARTED.value,
+    ExecutionEventType.TOOL_CALL_FINISHED.value,
+    ExecutionEventType.ASSISTANT_PART_COMPLETED.value,
+})
 
 
 _LEGACY_DURATION_FIELDS = {
@@ -143,15 +116,16 @@ def project_event_payload(
                 safe_details={"phase": "execution_event_projection", "reason": "model_event_payload_not_mapping"},
             )
         return dict(payload)
-    fields = _BOUNDARY_METADATA_FIELDS.get(event_type)
-    if fields is None:
+    if event_type not in _BOUNDARY_EVENT_TYPES:
         return {}
     if not isinstance(payload, Mapping):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "execution_event_projection", "reason": "event_payload_not_mapping"},
         )
-    return {key: value for key, value in payload.items() if key in fields}
+    if "content" not in payload:
+        return payload
+    return {key: value for key, value in payload.items() if key != "content"}
 
 
 @dataclass(frozen=True, slots=True)

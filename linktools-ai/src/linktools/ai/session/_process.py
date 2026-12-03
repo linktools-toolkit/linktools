@@ -97,12 +97,13 @@ def project_tool_process_event(event_type: str, payload: JsonValue) -> ToolProce
         status = payload.get("status")
     else:
         return None
+    content = payload.get("content")
     return ToolProcessItem.from_notice({
         "kind": "tool", "key": f"tool:{call_id}", "tool_name": payload.get("tool_name"),
         "status": status, "position": payload.get("tool_position"),
         "duration_ms": payload.get("duration_ms", payload.get("tool_elapsed_ms")), "started_at": payload.get("started_at"),
         "error_code": payload.get("error_code"), "argument_preview": payload.get("argument_preview"),
-        "error_message": payload.get("error_message"),
+        "error_message": content.get("error_message") if isinstance(content, Mapping) else None,
     })
 
 

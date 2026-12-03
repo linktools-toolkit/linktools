@@ -14,6 +14,7 @@ from pydantic_ai.messages import (
 
 from linktools.ai.history._session_timeline import _project_turn_tool_process
 from linktools.ai.errors import ErrorCode
+from linktools.ai.execution.events import project_event_payload
 from linktools.ai.session import ToolProcessItem, project_tool_process_event, tool_argument_preview
 
 
@@ -83,6 +84,18 @@ def test_terminal_tool_process_includes_known_reason_without_raw_diagnostic() ->
     })
     assert item == ToolProcessItem("tool:a", "read_file", "FAILED", duration_ms=0, error_code=ErrorCode.STORAGE_NOT_FOUND)
     assert item.duration_ms == 0
+
+
+@pytest.mark.parametrize("include_content", [False, True])
+def test_stream_tool_diagnostics_require_content(include_content: bool) -> None:
+    event_type = "TOOL_CALL_FINISHED"
+    payload = {"call_id": "a", "tool_name": "read_file", "status": "FAILED",
+               "content": {"error_message": "Read failed"}}
+    item = project_tool_process_event(
+        event_type, project_event_payload(event_type, payload, include_content=include_content),
+    )
+    assert item is not None
+    assert item.error_message == ("Read failed" if include_content else None)
 
 
 def test_native_tool_registrations_declare_only_the_public_identifier() -> None:
