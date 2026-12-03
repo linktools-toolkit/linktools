@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Resolve current host capability declarations without owning their resources."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from copy import copy
 from dataclasses import dataclass
 
@@ -30,26 +30,29 @@ class _RuntimeFeaturePolicy:
     tool_responses: ToolResponseFixture | None
     capability_revisions: dict[str, int]
     capability_ids: tuple[str, ...]
-    traces: tuple[TraceCapability[object], ...]
 
     @property
     def restart_checkpoints(self) -> bool:
         return any(isinstance(leaf, (StepPersistence, _StepPersistenceCapability))
                    for item in self.capabilities for leaf in runtime_feature_leaves(item))
 
+    def _traces(self) -> Iterator[TraceCapability[object]]:
+        return (leaf for item in self.capabilities for leaf in runtime_feature_leaves(item)
+                if isinstance(leaf, TraceCapability))
+
     @property
     def durable_trace(self) -> bool:
-        return bool(self.traces)
+        return next(self._traces(), None) is not None
 
     @property
     def trace_commit(self) -> CommitPolicy | None:
-        return self.traces[0].commit if self.traces else None
+        return next((trace.commit for trace in self._traces()), None)
 
     @property
     def supports_shared_trace_commit(self) -> bool:
         return all(trace.commit.mode != "terminal"
                    and trace.commit.buffer is None
-                   and not trace.record_http_bodies for trace in self.traces)
+                   and not trace.record_http_bodies for trace in self._traces())
 
 
 def _runtime_feature_policy(
@@ -167,5 +170,4 @@ def _runtime_feature_policy(
     return _RuntimeFeaturePolicy(
         runtime_capabilities, session_capability,
         memory_scope, tool_responses, capability_revisions, tuple(capability_revisions),
-        tuple(capability for capability in captured_capabilities if isinstance(capability, TraceCapability)),
     )
