@@ -737,10 +737,6 @@ def _encode_messages(messages: Sequence[ModelMessage]) -> list[JsonValue]:
     for message, original in zip(wire, lowered):
         message["version"] = _MESSAGE_VERSION
         if isinstance(original, ModelResponse):
-            # Unobserved timing does not change the existing canonical response bytes.
-            for name in ("request_timestamp", "duration"):
-                if message.get(name) is None:
-                    message.pop(name, None)
             # The nested native attempt schema omits provider usage extensions.
             # Delegate this value to its own native adapter, not another field map.
             for index, attempt in enumerate(original.failed_attempts or ()):
