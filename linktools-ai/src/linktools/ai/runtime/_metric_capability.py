@@ -418,11 +418,12 @@ class _ModelMetricProjection:
         response: ModelResponse | None,
         status: str,
         error_code: str | None,
-        measurements: tuple[MetricMeasurement, ...],
+        usage: RequestUsage | RunUsage | None,
     ) -> Observation | None:
         if self._recorder is None:
             return
         try:
+            measurements = self.usage_measurements(usage) if usage is not None else ()
             selected_model_id = str(model.model_id)
             selected_model_system = str(model.system)
             selected_model_name = str(model.model_name)
@@ -1110,13 +1111,11 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             status = "SUCCEEDED"
             error_code = None
             usage = model_response_usage(response)
-            measurements = self._metrics.usage_measurements(model_response_usage(response))
         else:
             exception = error if isinstance(error, Exception) else None
             error_code = None if exception is None else _model_error_code(exception)
             status = "CANCELLED" if phase == "cancelled" else "FAILED"
             usage = _failed_attempt_usage(error)
-            measurements = self._metrics.usage_measurements(usage) if usage is not None else ()
         self._finish_request(
             fact,
             model,
@@ -1133,7 +1132,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             response=response if phase == "completed" else None,
             status=status,
             error_code=error_code,
-            measurements=measurements,
+            usage=usage,
         )
 
         async def handoff() -> None:
@@ -1268,7 +1267,6 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             usage,
             client_requests=client_requests,
         )
-        measurements = self._metrics.usage_measurements(usage) if usage is not None else ()
         observation = self._metrics.capture(
             run_context,
             finished,
@@ -1276,7 +1274,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             response=response,
             status=status,
             error_code=error_code,
-            measurements=measurements,
+            usage=usage,
         )
 
         async def handoff() -> None:
