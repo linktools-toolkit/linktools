@@ -18,7 +18,8 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
     approvals = checkpoint.approvals
     external = checkpoint.external_calls
 
-    async def publish(turn, checkpoint_id, tool_bridge, requests, *, split_source=None, **trace_opts) -> bool:
+    async def publish(turn, checkpoint_id, tool_bridge, requests, **trace_opts) -> bool:
+        split_source = turn.split_source
         owner = approvals.state_store
         if external.state_store is not owner:
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)

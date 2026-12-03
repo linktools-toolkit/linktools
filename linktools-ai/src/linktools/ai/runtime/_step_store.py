@@ -84,11 +84,8 @@ class RuntimeStepStore:
             raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Step and its write authority require one SQL transaction")
         if run_id != key.turn_id:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if split_source is not None and (
-            split_source._turns is not turn_store or split_source._store is not state_store
-            or split_source._context is not native.storage_context
-        ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        if split_source is not None:
+            split_source.require_wiring(turn_store, state_store, native)
 
         async def guard(transaction):
             if split_source is None:
@@ -180,6 +177,11 @@ class RuntimeStepStore:
         if self._canonical_turn_boundary:
             self._output_retries_used = read_count
 
+    @property
+    def canonical_split_source(self) -> "_CanonicalSplitStep | None":
+        """The split topology selected for this turn at assembly."""
+        return self._canonical_split_source
+
     def canonical_context_checkpoint(self) -> SqlStepStore | None:
         return self._store if self._canonical_turn_boundary and isinstance(self._store, SqlStepStore) else None
 
@@ -236,13 +238,7 @@ class RuntimeStepStore:
         self._split_resume_source = split_proof
         self._split_resume_approval = split_approval
         async def require_live_target() -> None:
-            if await self._canonical_split_source._turns.split_target_lease(
-                key, generation=generation, cancelling=False, expired=False,
-            ) is None:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
-                )
+            await self._canonical_split_source.require_resume_lease(key, generation=generation)
 
         self._tool_operations.prepare_split_resume(
             settled_only=settled_only,

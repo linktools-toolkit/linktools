@@ -85,6 +85,19 @@ class _CanonicalSplitStep:
             store_key=step_store.store_key,
         )
 
+    def require_wiring(self, turns: SqlSessionTurns, source_store: StateStore, step_store: SqlStepStore) -> None:
+        """Ensure the writer and topology share the same source and target."""
+        if self._turns is not turns or self._store is not source_store or self._context is not step_store.storage_context:
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+
+    async def require_resume_lease(self, key: SessionTurnKey, *, generation: int) -> None:
+        """Require the exact live target lease before executing a recovered approval."""
+        if await self._turns.split_target_lease(key, generation=generation, cancelling=False, expired=False) is None:
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
+            )
+
     async def _write(self, callback):
         async def mutate(transaction):
             if not isinstance(transaction, SqlStateTransaction):
