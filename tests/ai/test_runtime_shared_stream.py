@@ -379,6 +379,69 @@ def _principal():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stalled", [False, True])
+async def test_shared_poll_watchdog_preserves_a_healthy_result_ready_at_expiry(monkeypatch, stalled) -> None:
+    from linktools.ai.core import canonical_json_bytes
+    from linktools.ai.execution.stream import stream_key
+
+    entered = asyncio.Event()
+    stopped = asyncio.Event()
+    remaining = 0.0
+
+    class PollingBackend(InMemoryStreamBackend):
+        async def read_stream(self, key, after, *, limit, wait_seconds):
+            nonlocal remaining
+            if after == 1:
+                remaining = wait_seconds
+                entered.set()
+                try:
+                    if stalled:
+                        await asyncio.Future()
+                    # Model a healthy backend with its own bounded long poll.
+                    await asyncio.sleep(wait_seconds)
+                finally:
+                    stopped.set()
+            return await super().read_stream(key, after, limit=limit, wait_seconds=0)
+
+    loop = asyncio.get_running_loop()
+    monotonic = loop.time
+    advance = 0.0
+    monkeypatch.setattr(loop, "time", lambda: monotonic() + advance)
+    backend = PollingBackend(max_bytes=10000)
+    writer = await backend.open_stream(stream_key("scope", "tenant", "execution", 1, "claim"), b"owner")
+    await writer.append(1, canonical_json_bytes({
+        "kind": "delta", "type": "ASSISTANT_TEXT_DELTA", "text": "first",
+    }))
+    service, _, events = _event_service(backend, durable_count=0)
+    stream = service._stream_shared("execution", principal=_principal(), after_event_seq=0)
+    reading = None
+    try:
+        assert (await anext(stream)).payload["text"] == "first"
+        reading = asyncio.create_task(anext(stream))
+        await entered.wait()
+        if not stalled:
+            await writer.append(2, canonical_json_bytes({
+                "kind": "delta", "type": "ASSISTANT_TEXT_DELTA", "text": "next",
+            }))
+        # Make both timer callbacks due in the same loop iteration without
+        # actually sleeping or introducing a machine-dependent race.
+        advance += remaining + 2
+        item = await reading
+        assert stopped.is_set()
+        assert events.reads == 0
+        if stalled:
+            assert item.event_type == "STREAM_RESET"
+        else:
+            assert item.event_type == "ASSISTANT_TEXT_DELTA"
+            assert item.payload["text"] == "next"
+    finally:
+        if reading is not None and not reading.done():
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
 async def test_commit_marker_cursor_only_advances_after_entire_durable_range() -> None:
     from linktools.ai.core import canonical_json_bytes
     from linktools.ai.execution.stream import stream_key, shared_stream_positions
