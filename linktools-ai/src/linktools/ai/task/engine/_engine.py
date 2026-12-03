@@ -462,13 +462,20 @@ class TaskEngine(Generic[AppT]):
 
     async def _cleanup(self) -> None:
         sessions = tuple(self._observation_sessions)
+        settlements = tuple(self._cancel_settlements)
         for session in sessions:
             session.stop()
-        deadline = asyncio.get_running_loop().time() + max((session.close_timeout for session in sessions), default=0.0)
+        for settlement in settlements:
+            settlement.stop()
+        timeout = max(
+            max((session.close_timeout for session in sessions), default=0.0),
+            self._observation_close_timeout_seconds if settlements else 0.0,
+        )
+        deadline = asyncio.get_running_loop().time() + timeout
         for session in sessions:
             await session.close(deadline=deadline)
-        for settlement in tuple(self._cancel_settlements):
-            await settlement.close()
+        for settlement in settlements:
+            await settlement.close(deadline=deadline)
         await self._graph_service.drain_owned_finalizers()
         await self._graph_service.preflight_close()
         await self._launcher.shutdown()
