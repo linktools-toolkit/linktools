@@ -130,7 +130,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         async def list_skills(
             _ctx: PydanticRunContext[AgentContext[object]],
         ) -> list[dict[str, str]]:
-            """List skills available for this agent run."""
+            """List available skill IDs and descriptions."""
             return await self.list_skills()
 
         @toolset.tool(
@@ -145,11 +145,11 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             skill_id: str,
             path: str | None = None,
         ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load skill instructions or one relative text resource.
+            """Load a skill by ID.
 
             Args:
-                skill_id: ID from list_skills or the available list.
-                path: Skill-relative text resource; omit for instructions and resource list.
+                skill_id: Use the catalog ID or `id` from `list_skills`.
+                path: Skill-relative text path. Omit for instructions and resource list.
             """
             try:
                 result, receipt = await self._read_skill(skill_id, path)
@@ -202,8 +202,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
         lines = [
-            "The following skills are available for this agent run.",
-            "Use `load_skill` to load the instructions for a skill when it is relevant.",
+            "Available skills (`skill_id`: description):",
+            "Call `load_skill` for relevant skills.",
         ]
         if self._discover is not None:
             lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
