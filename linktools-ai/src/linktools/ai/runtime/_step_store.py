@@ -149,7 +149,7 @@ class RuntimeStepStore:
                 receipt = await split_source.commit_resumed_checkpoint(prepared, source=resume_source)
                 store._split_resume_source = None
                 store._split_resume_approval = None
-                tool_operations._split_approved_operation = None
+                tool_operations.finish_split_resume()
             else:
                 # Split source owns initial adoption and cache confirmation.
                 receipt = await split_source.commit_step(prepared, key=key, generation=generation)
@@ -245,24 +245,20 @@ class RuntimeStepStore:
         self._resume_step_base = snapshot.step_index
         self._split_resume_source = split_proof
         self._split_resume_approval = split_approval
-        self._tool_operations._settled_split_resume = settled_only
-        if split_approval is not None:
-            pending = split_approval[2]
-            if self._tool_operations._split_approval_ref != pending.capability_ref:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-            self._tool_operations._split_approved_operation = pending
-            self._tool_operations._operation_ids[pending.tool_call_id] = pending.tool_operation_id
+        async def require_live_target() -> None:
+            if await self._canonical_split_source._turns.split_target_lease(
+                key, generation=generation, cancelling=False, expired=False,
+            ) is None:
+                raise AIError(
+                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                    safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
+                )
 
-            async def require_live_target() -> None:
-                if await self._canonical_split_source._turns.split_target_lease(
-                    key, generation=generation, cancelling=False, expired=False,
-                ) is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
-                    )
-
-            self._tool_operations._require_active = require_live_target
+        self._tool_operations.prepare_split_resume(
+            settled_only=settled_only,
+            pending=None if split_approval is None else split_approval[2],
+            require_active=None if split_approval is None else require_live_target,
+        )
         self._tool_operations.confirm_native_run(existing)
 
     def _resume_event(self, event: StepEvent) -> StepEvent:

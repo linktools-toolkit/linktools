@@ -23,7 +23,7 @@ def bind_deferred_publication(runner, turns, checkpoint) -> None:
         if external.state_store is not owner:
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
         staged = None
-        if split_source is not None and tool_bridge._split_approval_ref is not None:
+        if split_source is not None and tool_bridge.split_approval_ref is not None:
             if (len(requests.approvals) != 1 or requests.calls
                     or any(requests.metadata.values()) or trace_opts):
                 raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)

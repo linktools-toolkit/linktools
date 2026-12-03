@@ -1007,8 +1007,8 @@ async def _build_local_components(
                 namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
                 binding_digest=binding.binding_digest, owner=secrets.token_hex(16),
                 background_tasks=set(), fresh_execution=generation == 1,
+                split_approval_ref=split_approval_ref,
             )
-            tools._split_approval_ref = split_approval_ref
             store = RuntimeStepStore.for_canonical_turn(
                 native.store, tools, turn_store=turn_store, state_store=selected_store,
                 key=key, generation=generation, run_id=key.turn_id, split_source=split_source,

@@ -2352,7 +2352,7 @@ class _RegenerableTurnRunner:
                         )
                     capability, tools = turn.native_step
                     if turn.split_source is not None and (
-                        turn.generation != 1 or tools._split_approval_ref is None
+                        turn.generation != 1 or tools.split_approval_ref is None
                         or len(outcome.approvals) != 1 or outcome.calls or any(outcome.metadata.values())
                     ):
                         raise AIError(
