@@ -55,7 +55,7 @@ async def test_native_shell_preview_keeps_short_arguments_and_bounds_long_comman
                 observed[payload["call_id"]] = payload.get("argument_preview")
             elif item.event.event_type == "TOOL_CALL_FINISHED":
                 payload = item.event.payload
-                duration = payload["tool_elapsed_ms"]
+                duration = payload["duration_ms"]
                 assert type(duration) is int and duration >= 0
                 elapsed[payload["call_id"]] = duration
 
@@ -63,17 +63,18 @@ async def test_native_shell_preview_keeps_short_arguments_and_bounds_long_comman
             timeout_seconds=10, on_event=on_event, include_event_content=True,
         )).result.status.value == "SUCCEEDED"
         assert observed == expected
-        metadata_boundaries = []
+        metadata_boundaries = {"TOOL_CALL_STARTED": [], "TOOL_CALL_FINISHED": []}
         async for item in execution.watch():
-            if item.event.event_type in ("TOOL_CALL_STARTED", "TOOL_CALL_FINISHED"):
-                metadata_boundaries.append(item.event.event_type)
-                assert "argument_preview" not in item.event.payload
-        assert metadata_boundaries.count("TOOL_CALL_STARTED") == 2
-        assert metadata_boundaries.count("TOOL_CALL_FINISHED") == 2
+            if item.event.event_type in metadata_boundaries:
+                payload = item.event.payload
+                metadata_boundaries[item.event.event_type].append((payload["call_id"], payload["argument_preview"]))
+                assert "content" not in payload
+                assert "arguments" not in payload and "result" not in payload
+        assert all(sorted(rows) == sorted(expected.items()) for rows in metadata_boundaries.values())
         turn = await runtime.history.session_turn("preview", execution.execution_id, principal=runtime.default_principal)
         assert {item.key.removeprefix("tool:"): item.argument_preview for item in turn.process} == expected
         assert set(elapsed) == set(expected)
-        assert {item.key.removeprefix("tool:"): item.elapsed_ms for item in turn.process} == elapsed
+        assert {item.key.removeprefix("tool:"): item.duration_ms for item in turn.process} == elapsed
         if trace_enabled:
             trace = await execution.model_interactions(include_content=True)
             tool, = trace.items[0].request["parameters"]["function_tools"]

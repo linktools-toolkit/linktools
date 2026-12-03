@@ -174,7 +174,7 @@ async def _native_session_tool_turn_commits_terminal_and_history(
         assert (call["item_kind"], answer["item_kind"]) == ("tool_call", "assistant")
         process, = result.view["process"]
         assert process["key"] == f"tool:{call['tool_call_id']}"
-        assert process["status"] == "SUCCEEDED" and process["elapsed_ms"] >= 0
+        assert process["status"] == "SUCCEEDED" and process["duration_ms"] >= 0
 
         policy.tool_returns = True
         returned, = await runtime.history.turn_tool_returns(

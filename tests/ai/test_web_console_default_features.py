@@ -71,7 +71,7 @@ async def test_default_local_web_memory_survives_runtime_and_session_reopen(tmp_
                 assert turn["conversation_committed"] and _turn_text(turn) == answer
                 process, = turn["process"]
                 assert process["key"] == "tool:" + call_id and process["status"] == "SUCCEEDED"
-                assert type(process["elapsed_ms"]) is int and process["elapsed_ms"] >= 0
+                assert type(process["duration_ms"]) is int and process["duration_ms"] >= 0
                 assert remembered not in response.text
 
     await send(workspace, "writer", "write_memory", {"file": "facts.md", "content": remembered}, "written")

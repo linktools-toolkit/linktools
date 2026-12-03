@@ -133,11 +133,11 @@ async def test_model_metric_and_trace_share_observation_id_and_duration() -> Non
     assert model_observations[0].observation_id == expected
     assert event.metadata["linktools.ai.observation_id"] == expected
     assert int(event.metadata["linktools.ai.duration_ns"]) >= 0
+    assert "linktools.ai.duration_ms" not in event.metadata
     trace = _trace(event)
     assert trace.payload["observation_id"] == expected
-    assert trace.payload["duration_ns"] == int(
-        event.metadata["linktools.ai.duration_ns"]
-    )
+    assert trace.payload["duration_ns"] == int(event.metadata["linktools.ai.duration_ns"])
+    assert trace.payload["duration_ms"] == trace.payload["duration_ns"] / 1_000_000
 
 
 @pytest.mark.asyncio
@@ -196,11 +196,11 @@ async def test_failed_model_metric_and_trace_share_observation_id_and_duration()
     assert model_observations[0].observation_id == expected
     assert event.metadata["linktools.ai.observation_id"] == expected
     assert int(event.metadata["linktools.ai.duration_ns"]) >= 0
+    assert "linktools.ai.duration_ms" not in event.metadata
     trace = _trace(event)
     assert trace.payload["observation_id"] == expected
-    assert trace.payload["duration_ns"] == int(
-        event.metadata["linktools.ai.duration_ns"]
-    )
+    assert trace.payload["duration_ns"] == int(event.metadata["linktools.ai.duration_ns"])
+    assert trace.payload["duration_ms"] == trace.payload["duration_ns"] / 1_000_000
 
 
 @pytest.mark.asyncio

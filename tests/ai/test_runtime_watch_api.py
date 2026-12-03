@@ -913,7 +913,10 @@ async def test_task_graph_replay_uses_captured_durable_cutoffs() -> None:
             del principal, limit
             assert execution_id == "execution"
             values = (
-                ExecutionEvent(execution_id, 1, "TOOL_CALL_STARTED", {"call_id": "call", "tool_name": "tool", "arguments": "secret"}),
+                ExecutionEvent(execution_id, 1, "TOOL_CALL_STARTED", {
+                    "call_id": "call", "tool_name": "tool", "argument_preview": "preview",
+                    "content": {"arguments": "private"},
+                }),
                 ExecutionEvent(execution_id, 2, "EXECUTION_SUCCEEDED", {"raw": "two"}),
                 ExecutionEvent(execution_id, 3, "LATE_EVENT", {"raw": "late"}),
             )
@@ -958,7 +961,7 @@ async def test_task_graph_replay_uses_captured_durable_cutoffs() -> None:
         if isinstance(event.event, ExecutionTreeEvent)
     ]
     assert [event.durable_seq for event in execution_events] == [1, 2]
-    assert execution_events[0].payload == {"call_id": "call", "tool_name": "tool"}
+    assert execution_events[0].payload == {"call_id": "call", "tool_name": "tool", "argument_preview": "preview"}
     assert execution_events[1].payload == {}
     assert all(event.cursor is not None for event in observed)
     assert all(

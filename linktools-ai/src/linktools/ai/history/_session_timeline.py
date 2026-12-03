@@ -38,7 +38,7 @@ from ..core import decode_cursor as decode_runtime_cursor
 from ..core import encode_cursor as encode_runtime_cursor
 from ..inputs import stored_user_input_view
 from ..model.messages import (
-    THINKING_ELAPSED_MS_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, TOOL_ELAPSED_MS_METADATA_KEY,
+    TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, message_part_timing,
     tool_error_message,
 )
 from ..session import SessionTurn, SessionTurnItem
@@ -91,17 +91,16 @@ def _timeline_items(messages: tuple[ModelMessage, ...]) -> tuple[SessionTurnItem
     values: list[SessionTurnItem] = []
     for message in messages:
         if isinstance(message, ModelRequest):
-            kinds, durations = {"tool_result"}, None
+            kinds = {"tool_result"}
         elif isinstance(message, ModelResponse):
             kinds = {"assistant", "thinking", "tool_call"}
-            durations = (message.metadata or {}).get(THINKING_ELAPSED_MS_METADATA_KEY)
         else:
             continue
         # ModelResponse history projection emits one item per part, in part order.
         for part_index, item in enumerate(project_session_history_message(message)):
             if item.item_kind not in kinds:
                 continue
-            elapsed = durations.get(str(part_index)) if item.item_kind == "thinking" and isinstance(durations, Mapping) else None
+            start, elapsed = message_part_timing(message, str(part_index)) if item.item_kind == "thinking" else (None, None)
             values.append(
                 SessionTurnItem(
                     len(values) + 1,
@@ -109,7 +108,7 @@ def _timeline_items(messages: tuple[ModelMessage, ...]) -> tuple[SessionTurnItem
                     item.content,
                     item.tool_name,
                     item.tool_call_id,
-                    elapsed if type(elapsed) is int and elapsed >= 0 else None,
+                    elapsed, start,
                 )
             )
     return tuple(values)
@@ -873,7 +872,6 @@ def _project_turn_tool_process(messages: tuple[ModelMessage, ...]) -> tuple[Tool
                         ),
                     )
         elif isinstance(message, ModelRequest):
-            durations = (message.metadata or {}).get(TOOL_ELAPSED_MS_METADATA_KEY)
             for part in message.parts:
                 if not isinstance(part, ToolReturnPart):
                     continue
@@ -892,11 +890,11 @@ def _project_turn_tool_process(messages: tuple[ModelMessage, ...]) -> tuple[Tool
                     status = "INTERRUPTED"
                 else:
                     continue
-                elapsed = durations.get(part.tool_call_id) if isinstance(durations, Mapping) else None
+                start, elapsed = message_part_timing(message, part.tool_call_id)
                 reason = (ErrorCode.AUTHORIZATION_DENIED if part.outcome == "denied"
                           else ErrorCode.TOOL_RETRY_REQUIRED if part.outcome == "retried" else None)
                 calls[part.tool_call_id] = replace(
-                    call, status=status, elapsed_ms=elapsed if type(elapsed) is int and elapsed >= 0 else None,
+                    call, status=status, duration_ms=elapsed, started_at=start,
                     error_code=reason,
                     error_message=tool_error_message(part),
                 )

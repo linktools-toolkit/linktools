@@ -436,7 +436,7 @@ function ordinaryTurnNode(turn, previous=null) {
     if(item.item_kind==='assistant' && typeof item.content==='string')answers.append(markdownMessage(item.content));
     if(item.item_kind==='structured_output')answers.append(rawDetail(item.content,'Structured output'));
     if(item.item_kind==='thinking' && typeof item.content==='string' && item.content.trim()) {
-      appendThought(item,item.content,item.elapsed_ms,false,openThoughts.get(item.content));
+      appendThought(item,item.content,item.duration_ms ?? item.elapsed_ms,false,openThoughts.get(item.content));
     }
     if(item.item_kind==='tool_call')appendTool(tools.get(`tool:${item.tool_call_id}`));
   }
@@ -644,8 +644,9 @@ function watchOrdinarySession(id) {
     if(frame.type==='thinking_completed'){
       const part=turn.liveParts.find(part=>part.kind==='thinking' && part.modelKey===frame.model_key
         && part.attempt===frame.attempt && part.index===frame.part_index);
-      if(!part || !Number.isSafeInteger(frame.elapsed_ms) || frame.elapsed_ms<0)return;
-      part.done=true;part.elapsedMs=frame.elapsed_ms;
+      const durationMs=frame.duration_ms ?? frame.elapsed_ms;
+      if(!part || !Number.isSafeInteger(durationMs) || durationMs<0)return;
+      part.done=true;part.elapsedMs=durationMs;
       const node=[...$('conversation').children].find(row=>row.dataset.turn===turn.turn_id);
       const card=node?.thinkingRows?.get(part);
       if(card){
@@ -1402,7 +1403,7 @@ function toolProcessRow(rows,row,fold=false) {
   if(node.toolStatusNode.textContent!==detail)node.toolStatusNode.textContent=detail;
   if(fold) {
     node.classList.toggle('process-running',row.status==='RUNNING');
-    const elapsed=showProcessElapsed(node,row.elapsed_ms);
+    const elapsed=showProcessElapsed(node,row.duration_ms ?? row.elapsed_ms);
     const label=`${title} · ${status}${elapsed?' · '+elapsed:''}`;
     if(node.toolNameNode.getAttribute('aria-label')!==label)node.toolNameNode.setAttribute('aria-label',label);
   }
@@ -1465,7 +1466,7 @@ function renderTurn(turn,openTools=null,liveThinking=null) {
     else if (item.item_kind==='thinking' && typeof item.content==='string' && item.content.trim()) {
       const thought=thinkingMessage('Thinking',item.content),preview=liveThinking?.get(item.content);
       if(preview)thought.open=preview.open;
-      if(ordered)showProcessElapsed(thought,item.elapsed_ms);
+      if(ordered)showProcessElapsed(thought,item.duration_ms ?? item.elapsed_ms);
       savedAnswers.append(thought);
     }
     else if (ordered && item.item_kind==='tool_call') {
@@ -2261,6 +2262,10 @@ function renderOverview() {
     state.models.forEach(item=>{const card=element('div','detail-card');card.append(element('h3','',`Request ${item.model_request_seq} · ${item.status}`),element('p','',`${item.execution_id} · run ${item.agent_run_seq} · ${item.purpose}`),rawDetail(item));$('inspector-content').append(card);});
   }
 }
+function recordedDuration(item) {
+  return duration(item.duration_ms == null ? item.duration_ns : item.duration_ms * 1e6);
+}
+
 function traceItem(item) {
   const identity=item.turn_id || item.execution_id;
   const row=item.payload || {},key=`${identity}:${item.step_event_seq}`,selected=state.traceSelection===key;
@@ -2268,10 +2273,10 @@ function traceItem(item) {
   toggle.className='trace-row';toggle.dataset.requestFocus=`trace:${key}`;toggle.setAttribute('aria-expanded',String(selected));
   toggle.append(element('span','trace-seq',`#${item.step_event_seq}`),element('span','trace-label',`${(row.kind || 'Step').replaceAll('_',' ').toLowerCase()}${row.tool_name?' · '+row.tool_name:''}`));
   if(row.status)toggle.append(element('span','trace-status',row.status));
-  toggle.append(element('span','trace-duration',duration(row.duration_ns)));node.append(toggle);
+  toggle.append(element('span','trace-duration',recordedDuration(row)));node.append(toggle);
   if(!selected)return node;
   const detail=element('div','trace-detail');
-  detail.append(element('p','mono',`${identity} · ${row.scope || '—'} · run ${row.agent_run_seq ?? '—'} · step ${row.step_index ?? '—'} · request #${row.model_request_seq ?? '—'}`),element('p','muted',`${row.purpose || '—'} · ${duration(row.duration_ns)}${row.token_usage?' · '+usageLabel(row.token_usage):''}`));
+  detail.append(element('p','mono',`${identity} · ${row.scope || '—'} · run ${row.agent_run_seq ?? '—'} · step ${row.step_index ?? '—'} · request #${row.model_request_seq ?? '—'}`),element('p','muted',`${row.purpose || '—'} · ${recordedDuration(row)}${row.token_usage?' · '+usageLabel(row.token_usage):''}`));
   if(item.turn_id){node.append(detail);return node;}
   const selectors={};['agent_run_seq','model_request_seq','step_index','tool_call_id'].forEach(key=>{if(row[key]!=null)selectors[key]=row[key];});
   if(row.call_id)selectors.tool_call_id=row.call_id;
@@ -2318,7 +2323,7 @@ function renderDetails() {
   state.details.forEach(item=>{
     const card=element('div','detail-card');
     if(state.tab==='sdkmodels') {
-      card.append(element('h3','',`SDK interaction ${item.model_request_seq} · ${item.status}`),element('p','',`${short(item.execution_id)} · ${modelLabel(item.model)} · ${duration(item.duration_ns)}`));
+      card.append(element('h3','',`SDK interaction ${item.model_request_seq} · ${item.status}`),element('p','',`${short(item.execution_id)} · ${modelLabel(item.model)} · ${recordedDuration(item)}`));
       if(item.usage)card.append(element('p','',usageLabel(item.usage)));
       sdkMessages(card,item,modelKey(item));
       if(Array.isArray(item.request?.messages)){const layers=element('details');layers.append(element('summary','','SDK prompt architecture'),properties(Object.fromEntries(promptLayers(item.request))));card.append(layers);}

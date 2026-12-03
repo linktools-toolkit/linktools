@@ -70,37 +70,16 @@ _SHARED_PRODUCER_STATUSES = frozenset(
 )
 
 
-_BOUNDARY_METADATA_FIELDS = {
-    ExecutionEventType.TOOL_CALL_STARTED.value: frozenset(
-        {"agent_run_seq", "call_id", "tool_name", "tool_position", "tool_model_request_seq",
-         "arguments_digest"}
-    ),
-    ExecutionEventType.TOOL_CALL_FINISHED.value: frozenset(
-        {
-            "agent_run_seq",
-            "call_id",
-            "tool_name",
-            "tool_position",
-            "tool_model_request_seq",
-            "tool_elapsed_ms",
-            "result_digest",
-            "status",
-            "error_code",
-        }
-    ),
-    ExecutionEventType.ASSISTANT_PART_COMPLETED.value: frozenset(
-        {
-            "agent_run_seq",
-            "message_seq",
-            "model_request_seq",
-            "stream_attempt_seq",
-            "part_index",
-            "part_type",
-            "thinking_elapsed_ms",
-            "digest",
-            "characters",
-        }
-    ),
+_BOUNDARY_EVENT_TYPES = frozenset({
+    ExecutionEventType.TOOL_CALL_STARTED.value,
+    ExecutionEventType.TOOL_CALL_FINISHED.value,
+    ExecutionEventType.ASSISTANT_PART_COMPLETED.value,
+})
+
+
+_LEGACY_DURATION_FIELDS = {
+    ExecutionEventType.TOOL_CALL_FINISHED.value: "tool_elapsed_ms",
+    ExecutionEventType.ASSISTANT_PART_COMPLETED.value: "thinking_elapsed_ms",
 }
 
 
@@ -118,6 +97,11 @@ def project_event_payload(
         fields = {"text", "preview_field", "preview_seq", "agent_run_seq", "model_request_seq",
                   "stream_attempt_seq", "part_index", "part_start", "stream_truncated"}
         return {key: value for key, value in payload.items() if key in fields}
+    legacy_duration_key = _LEGACY_DURATION_FIELDS.get(event_type)
+    if legacy_duration_key is not None and isinstance(payload, Mapping) and legacy_duration_key in payload:
+        payload = dict(payload)
+        legacy_duration = payload.pop(legacy_duration_key)
+        payload.setdefault("duration_ms", legacy_duration)
     if include_content:
         return payload
     if event_type in {
@@ -132,15 +116,16 @@ def project_event_payload(
                 safe_details={"phase": "execution_event_projection", "reason": "model_event_payload_not_mapping"},
             )
         return dict(payload)
-    fields = _BOUNDARY_METADATA_FIELDS.get(event_type)
-    if fields is None:
+    if event_type not in _BOUNDARY_EVENT_TYPES:
         return {}
     if not isinstance(payload, Mapping):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "execution_event_projection", "reason": "event_payload_not_mapping"},
         )
-    return {key: value for key, value in payload.items() if key in fields}
+    if "content" not in payload:
+        return payload
+    return {key: value for key, value in payload.items() if key != "content"}
 
 
 @dataclass(frozen=True, slots=True)

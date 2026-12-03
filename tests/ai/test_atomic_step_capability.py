@@ -119,6 +119,8 @@ async def test_atomic_hooks_match_native_records_and_original_tool_results(
                         "run_id",
                         "provider_response_id",
                     }
+                    # The two native runs have independent provider timing.
+                    and not (value.get("kind") == "response" and k in {"request_timestamp", "duration"})
                 }
             if isinstance(value, (list, tuple)):
                 return [normalize(v) for v in value]

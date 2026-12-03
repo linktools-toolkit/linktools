@@ -1801,14 +1801,18 @@ def _event_stream_capability(
         nonlocal remaining
         preview = None if output_preview is None else output_preview.new_stream()
         preview_attempt: tuple[JsonValue, JsonValue] | None = None
-        tool_started: dict[str, int] = {}
+        tool_started: dict[str, tuple[str, int]] = {}
         async for event in events:
             position: dict[str, JsonValue] = {"agent_run_seq": agent_run_seq, **recorder.stream_position}
             if isinstance(event, FunctionToolCallEvent):
-                tool_started[event.part.tool_call_id] = monotonic_ns()
+                started = datetime.now(timezone.utc).isoformat(), monotonic_ns()
+                tool_started[event.part.tool_call_id] = started
+                position["started_at"] = started[0]
             elif isinstance(event, FunctionToolResultEvent):
                 started = tool_started.pop(event.part.tool_call_id, None)
-                tool_elapsed_ms = None if started is None else (monotonic_ns() - started) // 1_000_000
+                tool_duration_ms = None if started is None else (monotonic_ns() - started[1]) // 1_000_000
+                if started is not None:
+                    position["started_at"] = started[0]
             emission = _map_event(event)
             if remaining is not None and isinstance(emission, LiveDelta):
                 content = emission.content
@@ -1816,12 +1820,13 @@ def _event_stream_capability(
                     raise AIError(ErrorCode.CONTEXT_PAYLOAD_TOO_LARGE, "Generated content exceeds the turn output budget")
             if isinstance(event, (PartStartEvent, PartDeltaEvent, PartEndEvent)):
                 position["part_index"] = event.index
+            timing = None
             if isinstance(event, (PartStartEvent, PartEndEvent)) and isinstance(event.part, ThinkingPart):
-                elapsed_ms = recorder.observe_thinking_part(
+                timing = recorder.observe_thinking_part(
                     event.part, event.index, complete=isinstance(event, PartEndEvent),
                 )
-                if elapsed_ms is not None:
-                    position["thinking_elapsed_ms"] = elapsed_ms
+                if timing is not None:
+                    position.update(timing)
             if preview is not None and "message_seq" not in position:
                 request_seq = position.get("model_request_seq")
                 if type(request_seq) is int:
@@ -1850,15 +1855,15 @@ def _event_stream_capability(
             elif isinstance(event, FunctionToolCallEvent):
                 await recorder.record_tool_start(event.part, _ctx.run_step)
             elif isinstance(event, FunctionToolResultEvent):
-                elapsed_ms = await recorder.record_tool_result_boundary(
-                    event.part, _ctx.run_step, elapsed_ms=tool_elapsed_ms,
+                duration_ms = await recorder.record_tool_result_boundary(
+                    event.part, _ctx.run_step, duration_ms=tool_duration_ms, started_at=started[0] if started else None,
                 )
-                if elapsed_ms is not None:
-                    position["tool_elapsed_ms"] = elapsed_ms
+                if duration_ms is not None:
+                    position["duration_ms"] = duration_ms
             # Synthesized deltas for an already captured response have a
             # transcript message sequence, not a live preview coordinate.
             live_preview = isinstance(emission, LiveDelta) and "message_seq" not in position
-            if live_preview or "thinking_elapsed_ms" in position:
+            if live_preview or timing is not None:
                 request_seq = position.get("model_request_seq")
                 if type(request_seq) is int:
                     direct_attempt_seq = recorder.direct_stream_attempt_seq(request_seq)

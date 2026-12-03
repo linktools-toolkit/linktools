@@ -13,7 +13,9 @@ from pydantic_ai.messages import (
     RetryFeedbackPart,
     RetryInfo,
     SystemPromptPart,
+    ThinkingPart,
     TextPart,
+    ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
@@ -45,6 +47,21 @@ from linktools.ai.persistence.contracts import (
 )
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 from linktools.ai.storage import StoredPayload
+
+
+def test_historical_timing_keeps_duration_without_inventing_a_start() -> None:
+    response = ModelResponse(
+        parts=[ThinkingPart("thought"), ToolCallPart("tool", {}, tool_call_id="call")],
+        metadata={"linktools.ai.thinking_elapsed_ms": {"0": 6}},
+    )
+    request = ModelRequest(
+        parts=[ToolReturnPart("tool", "output", tool_call_id="call")],
+        metadata={"linktools.ai.tool_elapsed_ms": {"call": 12}},
+    )
+    thought = timeline_module._timeline_items((response, request))[0]
+    tool, = timeline_module._project_turn_tool_process((response, request))
+    assert (thought.started_at, thought.duration_ms) == (None, 6)
+    assert (tool.started_at, tool.duration_ms) == (None, 12)
 
 
 async def _commit_empty_turn(state: Persistence, execution: ExecutionRecord) -> None:
