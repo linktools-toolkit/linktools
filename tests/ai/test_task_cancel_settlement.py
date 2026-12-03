@@ -142,6 +142,7 @@ async def test_deadline_before_readback_does_not_reuse_prior_state(monkeypatch) 
 @pytest.mark.asyncio
 async def test_pending_control_remains_owned_and_closes_only_after_completion() -> None:
     bundle = await _Bundle.create()
+    bundle.engine._observation_close_timeout_seconds = 0.01
     try:
         release = asyncio.Event()
         started = asyncio.Event()
@@ -169,6 +170,74 @@ async def test_pending_control_remains_owned_and_closes_only_after_completion() 
         assert bundle.storage_closed
         assert bundle.graph.state_calls == 0
     finally:
+        await bundle.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["control", "readback"])
+async def test_engine_close_drains_inflight_cancel_settlement(stage) -> None:
+    bundle = await _Bundle.create()
+    entered = asyncio.Event()
+    cleaning = asyncio.Event()
+    close_started = asyncio.Event()
+    release = asyncio.Event()
+    closing = None
+    cancel_calls = 0
+
+    async def cancel(graph_id, request, *, admission_guard=None):
+        nonlocal cancel_calls
+        admission_guard()
+        cancel_calls += 1
+        if stage == "control":
+            entered.set()
+            await release.wait()
+
+    async def state(graph_id, *, principal):
+        entered.set()
+        try:
+            await asyncio.Future()
+        finally:
+            cleaning.set()
+            await release.wait()
+        return TaskGraphState(graph_id, TaskStatus.CANCELLED, (), (), 1)
+
+    bundle.graph.cancel = cancel
+    bundle.graph.state = state
+    caller = asyncio.create_task(bundle.graph_run.cancel(settle_timeout_seconds=30))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        if stage == "readback":
+            await asyncio.wait_for(cleaning.wait(), timeout=1)
+
+        (settlement,) = bundle.engine._cancel_settlements
+        stop = settlement.stop
+
+        def stop_observed():
+            stop()
+            close_started.set()
+
+        settlement.stop = stop_observed
+        closing = asyncio.create_task(bundle.close())
+        await asyncio.wait_for(close_started.wait(), timeout=1)
+        assert not settlement.task.done()
+        assert not bundle.engine._close_task.done()
+        assert not bundle.storage_closed
+
+        release.set()
+        await asyncio.wait_for(closing, timeout=1)
+        assert bundle.storage_closed
+        assert not bundle.engine._cancel_settlements
+        assert cancel_calls == 1
+    finally:
+        release.set()
+        if not caller.done():
+            caller.cancel()
+            await asyncio.gather(caller, return_exceptions=True)
+        if closing is not None:
+            await asyncio.gather(closing, return_exceptions=True)
         await bundle.close()
 
 

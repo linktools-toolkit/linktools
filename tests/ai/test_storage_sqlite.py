@@ -199,6 +199,51 @@ async def test_sqlite_mutation_log_reports_native_error_without_statement(tmp_pa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("known_table", [True, False])
+async def test_sqlite_state_unique_error_identifies_only_declared_constraint(tmp_path, caplog, known_table) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'unique.db'}")
+    store = SqlStateStore(engine)
+    try:
+        await provision_database(engine)
+        if not known_table:
+            async with engine.begin() as connection:
+                await connection.exec_driver_sql(
+                    "CREATE TABLE private_table_marker (store_key BLOB, stream_locator TEXT, value INTEGER,"
+                    " stream_key BLOB, UNIQUE(store_key, stream_locator))"
+                )
+        await store.initialize()
+        table = "ai_state_counters" if known_table else "private_table_marker"
+        insert = text(
+            f"INSERT INTO {table} (store_key, stream_key, stream_locator, value) "
+            "VALUES (:key, :stream, :locator, 1) /* private-sql-marker */"
+        )
+        params = dict(key=b"private-key", stream=b"private-stream", locator="private-locator")
+
+        async def duplicate(tx):
+            await tx._execute(insert, params)
+            await tx._execute(insert, params)
+
+        with pytest.raises(AIError) as raised:
+            await store.mutate(duplicate)
+
+        assert raised.value.code is ErrorCode.STORAGE_CONFLICT
+        assert raised.value.__cause__.orig.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+        expected = {"phase": "runtime_storage_sql_mutation", "reason": "sql_integrity_unique_conflict"}
+        if known_table:
+            expected.update(table="ai_state_counters", constraint_columns=["store_key", "stream_locator"])
+        assert raised.value.safe_details == expected
+        for private in ("private_table_marker", "private-sql-marker", "private-key", "private-stream", "private-locator"):
+            assert private not in caplog.text
+        if known_table:
+            assert "table=ai_state_counters constraint_columns=store_key,stream_locator" in caplog.text
+        else:
+            assert "constraint_columns=" not in caplog.text
+    finally:
+        await store.close()
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_sql_read_logs_driver_identity_without_statement(tmp_path, caplog) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'read.db'}")
     context = create_sql_storage_context(engine)

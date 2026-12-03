@@ -198,8 +198,9 @@ async def test_text_output_keeps_terminal_authority_without_object_storage(
 
     async def observe_terminal_authority(
         execution: ExecutionRecord, *, producer_generation: int | None = None,
-        tool_operations: object | None = None,
+        tool_operations: object | None = None, terminal_details: object | None = None,
     ) -> ExecutionRecord:
+        assert terminal_details is None
         return execution
 
     monkeypatch.setattr(objects, "put", reject_object_write)
