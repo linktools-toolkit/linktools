@@ -5,7 +5,7 @@
 
 import hashlib
 from dataclasses import FrozenInstanceError, fields, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserProm
 from linktools.ai.core import canonical_json_bytes
 from linktools.ai.persistence._archive import PreparedArchive
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.model.messages import encode_model_messages
+from linktools.ai.model.messages import decode_model_messages, encode_model_messages
 from linktools.ai.persistence import Persistence, PersistenceStorage, PersistenceDomain
 from linktools.ai.core import ExecutionStatus
 from linktools.ai.persistence.codec import _decode_step_envelope, _encode_step_envelope
@@ -62,6 +62,20 @@ def test_request_shape_round_trips_without_classification_fields() -> None:
         with pytest.raises(AIError) as raised:
             _decode_step_envelope(wire)
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+
+
+def test_recorded_response_timing_round_trips() -> None:
+    if "request_timestamp" not in {field.name for field in fields(ModelResponse)}:
+        pytest.skip("installed SDK does not report response timing")
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    duration = timedelta(milliseconds=125)
+    response = ModelResponse(
+        parts=[TextPart("response")], request_timestamp=started,
+        timestamp=started + duration, duration=duration,
+    )
+    restored, = decode_model_messages(encode_model_messages((response,)))
+    assert restored.request_timestamp == started
+    assert restored.duration == duration
 
 
 @pytest.mark.parametrize("staged", (False, True))

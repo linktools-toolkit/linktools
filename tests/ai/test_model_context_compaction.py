@@ -233,7 +233,8 @@ async def test_sdk_dynamic_request_configuration_is_resolved_before_compaction(d
 
 @pytest.mark.asyncio
 async def test_repeated_automatic_summaries_preserve_raw_history_and_request_identity() -> None:
-    model = TestModel(profile={"context_window": 1200}, settings={"max_tokens": 200}, custom_output_text="summary")
+    # Keep the compaction trigger independent of the summarizer model window.
+    model = TestModel(profile={"context_window": 16000}, settings={"max_tokens": 200}, custom_output_text="summary")
     journal = ModelRequestJournal(
         source_namespace="workspace", tenant_id="tenant", execution_id="execution", agent_run_id="run",
     )
@@ -241,12 +242,12 @@ async def test_repeated_automatic_summaries_preserve_raw_history_and_request_ide
 
     async def observer(ctx, fact, phase, selected_model, response, error) -> None:
         assert selected_model is model
-        assert selected_model.context_window == 1200
+        assert selected_model.context_window == 16000
         assert selected_model.settings == {"max_tokens": 200}
         assert error is None
         observed.append((fact.model_request_seq, phase))
 
-    capability = CompactionCapability(None, limits=PromptLimits(), journal=journal, observer=observer)
+    capability = CompactionCapability(2400, limits=PromptLimits(), journal=journal, observer=observer)
     messages: list[ModelMessage] = []
     for _cycle in range(2):
         for index in range(20):

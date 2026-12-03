@@ -125,7 +125,8 @@ async def test_runtime_records_compaction_and_agent_dispatches_separately(
         received.append(response.content)
         return response
 
-    models, _clients = _binding(monkeypatch, handler, context_window=1000)
+    # The complete history exceeds the window; its summarized prefix fits one request.
+    models, _clients = _binding(monkeypatch, handler, context_window=2400)
     history = []
     for index in range(20):
         history.extend((
