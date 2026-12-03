@@ -107,3 +107,59 @@ async def test_bound_features_preserve_public_types_and_subclass_hooks_for_nativ
             assert len((await execution.model_interactions()).items) == 1
     assert trace._service is None
     assert isinstance(checkpoint, StepPersistence)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("checkpoints", (False, True))
+async def test_session_attempt_reuses_admitted_host_feature_policy(tmp_path, monkeypatch, checkpoints) -> None:
+    from linktools.ai.capability import SessionCapability
+    from linktools.ai.runtime import _agent_executor
+    from .test_pending_session_projection import _SessionAuthorization
+
+    policy_reads = 0
+    reads_per_attempt = []
+    resolve = _agent_executor._runtime_feature_policy
+    execute = _agent_executor.AgentExecutor.execute_regenerable
+
+    def count_policy_reads(contributions):
+        nonlocal policy_reads
+        policy_reads += 1
+        return resolve(contributions)
+
+    async def count_attempt(self, **kwargs):
+        before = policy_reads
+        try:
+            return await execute(self, **kwargs)
+        finally:
+            reads_per_attempt.append(policy_reads - before)
+
+    monkeypatch.setattr(_agent_executor, "_runtime_feature_policy", count_policy_reads)
+    monkeypatch.setattr(_agent_executor.AgentExecutor, "execute_regenerable", count_attempt)
+    events: list[tuple[str, str, str]] = []
+    feature = _ObservedWrapper(AbstractCapability(), id="test.host-hook", label="host", events=events)
+    features = model_features(_FeatureModels(), _features(feature, SessionCapability(checkpoints=checkpoints)))
+    async with (
+        Persistence.open("session-feature-policy", storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as state,
+        Runtime.open(persistence=state, features=features, authorization=_SessionAuthorization()) as runtime,
+    ):
+        principal = runtime.default_principal
+        await runtime.sessions.create_turn_session("session", principal=principal)
+        for index in range(2):
+            if index == 1:
+                features.capability(_ObservedWrapper(
+                    AbstractCapability(), id="test.late-hook", label="late", events=events,
+                ), scope="runtime")
+            turn = await runtime.sessions.start_turn(
+                "session", f"question {index}", agent="default", principal=principal, idempotency_key=f"request-{index}",
+            )
+            final = await turn.wait_final(timeout_seconds=5)
+            assert final.status is ExecutionStatus.SUCCEEDED
+            assert final.view["output"] == {"text": "done"}
+    first, second = dict.fromkeys(execution_id for execution_id, _, _ in events)
+    assert [(label, phase) for owner, label, phase in events if owner == first] == [
+        ("host", "before"), ("host", "after"),
+    ]
+    assert sorted((label, phase) for owner, label, phase in events if owner == second) == [
+        ("host", "after"), ("host", "before"), ("late", "after"), ("late", "before"),
+    ]
+    assert reads_per_attempt == [1, 1]

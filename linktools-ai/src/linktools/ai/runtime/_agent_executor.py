@@ -123,7 +123,7 @@ from ._budget import RunBudgetContext, RunBudgetCapability
 from ._current_toolsets import create_business_toolset, create_current_toolset
 from ._tool_metrics import ToolMetricContext
 from ._capabilities import compose_platform_capabilities, runtime_feature_leaves
-from ._feature_policy import _runtime_feature_policy
+from ._feature_policy import _RuntimeFeaturePolicy, _runtime_feature_policy
 from ._agent_run_recorder import AgentRunRecorder
 from ..persistence import PersistenceDomain
 from ..persistence.runs import InMemoryStepArchive, RuntimeAgentRunStore, StagingAgentRunStore
@@ -242,6 +242,7 @@ class _AgentRunScope:
     mode: ExecutionMode = "run"
     planning: bool = False
     regenerable: bool = False
+    session_feature_policy: _RuntimeFeaturePolicy | None = None
     previous_turn_interrupted: bool = False
     before_first_model_dispatch: Callable[[], Awaitable[None]] | None = None
     canonical_step: AtomicStepPersistence | None = None
@@ -416,7 +417,7 @@ class AgentExecutor:
     def require_regenerable(
         self, binding: AgentBinding, *, canonical_step: bool = False,
         split_step: bool = False, native_subagents: bool = False,
-    ) -> None:
+    ) -> _RuntimeFeaturePolicy:
         compiled = binding.compiled_agent
         policy = _runtime_feature_policy(compiled.runtime_contributions)
         if policy.memory_scope is not None and (not canonical_step or self._canonical_memory_store is None):
@@ -460,6 +461,8 @@ class AgentExecutor:
                     raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={
                         "field": "agent", "reason": "turn_tools_require_checkpoint_or_read_only",
                     })
+
+        return policy
 
     async def execute_regenerable(
         self,
@@ -506,7 +509,7 @@ class AgentExecutor:
             native_subagent_leaf is not None or generation < 2 or continuation is None or deferred_tool_results is None
         ):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        self.require_regenerable(
+        policy = self.require_regenerable(
             binding, canonical_step=canonical_step is not None,
             split_step=split_step, native_subagents=(
                 (native_subagent_leaf is not None or settled_native_subagents)
@@ -536,7 +539,7 @@ class AgentExecutor:
             tool.id for tool in binding.compiled_agent.selected_tools
             if tool_class_from_metadata(_bound_tool_metadata(tool)) == "memory"
         ))
-        memory_scope = _runtime_feature_policy(binding.compiled_agent.runtime_contributions).memory_scope
+        memory_scope = policy.memory_scope
         if memory_scope is not None and memory_names:
             if self._canonical_memory_store is None:
                 raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
@@ -554,6 +557,7 @@ class AgentExecutor:
                 agent_run_id=context.execution_id, agent_run_seq=generation,
                 event_sink=event_sink, thinking=thinking, streamed_output_bytes=streamed_output_bytes,
                 repository_instructions=repository_instructions, regenerable=canonical_step is None,
+                session_feature_policy=policy,
                 repository_instruction_boundary=repository_instruction_boundary,
                 canonical_step=canonical_step, split_step=split_step, tool_operations=tool_operations,
                 deferred_tool_results=deferred_tool_results,
@@ -753,9 +757,9 @@ class AgentExecutor:
         )
         workspace = scope.workspace
         factory = self._workspace_factory
-        response_fixture = await self._load_tool_responses(
-            scope.binding, scope.tool_response_ref,
-        )
+        # Session admission already rejects ToolResponses for this attempt.
+        response_fixture = (None if scope.session_feature_policy is not None else
+                            await self._load_tool_responses(scope.binding, scope.tool_response_ref))
         live_mcp_servers = (
             scope.binding.compiled_agent.mcp_servers
             if response_fixture is None else ()
@@ -938,10 +942,10 @@ class AgentExecutor:
                         agent_run_id=scope.agent_run_id,
                         next_model_request_seq=interaction_high_water + 1,
                     )
-                    if scope.regenerable or scope.canonical_step is not None:
-                        runtime_capabilities = _runtime_feature_policy(
-                            compiled_agent.runtime_contributions,
-                        ).for_native_session(stage_trace=scope.stage_session_trace)
+                    if scope.session_feature_policy is not None:
+                        runtime_capabilities = scope.session_feature_policy.for_native_session(
+                            stage_trace=scope.stage_session_trace,
+                        )
                         if scope.canonical_step is not None:
                             runtime_capabilities = (*runtime_capabilities, scope.canonical_step)
                     else:
@@ -1616,7 +1620,7 @@ async def _materialize_agent(
     capabilities.append(model_observation)
     initial_history_count = len(without_history_system_prompts(scope.history)
                                 if scope.replace_history_system_prompt else scope.history)
-    runtime_policy = _runtime_feature_policy(compiled_agent.runtime_contributions)
+    runtime_policy = scope.session_feature_policy or _runtime_feature_policy(compiled_agent.runtime_contributions)
     platform = await compose_platform_capabilities(
         runtime_capabilities=bound_runtime_capabilities,
         retain_history=compiled_agent.retain_history,
