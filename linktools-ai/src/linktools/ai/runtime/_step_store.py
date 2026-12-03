@@ -185,6 +185,11 @@ class RuntimeStepStore:
         store._canonical_split_source = split_source
         return store
 
+    def bind_canonical_output_retries(self, read_count: Callable[[], int]) -> None:
+        """Bind live retry accounting to a preassembled canonical turn store."""
+        if self._canonical_turn_boundary:
+            self._output_retries_used = read_count
+
     def canonical_context_checkpoint(self) -> SqlStepStore | None:
         return self._store if self._canonical_turn_boundary and isinstance(self._store, SqlStepStore) else None
 
