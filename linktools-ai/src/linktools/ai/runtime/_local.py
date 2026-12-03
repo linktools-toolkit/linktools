@@ -6694,7 +6694,7 @@ class LocalExecutionBackend:
             self._live_broker.publish_event(
                 execution.execution_id,
                 event_type,
-                event_payload if live_error_message is None else {**event_payload, "error_message": live_error_message},
+                event_payload if live_error_message is None else {**event_payload, "content": {"error_message": live_error_message}},
                 durable_seq=None,
             )
         _logger.debug(

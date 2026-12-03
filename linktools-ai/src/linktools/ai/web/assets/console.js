@@ -76,9 +76,10 @@ export function updateStreamAttempts(requests,item) {
     const identity=streamAttemptIdentity(item),request=identity && requests.get(identity.key);
     if(!request || identity.stream_attempt_seq!==request.current)return false;
     const attempt=request.attempts.get(request.current),part=attempt?.parts.get(payload.part_index);
+    const durationMs=payload.duration_ms ?? payload.thinking_elapsed_ms;
     if(!part || part.kind!=='thinking' || !['RUNNING','SUCCEEDED'].includes(attempt.status)
-      || !Number.isSafeInteger(payload.thinking_elapsed_ms) || payload.thinking_elapsed_ms<0)return false;
-    part.elapsedMs=payload.thinking_elapsed_ms;
+      || !Number.isSafeInteger(durationMs) || durationMs<0)return false;
+    part.elapsedMs=durationMs;
     if(attempt.thinkingPart===part.index)attempt.thinkingPart=undefined;
     return true;
   }

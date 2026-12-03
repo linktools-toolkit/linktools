@@ -88,11 +88,11 @@ async def test_native_turn_observe_projects_live_status_without_extra_reads(prev
         {"type": "progress", "turn_id": "turn", "item": {"kind": "model", "key": "1:1", "status": "RUNNING"}},
         {
             "type": "thinking_completed", "turn_id": "turn", "model_key": "1:1",
-            "attempt": 2, "part_index": 0, "elapsed_ms": 375,
+            "attempt": 2, "part_index": 0, "duration_ms": 375,
         },
         {
             "type": "progress", "turn_id": "turn",
-            "item": {"kind": "model", "key": "1:1", "status": "SUCCEEDED", "elapsed_ms": 410},
+            "item": {"kind": "model", "key": "1:1", "status": "SUCCEEDED", "duration_ms": 410},
         },
     ]
     identity = {"turn_id": "turn", "turn_no": 1, "generation": 1, "revision": 2, "model_key": "model:1:1"}

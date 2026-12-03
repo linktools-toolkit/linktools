@@ -19,14 +19,10 @@ from typing import get_args
 from pydantic_ai.messages import (
     BinaryContent, CompactionPart, FilePart, InstructionBaselinePart, InstructionDeltaPart, InstructionDigest,
     InstructionId, InstructionPart, SerializedInstructionId, ModelMessage, ModelMessagesTypeAdapter, ModelRequest,
-    ModelRequestAttempt, ModelResponse, NativeToolReturnPart,
-    SpeechPart, SystemPromptPart, TextContent, TextPart, ToolCallPart, ToolReturn, ToolReturnPart, UserContent, UserPromptPart,
+    ModelRequestAttempt, ModelResponse, NativeToolReturnPart, RetryFeedbackCause, RetryFeedbackPart, RetryInfo,
+    SpeechPart, SystemPromptPart, TextContent, TextPart, ToolCallPart, ToolRetryCause, ToolReturn, ToolReturnPart,
+    UserContent, UserPromptPart,
 )
-
-try:
-    from pydantic_ai.messages import RetryFeedbackPart, RetryInfo
-except ImportError:
-    RetryFeedbackPart = RetryInfo = None
 
 try:
     from pydantic_ai.messages import ModelSettingsDeltaPart
@@ -46,6 +42,22 @@ from ._tool_return_codec import decode_tool_return_content, encode_tool_return_c
 THINKING_ELAPSED_MS_METADATA_KEY = "linktools.ai.thinking_elapsed_ms"
 TOOL_ARGUMENT_PREVIEWS_METADATA_KEY = "linktools.ai.tool_argument_previews"
 TOOL_ELAPSED_MS_METADATA_KEY = "linktools.ai.tool_elapsed_ms"
+THINKING_STARTED_AT_METADATA_KEY = "linktools.ai.thinking_started_at"
+TOOL_STARTED_AT_METADATA_KEY = "linktools.ai.tool_started_at"
+
+
+def message_part_timing(message: ModelMessage, key: str) -> tuple[str | None, int | None]:
+    """Read the observed start and duration, or only duration on an older message."""
+    duration_key, start_key = (
+        (TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY) if isinstance(message, ModelRequest)
+        else (THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY)
+    )
+    metadata = message.metadata or {}
+    starts = metadata.get(start_key)
+    durations = metadata.get(duration_key)
+    start = starts.get(key) if isinstance(starts, Mapping) else None
+    duration = durations.get(key) if isinstance(durations, Mapping) else None
+    return start if isinstance(start, str) else None, duration if type(duration) is int and duration >= 0 else None
 
 CANONICAL_OUTPUT_TOOL_NAME = "linktools_final_output"
 _PYDANTIC_OUTPUT_ACCEPTED = "Final result processed."
@@ -656,12 +668,12 @@ def _validate_message_facts(message: ModelMessage) -> None:
                 raise ValueError("speech interruption position is invalid")
         retry = getattr(part, "retry", None)
         if retry is not None:
-            if RetryInfo is None or not isinstance(retry, RetryInfo):
+            if not isinstance(retry, RetryInfo):
                 raise TypeError("retry information is invalid")
-            causes = ({"validation_error", "model_retry", "no_output"}
-                      if RetryFeedbackPart is not None and isinstance(part, RetryFeedbackPart)
-                      else {"validation_error", "model_retry", "unknown_tool", "unavailable_tool"})
-            if retry.cause not in causes:
+            cause_type = (RetryFeedbackCause
+                          if isinstance(part, RetryFeedbackPart)
+                          else ToolRetryCause)
+            if retry.cause not in get_args(cause_type):
                 raise ValueError("retry cause is invalid")
             for budget in (retry.attempt, retry.max_retries):
                 if budget is not None and type(budget) is not int:
@@ -960,7 +972,7 @@ def _encode_model_attempts(attempts: Sequence[object]) -> JsonValue:
             raise ValueError("model request attempt timestamp must include a timezone")
         if attempt.outcome not in {"error", "rejected"}:
             raise ValueError("model request attempt outcome is invalid")
-        values.append({
+        details: dict[str, JsonValue] = {
             "model_name": attempt.model_name,
             "provider_name": attempt.provider_name,
             "outcome": attempt.outcome,
@@ -969,7 +981,13 @@ def _encode_model_attempts(attempts: Sequence[object]) -> JsonValue:
             "duration_us": ((duration.days * 86400 + duration.seconds) * 1000000
                             + duration.microseconds),
             "usage": None if attempt.usage is None else _encode_usage(attempt.usage),
-        })
+        }
+        # These facts are not available on every supported SDK.
+        if (kind := getattr(attempt, "kind", None)) is not None:
+            details["kind"] = kind
+        if (retry_after := getattr(attempt, "retry_after", None)) is not None:
+            details["retry_after"] = retry_after
+        values.append(details)
     return values
 
 
@@ -1076,7 +1094,7 @@ def substitute_turn_input(
     ])
 
 
-__all__ = ['restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
+__all__ = ['restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'THINKING_STARTED_AT_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'TOOL_STARTED_AT_METADATA_KEY', 'message_part_timing', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
 
 from ._attachment import (binary_attachment_text, bind_tool_return_attachments, file_tool_result_metadata, has_binary_attachment_metadata, input_attachment_views, is_binary_attachment_text, request_attachment_facts)
 

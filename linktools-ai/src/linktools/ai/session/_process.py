@@ -18,10 +18,11 @@ class ToolProcessItem:
     tool_name: str
     status: ToolProcessStatus
     position: tuple[int, int] | None = None
-    elapsed_ms: int | None = None
+    duration_ms: int | None = None
     error_code: ErrorCode | None = None
     argument_preview: str | None = None
     error_message: str | None = None
+    started_at: str | None = None
     kind: Literal["tool"] = field(default="tool", init=False)
 
 
@@ -41,7 +42,9 @@ class ToolProcessItem:
             if type(message_seq) is not int or message_seq < 1 or type(part_index) is not int or part_index < 0:
                 return None
             position = (message_seq, part_index)
-        elapsed = row.get("elapsed_ms")
+        elapsed = row.get("duration_ms")
+        elapsed = elapsed if status != "RUNNING" and type(elapsed) is int and elapsed >= 0 else None
+        start = row.get("started_at")
         preview = row.get("argument_preview")
         code = row.get("error_code") if status == "FAILED" else None
         message = row.get("error_message") if status == "FAILED" else None
@@ -51,9 +54,10 @@ class ToolProcessItem:
             reason = None
         return cls(
             key, name, cast(ToolProcessStatus, status), position,
-            elapsed if status != "RUNNING" and type(elapsed) is int and elapsed >= 0 else None,
+            elapsed,
             reason, preview if isinstance(preview, str) else None,
             message if isinstance(message, str) and message else None,
+            started_at=start if isinstance(start, str) else None,
         )
 
 
@@ -93,11 +97,13 @@ def project_tool_process_event(event_type: str, payload: JsonValue) -> ToolProce
         status = payload.get("status")
     else:
         return None
+    content = payload.get("content")
     return ToolProcessItem.from_notice({
         "kind": "tool", "key": f"tool:{call_id}", "tool_name": payload.get("tool_name"),
-        "status": status, "position": payload.get("tool_position"), "elapsed_ms": payload.get("tool_elapsed_ms"),
+        "status": status, "position": payload.get("tool_position"),
+        "duration_ms": payload.get("duration_ms", payload.get("tool_elapsed_ms")), "started_at": payload.get("started_at"),
         "error_code": payload.get("error_code"), "argument_preview": payload.get("argument_preview"),
-        "error_message": payload.get("error_message"),
+        "error_message": content.get("error_message") if isinstance(content, Mapping) else None,
     })
 
 

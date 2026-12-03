@@ -177,7 +177,7 @@ async def test_other_process_turns_use_committed_notices_and_targeted_readback_w
                     assert saved["conversation_committed"] and _turn_text(saved) == "complete"
                     process, = saved["process"]
                     assert process["status"] == "SUCCEEDED" and process["key"] == "tool:call"
-                    assert type(process["elapsed_ms"]) is int and process["elapsed_ms"] >= 0
+                    assert type(process["duration_ms"]) is int and process["duration_ms"] >= 0
                     assert process["argument_preview"] == "notice.txt"
                 if mode == "lost":
                     return

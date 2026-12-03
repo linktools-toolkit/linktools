@@ -1620,21 +1620,22 @@ class _RegenerableTurnRunner:
                             notice["order"] = [run, request, item.position[1]]
                     log_turn_event("tool", turn_id=fields["turn_id"], generation=fields["generation"],
                                    status=item.status, error_code=None if error_code is None else error_code.value,
-                                   elapsed_ms=item.elapsed_ms,
+                                   elapsed_ms=item.duration_ms,
                                    message_seq=None if item.position is None else item.position[0],
                                    part_index=None if item.position is None else item.position[1])
                     self._publish(session_id, notice)
                 elif (emission.event_type is ExecutionEventType.ASSISTANT_PART_COMPLETED
-                      and isinstance(emission.payload, Mapping)):
+                      and isinstance(emission.payload, Mapping) and emission.payload.get("part_type") == "thinking"):
                     payload = emission.payload
                     key = model_key(payload)
                     attempt, index = payload.get("stream_attempt_seq"), payload.get("part_index")
-                    elapsed = payload.get("thinking_elapsed_ms")
+                    elapsed = payload.get("duration_ms")
                     if (key is not None and type(attempt) is int and attempts.get(key) == attempt
                             and type(index) is int and index >= 0 and type(elapsed) is int and elapsed >= 0):
                         self._publish(session_id, {
                             **fields, "type": "thinking_completed", "model_key": key, "attempt": attempt,
-                            "part_index": index, "elapsed_ms": elapsed,
+                            "part_index": index, "duration_ms": elapsed,
+                            "started_at": payload.get("started_at"),
                         })
                 elif isinstance(emission.payload, Mapping) and emission.event_type in {
                     ExecutionEventType.MODEL_REQUEST_STARTED, ExecutionEventType.MODEL_REQUEST_FINISHED,
@@ -1656,13 +1657,15 @@ class _RegenerableTurnRunner:
                             attempt = attempts.pop(key, None)
                             if status != "SUCCEEDED" and attempt is not None:
                                 reset_preview(key, attempt)
-                        elapsed = ({"elapsed_ms": duration // 1_000_000}
-                                   if status != "RUNNING" and type(duration) is int and duration >= 0 else {})
+                        elapsed = duration // 1_000_000 if status != "RUNNING" and type(duration) is int and duration >= 0 else None
                         log_turn_event("model", turn_id=fields["turn_id"], generation=fields["generation"],
-                                       status=status, model_request_seq=payload["model_request_seq"], **elapsed)
+                                       status=status, model_request_seq=payload["model_request_seq"], elapsed_ms=elapsed)
                         self._publish(session_id, {
                             **fields, "type": "progress",
-                            "item": {"kind": "model", "key": key, "status": status, **elapsed},
+                            "item": {
+                                "kind": "model", "key": key, "status": status,
+                                "started_at": payload.get("started_at"), "duration_ms": elapsed,
+                            },
                         })
             await event_sink(emission)
 

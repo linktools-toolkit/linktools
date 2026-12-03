@@ -10,13 +10,15 @@ import hashlib
 import json
 from pathlib import Path
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from pydantic_ai.capabilities import CombinedCapability, WrapperCapability
 from pydantic_ai.messages import (
     BinaryContent,
     ModelRequest,
+    ModelRequestAttempt,
     ModelResponse,
     TextContent,
     TextPart,
@@ -25,7 +27,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import ModelRequestParameters
 from pydantic_ai.models.function import FunctionModel
-from pydantic_ai.exceptions import ModelHTTPError
+from pydantic_ai.exceptions import FallbackExceptionGroup, ModelHTTPError
 
 from linktools.ai.asset import AssetKey, AssetVersionRef
 from linktools.ai.capability import AgentContext, ReferencedInputsCapability, TraceCapability
@@ -223,6 +225,26 @@ def test_result_object_snapshot_is_plain_data_not_a_reference_input_carrier(wrap
     serialized = json.dumps(payload).encode()
     assert _BODY not in serialized and base64.b64encode(_BODY) not in serialized
     assert b"authorized_load" not in serialized
+
+
+def test_terminal_model_failure_keeps_retry_metadata_without_retained_error_text() -> None:
+    timing = {"kind": "retry", "retry_after": 1.25}
+    if not timing.keys() <= {field.name for field in fields(ModelRequestAttempt)}:
+        pytest.skip("SDK does not report retry kind and delay")
+    failure = ModelHTTPError(503, "fixture", body="synthetic-private-error")
+    group = FallbackExceptionGroup("models unavailable", [failure])
+    group.attempts = (ModelRequestAttempt(
+        model_name="fixture", outcome="error", error="synthetic-private-error",
+        timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        duration=timedelta(milliseconds=15), **timing,
+    ),)
+    projected = model_request_error(group, content_omission_reason="request_content_disabled")
+    assert isinstance(projected, AIError)
+    attempt, = projected.safe_details["failed_attempts"]
+    assert {key: attempt[key] for key in timing} == timing
+    assert attempt["duration_us"] == 15_000
+    assert attempt["error"] is None
+    assert "synthetic-private-error" not in json.dumps(projected.safe_details)
 
 
 def test_existing_safe_diagnostics_do_not_authorize_raw_error_message_or_details() -> None:

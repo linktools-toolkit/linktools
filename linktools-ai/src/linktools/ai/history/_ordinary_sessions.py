@@ -23,7 +23,7 @@ from ..errors import AIError, ErrorCode
 from ..inputs import stored_input_attachment_views
 from ..model import StoredUserInput
 from ..model.messages import (
-    CANONICAL_OUTPUT_TOOL_NAME, THINKING_ELAPSED_MS_METADATA_KEY, canonical_structured_output,
+    CANONICAL_OUTPUT_TOOL_NAME, message_part_timing, canonical_structured_output,
 )
 from ..persistence.codec import decode_domain
 from ..persistence.contracts import ModelInteractionRecord
@@ -123,16 +123,15 @@ def project_ordinary_turn_activity(
     for message_index, message in enumerate(messages):
         if not isinstance(message, ModelResponse):
             continue
-        durations = (message.metadata or {}).get(THINKING_ELAPSED_MS_METADATA_KEY)
         for index, part in enumerate(message.parts):
             ordinal = len(items) + 1
             if isinstance(part, TextPart):
                 item = SessionTurnItem(ordinal, "assistant", part.content)
             elif isinstance(part, ThinkingPart):
-                elapsed = durations.get(str(index)) if isinstance(durations, Mapping) else None
+                start, elapsed = message_part_timing(message, str(index))
                 item = SessionTurnItem(
                     ordinal, "thinking", part.content,
-                    elapsed_ms=elapsed if type(elapsed) is int and elapsed >= 0 else None,
+                    duration_ms=elapsed, started_at=start,
                 )
             elif isinstance(part, ToolCallPart):
                 if part.tool_name != CANONICAL_OUTPUT_TOOL_NAME:

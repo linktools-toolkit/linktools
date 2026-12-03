@@ -32,7 +32,7 @@ from ..model import ModelClientRequest, ModelClientResponse
 from ..observe import MetricAggregation, MetricQuery, Metrics, MetricWindow, RuntimeMetricsStatus
 from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
 from ..history import History
-from ..execution import ExecutionTreeEvent, ListExecutionRequest, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
+from ..execution import ExecutionTreeEvent, ListExecutionRequest, ModelInteractionItem, TaskModelProjection, ToolEffectApplied, ToolEffectFailed, ToolEffectNotApplied
 from ..session import CreateSessionRequest, ListSessionRequest
 from ..execution.stream import local_execution_stream
 from ..runtime import Runtime
@@ -110,9 +110,11 @@ def _wire(value: object) -> object:
         return result
     if is_dataclass(value) and not isinstance(value, type):
         result = {field.name: _wire(getattr(value, field.name)) for field in fields(value)}
+        if isinstance(value, ModelInteractionItem):
+            result["duration_ms"] = None if value.duration_ns is None else value.duration_ns / 1_000_000
         if isinstance(value, ToolProcessItem):
-            if value.elapsed_ms is None:
-                result.pop("elapsed_ms")
+            if value.duration_ms is None:
+                result.pop("duration_ms")
             if value.error_code is None:
                 result.pop("error_code")
             if value.error_message is None:
@@ -152,7 +154,7 @@ _CHAT_TEXT_FIELDS = _CHAT_STREAM_POSITION | {"text", "part_index", "part_start",
 _CHAT_STREAM_FIELDS = {
     "ASSISTANT_TEXT_DELTA": _CHAT_TEXT_FIELDS,
     "ASSISTANT_THINKING_DELTA": _CHAT_TEXT_FIELDS,
-    "ASSISTANT_PART_COMPLETED": _CHAT_STREAM_POSITION | {"part_index", "thinking_elapsed_ms"},
+    "ASSISTANT_PART_COMPLETED": _CHAT_STREAM_POSITION | {"part_index", "started_at", "duration_ms"},
     "MODEL_ATTEMPT_STARTED": _CHAT_STREAM_POSITION,
     "MODEL_ATTEMPT_FINISHED": _CHAT_STREAM_POSITION | {"status"},
     "MODEL_REQUEST_FINISHED": _CHAT_STREAM_POSITION | {"status"},
@@ -189,9 +191,11 @@ def _chat_frame(item: ExecutionTreeEvent) -> _ExecutionFrame | None:
         return None
     source = event.payload
     if event.event_type == "ASSISTANT_PART_COMPLETED":
-        elapsed = source.get("thinking_elapsed_ms")
+        elapsed = source.get("duration_ms", source.get("thinking_elapsed_ms"))
         if source.get("part_type") != "thinking" or type(elapsed) is not int or elapsed < 0:
             return None
+        if "duration_ms" not in source:
+            source = {**source, "duration_ms": elapsed}
     kind = _CHAT_DELTA_EVENTS.get(event.event_type)
     if kind:
         text = source.get("text")
@@ -303,9 +307,9 @@ def _native_turn_event_wire(
             if event_type == "progress":
                 if item["status"] == "RUNNING":
                     return None
-                fields = ("kind", "key", "status")
+                fields = ("kind", "key", "status", "started_at", "duration_ms")
             else:
-                fields = ("kind", "key", "tool_name", "status", "argument_preview", "elapsed_ms", "error_code")
+                fields = ("kind", "key", "tool_name", "status", "argument_preview", "started_at", "duration_ms", "error_code")
                 if local_tool_feedback:
                     fields += ("error_message",)
             frame["item"] = {key: item[key] for key in fields if item.get(key) is not None}

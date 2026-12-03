@@ -3,18 +3,18 @@
 
 """Direct responses retain content without weakening prepared-request records."""
 
-import hashlib
+import json
+from base64 import b64decode
 from dataclasses import FrozenInstanceError, fields, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
-from linktools.ai.core import canonical_json_bytes
 from linktools.ai.persistence._archive import PreparedArchive
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.model.messages import encode_model_messages
+from linktools.ai.model.messages import decode_model_messages, encode_model_messages
 from linktools.ai.persistence import Persistence, PersistenceStorage, PersistenceDomain
 from linktools.ai.core import ExecutionStatus
 from linktools.ai.persistence.codec import _decode_step_envelope, _encode_step_envelope
@@ -51,10 +51,11 @@ def test_request_shape_round_trips_without_classification_fields() -> None:
     direct = _record(2, direct=True)
     for record in (ordinary, direct):
         wire = _encode_step_envelope(record)
-        assert "is_direct_result" not in wire["value"]["payload"]["fields"]
+        fields = wire["value"]["payload"]["fields"]
+        assert "is_direct_result" not in fields
+        assert fields["duration_ns"] == 17
+        assert "duration_ms" not in fields
         assert _decode_step_envelope(wire) == record
-    ordinary_wire = _encode_step_envelope(ordinary)
-    assert hashlib.sha256(canonical_json_bytes(ordinary_wire)).hexdigest() == "2142ca8c5c2e8acdb55ee082b46da796ac8b22344f52afeeaa6647e70000e60e"
     # Both omitted request fields mean no observed preparation; a partial pair is invalid.
     for field in ("request_context", "request_envelope", "response_context"):
         wire = _encode_step_envelope(ordinary)
@@ -62,6 +63,31 @@ def test_request_shape_round_trips_without_classification_fields() -> None:
         with pytest.raises(AIError) as raised:
             _decode_step_envelope(wire)
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+
+
+def test_frozen_model_interaction_archive_remains_readable() -> None:
+    raw = Path(__file__).with_name("fixtures").joinpath("model_interaction_v1_golden.json").read_bytes()
+    record = _decode_step_envelope(json.loads(raw))
+    assert record.duration_ns == 17
+    assert record.request_context is not None
+    request, = decode_model_messages(b64decode(record.request_context.items[0].content.payload.value))
+    response, = decode_model_messages(b64decode(record.response_context.items[0].content.payload.value))
+    assert isinstance(request, ModelRequest) and request.parts[0].content == "request-1"
+    assert isinstance(response, ModelResponse) and response.parts[0].content == "response-1"
+
+
+def test_recorded_response_timing_round_trips() -> None:
+    if "request_timestamp" not in {field.name for field in fields(ModelResponse)}:
+        pytest.skip("installed SDK does not report response timing")
+    started = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    duration = timedelta(milliseconds=125)
+    response = ModelResponse(
+        parts=[TextPart("response")], request_timestamp=started,
+        timestamp=started + duration, duration=duration,
+    )
+    restored, = decode_model_messages(encode_model_messages((response,)))
+    assert restored.request_timestamp == started
+    assert restored.duration == duration
 
 
 @pytest.mark.parametrize("staged", (False, True))

@@ -184,7 +184,8 @@ async def test_finite_tree_replay_stops_at_captured_cutoffs_and_preserves_conten
     reader = _ExecutionReader()
     reader.root = replace(reader.root, event_seq=205)
     reader.child = replace(reader.child, event_seq=1)
-    payload = {"tool_name": "read_file", "arguments": {"path": "private.txt"}}
+    metadata = {"tool_name": "read_file", "argument_preview": "README.md"}
+    payload = {**metadata, "content": {"arguments": {"path": "private.txt"}}}
     events = _FiniteEvents({
         "root": tuple(ExecutionEvent("root", seq, ExecutionEventType.TOOL_CALL_STARTED.value, payload) for seq in range(1, 207)),
         "child": (ExecutionEvent("child", 1, ExecutionEventType.TOOL_CALL_STARTED.value, payload),),
@@ -202,7 +203,7 @@ async def test_finite_tree_replay_stops_at_captured_cutoffs_and_preserves_conten
     assert [(event.execution_id, event.event.durable_seq) for event in replayed] == [
         *(("root", seq) for seq in range(2, 206)), ("child", 1),
     ]
-    assert all(event.event.payload == (payload if include_content else {"tool_name": "read_file"}) for event in replayed)
+    assert all(event.event.payload == (payload if include_content else metadata) for event in replayed)
     assert replayed[-1].parent_execution_id == "root"
     assert replayed[-1].parent_invocation_id == "delegate-call"
     assert replayed[-1].depth == 1
