@@ -622,20 +622,20 @@ class AgentRunRecorder:
         await self.commit_history_boundary()
 
     async def record_tool_result_boundary(
-        self, part: ToolReturnPart, step_index: int, *, elapsed_ms: int | None = None,
+        self, part: ToolReturnPart, step_index: int, *, duration_ms: int | None = None,
         started_at: str | None = None,
     ) -> int | None:
         if self._is_interrupted_tool_placeholder(part):
-            elapsed_ms = None
-        elif elapsed_ms is not None:
-            timing = self._tool_timings.setdefault(part.tool_call_id, {"started_at": started_at, "duration_ms": elapsed_ms})
-            elapsed_ms = cast(int, timing["duration_ms"])
+            duration_ms = None
+        elif duration_ms is not None:
+            timing = self._tool_timings.setdefault(part.tool_call_id, {"started_at": started_at, "duration_ms": duration_ms})
+            duration_ms = cast(int, timing["duration_ms"])
         interrupted = await await_request_handoff(
             self._record_tool_result_boundary(part, step_index)
         )
         if interrupted:
             raise asyncio.CancelledError
-        return elapsed_ms
+        return duration_ms
 
     def _same_tool_call(self, previous: ToolCallPart, current: ToolCallPart) -> bool:
         return previous.tool_name == current.tool_name and previous.args_as_dict() == current.args_as_dict()

@@ -18,16 +18,13 @@ class ToolProcessItem:
     tool_name: str
     status: ToolProcessStatus
     position: tuple[int, int] | None = None
-    elapsed_ms: int | None = None
+    duration_ms: int | None = None
     error_code: ErrorCode | None = None
     argument_preview: str | None = None
     error_message: str | None = None
     started_at: str | None = None
     kind: Literal["tool"] = field(default="tool", init=False)
 
-    @property
-    def duration_ms(self) -> int | None:
-        return self.elapsed_ms
 
     @classmethod
     def from_notice(cls, row: Mapping[str, object]) -> "ToolProcessItem | None":
@@ -45,7 +42,7 @@ class ToolProcessItem:
             if type(message_seq) is not int or message_seq < 1 or type(part_index) is not int or part_index < 0:
                 return None
             position = (message_seq, part_index)
-        elapsed = row.get("duration_ms", row.get("elapsed_ms"))
+        elapsed = row.get("duration_ms")
         elapsed = elapsed if status != "RUNNING" and type(elapsed) is int and elapsed >= 0 else None
         start = row.get("started_at")
         preview = row.get("argument_preview")

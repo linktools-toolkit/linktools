@@ -894,7 +894,7 @@ def _project_turn_tool_process(messages: tuple[ModelMessage, ...]) -> tuple[Tool
                 reason = (ErrorCode.AUTHORIZATION_DENIED if part.outcome == "denied"
                           else ErrorCode.TOOL_RETRY_REQUIRED if part.outcome == "retried" else None)
                 calls[part.tool_call_id] = replace(
-                    call, status=status, elapsed_ms=elapsed, started_at=start,
+                    call, status=status, duration_ms=elapsed, started_at=start,
                     error_code=reason,
                     error_message=tool_error_message(part),
                 )

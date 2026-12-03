@@ -188,12 +188,8 @@ class SessionTurnItem:
     content: JsonValue
     tool_name: "str | None" = None
     tool_call_id: "str | None" = None
-    elapsed_ms: "int | None" = None
+    duration_ms: "int | None" = None
     started_at: "str | None" = None
-
-    @property
-    def duration_ms(self) -> "int | None":
-        return self.elapsed_ms
 
     def __post_init__(self) -> None:
         if self.ordinal < 1 or not self.item_kind:

@@ -1613,14 +1613,14 @@ class _RegenerableTurnRunner:
                     if item.status == "FAILED" and error_code is None:
                         error_code = ErrorCode.TOOL_EXECUTION_FAILED
                     item = replace(item, error_code=error_code, error_message=emission.live_error_message)
-                    notice: dict[str, JsonValue] = {**fields, "type": "tool", "item": {**asdict(item), "duration_ms": item.duration_ms}}
+                    notice: dict[str, JsonValue] = {**fields, "type": "tool", "item": asdict(item)}
                     if item.position is not None and isinstance(emission.payload, Mapping):
                         run, request = emission.payload.get("agent_run_seq"), emission.payload.get("tool_model_request_seq")
                         if type(run) is int and run > 0 and type(request) is int and request > 0:
                             notice["order"] = [run, request, item.position[1]]
                     log_turn_event("tool", turn_id=fields["turn_id"], generation=fields["generation"],
                                    status=item.status, error_code=None if error_code is None else error_code.value,
-                                   elapsed_ms=item.elapsed_ms,
+                                   elapsed_ms=item.duration_ms,
                                    message_seq=None if item.position is None else item.position[0],
                                    part_index=None if item.position is None else item.position[1])
                     self._publish(session_id, notice)
@@ -1634,7 +1634,7 @@ class _RegenerableTurnRunner:
                             and type(index) is int and index >= 0 and type(elapsed) is int and elapsed >= 0):
                         self._publish(session_id, {
                             **fields, "type": "thinking_completed", "model_key": key, "attempt": attempt,
-                            "part_index": index, "elapsed_ms": elapsed, "duration_ms": elapsed,
+                            "part_index": index, "duration_ms": elapsed,
                             "started_at": payload.get("started_at"),
                         })
                 elif isinstance(emission.payload, Mapping) and emission.event_type in {

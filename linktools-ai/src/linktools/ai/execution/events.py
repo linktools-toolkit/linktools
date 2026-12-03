@@ -82,7 +82,7 @@ _BOUNDARY_METADATA_FIELDS = {
             "tool_name",
             "tool_position",
             "tool_model_request_seq",
-            "tool_elapsed_ms", "duration_ms", "started_at",
+            "duration_ms", "started_at",
             "result_digest",
             "status",
             "error_code",
@@ -96,7 +96,7 @@ _BOUNDARY_METADATA_FIELDS = {
             "stream_attempt_seq",
             "part_index",
             "part_type",
-            "thinking_elapsed_ms", "duration_ms", "started_at",
+            "duration_ms", "started_at",
             "digest",
             "characters",
         }
@@ -125,11 +125,10 @@ def project_event_payload(
                   "stream_attempt_seq", "part_index", "part_start", "stream_truncated"}
         return {key: value for key, value in payload.items() if key in fields}
     legacy_duration_key = _LEGACY_DURATION_FIELDS.get(event_type)
-    if legacy_duration_key is not None and isinstance(payload, Mapping):
-        if "duration_ms" in payload:
-            payload = {**payload, legacy_duration_key: payload["duration_ms"]}
-        elif legacy_duration_key in payload:
-            payload = {**payload, "duration_ms": payload[legacy_duration_key]}
+    if legacy_duration_key is not None and isinstance(payload, Mapping) and legacy_duration_key in payload:
+        payload = dict(payload)
+        legacy_duration = payload.pop(legacy_duration_key)
+        payload.setdefault("duration_ms", legacy_duration)
     if include_content:
         return payload
     if event_type in {

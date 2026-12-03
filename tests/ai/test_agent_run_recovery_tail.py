@@ -36,7 +36,7 @@ async def test_timing_recovery_preserves_prior_durations_and_records_observed_st
     quick = ToolReturnPart("tool", "quick done", tool_call_id="quick")
     slow = ToolReturnPart("tool", "slow done", tool_call_id="slow")
     newest = ToolReturnPart("tool", "newest done", tool_call_id="newest")
-    await recorder.record_tool_result_boundary(newest, 1, elapsed_ms=0, started_at=start)
+    await recorder.record_tool_result_boundary(newest, 1, duration_ms=0, started_at=start)
     request = ModelRequest(run_id="run", parts=[quick, slow, newest], metadata={
         TOOL_ELAPSED_MS_METADATA_KEY: {"quick": 37, "slow": 71},
         TOOL_STARTED_AT_METADATA_KEY: {"quick": start},

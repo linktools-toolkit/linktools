@@ -1316,7 +1316,7 @@ async def test_chat_transport_uses_public_tool_progress_and_excludes_native_cont
     principal = Principal("runtime", "default")
     raw_marker = "NOT-FOR-CHAT"
     thinking = "  SDK thinking\n<literal text>  "
-    process = ToolProcessItem("tool:id", "lookup", "SUCCEEDED", (2, 1), elapsed_ms=19)
+    process = ToolProcessItem("tool:id", "lookup", "SUCCEEDED", (2, 1), duration_ms=19)
     now = datetime.now(timezone.utc)
 
     class History:
@@ -1394,8 +1394,8 @@ async def test_chat_transport_uses_public_tool_progress_and_excludes_native_cont
         assert turn["items"][1]["tool_call_id"] == "id"
         assert turn["items"][1]["tool_name"] is None
         assert turn["process"] == [{"kind": "tool", "key": "tool:id", "tool_name": "lookup",
-                                    "status": "SUCCEEDED", "position": [2, 1], "elapsed_ms": 19,
-                                    "started_at": None, "duration_ms": 19}]
+                                    "status": "SUCCEEDED", "position": [2, 1], "duration_ms": 19,
+                                    "started_at": None}]
         removed = await http.get("/api/executions/execution/events?view=chat")
         assert removed.status_code == 400
         assert removed.json()["error_code"] == "REQUEST_FIELD_INVALID"
@@ -1434,7 +1434,7 @@ async def test_chat_transport_uses_public_tool_progress_and_excludes_native_cont
     assert frames[1][1] == {"execution_id": "execution", "text": thinking}
     assert frames[2][1]["data"]["item"] == turn["process"][0]
     assert frames[2][1]["data"]["order"] == [1, 2, 1]
-    assert "elapsed_ms" not in frames[2][1]["data"]
+    assert "duration_ms" not in frames[2][1]["data"]
     assert frames[3][1] == {"execution_id": "execution", "text": "answer"}
     assert frames[-1][1]["data"]["status"] == "SUCCEEDED"
 
@@ -1572,7 +1572,7 @@ async def test_local_chat_streams_public_progress_then_reads_committed_turn_afte
                     thinking, assistant = terminal["items"]
                     assert thinking["item_kind"] == "thinking"
                     assert thinking["content"] == "provider-internal reasoning"
-                    assert type(thinking["elapsed_ms"]) is int and thinking["elapsed_ms"] >= 0
+                    assert type(thinking["duration_ms"]) is int and thinking["duration_ms"] >= 0
                     assert assistant["item_kind"] == "assistant"
                     assert not stream.done()
             finally:
@@ -1663,10 +1663,10 @@ async def test_chat_tool_positions_match_history_when_parallel_results_finish_ou
                         item = frame["item"]
                         assert item.get("argument_preview") is None
                         if item["status"] == "RUNNING":
-                            assert item.get("elapsed_ms") is None
+                            assert item.get("duration_ms") is None
                             started.append(item)
                         elif item["status"] == "SUCCEEDED":
-                            elapsed = item["elapsed_ms"]
+                            elapsed = item["duration_ms"]
                             assert type(elapsed) is int and elapsed >= 0
                             live_elapsed[item["key"]] = elapsed
                             finished.append(item)
@@ -1691,7 +1691,6 @@ async def test_chat_tool_positions_match_history_when_parallel_results_finish_ou
         saved = {item["key"]: tuple(item["position"]) for item in turn["process"]}
         assert {item["key"]: tuple(item["position"]) for item in started} == saved
         assert {item["key"]: tuple(item["position"]) for item in finished} == saved
-        assert {item["key"]: item["elapsed_ms"] for item in turn["process"]} == live_elapsed
         assert {item["key"]: item["duration_ms"] for item in turn["process"]} == live_elapsed
         assert {item["key"]: item["started_at"] for item in turn["process"]} == {
             item["key"]: item["started_at"] for item in started
@@ -1705,7 +1704,7 @@ async def test_chat_tool_positions_match_history_when_parallel_results_finish_ou
         restored = await http.get("/api/session", params={"session_id": "tools", "turn_id": turn_id})
         assert restored.status_code == 200, restored.text
         assert restored.json()["items"] == terminal["items"]
-        assert {item["key"]: item["elapsed_ms"] for item in restored.json()["process"]} == live_elapsed
+        assert {item["key"]: item["duration_ms"] for item in restored.json()["process"]} == live_elapsed
 
 
 @pytest.mark.asyncio
@@ -1753,8 +1752,8 @@ async def test_passive_session_tool_notice_requires_event_authorization(allowed:
     if allowed:
         assert "event: session_process" in response.text
         payload = next(json.loads(line[6:]) for line in response.text.splitlines()
-                       if line.startswith("data: ") and '"elapsed_ms"' in line)
-        assert payload["item"]["elapsed_ms"] == 42
+                       if line.startswith("data: ") and '"duration_ms"' in line)
+        assert payload["item"]["duration_ms"] == 42
     else:
         assert "session_process" not in response.text and "private" not in response.text
     assert '"active_execution_id": "external"' in response.text

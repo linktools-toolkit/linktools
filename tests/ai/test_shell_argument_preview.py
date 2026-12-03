@@ -55,7 +55,7 @@ async def test_native_shell_preview_keeps_short_arguments_and_bounds_long_comman
                 observed[payload["call_id"]] = payload.get("argument_preview")
             elif item.event.event_type == "TOOL_CALL_FINISHED":
                 payload = item.event.payload
-                duration = payload["tool_elapsed_ms"]
+                duration = payload["duration_ms"]
                 assert type(duration) is int and duration >= 0
                 elapsed[payload["call_id"]] = duration
 
@@ -73,7 +73,7 @@ async def test_native_shell_preview_keeps_short_arguments_and_bounds_long_comman
         turn = await runtime.history.session_turn("preview", execution.execution_id, principal=runtime.default_principal)
         assert {item.key.removeprefix("tool:"): item.argument_preview for item in turn.process} == expected
         assert set(elapsed) == set(expected)
-        assert {item.key.removeprefix("tool:"): item.elapsed_ms for item in turn.process} == elapsed
+        assert {item.key.removeprefix("tool:"): item.duration_ms for item in turn.process} == elapsed
         if trace_enabled:
             trace = await execution.model_interactions(include_content=True)
             tool, = trace.items[0].request["parameters"]["function_tools"]

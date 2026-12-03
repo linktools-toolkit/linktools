@@ -215,13 +215,13 @@ def test_default_boundary_metadata_keeps_locators_but_omits_unrequested_body(
     ("ASSISTANT_PART_COMPLETED", "thinking_elapsed_ms"),
 ])
 @pytest.mark.parametrize("include_content", [False, True])
-def test_event_timing_alias_is_derived_only_at_projection(kind, legacy, include_content):
+def test_event_timing_projects_only_the_current_field(kind, legacy, include_content):
     new = {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
-    expected = {**new, legacy: 7}
+    expected = new
     assert project_event_payload(kind, new, include_content=include_content) == expected
     assert project_event_payload(kind, {**new, legacy: 9}, include_content=include_content) == expected
     old = {legacy: 5}
-    assert project_event_payload(kind, old, include_content=include_content) == {**old, "duration_ms": 5}
+    assert project_event_payload(kind, old, include_content=include_content) == {"duration_ms": 5}
     assert new == {"started_at": "2026-01-01T00:00:00+00:00", "duration_ms": 7}
     assert old == {legacy: 5}
 

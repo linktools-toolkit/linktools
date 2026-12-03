@@ -1810,7 +1810,7 @@ def _event_stream_capability(
                 position["started_at"] = started[0]
             elif isinstance(event, FunctionToolResultEvent):
                 started = tool_started.pop(event.part.tool_call_id, None)
-                tool_elapsed_ms = None if started is None else (monotonic_ns() - started[1]) // 1_000_000
+                tool_duration_ms = None if started is None else (monotonic_ns() - started[1]) // 1_000_000
                 if started is not None:
                     position["started_at"] = started[0]
             emission = _map_event(event)
@@ -1855,11 +1855,11 @@ def _event_stream_capability(
             elif isinstance(event, FunctionToolCallEvent):
                 await recorder.record_tool_start(event.part, _ctx.run_step)
             elif isinstance(event, FunctionToolResultEvent):
-                elapsed_ms = await recorder.record_tool_result_boundary(
-                    event.part, _ctx.run_step, elapsed_ms=tool_elapsed_ms, started_at=started[0] if started else None,
+                duration_ms = await recorder.record_tool_result_boundary(
+                    event.part, _ctx.run_step, duration_ms=tool_duration_ms, started_at=started[0] if started else None,
                 )
-                if elapsed_ms is not None:
-                    position["duration_ms"] = elapsed_ms
+                if duration_ms is not None:
+                    position["duration_ms"] = duration_ms
             # Synthesized deltas for an already captured response have a
             # transcript message sequence, not a live preview coordinate.
             live_preview = isinstance(emission, LiveDelta) and "message_seq" not in position

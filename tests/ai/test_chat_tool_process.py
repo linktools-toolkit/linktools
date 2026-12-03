@@ -81,7 +81,7 @@ def test_terminal_tool_process_includes_known_reason_without_raw_diagnostic() ->
         "call_id": "a", "tool_name": "read_file", "status": "FAILED", "tool_elapsed_ms": 0,
         "error_code": "STORAGE_NOT_FOUND", "error": "a raw internal diagnostic",
     })
-    assert item == ToolProcessItem("tool:a", "read_file", "FAILED", elapsed_ms=0, error_code=ErrorCode.STORAGE_NOT_FOUND)
+    assert item == ToolProcessItem("tool:a", "read_file", "FAILED", duration_ms=0, error_code=ErrorCode.STORAGE_NOT_FOUND)
     assert item.duration_ms == 0
 
 

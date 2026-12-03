@@ -119,13 +119,11 @@ async def test_sql_web_conversation_uses_one_send_stream_and_history_contract(tm
                         assert frame.get("error_code") is None
                         assert thinking_timing is not None
                         assert set(thinking_timing) == {
-                            "type", "turn_id", "generation", "model_key", "attempt", "part_index", "elapsed_ms",
-                            "duration_ms", "started_at",
+                            "type", "turn_id", "generation", "model_key", "attempt", "part_index", "duration_ms", "started_at",
                         }
                         assert thinking_timing["model_key"] == "model:1:1"
                         assert thinking_timing["attempt"] == 1 and thinking_timing["part_index"] == 0
-                        assert isinstance(thinking_timing["elapsed_ms"], int) and thinking_timing["elapsed_ms"] >= 0
-                        assert thinking_timing["duration_ms"] == thinking_timing["elapsed_ms"]
+                        assert isinstance(thinking_timing["duration_ms"], int) and thinking_timing["duration_ms"] >= 0
                         assert thinking_timing["started_at"].endswith("+00:00")
                         assert seen.index("thinking_completed") < seen.index("terminal")
             finally:
@@ -292,16 +290,16 @@ def test_native_sse_projects_tool_updates_without_unused_or_empty_fields():
     live = _native_turn_event_wire({
         **scope, "type": "tool", "item": {
             "kind": "tool", "key": "tool:1", "tool_name": "lookup", "status": "SUCCEEDED",
-            "position": [2, 0], "elapsed_ms": 0, "argument_preview": None, "error_message": None,
+            "position": [2, 0], "duration_ms": 0, "argument_preview": None, "error_message": None,
         },
     })
     assert live == {
         "turn_id": "turn", "generation": 2, "type": "tool",
-        "item": {"kind": "tool", "key": "tool:1", "tool_name": "lookup", "status": "SUCCEEDED", "elapsed_ms": 0},
+        "item": {"kind": "tool", "key": "tool:1", "tool_name": "lookup", "status": "SUCCEEDED", "duration_ms": 0},
     }
     assert _sse_frame("turn", live, compact=True) == (
         b'event: turn\ndata: {"turn_id":"turn","generation":2,"type":"tool",'
-        b'"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","elapsed_ms":0}}\n\n'
+        b'"item":{"kind":"tool","key":"tool:1","tool_name":"lookup","status":"SUCCEEDED","duration_ms":0}}\n\n'
     )
     assert _native_turn_event_wire({
         **scope, "type": "progress", "item": {"kind": "model", "key": "model:1:2", "status": "RUNNING"},
