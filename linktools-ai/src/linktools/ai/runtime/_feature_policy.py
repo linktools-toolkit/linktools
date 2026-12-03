@@ -54,6 +54,29 @@ class _RuntimeFeaturePolicy:
                    and trace.commit.buffer is None
                    and not trace.record_http_bodies for trace in self._traces())
 
+    def for_native_session(self, *, stage_trace: bool) -> tuple[AbstractCapability[AgentContext[object]], ...]:
+        def select(capability: AbstractCapability[AgentContext[object]]) -> AbstractCapability[AgentContext[object]] | None:
+            # A native Session checkpoints in its own store. Do not bind the
+            # independent Execution's persistent capability-write authority.
+            if isinstance(capability, (StepPersistence, _StepPersistenceCapability, CapabilityPersistence)):
+                return None
+            if isinstance(capability, TraceCapability) and not stage_trace:
+                return None
+            if isinstance(capability, WrapperCapability):
+                wrapped = capability.wrapped.visit_and_replace(select)
+                if wrapped is None:
+                    return None
+                if wrapped is not capability.wrapped:
+                    rebound = copy(capability)
+                    rebound.wrapped = wrapped
+                    return rebound
+            return capability
+
+        return tuple(
+            selected for template in self.capabilities
+            if (selected := template.visit_and_replace(select)) is not None
+        )
+
 
 def _runtime_feature_policy(
     candidates: Sequence[CapabilityContribution[object]],
