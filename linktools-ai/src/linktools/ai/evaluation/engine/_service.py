@@ -1118,14 +1118,16 @@ class Evaluations:
             target_usage[item.trial.trial_id] = evidence.usage_complete
         scorer_usage = {scorer.slot_id: {item.trial.trial_id: True for item in trials} for scorer in record.manifest.scorers}
         for intent in record.intents:
-            if intent.scorer_slot_id is not None:
-                state = await self._graph_state(intent, principal)
-                if state is not None:
-                    revisions[f"graph:{state.graph_id}"] = state.event_seq
-                    blocked |= state.status is TaskStatus.RECOVERY_REQUIRED
-                    summary = await self._history.graph_usage(state.graph_id, principal=principal)
-                    _, complete = await self._model_usage(summary, principal)
-                    scorer_usage[intent.scorer_slot_id][intent.trial.trial_id] = complete
+            if intent.scorer_slot_id is None or not intent.confirmed:
+                continue
+            state = await self._engine_owner.inspect(intent.submission.graph.graph_id, principal=principal)
+            if state is None:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            revisions[f"graph:{state.graph_id}"] = state.event_seq
+            blocked |= state.status is TaskStatus.RECOVERY_REQUIRED
+            summary = await self._history.graph_usage(state.graph_id, principal=principal)
+            _, complete = await self._model_usage(summary, principal)
+            scorer_usage[intent.scorer_slot_id][intent.trial.trial_id] = complete
         cutoff = EvaluationReadCutoff(experiment_id, record.manifest_digest, revisions,
             score_selections=tuple(ScoreSelection(scorer.slot_id, dimension.name, experiment_id)
                 for scorer in record.manifest.scorers for dimension in scorer.dimensions),
@@ -1962,10 +1964,14 @@ class Evaluations:
             "evidence": evidence.ref.to_mapping(), "score": request.score.to_mapping()})
         decision = EvaluationHumanDecision(intent.slot_id, uuid.uuid4().hex, principal, _now(), digest,
                                            request.idempotency_key, request.score)
-        header = await self._task_repositories.tasks.get_header(
-            intent.submission.graph.graph_id, tenant_id=principal.tenant_id)
-        native = (None if header is None else
-                  await self._read_graph(intent.submission.graph.graph_id, principal=principal))
+        graph_id = intent.submission.graph.graph_id
+        # A decision can be reserved before the scorer graph is published.
+        header = await self._task_repositories.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        native = None
+        if header is not None:
+            native = await self._engine_owner.inspect(graph_id, principal=principal)
+            if native is None:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         terminal = native is not None and (native.status in _TERMINAL or any(
             node.node_id == "score" and node.status in _TERMINAL for node in native.node_states))
         def reserve(value: EvaluationRecord) -> EvaluationRecord:

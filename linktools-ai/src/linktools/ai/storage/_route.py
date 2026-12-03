@@ -37,6 +37,7 @@ class StorageRoute:
     _path: "Path | None"
     _engine: "AsyncEngine | None"
     _exclusive_writer: bool
+    _wal: bool
     _cache: "CacheBackend | None" = field(compare=False, hash=False, repr=False)
 
     def __init__(self, *args: object, **kwargs: object) -> None:
@@ -52,6 +53,7 @@ class StorageRoute:
         engine: "AsyncEngine | None" = None,
         cache: "CacheBackend | None" = None,
         exclusive_writer: bool = False,
+        wal: bool = False,
     ) -> "StorageRoute":
         value = object.__new__(cls)
         object.__setattr__(value, "_kind", kind)
@@ -60,6 +62,7 @@ class StorageRoute:
         object.__setattr__(value, "_engine", engine)
         object.__setattr__(value, "_cache", cache)
         object.__setattr__(value, "_exclusive_writer", exclusive_writer)
+        object.__setattr__(value, "_wal", wal)
         value._validate()
         return value
 
@@ -68,6 +71,8 @@ class StorageRoute:
             raise TypeError("exclusive_writer must be a bool")
         if self._exclusive_writer and self._kind is not _StorageBackendKind.SQLITE:
             raise ValueError("exclusive_writer requires a local SQLite route")
+        if not isinstance(self._wal, bool):
+            raise TypeError("wal must be a bool")
         if self._cache is not None and not all(
             callable(getattr(self._cache, name, None)) for name in ("get", "put", "delete")
         ):
@@ -117,6 +122,11 @@ class StorageRoute:
         return self._exclusive_writer
 
     @property
+    def wal(self) -> bool:
+        """Enable WAL when provisioning a new same-host SQLite file."""
+        return self._wal
+
+    @property
     def cache(self) -> "CacheBackend | None":
         """Borrowed hot-read cache, independent of persistence identity."""
         return self._cache
@@ -126,7 +136,7 @@ class StorageRoute:
         return type(self)._create(
             kind=self._kind, retention=self._retention, path=self._path,
             engine=self._engine, cache=cache,
-            exclusive_writer=self._exclusive_writer,
+            exclusive_writer=self._exclusive_writer, wal=self._wal,
         )
 
     @classmethod
@@ -139,13 +149,15 @@ class StorageRoute:
 
     @classmethod
     def sqlite(
-        cls, path: "str | Path", *, cache: "CacheBackend | None" = None, exclusive_writer: bool = False,
+        cls, path: "str | Path", *, cache: "CacheBackend | None" = None,
+        exclusive_writer: bool = False, wal: bool = False,
     ) -> "StorageRoute":
+        """Request a file route; WAL requires local storage shared only by this host."""
         if not isinstance(path, (str, Path)) or not str(path).strip() or str(path).strip() == ":memory:":
             raise ValueError("StorageRoute.sqlite requires a filesystem path")
         normalized = _normalize_path(path)
         return cls._create(kind=_StorageBackendKind.SQLITE, retention=StorageRetentionMode.DURABLE,
-                           path=normalized, cache=cache, exclusive_writer=exclusive_writer)
+                           path=normalized, cache=cache, exclusive_writer=exclusive_writer, wal=wal)
 
     @classmethod
     def sql(cls, engine: "AsyncEngine", *, cache: "CacheBackend | None" = None) -> "StorageRoute":

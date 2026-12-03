@@ -39,8 +39,6 @@ from ..workspace import (
 )
 from ..inputs import ExecutionContextArchive
 from ._feature_policy import _runtime_feature_policy
-from ._capabilities import runtime_feature_leaves
-from ..capability import TraceCapability
 from ._agent_executor import (
     AgentExecutor,
     _AgentRunScope,
@@ -1236,10 +1234,7 @@ class LocalExecutionBackend:
         # Trace cannot publish against a pending owner that has no source row.
         # Until promotion, the pending terminal commit owns the entire Trace prefix.
         if execution.durable_trace:
-            trace_commit = next((
-                leaf.commit for feature in policy.capabilities for leaf in runtime_feature_leaves(feature)
-                if isinstance(leaf, TraceCapability)
-            ), None)
+            trace_commit = policy.trace_commit
             if (trace_commit is None or trace_commit.mode != "terminal"
                     or self._execution_buffer is None and trace_commit.buffer is None):
                 return None
@@ -2602,9 +2597,7 @@ class LocalExecutionBackend:
                 or execution.durable_trace and not runner._observes_turn_trace(binding)):
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
         policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
-        if any(leaf.commit.mode == "terminal" or leaf.commit.buffer is not None or leaf.record_http_bodies
-               for feature in policy.capabilities for leaf in runtime_feature_leaves(feature)
-               if isinstance(leaf, TraceCapability)):
+        if not policy.supports_shared_trace_commit:
             # Native Step and Trace must publish through the shared synchronous
             # boundary, not an independently sealed buffer.
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)

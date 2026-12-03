@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Resolve current host capability declarations without owning their resources."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from copy import copy
 from dataclasses import dataclass
 
@@ -14,6 +14,7 @@ from ..capability import (
     MemoryCapability, SessionCapability,
     ToolResponseFixture, ToolResponsesCapability, TraceCapability,
 )
+from ..core import CommitPolicy
 from ..errors import AIError, ErrorCode
 from ..persistence.capabilities import CapabilityPersistence
 from ._step_capability import _StepPersistenceCapability
@@ -35,10 +36,46 @@ class _RuntimeFeaturePolicy:
         return any(isinstance(leaf, (StepPersistence, _StepPersistenceCapability))
                    for item in self.capabilities for leaf in runtime_feature_leaves(item))
 
+    def _traces(self) -> Iterator[TraceCapability[object]]:
+        return (leaf for item in self.capabilities for leaf in runtime_feature_leaves(item)
+                if isinstance(leaf, TraceCapability))
+
     @property
     def durable_trace(self) -> bool:
-        return any(isinstance(leaf, TraceCapability)
-                   for item in self.capabilities for leaf in runtime_feature_leaves(item))
+        return next(self._traces(), None) is not None
+
+    @property
+    def trace_commit(self) -> CommitPolicy | None:
+        return next((trace.commit for trace in self._traces()), None)
+
+    @property
+    def supports_shared_trace_commit(self) -> bool:
+        return all(trace.commit.mode != "terminal"
+                   and trace.commit.buffer is None
+                   and not trace.record_http_bodies for trace in self._traces())
+
+    def for_native_session(self, *, stage_trace: bool) -> tuple[AbstractCapability[AgentContext[object]], ...]:
+        def select(capability: AbstractCapability[AgentContext[object]]) -> AbstractCapability[AgentContext[object]] | None:
+            # A native Session checkpoints in its own store. Do not bind the
+            # independent Execution's persistent capability-write authority.
+            if isinstance(capability, (StepPersistence, _StepPersistenceCapability, CapabilityPersistence)):
+                return None
+            if isinstance(capability, TraceCapability) and not stage_trace:
+                return None
+            if isinstance(capability, WrapperCapability):
+                wrapped = capability.wrapped.visit_and_replace(select)
+                if wrapped is None:
+                    return None
+                if wrapped is not capability.wrapped:
+                    rebound = copy(capability)
+                    rebound.wrapped = wrapped
+                    return rebound
+            return capability
+
+        return tuple(
+            selected for template in self.capabilities
+            if (selected := template.visit_and_replace(select)) is not None
+        )
 
 
 def _runtime_feature_policy(

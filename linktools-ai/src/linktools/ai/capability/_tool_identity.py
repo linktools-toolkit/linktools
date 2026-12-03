@@ -9,7 +9,7 @@ from pydantic_ai.tools import RunContext
 from ..core import Principal
 from ..errors import AIError, ErrorCode
 from ._context import AgentContext
-from ._persistence import TraceCapability
+from ._run_callbacks import RunCallbackScope
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,10 +39,10 @@ class ToolCallIdentity:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "tool_invocation_identity", "reason": "incomplete_run_or_tool_identity",
             })
-        trace = ctx.capabilities.get(TraceCapability.id)
+        scope = ctx.capabilities.get(RunCallbackScope.id)
         sequence = (
-            trace.model_request_seq_for_tool_call(ctx.tool_call_id)
-            if isinstance(trace, TraceCapability) else None
+            scope.callbacks.tool_request_sequence(ctx.tool_call_id)
+            if isinstance(scope, RunCallbackScope) else None
         )
         return cls(
             namespace=ctx.deps.namespace,

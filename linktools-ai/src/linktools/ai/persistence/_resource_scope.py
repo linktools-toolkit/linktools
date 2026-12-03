@@ -4,6 +4,7 @@
 
 import asyncio
 import os
+import sqlite3
 import tempfile
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -149,11 +150,14 @@ class StorageResourceScope:
                     await asyncio.to_thread(route.path.parent.mkdir, parents=True, exist_ok=True)
                     async with FilesystemMutationLock(route.path.with_name(route.path.name + ".init.lock")):
                         if not route.path.exists():
+                            if len({requests[index].route.wal for index in indices}) != 1:
+                                raise ValueError("SQLite routes for the same new file must agree on wal")
                             local = route.exclusive_writer
                             if local:
                                 await context.acquire_local_sqlite(route.path)
                             await _provision_sqlite_database(
-                                route.path, metadata, register_cleanup=self._close_actions.append, local=local,
+                                route.path, metadata, register_cleanup=self._close_actions.append,
+                                local=local, wal=route.wal,
                             )
                         elif route.exclusive_writer:
                             if not await context.is_local_sqlite_source(route.path):
@@ -189,7 +193,14 @@ async def _provision_sqlite_database(
     path: Path, metadata: "MetaData", *,
     register_cleanup: Callable[[Callable[[], Awaitable[None]]], None],
     local: bool = False,
+    wal: bool = False,
 ) -> None:
+    if wal and sqlite3.sqlite_version_info < (3, 51, 3):
+        raise AIError(
+            ErrorCode.STORAGE_CAPABILITY_MISSING, "WAL provisioning requires SQLite 3.51.3 or newer",
+            safe_details={"phase": "sqlite_initial_publish", "reason": "sqlite_wal_version_unsupported",
+                          "sqlite_version": sqlite3.sqlite_version},
+        )
     descriptor, name = tempfile.mkstemp(
         prefix=f".{path.name}.init-",
         suffix=".db",
@@ -211,6 +222,16 @@ async def _provision_sqlite_database(
             await connection.run_sync(metadata.create_all)
             if local:
                 await connection.exec_driver_sql(f"PRAGMA main.application_id={SqlStorageContext.LOCAL_SQLITE_APPLICATION_ID}")
+        if wal:
+            async with context.read_connection("sqlite_initial_publish") as connection:
+                mode = (await context.run_statement(
+                    connection.exec_driver_sql("PRAGMA journal_mode=WAL"),
+                )).scalar_one()
+                if mode != "wal":
+                    raise AIError(
+                        ErrorCode.STORAGE_CAPABILITY_MISSING,
+                        safe_details={"phase": "sqlite_initial_publish", "reason": "sqlite_wal_not_enabled"},
+                    )
         await context.close()
         _ensure_sqlite_database_is_self_contained(temporary)
         await await_stream_cleanup(asyncio.to_thread(_sync_file, temporary), None)

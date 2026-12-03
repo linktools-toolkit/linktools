@@ -16,7 +16,7 @@ from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 from linktools.ai.asset import AssetKey, AssetVersionRef
-from linktools.ai.capability import AgentContext, ReferencedInputsCapability, ToolResultsCapability
+from linktools.ai.capability import AgentContext, ReferencedInputsCapability, ToolResultsCapability, TraceCapability
 from linktools.ai.core import ExecutionStatus, service_principal
 from linktools.ai.model import ReferencedContent
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -37,7 +37,10 @@ _REF = ReferencedContent(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy", ("none", "replay_safe"))
 @pytest.mark.parametrize("wrapped", ("direct", "wrapper", "combined"))
-async def test_two_concurrent_runs_use_their_initialized_instance_through_close(policy: str, wrapped: str) -> None:
+@pytest.mark.parametrize("trace", [False, True])
+async def test_two_concurrent_runs_use_their_initialized_instance_through_close(
+    policy: str, wrapped: str, trace: bool,
+) -> None:
     events = []
     arrived = 0
     both = asyncio.Event()
@@ -91,6 +94,7 @@ async def test_two_concurrent_runs_use_their_initialized_instance_through_close(
                 assert self.ready and self.run == context.execution_id and content.ref == _REF.ref
                 assert content.origin.execution_id == self.run
                 assert content.origin.tool_call_id == "same-call"
+                assert content.origin.model_request_seq == (1 if trace else None)
                 events.append(("source.load", self.run, id(self)))
                 return _BODY
             super().__init__(load)
@@ -134,6 +138,8 @@ async def test_two_concurrent_runs_use_their_initialized_instance_through_close(
         return "original"
 
     features = RuntimeFeatures("run-lifecycle")
+    if trace:
+        features.capability(TraceCapability(), scope="runtime")
     features.model("default", Binding())
     features.tool(inspect, effect_policy=policy)
     project, source = Project(), Source()

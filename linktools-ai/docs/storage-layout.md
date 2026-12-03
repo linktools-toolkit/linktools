@@ -6,6 +6,21 @@ ObjectStore. Real files and typed binary attachments use ObjectStore references.
 Asset versions, transcript attachment references and frozen input captures keep
 their own retention semantics; changing physical placement does not remove them.
 
+## Local SQLite journal mode
+
+For a database on a local filesystem whose connections all run on the same
+host, use `PersistenceStorage.from_root(root, wal=True)` (or
+`PersistenceStorage.sqlite(path, wal=True)`) to create new files in WAL mode.
+Provisioning requires SQLite 3.51.3 or newer for this option. It configures the
+temporary database after schema commit, closes it, and uses the ordinary
+atomic publication path. Existing databases keep their present journal mode,
+including when reopened with the option enabled. Read-only and externally
+managed SQL connections do not change the mode.
+
+WAL lets readers keep their snapshot without blocking ordinary writer commits;
+it does not make concurrent writes independent. Archive a live database with
+SQLite's backup API, not by copying its main file or removing its sidecars.
+
 ## Body encoding
 
 Native message bodies use `ai_messages.message` as raw or zlib-compressed

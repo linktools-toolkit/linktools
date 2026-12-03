@@ -21,7 +21,7 @@ from pydantic_ai.messages import BinaryContent, ModelMessage, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from linktools.ai.runtime import RuntimeFeatures
-from linktools.ai.core import JsonValue, TaskStatus
+from linktools.ai.core import AuthorizationAction, JsonValue, TaskStatus, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.evaluation import (
     CandidateSlotRef, CandidateSpec, CaseRef, CaseSpec, ComparisonSpec, DatasetRef,
@@ -288,12 +288,25 @@ async def test_accepted_human_decision_is_consumed_after_deferred_input_becomes_
             pending = (await run.scores()).items[0]
             request = HumanScoreRequest(pending.trial.trial_id, "human", pending.evidence_ref,
                                        ScoreBundle(dimensions={"exact_match": 1.0}), "decision")
+            authorize = TenantAuthorizationPolicy.authorize
+            current_task = asyncio.current_task()
+
+            async def deny_unpublished_graph(policy, principal, action, resource):
+                if (stage == "before_graph" and asyncio.current_task() is current_task
+                        and action is AuthorizationAction.TASK_READ
+                        and resource.id == pending.scorer_graph.graph_id
+                        and resource.owner_principal_id is None):
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                await authorize(policy, principal, action, resource)
+
             try:
-                assert (await run.submit_human_score(request)).status == "pending"
-                assert (await run.submit_human_score(request)).status == "pending"
-                with pytest.raises(AIError) as raised:
-                    await run.submit_human_score(replace(request, score=ScoreBundle(dimensions={"exact_match": 0.0})))
-                assert raised.value.code is ErrorCode.IDEMPOTENCY_CONFLICT
+                with monkeypatch.context() as patch:
+                    patch.setattr(TenantAuthorizationPolicy, "authorize", deny_unpublished_graph)
+                    assert (await run.submit_human_score(request)).status == "pending"
+                    assert (await run.submit_human_score(request)).status == "pending"
+                    with pytest.raises(AIError) as raised:
+                        await run.submit_human_score(replace(request, score=ScoreBundle(dimensions={"exact_match": 0.0})))
+                    assert raised.value.code is ErrorCode.IDEMPOTENCY_CONFLICT
             finally:
                 release.set()
             assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
@@ -458,7 +471,9 @@ async def test_concurrent_deferred_inputs_do_not_accept_a_conflicting_value(
 
 
 @pytest.mark.asyncio
-async def test_new_human_decision_rejects_native_cancellation_before_reconciliation(tmp_path: Path) -> None:
+async def test_new_human_decision_rejects_native_cancellation_before_reconciliation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     target = Task("semantics.cancelled-human-target", echo, effect_policy="none")
     scorer = ScorerSpec("human", TaskRef.deferred_input(), (DIMENSION,))
     async with (
@@ -496,9 +511,56 @@ async def test_new_human_decision_rejects_native_cancellation_before_reconciliat
             run = await evaluations.get(experiment_id, principal=PRINCIPAL)
             graph = await engine.get(pending.scorer_graph.graph_id, principal=PRINCIPAL)
             assert (await graph.cancel(idempotency_key="native-cancel")).status is TaskStatus.CANCELLED
+            request = HumanScoreRequest(pending.trial.trial_id, "human", pending.evidence_ref,
+                ScoreBundle(dimensions={"exact_match": 1.0}), "too-late")
+            scorer_graph_id = pending.scorer_graph.graph_id
+            authorize = TenantAuthorizationPolicy.authorize
+
+            async def deny_scorer_read(policy, principal, action, resource):
+                if action is AuthorizationAction.TASK_READ and resource.id == scorer_graph_id:
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                await authorize(policy, principal, action, resource)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(TenantAuthorizationPolicy, "authorize", deny_scorer_read)
+                with pytest.raises(AIError) as denied:
+                    await run.submit_human_score(request)
+                assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
+
+            repository = type(persistence_454.task.tasks)
+            original_header = repository.get_header
+            current_task = asyncio.current_task()
+            seen = False
+
+            async def disappear(store, graph_id, **kwargs):
+                nonlocal seen
+                if graph_id == scorer_graph_id and asyncio.current_task() is current_task:
+                    if seen:
+                        return None
+                    seen = True
+                return await original_header(store, graph_id, **kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(repository, "get_header", disappear)
+                with pytest.raises(AIError) as denied:
+                    await run.submit_human_score(request)
+                assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
+
+            original_graph = repository.get_graph
+            original_state = repository.graph_state
+
+            async def read_graph(store, graph_id, **kwargs):
+                assert graph_id != pending.scorer_graph.graph_id, "human score eligibility must not hydrate the graph"
+                return await original_graph(store, graph_id, **kwargs)
+
+            async def read_state(store, graph_id, **kwargs):
+                assert graph_id != pending.scorer_graph.graph_id, "human score eligibility only uses status"
+                return await original_state(store, graph_id, **kwargs)
+
+            monkeypatch.setattr(repository, "get_graph", read_graph)
+            monkeypatch.setattr(repository, "graph_state", read_state)
             with pytest.raises(AIError) as raised:
-                await run.submit_human_score(HumanScoreRequest(pending.trial.trial_id, "human", pending.evidence_ref,
-                    ScoreBundle(dimensions={"exact_match": 1.0}), "too-late"))
+                await run.submit_human_score(request)
             assert raised.value.code is ErrorCode.TASK_NOT_READY
             record = await persistence_454.evaluation.records.get(experiment_id, tenant_id=PRINCIPAL.tenant_id)
             assert not record.human_decisions

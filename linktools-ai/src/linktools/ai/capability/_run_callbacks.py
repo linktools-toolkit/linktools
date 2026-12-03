@@ -35,6 +35,14 @@ class RunCallbacks:
         self._tools: dict[str, list[ToolResultsCapability[Any]]] = {}
         self._inputs: dict[CapabilityRef, tuple[AbstractCapability[Any], ReferencedInputsCapability[Any]]] = {}
         self.context: RunContext[Any] | None = None
+        self._tool_request_sequence: Callable[[str], int | None] | None = None
+
+    def bind_tool_request_sequence(self, lookup: Callable[[str], int | None]) -> None:
+        self._tool_request_sequence = lookup
+
+    def tool_request_sequence(self, call_id: str) -> int | None:
+        lookup = self._tool_request_sequence
+        return None if lookup is None else lookup(call_id)
 
     @contextmanager
     def tool_scope(self, call_id: str, processor: ToolResultsCapability[Any]) -> Iterator[None]:
@@ -80,7 +88,9 @@ class RunCallbacks:
 
 
 class RunCallbackScope(AbstractCapability[Any]):
-    """Expose the current native request context without retaining its messages."""
+    """Expose this run's callbacks without retaining its messages."""
+
+    id = "linktools.ai.runtime-callback-scope"
 
     def __init__(self, callbacks: RunCallbacks) -> None:
         self.callbacks = callbacks

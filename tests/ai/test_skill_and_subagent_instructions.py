@@ -87,6 +87,7 @@ async def test_skill_catalog_defers_instruction_bodies_until_requested() -> None
     )
     instructions = capability.get_instructions()
     assert instructions is not None
+    assert "Available skills (`skill_id`:" in instructions
     assert "load_skill" in instructions
     assert "added or edited" not in instructions
     assert instructions.index("- a:") < instructions.index("- z:")

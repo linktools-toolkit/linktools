@@ -229,3 +229,70 @@ async def test_initial_publication_link_failure_never_falls_back_to_overwrite(
     assert caught.value is failure
     assert not target.exists()
     assert not tuple(tmp_path.glob(".*.init-*"))
+
+
+@pytest.mark.asyncio
+async def test_wal_option_does_not_touch_an_existing_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import closing
+
+    from linktools.ai.persistence import Persistence, PersistenceStorage
+
+    storage = PersistenceStorage.from_root(tmp_path)
+    async with Persistence.open("old-runtime", storage=storage):
+        pass
+    path = tmp_path / "runtime.db"
+    original = path.read_bytes()
+    # Neither the requested profile nor an older linked SQLite may gate
+    # opening an existing database.
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 46, 1))
+    async with Persistence.open("old-runtime", storage=PersistenceStorage.from_root(tmp_path, wal=True)):
+        pass
+    assert path.read_bytes() == original
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sqlite3.sqlite_version_info < (3, 51, 3), reason="WAL provisioning requires patched SQLite")
+async def test_new_wal_database_does_not_block_a_commit_during_a_reader(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from linktools.ai.persistence import Persistence, PersistenceStorage
+
+    storage = PersistenceStorage.from_root(tmp_path, wal=True)
+    async with Persistence.open("new-runtime", storage=storage):
+        path = tmp_path / "runtime.db"
+        with closing(sqlite3.connect(path, timeout=0)) as writer, closing(sqlite3.connect(path)) as reader:
+            assert writer.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+            writer.execute("CREATE TABLE wal_probe (value INTEGER NOT NULL)")
+            writer.execute("INSERT INTO wal_probe VALUES (1)")
+            writer.commit()
+            reader.execute("BEGIN")
+            assert reader.execute("SELECT value FROM wal_probe").fetchone() == (1,)
+            writer.execute("UPDATE wal_probe SET value = 2")
+            writer.commit()
+            assert reader.execute("SELECT value FROM wal_probe").fetchone() == (1,)
+            reader.rollback()
+            with closing(sqlite3.connect(tmp_path / "backup.db")) as backup:
+                reader.backup(backup)
+                assert backup.execute("SELECT value FROM wal_probe").fetchone() == (2,)
+    assert not tuple(tmp_path.glob(".*.init-*"))
+    # The mode is native to the file, not a per-runtime setting.
+    async with Persistence.open("new-runtime", storage=PersistenceStorage.from_root(tmp_path), read_only=True):
+        with closing(sqlite3.connect(path)) as connection:
+            assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+@pytest.mark.asyncio
+async def test_new_wal_database_is_not_published_by_an_unpatched_sqlite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.errors import AIError, ErrorCode
+    from linktools.ai.persistence import Persistence, PersistenceStorage
+
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 46, 1))
+    with pytest.raises(AIError) as caught:
+        async with Persistence.open("blocked-runtime", storage=PersistenceStorage.from_root(tmp_path, wal=True)):
+            pytest.fail("unpatched SQLite opened a new WAL database")
+    assert caught.value.code is ErrorCode.STORAGE_CAPABILITY_MISSING
+    assert caught.value.safe_details["reason"] == "sqlite_wal_version_unsupported"
+    assert not (tmp_path / "runtime.db").exists()
+    assert not tuple(tmp_path.glob(".*.init-*"))

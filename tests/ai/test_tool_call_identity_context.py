@@ -158,14 +158,16 @@ async def test_restored_deferred_call_keeps_originating_request_sequence() -> No
         )
         restored = AgentRunRecorder(store, execution_id="child", agent_run_id="run")
         await restored.register_agent_run(run)
-        trace = TraceCapability().bind(
-            AbstractCapability(), model_request_seq=restored.model_request_seq_for_tool_call,
-        )
+        from linktools.ai.capability._run_callbacks import RunCallbacks, RunCallbackScope
+
+        callbacks = RunCallbacks()
+        callbacks.bind_tool_request_sequence(restored.model_request_seq_for_tool_call)
+        scope = RunCallbackScope(callbacks)
         ctx = replace(
             _native(_deps()), tool_call_id="deferred", tool_call_approved=True,
-            tool_call_metadata={"model_request_seq": 1000}, capabilities={trace.id: trace},
+            tool_call_metadata={"model_request_seq": 1000}, capabilities={scope.id: scope},
         )
-        assert TraceCapability.for_context(ctx) is trace
+        assert ToolCallIdentity.from_context(replace(ctx, capabilities={})).model_request_seq is None
         assert ToolCallIdentity.from_context(ctx).model_request_seq == 7
         assert ToolCallIdentity.from_context(replace(ctx, run_step=100, retry=3)).model_request_seq == 7
         assert ToolCallIdentity.from_context(replace(ctx, tool_call_id="uncaptured")).model_request_seq is None

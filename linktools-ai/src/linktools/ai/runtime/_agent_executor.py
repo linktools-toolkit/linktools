@@ -91,7 +91,6 @@ from ..capability import (
     tool_plan_safe_from_metadata,
     validate_tool_metadata,
     FileSystemCapability,
-    TraceCapability,
     MemoryCapability,
     ShellCapability,
     tool_effect_policy_from_metadata,
@@ -120,7 +119,6 @@ from ..workspace import (
     Workspace,
 )
 
-from ._step_capability import _StepPersistenceCapability
 from ._budget import RunBudgetContext, RunBudgetCapability
 from ._current_toolsets import create_business_toolset, create_current_toolset
 from ._tool_metrics import ToolMetricContext
@@ -134,7 +132,6 @@ from ._compaction import CompactionPolicy
 from ..inputs import CanonicalUserInput
 from ..observe.journal import ModelRequestJournal
 from pydantic_ai_harness.memory import MemoryStore
-from pydantic_ai_harness.step_persistence import StepPersistence
 from ._metric_capability import ModelObservationCapability
 from ..capability.planning import PlanningStore
 from ._harness import (
@@ -142,7 +139,6 @@ from ._harness import (
     FallbackProviderModel,
 )
 from ..capability.steps import AtomicStepPersistence, StepBoundaryCapabilities
-from ..persistence.capabilities import CapabilityPersistence
 from ..model.messages import session_compaction_summaries, without_history_system_prompts
 from ._repository_instructions import _RepositoryInstructionCapability
 from ._tool import RuntimeToolOperationBridge, ToolOperationBridge
@@ -943,31 +939,9 @@ class AgentExecutor:
                         next_model_request_seq=interaction_high_water + 1,
                     )
                     if scope.regenerable or scope.canonical_step is not None:
-                        stage_session_trace = scope.stage_session_trace
-
-                        def select_session_capability(
-                            capability: AbstractCapability[AgentContext[object]],
-                        ) -> AbstractCapability[AgentContext[object]] | None:
-                            if isinstance(capability, (StepPersistence, _StepPersistenceCapability, CapabilityPersistence)):
-                                # A native Session uses its own checkpoint and cannot lend an
-                                # independent Execution's durable capability-write authority.
-                                return None
-                            if isinstance(capability, TraceCapability) and not stage_session_trace:
-                                return None
-                            if isinstance(capability, WrapperCapability):
-                                wrapped = capability.wrapped.visit_and_replace(select_session_capability)
-                                if wrapped is None:
-                                    return None
-                                if wrapped is not capability.wrapped:
-                                    rebound = copy(capability)
-                                    rebound.wrapped = wrapped
-                                    return rebound
-                            return capability
-
-                        runtime_capabilities = tuple(
-                            selected for template in _runtime_feature_policy(compiled_agent.runtime_contributions).capabilities
-                            if (selected := template.visit_and_replace(select_session_capability)) is not None
-                        )
+                        runtime_capabilities = _runtime_feature_policy(
+                            compiled_agent.runtime_contributions,
+                        ).for_native_session(stage_trace=scope.stage_session_trace)
                         if scope.canonical_step is not None:
                             runtime_capabilities = (*runtime_capabilities, scope.canonical_step)
                     else:
@@ -1673,6 +1647,7 @@ async def _materialize_agent(
         model_journal=model_journal,
         model_request_recorder=model_observation.record_external_model_request,
         recorder=run_recorder,
+        callbacks=callbacks,
         stage_session_trace=scope.stage_session_trace,
         budget=scope.budget,
     )

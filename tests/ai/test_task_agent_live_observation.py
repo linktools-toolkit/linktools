@@ -127,7 +127,7 @@ async def test_graph_observes_tools_before_models_finish_and_replays_after_reope
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["task", "agent", "child", "durable"])
-async def test_watch_routes_preserve_authorization_cursor_readiness_and_close(route):
+async def test_watch_routes_preserve_authorization_cursor_readiness_and_close(route, monkeypatch):
     from types import SimpleNamespace
     from linktools.ai.core import Principal
     from linktools.ai.errors import AIError, ErrorCode
@@ -158,9 +158,17 @@ async def test_watch_routes_preserve_authorization_cursor_readiness_and_close(ro
 
     async with Persistence.open("routing", storage=PersistenceStorage.in_memory()) as persistence:
         async with TaskEngine.open(persistence=persistence) as engine:
-            engine._execution_reads = SimpleNamespace(inspect=inspect)
+            async def inspect_agent(execution_id, *, principal):
+                view = await inspect(execution_id, principal=principal)
+                # A graph view can bind another producer while the current
+                # observation's authorized producer is inspecting the source.
+                engine._agent_execution_ports["execution" if route == "agent" else "root"] = replacement
+                return view
+
+            monkeypatch.setattr(engine._execution_service, "inspect", inspect)
             engine._tree_streamer = SimpleNamespace(stream=watch("task-owner"))
-            port = SimpleNamespace(watch_tree=watch("agent-owner"))
+            port = SimpleNamespace(inspect=inspect_agent, watch_tree=watch("agent-owner"))
+            replacement = SimpleNamespace(inspect=inspect, watch_tree=watch("replacement-owner"))
             if route in {"agent", "task"}:
                 engine._agent_execution_ports["execution"] = port
             elif route == "child":
@@ -174,6 +182,7 @@ async def test_watch_routes_preserve_authorization_cursor_readiness_and_close(ro
                                                   after_event_seqs=cursor, include_content=True, ready=ready)
             owner = "agent-owner" if route in {"agent", "child"} else "task-owner"
             assert await anext(stream) == owner
+            assert calls[1:-1] == [("authorize", "execution", principal)] * (2 if owner == "agent-owner" else 1)
             assert ready.is_set()
             assert calls[-1] == (owner, "execution", {
                 "principal": principal, "after_event_seqs": cursor, "include_content": True, "ready": ready,

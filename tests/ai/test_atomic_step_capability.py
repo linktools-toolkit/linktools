@@ -25,7 +25,7 @@ from pydantic_ai_harness.step_persistence import (
 )
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from linktools.ai.capability.steps import AtomicStepPersistence
+from linktools.ai.capability.steps import AtomicStepPersistence, StepBoundaryCapabilities
 from linktools.ai.persistence import SqlStepStore
 from linktools.ai.runtime._step_store import RuntimeStepStore
 
@@ -561,6 +561,33 @@ async def test_model_leaf_commits_final_context_after_hooks_and_model_wrappers(
     finally:
         await store.close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_model_leaf_orders_against_resolved_wrapper_type() -> None:
+    from pydantic_ai import RunContext
+    from pydantic_ai.capabilities import AbstractCapability
+    from pydantic_ai.models.test import TestModel
+    from pydantic_ai.usage import RunUsage
+
+    class ResolvedWrapper(AbstractCapability):
+        def get_wrapper_model(self, model):
+            return model
+
+    class WrapperDeclaration(ResolvedWrapper):
+        async def for_run(self, ctx):
+            return ResolvedWrapper()
+
+    step = AtomicStepPersistence(run_id="run", agent_name="agent")
+    declared = StepBoundaryCapabilities([step, WrapperDeclaration()])
+    ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), root_capability=declared)
+    assert (await step.for_run(ctx)).get_ordering().wrapped_by == (WrapperDeclaration,)
+
+    resolved = await declared.for_run(ctx)
+    capabilities = []
+    resolved.apply(capabilities.append)
+    assert [capability.get_ordering().wrapped_by for capability in capabilities
+            if isinstance(capability, AtomicStepPersistence)] == [(ResolvedWrapper,)]
 
 
 @pytest.mark.asyncio
