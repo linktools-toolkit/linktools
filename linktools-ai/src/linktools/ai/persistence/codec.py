@@ -1294,27 +1294,11 @@ def _encode_v1_model_interaction(
 ) -> Mapping[str, JsonValue]:
     if not isinstance(value, ModelInteractionRecord):
         raise TypeError("V1 model_interaction encoder received the wrong type")
-    values = {
+    return {
         field.name: _encode_domain(getattr(value, field.name), codec, persisted=persisted)
         for field in fields(value)
-        if field.name != "duration_ns" and (field.name != "stream_attempts" or value.stream_attempts is not None)
+        if field.name != "stream_attempts" or value.stream_attempts is not None
     }
-    values["duration_ms"] = None if value.duration_ns is None else value.duration_ns / 1_000_000
-    return values
-
-
-def _decode_v1_model_interaction(
-    raw: Mapping[str, object], codec: "_VersionCodec", persisted: bool,
-) -> ModelInteractionRecord:
-    if "duration_ms" in raw:
-        if "duration_ns" in raw:
-            raise ValueError("model interaction has competing duration fields")
-        milliseconds = raw["duration_ms"]
-        payload = {key: value for key, value in raw.items() if key != "duration_ms"}
-        decoded = _decode_domain(milliseconds, float | None, codec, persisted=persisted)
-        payload["duration_ns"] = None if decoded is None else round(cast(float, decoded) * 1_000_000)
-        raw = payload
-    return cast(ModelInteractionRecord, _decode_dataclass_fields(raw, ModelInteractionRecord, codec, persisted=persisted))
 
 
 _V1_DATACLASS_ENCODERS: Mapping[str, DataclassEncoder] = MappingProxyType(
@@ -1335,7 +1319,6 @@ _V1_DATACLASS_ENCODERS: Mapping[str, DataclassEncoder] = MappingProxyType(
 )
 _V1_DATACLASS_DECODERS: Mapping[str, DataclassDecoder] = MappingProxyType(
     {
-        "model_interaction": _decode_v1_model_interaction,
         "object_ref": _decode_v1_object_ref,
         "stored_payload": _decode_v1_stored_payload,
         "stored_user_input": _decode_v1_stored_user_input,

@@ -15,7 +15,7 @@ from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.runtime._run_hooks import AgentRunCapture
 from linktools.ai.runtime._conversation_service import ConversationService
 from linktools.ai.runtime._persistence_services import TraceService
-from linktools.ai.observe.journal import DURATION_MS_METADATA_KEY, trace_duration_ns
+from linktools.ai.observe.journal import DURATION_NS_METADATA_KEY
 from linktools.ai.persistence.runs import StagingAgentRunStore
 
 
@@ -48,8 +48,7 @@ async def test_reused_trace_declaration_keeps_interleaved_tool_durations_per_run
         events = await store.list_events(agent_run_id=identity)
         finished = [event for event in events if event.event_type == "TOOL_CALL_SUCCEEDED"]
         assert len(finished) == 1
-        assert DURATION_MS_METADATA_KEY in finished[0].metadata
-        durations.append(trace_duration_ns(finished[0].metadata))
+        durations.append(int(finished[0].metadata[DURATION_NS_METADATA_KEY]))
     assert durations == [20, 30]
 
 

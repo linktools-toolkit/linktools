@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from time import monotonic_ns
@@ -21,32 +21,6 @@ MODEL_REQUEST_SEQ_METADATA_KEY = "linktools.ai.model_request_seq"
 OUTPUT_RETRY_INDEX_METADATA_KEY = "linktools.ai.output_retry_index"
 OBSERVATION_ID_METADATA_KEY = "linktools.ai.observation_id"
 DURATION_NS_METADATA_KEY = "linktools.ai.duration_ns"
-DURATION_MS_METADATA_KEY = "linktools.ai.duration_ms"
-
-
-def duration_ms_text(duration_ns: int) -> str:
-    """Step metadata uses strings; preserve the full measured resolution."""
-    whole, fraction = divmod(duration_ns, 1_000_000)
-    return f"{whole}.{fraction:06d}".rstrip("0").rstrip(".")
-
-
-def trace_duration_ns(metadata: Mapping[str, str]) -> int | None:
-    value = metadata.get(DURATION_MS_METADATA_KEY)
-    if value is None:
-        legacy = metadata.get(DURATION_NS_METADATA_KEY)
-        if legacy is None:
-            return None
-        if not legacy.isascii() or not legacy.isdigit():
-            raise ValueError("trace duration is invalid")
-        return int(legacy)
-    whole, dot, fraction = value.partition(".")
-    if (not whole.isascii() or not whole.isdigit()
-            or dot and (not fraction.isascii() or not fraction.isdigit() or len(fraction) > 6)):
-        raise ValueError("trace duration is invalid")
-    return int(whole) * 1_000_000 + (int(fraction.ljust(6, "0")) if dot else 0)
-
-
-
 MODEL_USAGE_INPUT_METADATA_KEY = "linktools.ai.model_usage.input_tokens"
 MODEL_USAGE_OUTPUT_METADATA_KEY = "linktools.ai.model_usage.output_tokens"
 MODEL_USAGE_CACHE_READ_METADATA_KEY = "linktools.ai.model_usage.cache_read_tokens"
@@ -78,7 +52,7 @@ class ModelRequestFact:
         if self.output_retry_index is not None:
             values[OUTPUT_RETRY_INDEX_METADATA_KEY] = str(self.output_retry_index)
         if self.duration_ns is not None:
-            values[DURATION_MS_METADATA_KEY] = duration_ms_text(self.duration_ns)
+            values[DURATION_NS_METADATA_KEY] = str(self.duration_ns)
         return values
 
 
@@ -207,7 +181,7 @@ async def await_request_handoff(awaitable: Awaitable[None]) -> bool:
 
 __all__ = [
     "await_request_handoff",
-    "DURATION_NS_METADATA_KEY", "DURATION_MS_METADATA_KEY", "duration_ms_text", "trace_duration_ns",
+    "DURATION_NS_METADATA_KEY",
     "MODEL_USAGE_CACHE_READ_METADATA_KEY",
     "MODEL_USAGE_CACHE_WRITE_METADATA_KEY",
     "MODEL_USAGE_INPUT_METADATA_KEY",

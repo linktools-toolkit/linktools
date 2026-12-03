@@ -20,7 +20,7 @@ from pydantic_ai.tools import RunContext as PydanticRunContext
 from ..capability import AgentContext
 from ..errors import AIError, ErrorCode
 from ..observe.journal import (
-    DURATION_MS_METADATA_KEY, duration_ms_text,
+    DURATION_NS_METADATA_KEY,
     MODEL_REQUEST_SEQ_METADATA_KEY,
     await_request_handoff,
 )
@@ -172,7 +172,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
                 safe_details={"phase": "tool_timing", "reason": "completion_without_tool_start"},
             )
         metadata = self._tool_request_metadata(call.tool_call_id)
-        metadata[DURATION_MS_METADATA_KEY] = duration_ms_text(max(0, monotonic_ns() - started_ns))
+        metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
         self._bound_capture().recorder.remember_tool_execution(
             call.tool_call_id,
             metadata=metadata,
@@ -197,7 +197,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
                 safe_details={"phase": "tool_timing", "reason": "failure_without_tool_start"},
             ) from error
         metadata = self._tool_request_metadata(call.tool_call_id)
-        metadata[DURATION_MS_METADATA_KEY] = duration_ms_text(max(0, monotonic_ns() - started_ns))
+        metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
         if isinstance(error, AIError):
             metadata[TOOL_ERROR_CODE_METADATA_KEY] = error.code.value
 

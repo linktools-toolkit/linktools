@@ -35,7 +35,7 @@ from ..model import ModelClientRequest, ModelStreamAttempt
 from ..persistence import MessageArchive, MessageSnapshot
 from ..persistence.runs import StagedTranscript
 from ..observe.journal import (
-    DURATION_MS_METADATA_KEY,
+    DURATION_NS_METADATA_KEY,
     MODEL_REQUEST_SEQ_METADATA_KEY,
     REPLAYED_TOOL_CALL_INDICES_METADATA_KEY,
     MESSAGE_SEQ_METADATA_KEY,
@@ -47,8 +47,8 @@ from ..observe.journal import (
     await_request_handoff,
 )
 from ..model.messages import (
-    THINKING_ELAPSED_MS_METADATA_KEY, THINKING_TIMING_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
-    TOOL_ELAPSED_MS_METADATA_KEY, TOOL_TIMING_METADATA_KEY, freeze_model_messages, message_part_timing,
+    THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
+    TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, freeze_model_messages, message_part_timing,
     model_response_usage,
 )
 from ._run_context import RunContextProjection
@@ -449,28 +449,25 @@ class AgentRunRecorder:
 
     @staticmethod
     def _attach_part_timings(
-        message: ModelMessage, current: str, legacy: str, measured: dict[str, dict[str, JsonValue]],
+        message: ModelMessage, duration_key: str, start_key: str, measured: dict[str, dict[str, JsonValue]],
     ) -> None:
-        metadata = message.metadata or {}
-        if not measured and legacy not in metadata:
+        if not measured:
             return
-        stored = metadata.get(current)
-        timings = dict(stored) if isinstance(stored, Mapping) else {}
-        durations = metadata.get(legacy)
-        if isinstance(durations, Mapping):
-            for key in durations.keys() - timings.keys() - measured.keys():
-                _, duration = message_part_timing(message, key)
-                if duration is not None:
-                    timings[key] = {"started_at": None, "duration_ms": duration}
-        timings.update(measured)
-        metadata = {key: value for key, value in metadata.items() if key != legacy}
-        if timings:
-            metadata[current] = timings
-        # Preserve the SDK message used for the native checkpoint as well as Trace.
-        message.metadata = metadata or None
+        metadata = dict(message.metadata or {})
+        durations = metadata.get(duration_key)
+        metadata[duration_key] = {
+            **(durations if isinstance(durations, Mapping) else {}),
+            **{key: timing["duration_ms"] for key, timing in measured.items()},
+        }
+        observed = {key: timing["started_at"] for key, timing in measured.items() if timing["started_at"] is not None}
+        if observed:
+            starts = metadata.get(start_key)
+            metadata[start_key] = {**(starts if isinstance(starts, Mapping) else {}), **observed}
+        # The SDK retains this message for both the native checkpoint and the transcript.
+        message.metadata = metadata
 
     def _attach_tool_timings(self, request: ModelRequest) -> None:
-        if not self._tool_timings and TOOL_ELAPSED_MS_METADATA_KEY not in (request.metadata or {}):
+        if not self._tool_timings:
             return
         timings = {
             part.tool_call_id: self._tool_timings[part.tool_call_id]
@@ -478,7 +475,7 @@ class AgentRunRecorder:
             if (isinstance(part, ToolReturnPart) and part.tool_call_id in self._tool_timings
                 and not self._is_interrupted_tool_placeholder(part))
         }
-        self._attach_part_timings(request, TOOL_TIMING_METADATA_KEY, TOOL_ELAPSED_MS_METADATA_KEY, timings)
+        self._attach_part_timings(request, TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, timings)
 
     def append_transcript_message(self, message: ModelMessage) -> ModelMessage:
         if isinstance(message, ModelRequest):
@@ -914,7 +911,7 @@ class AgentRunRecorder:
             for index, part in enumerate(response.parts)
             if (measurement := self._thinking_elapsed.get(index)) is not None and measurement[0] == part
         }
-        self._attach_part_timings(response, THINKING_TIMING_METADATA_KEY, THINKING_ELAPSED_MS_METADATA_KEY, elapsed)
+        self._attach_part_timings(response, THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY, elapsed)
         if previews or TOOL_ARGUMENT_PREVIEWS_METADATA_KEY in (response.metadata or {}):
             metadata = dict(response.metadata or {})
             if previews:
@@ -1008,7 +1005,7 @@ class AgentRunRecorder:
                 metadata[REPLAYED_TOOL_CALL_INDICES_METADATA_KEY] = json.dumps(replayed_indices)
             metadata[MESSAGE_SEQ_METADATA_KEY] = str(message_index + 1)
         if not include_observation:
-            metadata.pop(DURATION_MS_METADATA_KEY, None)
+            metadata.pop(DURATION_NS_METADATA_KEY, None)
         if usage is None and response is not None:
             usage = model_response_usage(response)
         if usage is not None:
