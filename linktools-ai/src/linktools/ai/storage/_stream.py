@@ -149,8 +149,9 @@ class InMemoryStreamBackend:
                     return StreamBatch(records, gap=gap, sealed=sealed)
                 changed = stream.changed
             try:
-                await asyncio.wait_for(changed.wait(), timeout=remaining)
-            except asyncio.TimeoutError:
+                async with asyncio.timeout_at(deadline):
+                    await changed.wait()
+            except TimeoutError:
                 pass
 
     async def _write(
