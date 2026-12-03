@@ -14,6 +14,7 @@ from ..capability import (
     MemoryCapability, SessionCapability,
     ToolResponseFixture, ToolResponsesCapability, TraceCapability,
 )
+from ..core import CommitPolicy
 from ..errors import AIError, ErrorCode
 from ..persistence.capabilities import CapabilityPersistence
 from ._step_capability import _StepPersistenceCapability
@@ -29,6 +30,7 @@ class _RuntimeFeaturePolicy:
     tool_responses: ToolResponseFixture | None
     capability_revisions: dict[str, int]
     capability_ids: tuple[str, ...]
+    traces: tuple[TraceCapability[object], ...]
 
     @property
     def restart_checkpoints(self) -> bool:
@@ -37,8 +39,17 @@ class _RuntimeFeaturePolicy:
 
     @property
     def durable_trace(self) -> bool:
-        return any(isinstance(leaf, TraceCapability)
-                   for item in self.capabilities for leaf in runtime_feature_leaves(item))
+        return bool(self.traces)
+
+    @property
+    def trace_commit(self) -> CommitPolicy | None:
+        return self.traces[0].commit if self.traces else None
+
+    @property
+    def supports_shared_trace_commit(self) -> bool:
+        return all(trace.commit.mode != "terminal"
+                   and trace.commit.buffer is None
+                   and not trace.record_http_bodies for trace in self.traces)
 
 
 def _runtime_feature_policy(
@@ -156,4 +167,5 @@ def _runtime_feature_policy(
     return _RuntimeFeaturePolicy(
         runtime_capabilities, session_capability,
         memory_scope, tool_responses, capability_revisions, tuple(capability_revisions),
+        tuple(capability for capability in captured_capabilities if isinstance(capability, TraceCapability)),
     )
