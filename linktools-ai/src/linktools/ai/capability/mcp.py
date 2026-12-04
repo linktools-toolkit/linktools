@@ -4,6 +4,7 @@
 
 import asyncio
 import json
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import replace
 from types import TracebackType
@@ -80,14 +81,7 @@ class MCPToolset(SDKMCPToolset[object]):
                 # remain with the server, unlike broken references within this schema.
                 return
             except JsonSchemaValidationError as error:
-                schema_path = tuple(error.absolute_schema_path)
-                field = next((schema_path[index + 1] for index, item in enumerate(schema_path[:-1])
-                              if item == "properties"), None)
-                location = f" field {json.dumps(str(field)[:80])}" if field is not None else ""
-                raise ToolCallRetry(
-                    f"MCP tool arguments{location} violate the {error.validator} schema constraint. "
-                    "Check the tool schema, correct the argument fields and types, and retry."
-                ) from None
+                raise ToolCallRetry(_argument_feedback(error)) from None
 
         return replace(tool, args_validator_func=validate_arguments)
 
@@ -152,6 +146,66 @@ class MCPToolset(SDKMCPToolset[object]):
                     self._cleanup_error = cleanup_error
         if self._cleanup_error is not None:
             raise self._cleanup_error
+
+
+def _argument_feedback(error: JsonSchemaValidationError) -> str:
+    # Instance paths contain caller-supplied map keys. Only declared properties
+    # and array positions can be copied into model-visible retry feedback.
+    path = deque(error.absolute_path)
+    schema_path = deque(tuple(error.absolute_schema_path)[:-1])
+    location = ""
+    dynamic = None
+    while schema_path:
+        keyword = schema_path.popleft()
+        if keyword in {"additionalProperties", "patternProperties", "propertyNames"}:
+            dynamic = keyword
+            break
+        if keyword == "properties" and schema_path:
+            field = schema_path.popleft()
+            if not path or path[0] != field:
+                break
+            path.popleft()
+            location = _argument_field(location, field)
+        elif keyword in {"items", "prefixItems", "additionalItems"}:
+            if schema_path and isinstance(schema_path[0], int):
+                schema_path.popleft()
+            if not path or not isinstance(path[0], int):
+                break
+            location += f"[{path.popleft()}]"
+        elif keyword in {"allOf", "anyOf", "oneOf", "dependentSchemas", "dependencies"} and schema_path:
+            schema_path.popleft()
+        elif keyword not in {"if", "then", "else", "not", "$ref", "$dynamicRef"}:
+            break
+
+    if dynamic == "propertyNames":
+        correction = "Use property names accepted by the tool schema."
+    elif dynamic is not None or path:
+        correction = "Correct the entries according to the tool schema."
+        if dynamic is not None and error.validator == "type":
+            correction += f" The rejected value must match type {json.dumps(error.validator_value)}."
+    elif error.validator == "required":
+        missing = [name for name in error.validator_value if name not in error.instance]
+        if len(missing) == 1:
+            location = _argument_field(location, missing[0])
+            correction = "Provide this required field."
+        else:
+            correction = f"Provide the required fields {json.dumps(missing)}."
+    elif error.validator == "type":
+        correction = f"Use type {json.dumps(error.validator_value)}."
+    elif error.validator == "enum":
+        correction = "Choose one of the values listed in the tool schema."
+    elif error.validator in {"additionalProperties", "unevaluatedProperties"}:
+        correction = "Remove fields not accepted by the tool schema."
+    else:
+        correction = "Correct this argument according to the tool schema."
+    at = f" at {location}" if location else ""
+    return f"MCP tool arguments{at} violate the {error.validator} schema constraint. {correction} Retry."
+
+
+def _argument_field(location: str, field: str) -> str:
+    if field.isidentifier():
+        return f"{location}.{field}" if location else field
+    return f"{location}[{json.dumps(field)}]"
 
 
 def _raise_cleanup_failure(
