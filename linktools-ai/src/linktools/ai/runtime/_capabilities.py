@@ -140,9 +140,12 @@ async def compose_platform_capabilities(
     )
     if isinstance(run_store, RuntimeAgentRunStore):
         guarantees = run_store.execution_persistence(agent_run_id, declared=guarantees)
+    conversation, restart_checkpoints, durable_trace = guarantees
+    if isinstance(run_store, RuntimeAgentRunStore):
         run_store.bind_execution_persistence(
-            agent_run_id, conversation=guarantees[0], restart_checkpoints=guarantees[1], durable_trace=guarantees[2],
+            agent_run_id, conversation=conversation, restart_checkpoints=restart_checkpoints, durable_trace=durable_trace,
         )
+
     async def require_active_producer() -> None:
         if isinstance(run_store, RuntimeAgentRunStore):
             await run_store.require_active_producer(agent_run_id)
@@ -184,9 +187,10 @@ async def compose_platform_capabilities(
         producer_guard=require_active_producer,
     )
     capabilities.append(persistence)
-    bound_types: set[type[object]] = set()
+    trace_bound = False
 
     def bind(capability: AbstractCapability[None]) -> AbstractCapability[None] | None:
+        nonlocal trace_bound
         if isinstance(capability, WrapperCapability):
             wrapped = capability.wrapped.visit_and_replace(bind)
             if wrapped is None:
@@ -208,9 +212,8 @@ async def compose_platform_capabilities(
                 raise TypeError("bind_persistence must preserve the SDK capability type")
             return bound
         if isinstance(capability, StepPersistence):
-            if not guarantees[1]:
+            if not restart_checkpoints:
                 return None
-            bound_types.add(StepPersistence)
             persistence.metadata = {**capability.metadata, **persistence.metadata}
             capability = AtomicStepPersistence.adapt(capability)
             native_metadata = {
@@ -247,35 +250,32 @@ async def compose_platform_capabilities(
                 agent_name=agent_id,
                 metadata=native_metadata, run_registration=registration,
             )
-        for enabled, feature, service in ((guarantees[2], TraceCapability, TraceService),):
-            if isinstance(capability, feature):
-                if stage_session_trace:
-                    bound_types.add(feature)
-                    # Transport capture would buffer full HTTP bodies before the observer limit.
-                    return capability.without_http_bodies().bind(service(persistence, canonical_lifecycle=True))
-                if not enabled:
-                    return None
-                bound_types.add(feature)
-                if isinstance(capability, TraceCapability) and isinstance(run_store, RuntimeAgentRunStore):
-                    run_store.trace_persistence.configure(
-                        agent_run_id, buffer=capability.commit.buffer,
-                        terminal=capability.commit.mode == "terminal",
-                        batch_size=capability.commit.batch_size or DEFAULT_TRACE_BATCH_SIZE,
-                        flush_interval=capability.commit.flush_interval or DEFAULT_TRACE_FLUSH_INTERVAL,
-                    )
-                return capability.bind(service(persistence), flush=flush_trace)
+        if isinstance(capability, TraceCapability):
+            if not (stage_session_trace or durable_trace):
+                return None
+            trace_bound = True
+            if stage_session_trace:
+                # Transport capture would buffer full HTTP bodies before the observer limit.
+                return capability.without_http_bodies().bind(TraceService(persistence, canonical_lifecycle=True))
+            if isinstance(run_store, RuntimeAgentRunStore):
+                run_store.trace_persistence.configure(
+                    agent_run_id, buffer=capability.commit.buffer,
+                    terminal=capability.commit.mode == "terminal",
+                    batch_size=capability.commit.batch_size or DEFAULT_TRACE_BATCH_SIZE,
+                    flush_interval=capability.commit.flush_interval or DEFAULT_TRACE_FLUSH_INTERVAL,
+                )
+            return capability.bind(TraceService(persistence), flush=flush_trace)
         return capability
 
     for template in runtime_capabilities:
         bound = template.visit_and_replace(bind)
         if bound is not None:
             capabilities.append(bound)
-    if guarantees[0]:
+    if conversation:
         capabilities.append(ConversationService(persistence))
-    for enabled, feature, service in ((guarantees[2], TraceCapability, TraceService),):
-        if enabled and feature not in bound_types:
-            capabilities.append(feature().bind(service(persistence), flush=flush_trace))
-    if callbacks is not None and (guarantees[2] or TraceCapability in bound_types):
+    if durable_trace and not trace_bound:
+        capabilities.append(TraceCapability().bind(TraceService(persistence), flush=flush_trace))
+    if callbacks is not None and (durable_trace or trace_bound):
         callbacks.bind_tool_request_sequence(run_recorder.model_request_seq_for_tool_call)
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
