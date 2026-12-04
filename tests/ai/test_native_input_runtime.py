@@ -61,6 +61,8 @@ async def test_input_reference_preserves_complete_accepted_value(tmp_path: Path,
         assert (await repository.get_fresh("execution", tenant_id="tenant")).stored_user_input == original
     async with Persistence.open("native-result", tenant_id="tenant", storage=config, read_only=True) as state:
         assert (await state.execution.executions.get_fresh("execution", tenant_id="tenant")).stored_user_input == original
+        projection = await state.execution.executions.get_attachment_input("execution", tenant_id="tenant")
+        assert projection is not None and projection[2] == original
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@
 
 import json
 from collections import Counter
+from typing import Literal
 from weakref import ref
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
@@ -941,17 +942,16 @@ class ExecutionContent:
             )
 
     async def read_payloads(self, records: Sequence[StoredRecord], *,
-                            reserve: Callable[[int], None] | None = None, result_only: bool = False,
-                            native_only: bool = False,
+                            reserve: Callable[[int], None] | None = None,
+                            projection: Literal["input", "result"] | None = None, native_only: bool = False,
                             reserve_native: Callable[[int], None] | None = None) -> dict[tuple[str, str, str] | NativeTextReference | NativeUserInputReference, StoredPayload | StoredUserInput | PendingToolContinuation | RecoveryTerminalHandoff | ResultRecord | Mapping]:
-        native_references = []
-        for record in records:
-            for path, payload in _payloads(record):
-                if result_only and path not in {("result",), ("result", "fields", "output")}:
-                    continue
-                reference = native_user_input_reference(payload) or native_text_reference(payload)
-                if reference is not None:
-                    native_references.append(reference)
+        projection_paths = (("stored_user_input",),) if projection == "input" else (("result",), ("result", "fields", "output"))
+        slots = [payload for record in records for path, payload in _payloads(record)
+                 if projection is None or path in projection_paths]
+        native_references = [
+            reference for payload in slots
+            if (reference := native_user_input_reference(payload) or native_text_reference(payload)) is not None
+        ]
         native_values = {}
         if native_references:
             archive = await self._archive()
@@ -986,10 +986,8 @@ class ExecutionContent:
             # The writer compares only fixed Native values. Unrelated immutable
             # templates and pending tool arguments are not consumed here.
             return native_values
-        references = [reference for record in records for path, payload in _payloads(record)
-                      if (not result_only or path in {("result",), ("result", "fields", "output")})
-                      if (reference := payload_reference(payload)) is not None]
-        if not result_only:
+        references = [reference for payload in slots if (reference := payload_reference(payload)) is not None]
+        if projection is None:
             native_values.update(await self.pending_operations(records))
         if not references:
             return native_values

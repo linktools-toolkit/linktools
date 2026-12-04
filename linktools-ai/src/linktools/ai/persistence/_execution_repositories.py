@@ -26,10 +26,11 @@ from ..core import (
     ResourceRef,
 )
 from ..errors import AIError, ErrorCode
+from ..model import StoredUserInput
 from ..storage import ObjectRef
 from ..task import TaskBindingContract
 from ..execution import ExecutionMetadataRecord, ExecutionControlRecord, ExecutionResultRecord, ExecutionRetentionRecord, ExecutionTimelineRecord, ExecutionView
-from .codec import execution_prepared_handoff, decode_execution_observation, decode_execution_event_control, decode_execution_membership, pending_operation_reference, decode_execution_producer_authority, runtime_policy_reference, binding_reference, execution_payload_slots, native_user_input_reference, native_text_reference, decode_execution_metadata, decode_execution_control, decode_execution_retention, encode_envelope, encode_domain, decode_execution_producer_control, decode_execution_timeline, decode_execution_header, decode_execution_view, decode_envelope, decode_execution_content
+from .codec import decode_execution_attachment_input, execution_prepared_handoff, decode_execution_observation, decode_execution_event_control, decode_execution_membership, pending_operation_reference, decode_execution_producer_authority, runtime_policy_reference, binding_reference, execution_payload_slots, native_user_input_reference, native_text_reference, decode_execution_metadata, decode_execution_control, decode_execution_retention, encode_envelope, encode_domain, decode_execution_producer_control, decode_execution_timeline, decode_execution_header, decode_execution_view, decode_envelope, decode_execution_content
 from ._archive import ContentArchive, PreparedArchive
 from ._execution_content import _ContentReadRequired
 from ._budget import BudgetRepositoryImpl
@@ -361,7 +362,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 (record,), result=True, terminal_details=True)
             metadata = decode_execution_metadata(record.data, tenant_id=tenant_id)
             if read_result and metadata.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-                payloads = await self._execution_content.read_payloads((record,), result_only=True)
+                payloads = await self._execution_content.read_payloads((record,), projection="result")
                 metadata = replace(metadata, result_record=decode_execution_content(record.data, payloads, result=True))
             return metadata
         from ._memory import InMemoryStateStore
@@ -385,7 +386,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             self._decode_header(record, execution_id)
             record, = await self._execution_content.expand_policies((record,))
             record, = await self._execution_content.expand_terminal_details((record,))
-            payloads = await self._execution_content.read_payloads((record,), result_only=True)
+            payloads = await self._execution_content.read_payloads((record,), projection="result")
             return decode_execution_content(record.data, payloads, result=True)
         return await self.read_content(read)
 
@@ -461,6 +462,24 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             self._decode_header(record, execution_id)
             record, = await self._execution_content.expand_policies((record,))
             return decode_execution_observation(record.data)
+        return await self.read_content(read)
+
+    async def get_attachment_input(
+        self, execution_id: str, *, tenant_id: str,
+    ) -> tuple[ExecutionObservationRecord, bool, StoredUserInput] | None:
+        """Capture actual input and observation fields in the same owner snapshot."""
+        if tenant_id != self._tenant_id:
+            return None
+        key = self._key("execution", (execution_id,))
+        async def read(_group: object) -> tuple[ExecutionObservationRecord, bool, StoredUserInput] | None:
+            await self._execution_content.prefetch_projection_owners((key,), bindings=True, input_body=True)
+            record = await self._store.read_record(key)
+            if record is None:
+                return None
+            self._decode_header(record, execution_id)
+            payloads = await self._execution_content.read_payloads((record,), projection="input")
+            record, = await self._execution_content.expand_bindings((record,))
+            return decode_execution_attachment_input(record.data, payloads)
         return await self.read_content(read)
 
     async def get_view(self, execution_id: str, *, tenant_id: str) -> tuple[ResourceRef, ExecutionView] | None:

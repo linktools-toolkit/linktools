@@ -1163,9 +1163,20 @@ class StepExecutionHistoryReader:
         limit: int,
     ) -> Page[AttachmentFact]:
         limit = validate_page_limit(limit)
-        record = await self._read_execution(execution_id, tenant_id=tenant_id)
-        if record is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        pending = None
+        if type(self._executions) is ExecutionRepositoryImpl and self._pending_execution is not None:
+            pending = await self._pending_execution(execution_id, tenant_id=tenant_id)
+        if pending is None and type(self._executions) is ExecutionRepositoryImpl:
+            projection = await self._executions.get_attachment_input(execution_id, tenant_id=tenant_id)
+            if projection is None:
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            record, is_task, stored_input = projection
+        else:
+            record = pending if pending is not None else await self._read_execution(execution_id, tenant_id=tenant_id)
+            if record is None:
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            is_task = record.binding_kind == "task"
+            stored_input = record.stored_user_input
 
         cursor_state = _decode_attachment_fact_cursor(
             cursor,
@@ -1179,7 +1190,7 @@ class StepExecutionHistoryReader:
 
         facts: list[_AttachmentOccurrence] = []
         accepted_ids: set[str] = set()
-        view = record.stored_user_input.view
+        view = stored_input.view
         if view is not None:
             raw_attachments = view.get("attachments", [])
             if not isinstance(raw_attachments, list):
@@ -1199,7 +1210,7 @@ class StepExecutionHistoryReader:
                     facts.append(occurrence)
 
         cutoffs: list[tuple[int, int]] = []
-        if record.binding_kind != "task":
+        if not is_task:
             boundary = await self.capture_model_interaction_cutoffs(execution_id, tenant_id=tenant_id)
             current = {value.agent_run_seq: value.model_request_seq for value in boundary.cutoffs}
             sequences = tuple(current) if fixed_cutoffs is None else tuple(sorted(fixed_cutoffs))
