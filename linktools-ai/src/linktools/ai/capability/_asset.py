@@ -13,7 +13,7 @@ from ._context import AgentContext
 from ._contribution import CapabilityContribution
 from ._declaration import BuiltinDeclarationLoader
 from ._loading import CapabilityLoadContext, CapabilityLoader
-from ._skill import SkillDefinition
+from ._skill_source import SkillDefinition
 
 AppT = TypeVar("AppT")
 

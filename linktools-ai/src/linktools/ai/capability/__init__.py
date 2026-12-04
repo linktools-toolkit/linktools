@@ -49,8 +49,9 @@ if TYPE_CHECKING:
     )
     from ._contribution import CapabilityContribution
     from ._loading import CapabilityLoadContext, CapabilityLoadEntry, CapabilityLoader
-    from ._skill import SkillCapability, SkillDefinition
+    from ._skill import SkillCapability
     from ._skill_source import (
+        SkillDefinition,
         AssetSkillSource,
         SkillLocation,
         SkillSource,
@@ -169,7 +170,7 @@ _EXPORT_MODULES = {
     "CapabilityLoadEntry": "._loading",
     "CapabilityLoader": "._loading",
     "SkillCapability": "._skill",
-    "SkillDefinition": "._skill",
+    "SkillDefinition": "._skill_source",
     "AssetSkillSource": "._skill_source",
     "SkillLocation": "._skill_source",
     "SkillSource": "._skill_source",

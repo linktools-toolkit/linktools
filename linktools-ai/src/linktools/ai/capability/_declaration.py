@@ -33,8 +33,7 @@ from ._resource_path import (
     validate_resource_path,
     validate_resource_tree,
 )
-from ._skill import SkillDefinition
-from ._skill_source import SkillResource, SkillSourceRef
+from ._skill_source import SkillDefinition, SkillResource, SkillSourceRef
 
 from ._loading import CapabilityLoadContext, CapabilityLoadEntry
 
