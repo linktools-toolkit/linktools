@@ -476,12 +476,13 @@ class RuntimeToolOperationBridge:
         return self._split_approval_ref
 
     def prepare_split_resume(
-        self, *, settled_only: bool, pending: ToolOperationRecord | None,
+        self, *, settled_only: bool, approval: tuple[ToolStateRepository, ToolOperationRecord] | None,
         require_active: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Bind a proven split-store checkpoint before its tool boundary executes."""
-        if pending is not None:
-            if self._split_approval_ref != pending.capability_ref:
+        if approval is not None:
+            repository, pending = approval
+            if repository is not self._repository or self._split_approval_ref != pending.capability_ref:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             self._split_approved_operation = pending
             self._operation_ids[pending.tool_call_id] = pending.tool_operation_id
@@ -548,7 +549,7 @@ class RuntimeToolOperationBridge:
         self, native: SqlStepStore, *, state_store: "StateStore", key: "SessionTurnKey", generation: int,
         guard: Callable[["StateTransaction"], Awaitable[None]],
         prepare_event: Callable[[StepEvent], StepEvent],
-        resuming_approval: Callable[[], tuple["StateStore", Callable[..., Awaitable[Observed[ToolOperationRecord]]]]
+        resuming_approval: Callable[[str], tuple["StateStore", Callable[..., Awaitable[Observed[ToolOperationRecord]]]]
                                     | None] | None = None,
     ) -> None:
         """Bind leaf ownership to an admitted canonical turn, not an Execution producer."""
@@ -581,7 +582,7 @@ class RuntimeToolOperationBridge:
             admitted_scope = self._budget_scope_id
             budget_receipt = uuid4().hex if budget is not None else None
             participants = members
-            approved = None if resuming_approval is None else resuming_approval()
+            approved = None if resuming_approval is None else resuming_approval(self._tenant_id)
             if approved is not None:
                 approval_store, _ = approved
                 if budget is not None or approval_store.storage_group is not group:

@@ -144,7 +144,7 @@ class RuntimeStepStore:
                 store._interrupted_checkpoint = snapshot.idempotency_key
             return receipt
 
-        def resuming_approval():
+        def resuming_approval(tenant_id: str):
             approved, source = store._split_resume_approval, store._split_resume_source
             if approved is None:
                 return None
@@ -153,8 +153,8 @@ class RuntimeStepStore:
             checkpoint, approval, pending = approved
 
             async def claim(transaction, request):
-                return await split_source._claim_resuming_approved_leaf(
-                    transaction, source, checkpoint=checkpoint, tenant_id=tool_operations._tenant_id,
+                return await split_source.claim_resuming_approved_leaf(
+                    transaction, source, checkpoint=checkpoint, tenant_id=tenant_id,
                     approval=approval, pending=pending, request=request,
                 )
 
@@ -222,7 +222,6 @@ class RuntimeStepStore:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if split_approval is not None and (
             split_proof is None or split_proof.pin.waiting is None or split_proof.pin.waiting.kind != "approval"
-            or split_approval[0].tools is not self._tool_operations._repository
             or split_approval[2].tool_operation_id != split_proof.pin.waiting.operation_id
         ):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -232,19 +231,19 @@ class RuntimeStepStore:
                 ErrorCode.STORAGE_RECOVERY_REQUIRED,
                 safe_details={"phase": "session_step_resume", "reason": "resume_run_missing_or_mismatched"},
             )
-        self._resume_run = existing
-        self._resume_generation = generation
-        self._resume_step_base = snapshot.step_index
-        self._split_resume_source = split_proof
-        self._split_resume_approval = split_approval
         async def require_live_target() -> None:
             await self._canonical_split_source.require_resume_lease(key, generation=generation)
 
         self._tool_operations.prepare_split_resume(
             settled_only=settled_only,
-            pending=None if split_approval is None else split_approval[2],
+            approval=None if split_approval is None else (split_approval[0].tools, split_approval[2]),
             require_active=None if split_approval is None else require_live_target,
         )
+        self._resume_run = existing
+        self._resume_generation = generation
+        self._resume_step_base = snapshot.step_index
+        self._split_resume_source = split_proof
+        self._split_resume_approval = split_approval
         self._tool_operations.confirm_native_run(existing)
 
     def _resume_event(self, event: StepEvent) -> StepEvent:

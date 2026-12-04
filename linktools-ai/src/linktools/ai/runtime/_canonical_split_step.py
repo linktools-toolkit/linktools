@@ -444,7 +444,7 @@ class _CanonicalSplitStep:
         adopted = await self._write(lambda db: self._source.adopt_ready(db, source))
         return (replace(source, generation=generation + 1, phase="resuming"), instructions) if adopted else (None, None)
 
-    async def _claim_resuming_approved_leaf(
+    async def claim_resuming_approved_leaf(
         self, transaction, source: SplitStepSourceObservation, *, checkpoint: CheckpointRepositories,
         tenant_id: str, approval: ApprovalRecord, pending: ToolOperationRecord, request,
     ):
