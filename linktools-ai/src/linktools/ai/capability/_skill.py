@@ -148,7 +148,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             """Load a skill by ID.
 
             Args:
-                skill_id: Use the catalog ID or `id` from `list_skills`.
+                skill_id: Exact catalog ID or `id` from `list_skills`, not the display name.
                 path: Skill-relative text path. Omit for instructions and resource list.
             """
             try:
@@ -157,13 +157,11 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             except AIError as error:
                 if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
                     raise ToolCallRetry(
-                        "The requested skill id is not available. Call list_skills and "
-                        "retry with one of the returned skill ids."
+                        "skill_id: not available. Call list_skills and copy a returned id into skill_id."
                     ) from error
                 if error.code is ErrorCode.REQUEST_FIELD_INVALID:
                     raise ToolCallRetry(
-                        "The skill resource path is invalid. Load the skill root and "
-                        "retry with one of its listed resource paths."
+                        "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
                     ) from error
                 if error.code is ErrorCode.ASSET_PATH_OUTSIDE_ROOT:
                     raise ToolCallFailed(

@@ -58,7 +58,11 @@ def _context() -> RunContext[None]:
     )
 
 
-async def test_missing_skill_id_is_model_retry() -> None:
+@pytest.mark.parametrize(("arguments", "feedback"), [
+    ({"skill_id": "missing"}, r"^skill_id: not available\. Call list_skills and copy"),
+    ({"skill_id": "known", "path": "SKILL.md"}, r"^path: invalid skill-relative path\. Omit path"),
+])
+async def test_correctable_skill_selection_identifies_the_field(arguments, feedback) -> None:
     capability = SkillCapability(
         (SkillDefinition(SkillSpec("known", content="instructions")),),
         SkillSourceRegistry(),
@@ -67,10 +71,10 @@ async def test_missing_skill_id_is_model_retry() -> None:
     context = _context()
     tools = await toolset.get_tools(context)
 
-    with pytest.raises(ToolCallRetry, match="skill id is not available"):
+    with pytest.raises(ToolCallRetry, match=feedback):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "missing"},
+            arguments,
             context,
             tools["load_skill"],
         )

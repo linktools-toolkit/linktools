@@ -45,6 +45,11 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
         names = {tool.name for tool in info.function_tools}
         assert {"list_skills", "load_skill"}.issubset(names)
         if stage == 0:
+            tool = next(tool for tool in info.function_tools if tool.name == "load_skill")
+            schema = tool.parameters_json_schema
+            assert schema["required"] == ["skill_id"]
+            assert "list_skills" in schema["properties"]["skill_id"]["description"]
+            assert "name" not in schema["properties"]
             stage += 1
             return ModelResponse(parts=[ToolCallPart("list_skills", {}, "list-empty")])
         if stage == 1:
@@ -77,6 +82,8 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "hidden"}, "hidden")])
         assert returns[-1].tool_call_id == "hidden"
         assert returns[-1].outcome == "retried"
+        assert "skill_id: not available" in str(returns[-1].content)
+        assert "list_skills" in str(returns[-1].content)
         assert "Secret" not in str(returns[-1].content)
         stage += 1
         return ModelResponse(parts=[TextPart("done")])
