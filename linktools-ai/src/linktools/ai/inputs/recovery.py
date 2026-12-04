@@ -9,7 +9,7 @@ absolute deadline remain owned by the existing durable records.
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from ..core import OperationKind, OperationStatus, Principal, ResourceKind, TaskStatus
+from ..core import OperationKind, OperationStatus, Principal, ResourceKind, TERMINAL_TASK_STATUSES
 from ..errors import AIError, ErrorCode
 
 if TYPE_CHECKING:
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 
 __all__ = ["TaskRecoveryGuard"]
 
-_TERMINAL = frozenset({TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED})
 
 
 class TaskRecoveryGuard:
@@ -82,7 +81,7 @@ class TaskRecoveryGuard:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "input_recovery", "reason": "task_node_binding_or_owner_mismatch"},
             )
-        if state.status in _TERMINAL or binding.status in _TERMINAL:
+        if state.status in TERMINAL_TASK_STATUSES or binding.status in TERMINAL_TASK_STATUSES:
             return False
         if await self._has_cancel_intent(graph_id, execution.execution_id):
             return False

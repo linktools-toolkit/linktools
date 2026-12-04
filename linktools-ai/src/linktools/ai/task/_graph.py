@@ -20,6 +20,7 @@ from ..core import (
     JsonValue,
     Principal,
     CorrelationData,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_json_bytes,
     semantic_json_sha256,
@@ -122,20 +123,12 @@ _TASK_DEPENDENCY_POLICIES = frozenset(
     {"all_succeeded", "all_terminal", "any_succeeded"}
 )
 _TASK_FAILURE_POLICIES = frozenset({"propagate", "isolate"})
-_TERMINAL_TASK_STATUSES = frozenset(
-    {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.BLOCKED,
-        TaskStatus.CANCELLED,
-    }
-)
 
 
 def _graph_settled(
     status: TaskStatus, nodes: "tuple[TaskNodeView | TaskNodeResult | TaskNodeInspection, ...]",
 ) -> bool:
-    return status in _TERMINAL_TASK_STATUSES and all(node.status in _TERMINAL_TASK_STATUSES for node in nodes)
+    return status in TERMINAL_TASK_STATUSES and all(node.status in TERMINAL_TASK_STATUSES for node in nodes)
 
 
 @dataclass(frozen=True)
@@ -477,7 +470,7 @@ class TaskNode(Generic[_ResultT]):
             raise ValueError("task dependency status is invalid")
         if self.dependency_policy == "all_succeeded":
             if any(
-                status in _TERMINAL_TASK_STATUSES
+                status in TERMINAL_TASK_STATUSES
                 and status is not TaskStatus.SUCCEEDED
                 for status in statuses
             ):
@@ -488,11 +481,11 @@ class TaskNode(Generic[_ResultT]):
         if self.dependency_policy == "all_terminal":
             return (
                 TaskStatus.READY
-                if all(status in _TERMINAL_TASK_STATUSES for status in statuses)
+                if all(status in TERMINAL_TASK_STATUSES for status in statuses)
                 else TaskStatus.PENDING
             )
         if self.dependency_policy == "any_succeeded":
-            if not all(status in _TERMINAL_TASK_STATUSES for status in statuses):
+            if not all(status in TERMINAL_TASK_STATUSES for status in statuses):
                 return TaskStatus.PENDING
             return (
                 TaskStatus.READY
@@ -1207,12 +1200,7 @@ def _wait_status(
         state
         for state in states
         if state.status
-        not in {
-            TaskStatus.SUCCEEDED,
-            TaskStatus.FAILED,
-            TaskStatus.BLOCKED,
-            TaskStatus.CANCELLED,
-        }
+        not in TERMINAL_TASK_STATUSES
     )
     if unfinished and any(
         state.status is TaskStatus.WAITING

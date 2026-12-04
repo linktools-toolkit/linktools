@@ -28,7 +28,7 @@ from ...asset import AssetStoreReader, AssetVersionRef
 from ...core import (
     AuthorizationAction, AuthorizationPolicy, CursorPayload, CursorSigner, HmacCursorSigner,
     ExecutionContext, ExecutionStatus, IdempotencyStatus, JsonValue, Page, Principal,
-    ResourceKind, ResourceRef, TaskStatus, UsageMetrics, canonical_json_bytes, canonical_sha256, deterministic_id, semantic_json_sha256,
+    ResourceKind, ResourceRef, TERMINAL_TASK_STATUSES, TaskStatus, UsageMetrics, canonical_json_bytes, canonical_sha256, deterministic_id, semantic_json_sha256,
     normalize_json_value, principal_identity_payload, validate_idempotency_key,
     validate_page_limit,
 )
@@ -87,7 +87,6 @@ if TYPE_CHECKING:
 AppT = TypeVar("AppT")
 ScopeAppT = TypeVar("ScopeAppT")
 _logger = environ.get_logger("ai.runtime.evaluation")
-_TERMINAL = frozenset({TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED})
 _RECORDED = frozenset({"valid", "error", "not_applicable", "not_attempted"})
 
 
@@ -692,20 +691,20 @@ class Evaluations:
                         if result.admitted:
                             await self._state.settle_intent(experiment_id, intent.slot_id,
                                                            confirmed=True, released=False)
-                        if result.admitted and result.result.status not in _TERMINAL:
+                        if result.admitted and result.result.status not in TERMINAL_TASK_STATUSES:
                             run = await selected.get(intent.submission.graph.graph_id, principal=principal)
                             try:
                                 await run.recover(idempotency_key=deterministic_id(idempotency_key, "evaluation-recover", intent.slot_id))
                             except AIError as error:
                                 if error.code is not ErrorCode.TASK_NOT_READY:
                                     raise
-                                if (await run.state()).status not in _TERMINAL:
+                                if (await run.state()).status not in TERMINAL_TASK_STATUSES:
                                     raise
                     if not result.admitted:
                         await self._close_trial_scope((experiment_id, intent.slot_id))
                         await self._state.settle_intent(experiment_id, intent.slot_id,
                                                        confirmed=False, released=True)
-                    if result.admitted and result.result.status not in _TERMINAL:
+                    if result.admitted and result.result.status not in TERMINAL_TASK_STATUSES:
                         if intent.scorer_slot_id is not None:
                             state = await self._read_graph(intent.submission.graph.graph_id, principal=principal)
                             await self._resume_decision(record, intent, state)
@@ -1389,9 +1388,9 @@ class Evaluations:
                 if intent.scorer_slot_id is not None:
                     await self._resume_decision(record, intent, state)
                     await self._collect_score(record, intent, state)
-                elif state.status in _TERMINAL:
+                elif state.status in TERMINAL_TASK_STATUSES:
                     await self._capture_evidence(record, intent, state, principal)
-            if state.status in _TERMINAL:
+            if state.status in TERMINAL_TASK_STATUSES:
                 await self._close_trial_scope((experiment_id, intent.slot_id))
                 if not intent.released:
                     await self._state.settle_intent(experiment_id, intent.slot_id, confirmed=True, released=True)
@@ -1521,10 +1520,10 @@ class Evaluations:
     ) -> None:
         result = await self._cancel_submission(record, intent, principal,
             f"evaluation-cancel:{record.experiment_id}:{intent.slot_id}")
-        if result.status in _TERMINAL:
+        if result.status in TERMINAL_TASK_STATUSES:
             await self._close_trial_scope((record.experiment_id, intent.slot_id))
         await self._state.settle_intent(record.experiment_id, intent.slot_id,
-                                       confirmed=result.admitted, released=result.status in _TERMINAL)
+                                       confirmed=result.admitted, released=result.status in TERMINAL_TASK_STATUSES)
         if not result.admitted:
             await self._disposition(record.experiment_id, intent.slot_id, "submission_cancelled", cancelled=True)
 
@@ -1783,7 +1782,7 @@ class Evaluations:
         self, record: EvaluationRecord, intent: EvaluationLaunchIntent, state: TaskGraphState,
     ) -> None:
         node = next(item for item in state.node_states if item.node_id == "score")
-        if node.status not in _TERMINAL:
+        if node.status not in TERMINAL_TASK_STATUSES:
             return
         record = await self._record(record.experiment_id, record.manifest.principal, allow_expired=True)
         if any(item.trial == intent.trial and item.scorer_slot_id == intent.scorer_slot_id for item in record.scores):
@@ -1972,8 +1971,8 @@ class Evaluations:
             native = await self._engine_owner.inspect(graph_id, principal=principal)
             if native is None:
                 raise AIError(ErrorCode.AUTHORIZATION_DENIED)
-        terminal = native is not None and (native.status in _TERMINAL or any(
-            node.node_id == "score" and node.status in _TERMINAL for node in native.node_states))
+        terminal = native is not None and (native.status in TERMINAL_TASK_STATUSES or any(
+            node.node_id == "score" and node.status in TERMINAL_TASK_STATUSES for node in native.node_states))
         def reserve(value: EvaluationRecord) -> EvaluationRecord:
             existing = next((item for item in value.human_decisions if item.slot_id == intent.slot_id or
                              item.idempotency_key == decision.idempotency_key), None)

@@ -16,6 +16,7 @@ from ..core import (
     OperationLedgerRecord,
     Page,
     Principal,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_sha256,
     validate_lease_owner,
@@ -62,14 +63,6 @@ _EXECUTION_RESULT_CONFLICT_CODES = frozenset(
         ErrorCode.TASK_RESULT_CONFLICT,
         ErrorCode.TASK_TERMINAL_CONFLICT,
         ErrorCode.TASK_FENCE_STALE,
-    }
-)
-_TERMINAL = frozenset(
-    {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.BLOCKED,
-        TaskStatus.CANCELLED,
     }
 )
 
@@ -596,7 +589,7 @@ class LocalTaskGraphLauncher:
                 raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             if node.failure_policy == "propagate" and any(
                 sibling.node_id != node_id and sibling.execution_id is not None
-                and sibling.status not in _TERMINAL | {TaskStatus.RECOVERY_REQUIRED}
+                and sibling.status not in TERMINAL_TASK_STATUSES | {TaskStatus.RECOVERY_REQUIRED}
                 for sibling in siblings.node_states
             ):
                 # Cancellation is a separate owner-controlled operation. A
@@ -791,7 +784,7 @@ class LocalTaskGraphLauncher:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "task_cancel_node", "reason": "cancellation_node_binding_mismatch"},
             )
-        if state.status not in _TERMINAL:
+        if state.status not in TERMINAL_TASK_STATUSES:
             settlement_run = run or _GraphRun(launch, self._owner)
             await self._settle_bound_node(
                 settlement_run,
@@ -1006,7 +999,7 @@ class LocalTaskGraphLauncher:
         unknown_effect = False
 
         for node_state in graph_state.node_states:
-            if node_state.status in _TERMINAL:
+            if node_state.status in TERMINAL_TASK_STATUSES:
                 if run is not None and node_state.node_id in run.inflight:
                     await self._quiesce_node(
                         run,
@@ -1189,7 +1182,7 @@ class LocalTaskGraphLauncher:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "task_settle_cancel", "reason": "node_view_missing"},
             )
-        if view.status in _TERMINAL and isinstance(self._runner, _TaskDependencyPreparation):
+        if view.status in TERMINAL_TASK_STATUSES and isinstance(self._runner, _TaskDependencyPreparation):
             state = await self._repository.graph_state(graph_id, tenant_id=tenant_id)
             if state is None:
                 raise AIError(
@@ -1245,7 +1238,7 @@ class LocalTaskGraphLauncher:
 
     async def cancel(self, launch: TaskGraphLaunch) -> TaskGraphView:
         view = await self.settle_cancel(launch, invoke_effects=True)
-        if self._metric_projector is not None and view.status in _TERMINAL:
+        if self._metric_projector is not None and view.status in TERMINAL_TASK_STATUSES:
             await self._metric_projector.trigger(
                 launch.graph_id, tenant_id=launch.principal.tenant_id,
             )
@@ -1404,10 +1397,10 @@ class LocalTaskGraphLauncher:
                     run.observation_backoff = 1.0
                     await self._notify(run)
                 await self._quiesce_persisted_nodes(run, state)
-                if view.status is TaskStatus.RECOVERY_REQUIRED or view.status in _TERMINAL:
+                if view.status is TaskStatus.RECOVERY_REQUIRED or view.status in TERMINAL_TASK_STATUSES:
                     should_close, latest = await self._close_at_graph_boundary(run)
                     if should_close:
-                        if latest.status in _TERMINAL:
+                        if latest.status in TERMINAL_TASK_STATUSES:
                             if isinstance(self._runner, _TaskDependencyPreparation):
                                 await self._runner.release_graph_dependencies(
                                     latest,
@@ -1608,7 +1601,7 @@ class LocalTaskGraphLauncher:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "task_close_at_graph_boundary", "reason": "graph_state_missing"},
                 )
-            if state.status not in _TERMINAL | {TaskStatus.RECOVERY_REQUIRED}:
+            if state.status not in TERMINAL_TASK_STATUSES | {TaskStatus.RECOVERY_REQUIRED}:
                 return False, state
             run.closed = True
             return True, state
@@ -1703,7 +1696,7 @@ class LocalTaskGraphLauncher:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "task_release_settled", "reason": "node_fence_regressed"},
                 )
-            settled = current.status in _TERMINAL
+            settled = current.status in TERMINAL_TASK_STATUSES
             superseded = (current.fence > expected_fence and current.execution_id is not None
                           and current.execution_id != execution_id)
             if not settled and not superseded:
@@ -1973,7 +1966,7 @@ class LocalTaskGraphLauncher:
         if (
             current_node.execution_id != execution_id
             or current_node.fence != expected_fence
-            or current_node.status in _TERMINAL
+            or current_node.status in TERMINAL_TASK_STATUSES
             or current_node.status is not TaskStatus.WAITING
         ):
             await self._notify(run)
@@ -2413,7 +2406,7 @@ class LocalTaskGraphLauncher:
             return True
         if (
             state.fence != expected_fence
-            or state.status in _TERMINAL
+            or state.status in TERMINAL_TASK_STATUSES
             or state.status is TaskStatus.RECOVERY_REQUIRED
         ):
             return True
@@ -2589,7 +2582,7 @@ class LocalTaskGraphLauncher:
         values: dict[str, TaskDependencyState] = {}
         for dependency_id in node.dependencies:
             state = states.get(dependency_id)
-            if state is None or state.status not in _TERMINAL:
+            if state is None or state.status not in TERMINAL_TASK_STATUSES:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "task_project_dependency_states", "reason": "dependency_state_not_terminal"},

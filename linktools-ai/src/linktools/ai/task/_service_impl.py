@@ -24,6 +24,7 @@ from ..core import (
     Principal,
     ResourceKind,
     ResourceRef,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_sha256,
     principal_identity_payload,
@@ -3096,12 +3097,7 @@ def _task_service_failure(
 
 
 def _terminal(status: TaskStatus) -> bool:
-    return status in {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.CANCELLED,
-        TaskStatus.BLOCKED,
-    }
+    return status in TERMINAL_TASK_STATUSES
 
 
 def _observation_boundary(status: TaskStatus) -> bool:

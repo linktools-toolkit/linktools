@@ -22,6 +22,7 @@ from ..core import (
     Page,
     ResourceKind,
     ResourceRef,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_sha256,
     validate_task_graph_id,
@@ -103,14 +104,6 @@ _TASK_EVENT_RETRY_MAX_SECONDS = 0.05
 _MAX_PENDING_TASK_OPERATIONS = 64
 _COMMIT_READBACK_CODES = frozenset(
     {ErrorCode.STORAGE_CONFLICT, ErrorCode.STORAGE_COMMIT_UNKNOWN}
-)
-_TERMINAL_TASK_STATUSES = frozenset(
-    {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.BLOCKED,
-        TaskStatus.CANCELLED,
-    }
 )
 _RECOVERY_REQUIRED_CODES = frozenset(
     {
@@ -278,7 +271,7 @@ def _reconciled_task_nodes(
             )
             values[node_id] = node
         if (
-            node.status in _TERMINAL_TASK_STATUSES
+            node.status in TERMINAL_TASK_STATUSES
             or node.status is TaskStatus.RECOVERY_REQUIRED
             or node.execution_id is not None
         ):
@@ -1735,7 +1728,7 @@ class TaskRepositoryImpl(RepositoryBase):
                 ):
                     return current
                 raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-            if current.execution_id == execution_id and current.status in _TERMINAL_TASK_STATUSES | {TaskStatus.RECOVERY_REQUIRED}:
+            if current.execution_id == execution_id and current.status in TERMINAL_TASK_STATUSES | {TaskStatus.RECOVERY_REQUIRED}:
                 raise AIError(ErrorCode.TASK_NOT_READY) from error
             if current.status is TaskStatus.RUNNING and current.execution_id == execution_id:
                 if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
@@ -2462,7 +2455,7 @@ class TaskRepositoryImpl(RepositoryBase):
         if top_level:
             # Definitions are immutable within this repository's source lifetime;
             # expansion adds nodes and triggers a full definition read next time.
-            if state.status in _TERMINAL_TASK_STATUSES or state.status is TaskStatus.RECOVERY_REQUIRED:
+            if state.status in TERMINAL_TASK_STATUSES or state.status is TaskStatus.RECOVERY_REQUIRED:
                 self._scheduler_definitions = None
             else:
                 self._scheduler_definitions = (graph_id, state.nodes)
@@ -2512,7 +2505,7 @@ class TaskRepositoryImpl(RepositoryBase):
                 raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
             if expected_fence is not None and current.fence != expected_fence:
                 raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if current.status in _TERMINAL_TASK_STATUSES:
+            if current.status in TERMINAL_TASK_STATUSES:
                 return before.graph
             if (
                 current.status is TaskStatus.RECOVERY_REQUIRED
@@ -2654,7 +2647,7 @@ class TaskRepositoryImpl(RepositoryBase):
                         continue
                     next_values.append(node)
                     continue
-                if node.status in _TERMINAL_TASK_STATUSES:
+                if node.status in TERMINAL_TASK_STATUSES:
                     next_values.append(node)
                     continue
                 if (
@@ -2707,7 +2700,7 @@ class TaskRepositoryImpl(RepositoryBase):
                 if (
                     isolated is not TaskStatus.RECOVERY_REQUIRED
                     and all(
-                        value.status in _TERMINAL_TASK_STATUSES
+                        value.status in TERMINAL_TASK_STATUSES
                         for value in next_nodes
                     )
                     and any(
@@ -2786,7 +2779,7 @@ class TaskRepositoryImpl(RepositoryBase):
             self._validate_state_record(node_record, graph_id, node_id)
             graph = await self._decode(graph_record, TaskGraphView)
             _require_canonical_graph_status(graph.status)
-            if graph.status in _TERMINAL_TASK_STATUSES | {
+            if graph.status in TERMINAL_TASK_STATUSES | {
                 TaskStatus.RECOVERY_REQUIRED
             }:
                 raise AIError(ErrorCode.TASK_NOT_READY)
@@ -2980,7 +2973,7 @@ class TaskRepositoryImpl(RepositoryBase):
                     current.recovery_operation_id,
                     current.recovery_actor,
                 )
-            if current.status in _TERMINAL_TASK_STATUSES or current.status is TaskStatus.RECOVERY_REQUIRED:
+            if current.status in TERMINAL_TASK_STATUSES or current.status is TaskStatus.RECOVERY_REQUIRED:
                 raise AIError(ErrorCode.TASK_NOT_READY) from error
             if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
                 raise AIError(
@@ -3206,7 +3199,7 @@ class TaskRepositoryImpl(RepositoryBase):
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "task_state_store", "reason": "existing_terminal_result_differs_from_node"},
                     )
-            if node.status in _TERMINAL_TASK_STATUSES:
+            if node.status in TERMINAL_TASK_STATUSES:
                 if lease is not None and node.fence != lease.fence:
                     raise AIError(ErrorCode.TASK_FENCE_STALE)
                 if expected_fence is not None and node.fence != expected_fence:
@@ -3578,7 +3571,7 @@ class TaskRepositoryImpl(RepositoryBase):
             )
             if node is None:
                 raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if node.status in _TERMINAL_TASK_STATUSES:
+            if node.status in TERMINAL_TASK_STATUSES:
                 if lease is not None and node.fence != lease.fence:
                     raise AIError(ErrorCode.TASK_FENCE_STALE)
                 if expected_fence is not None and node.fence != expected_fence:

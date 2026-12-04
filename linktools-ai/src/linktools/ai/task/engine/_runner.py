@@ -24,6 +24,7 @@ from ...core import (
     Principal,
     ResourceKind,
     ResourceRef,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     WorkspaceFileInput,
     ThinkingValue,
@@ -1073,9 +1074,7 @@ class TaskNodeExecutor(Generic[AppT]):
             graph_state.nodes,
             tenant_id=tenant_id,
         )
-        if graph_state.status in {
-            TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.BLOCKED, TaskStatus.CANCELLED,
-        }:
+        if graph_state.status in TERMINAL_TASK_STATUSES:
             for node in graph_state.node_states:
                 if node.execution_id is not None:
                     try:
@@ -1371,10 +1370,7 @@ class TaskNodeExecutor(Generic[AppT]):
         # Hold validated contracts locally across IO; terminal cleanup retires graph caches.
         bindings: list[tuple[TaskNode, TaskNodeView, AgentBindingContract, AgentTaskRunner]] = []
         for node, node_state in zip(state.nodes, state.node_states, strict=True):
-            if node_state.status in {
-                TaskStatus.SUCCEEDED, TaskStatus.FAILED,
-                TaskStatus.BLOCKED, TaskStatus.CANCELLED,
-            } or node_state.execution_id is None:
+            if node_state.status in TERMINAL_TASK_STATUSES or node_state.execution_id is None:
                 continue
             if (
                 node_state.graph_id != graph_id
@@ -1514,12 +1510,7 @@ class TaskNodeExecutor(Generic[AppT]):
             graph_state.node_states,
             strict=True,
         ):
-            if node_state.status in {
-                TaskStatus.SUCCEEDED,
-                TaskStatus.FAILED,
-                TaskStatus.BLOCKED,
-                TaskStatus.CANCELLED,
-            }:
+            if node_state.status in TERMINAL_TASK_STATUSES:
                 continue
             self._validate_durability(
                 node,
