@@ -488,3 +488,40 @@ async def test_observed_stream_attempt_identity_survives_parent_receipt_without_
     code, payload = await bridge._error_payload(raised.value)
     restored = await bridge._decode_error(SimpleNamespace(error_code=code, error_payload=payload))
     assert isinstance(restored, ToolCallFailed) and restored.message == message
+
+
+async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from linktools.ai.capability import PydanticToolControlCapability
+    from ._runtime_test_helpers import is_tool_retry
+
+    delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
+    capability = SubagentCapability((SubagentRef("agent", "child"),), delegate)
+    requests = 0
+
+    def respond(messages, info):
+        nonlocal requests
+        requests += 1
+        args = {"subagent_id": "child", "task": "check this", "files": ["notes.txt"]}
+        if requests == 1:
+            assert "delegate_task" in {tool.name for tool in info.function_tools}
+            return ModelResponse(parts=[ToolCallPart(
+                "delegate_task", {**args, "files": ["notes.txt", ""]}, tool_call_id="invalid",
+            )])
+        if requests == 2:
+            [retry] = [part for part in messages[-1].parts if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid"
+            assert "files[1]" in str(retry.content) and "non-empty" in str(retry.content)
+            delegate.assert_not_awaited()
+            return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id="corrected")])
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(FunctionModel(respond), toolsets=[capability.get_toolset()],
+                  capabilities=[PydanticToolControlCapability()], retries=1)
+    assert (await agent.run("Delegate a task")).output == "done"
+    assert requests == 3
+    delegate.assert_awaited_once()
+    assert delegate.await_args.kwargs["files"] == ("notes.txt",)

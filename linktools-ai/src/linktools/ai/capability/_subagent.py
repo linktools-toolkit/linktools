@@ -165,8 +165,10 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                         "and retry."
                     )
                 elif field == "files":
+                    index = error.safe_details.get("input_index")
+                    location = f"files[{index}]" if type(index) is int and index >= 0 else "files"
                     message = (
-                        "The delegated files are invalid. Provide non-empty "
+                        f"{location}: The delegated files are invalid. Provide non-empty "
                         "workspace file paths or omit files and retry."
                     )
                 else:
@@ -248,11 +250,12 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 safe_details={"field": "files"},
             )
         paths = tuple(files)
-        if any(not isinstance(path, str) or not path for path in paths):
-            raise AIError(
-                ErrorCode.REQUEST_FIELD_INVALID,
-                safe_details={"field": "files"},
-            )
+        for index, path in enumerate(paths):
+            if not isinstance(path, str) or not path:
+                raise AIError(
+                    ErrorCode.REQUEST_FIELD_INVALID,
+                    safe_details={"field": "files", "input_index": index},
+                )
         ref = self._default_ref if subagent_id is None else self._by_id.get(subagent_id)
         if ref is None:
             raise AIError(
