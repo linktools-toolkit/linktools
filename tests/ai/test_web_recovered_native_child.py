@@ -27,9 +27,12 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ("recovered", "unknown-start-no-dispatch", "unknown-settlement-no-handoff", "reservation-missing"))
+@pytest.mark.parametrize(("outcome", "inherit"), (
+    ("recovered", False), ("unknown-start-no-dispatch", False), ("unknown-settlement-no-handoff", False),
+    ("reservation-missing", False), ("recovered", True),
+))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -51,10 +54,12 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     invocation = "original-delegate"
 
     async def parent(messages, info):
-        assert "PINNED-PARENT-RULE" in (info.instructions or "")
-        assert "PINNED-CHILD-RULE" not in (info.instructions or "")
         results = [part.content for message in messages for part in message.parts
                    if isinstance(part, ToolReturnPart) and part.tool_call_id == invocation]
+        if inherit and not results and not any(tool.name == "delegate_task" for tool in info.function_tools):
+            return await child(messages, info)
+        assert "PINNED-PARENT-RULE" in (info.instructions or "")
+        assert "PINNED-CHILD-RULE" not in (info.instructions or "")
         if results:
             calls.append("parent continuation")
             [result] = results
@@ -63,11 +68,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             return ModelResponse(parts=[TextPart("completed from retained delegation")])
         calls.append("parent dispatch")
         root_rule.write_text("CHANGED-PARENT-RULE", encoding="utf-8")
-        return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "Read the retained file",
-                              "files": [attachment.relative_to(project).as_posix()]},
-            tool_call_id=invocation,
-        )])
+        args = {"task": "Read the retained file", "files": [attachment.relative_to(project).as_posix()]}
+        if not inherit:
+            args["subagent_id"] = "child"
+        return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=invocation)])
 
     async def child(messages, info):
         calls.append("child dispatch")
@@ -88,7 +92,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         "execution": {"retain_history": True},
         "session": {"phase_logging": True},
     })
-    features.model("parent", _model("parent", parent))
+    parent_model = _model("parent", parent)
+    if inherit:
+        parent_model.contract["input_mime_types"] = ["text/plain"]
+    features.model("parent", parent_model)
     child_model = _model("child", child)
     child_model.contract["input_mime_types"] = ["text/plain"]
     features.model("child", child_model)

@@ -1099,7 +1099,7 @@ async def _build_local_components(
             ) as parent:
                 yield lambda capability: dispatcher.claimed_native_leaf(
                     turns=turns, key=turn.key, generation=turn.generation, tools=tools, principal=principal,
-                    binding=binding.binding_contract, capability=capability, mode=turn.mode,
+                    binding=binding, capability=capability, mode=turn.mode,
                     instructions=instructions,
                 )
 

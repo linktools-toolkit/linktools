@@ -5,6 +5,7 @@
 import asyncio
 from base64 import urlsafe_b64encode
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Protocol, cast
 
 from linktools.core import environ
@@ -33,6 +34,18 @@ from ._tool_boundary import _ClaimedLeaf
 from ..execution import CancelExecutionRequest, ExecutionRecord, ExecutionRequest, ExecutionResult
 
 _logger = environ.get_logger("ai.runtime.subagent")
+
+
+def _inherited_child_contract(parent: AgentBindingContract) -> AgentBindingContract:
+    return replace(parent, subagents=(), subagent_bindings=())
+
+
+def _inherited_child_binding(parent: AgentBinding) -> AgentBinding:
+    return replace(
+        parent,
+        compiled_agent=replace(parent.compiled_agent, selected_subagents=()),
+        binding_contract=_inherited_child_contract(parent.binding_contract),
+    )
 
 
 class _ChildExecutionObserver(Protocol):
@@ -96,16 +109,15 @@ class SubagentDispatcher:
         memory_scope: "str | None",
         principal: Principal,
         refs: "tuple[SubagentRef, ...]",
-        binding: AgentBindingContract,
+        binding: AgentBinding,
         mode: ExecutionMode,
         require_frozen_bindings: bool = False,
     ) -> SubagentDelegate:
-        if not isinstance(binding, AgentBindingContract):
-            raise TypeError("binding must be AgentBindingContract")
+        contract = binding.binding_contract
         allowed = {ref.id: ref for ref in refs}
         if len(allowed) != len(refs):
             raise AIError(ErrorCode.CAPABILITY_CONFLICT)
-        frozen_children = dict(binding.subagent_binding_map)
+        frozen_children = contract.subagent_binding_map
         if require_frozen_bindings and set(frozen_children) != set(allowed):
             missing = tuple(sorted(set(allowed).difference(frozen_children)))
             raise AIError(
@@ -128,8 +140,8 @@ class SubagentDispatcher:
             files: tuple[str, ...],
             invocation_id: str,
         ) -> "dict[str, JsonValue]":
-            expected = allowed.get(ref.id)
-            if expected is None or expected != ref:
+            inherited = bool(allowed) and ref.id == contract.agent_spec.id
+            if not inherited and allowed.get(ref.id) != ref:
                 raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
             return await self.dispatch(
                 parent_execution_id=parent_execution_id,
@@ -139,6 +151,7 @@ class SubagentDispatcher:
                 principal=principal,
                 ref=ref,
                 frozen_binding=frozen_children.get(ref.id),
+                resolved_binding=_inherited_child_binding(binding) if inherited else None,
                 mode=mode,
                 user_prompt=task,
                 files=files,
@@ -155,12 +168,16 @@ class SubagentDispatcher:
         """Project a previously established terminal child into its original tool result."""
         agent_id = args.get("subagent_id")
         task = args.get("task")
-        if not isinstance(agent_id, str) or not isinstance(task, str):
+        if (agent_id is not None and not isinstance(agent_id, str)) or not isinstance(task, str):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "subagent_recovery", "reason": "saved_agent_or_task_not_text"},
             )
-        frozen = binding.subagent_binding_map.get(agent_id)
+        if agent_id is None and binding.subagents:
+            frozen = _inherited_child_contract(binding)
+            agent_id = frozen.agent_spec.id
+        else:
+            frozen = binding.subagent_binding_map.get(agent_id) if agent_id is not None else None
         if frozen is None:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -196,12 +213,13 @@ class SubagentDispatcher:
 
     def claimed_native_leaf(
         self, *, turns: SqlSessionTurns, key: SessionTurnKey, generation: int,
-        tools: ToolRepositoryImpl, principal: Principal, binding: AgentBindingContract,
+        tools: ToolRepositoryImpl, principal: Principal, binding: AgentBinding,
         capability: SubagentCapability, mode: ExecutionMode,
         instructions: Callable[[], RepositoryInstructions | None],
     ) -> _ClaimedLeaf:
         """Bind only the configured native delegate to fresh leaf authority."""
-        frozen = binding.subagent_binding_map
+        contract = binding.binding_contract
+        frozen = contract.subagent_binding_map
 
         async def invoke(decision, call, args, context):
             if (call.tool_name != "delegate_task" or call.tool_call_id != context.tool_call_id
@@ -213,8 +231,9 @@ class SubagentDispatcher:
             )
 
             async def launch(ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str):
+                inherited = bool(contract.subagents) and ref.id == contract.agent_spec.id
                 child_binding = frozen.get(ref.id)
-                if child_binding is None:
+                if not inherited and child_binding is None:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "subagent_launch", "reason": "child_binding_missing"},
@@ -223,12 +242,13 @@ class SubagentDispatcher:
                     parent_execution_id=key.turn_id, parent_producer_generation=generation,
                     root_execution_id=key.turn_id, memory_scope=context.deps.memory_scope,
                     principal=principal, ref=ref, frozen_binding=child_binding,
+                    resolved_binding=_inherited_child_binding(binding) if inherited else None,
                     mode=mode, user_prompt=task, files=files, invocation_id=invocation_id,
                     _native_parent=proof,
                 )
 
             return await capability.invoke_delegate_tool(
-                args["subagent_id"], args["task"], files=args.get("files", ()),
+                args.get("subagent_id"), args["task"], files=args.get("files", ()),
                 invocation_id=call.tool_call_id, delegate=launch,
             )
 
@@ -244,6 +264,7 @@ class SubagentDispatcher:
         principal: Principal,
         ref: SubagentRef,
         frozen_binding: "AgentBindingContract | None" = None,
+        resolved_binding: AgentBinding | None = None,
         mode: ExecutionMode,
         user_prompt: str,
         files: Sequence[str] = (),
@@ -274,6 +295,7 @@ class SubagentDispatcher:
             principal=principal,
             ref=ref,
             frozen_binding=frozen_binding,
+            resolved_binding=resolved_binding,
             child_mode=child_mode,
             user_prompt=user_prompt,
             files=files,
@@ -301,6 +323,7 @@ class SubagentDispatcher:
         principal: Principal,
         ref: SubagentRef,
         frozen_binding: "AgentBindingContract | None",
+        resolved_binding: AgentBinding | None,
         child_mode: ExecutionMode,
         user_prompt: str,
         files: tuple[str, ...],
@@ -324,9 +347,10 @@ class SubagentDispatcher:
             )
             if child is not None:
                 return child
-        if frozen_binding is None:
-            compiled_agent = self._catalog.root_agent(ref.id)
-            child_binding = self._compiler.bind_subagent(compiled_agent)
+        if resolved_binding is not None:
+            child_binding = resolved_binding
+        elif frozen_binding is None:
+            child_binding = self._compiler.bind_subagent(self._catalog.root_agent(ref.id))
         else:
             if frozen_binding.agent_spec.id != ref.id:
                 raise AIError(
@@ -335,7 +359,7 @@ class SubagentDispatcher:
                 )
             child_binding = (self._compiler.restore(frozen_binding) if self._restore_binding is None
                              else await self._restore_binding(frozen_binding))
-            compiled_agent = child_binding.compiled_agent
+        compiled_agent = child_binding.compiled_agent
         child_planning = (
             True
             if child_mode == "plan"

@@ -86,17 +86,18 @@ def _model(role, fn):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel",
-    ((False, False, False, False, False, False), (True, False, False, False, False, False),
-     (True, False, False, True, False, False), (False, True, False, False, False, False),
-     (False, True, True, False, False, False), (True, False, False, True, True, False),
-     (True, False, False, True, True, True), (True, False, False, True, False, True)),
+    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit",
+    ((False, False, False, False, False, False, False), (True, False, False, False, False, False, False),
+     (True, False, False, True, False, False, False), (False, True, False, False, False, False, False),
+     (False, True, True, False, False, False, False), (True, False, False, True, True, False, False),
+     (True, False, False, True, True, True, False), (True, False, False, True, False, True, False),
+     (False, False, False, False, False, False, True)),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
-         "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop"),
+         "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit"),
 )
 async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, trace: bool, recover: bool, wrapped_cancel: bool,
-    ordinary: bool, bare_cancel: bool,
+    ordinary: bool, bare_cancel: bool, inherit: bool,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -174,6 +175,10 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         return ModelResponse(parts=[ToolCallPart("lookup", {"entry": "A"}, tool_call_id="lookup-A")])
 
     async def parent(messages, info):
+        if inherit:
+            assert "INHERITED-AGENT-RULE" in (info.instructions or "")
+            if not any(tool.name == "delegate_task" for tool in info.function_tools):
+                return await child(messages, info)
         calls.append("parent model")
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if results:
@@ -185,17 +190,19 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             return ModelResponse(parts=[TextPart(_ANSWER)])
         tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
         schema = tool.parameters_json_schema
-        assert set(schema["required"]) == {"subagent_id", "task"}
+        assert set(schema["required"]) == {"task"}
         properties = schema["properties"]
         assert "list_subagents" in properties["subagent_id"]["description"]
+        assert "inherit" in properties["subagent_id"]["description"]
         assert "references" in properties["task"]["description"]
         assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
         assert "not references" in properties["files"]["description"]
         if ordinary:
             return ModelResponse(parts=[ToolCallPart("ordinary_effect", {}, tool_call_id="ordinary-call")])
-        return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
-        )])
+        args = {"task": _CHILD_TASK}
+        if not inherit:
+            args["subagent_id"] = "reviewer"
+        return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=_DELEGATE_CALL)])
 
     name = "canonical-web-subagent"
     features = RuntimeFeatures(name, defaults={"execution": {"retain_history": True}})
@@ -207,7 +214,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     if ordinary:
         features.tool(ordinary_effect, effect_policy="non_replay_safe")
     features.agent("default", model="parent", allow_subagents=("reviewer",),
-                   allow_tools=("ordinary_effect",) if ordinary else (), allow_skills=())
+                   allow_tools=("ordinary_effect",) if ordinary else ("lookup",) if inherit else (),
+                   allow_skills=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
     features.agent("reviewer", model="child", allow_subagents=(), allow_tools=("lookup",), allow_skills=())
     if trace:
         # Like the CLI, use the default unbuffered Trace policy with SQL Step.

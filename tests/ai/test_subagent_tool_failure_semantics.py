@@ -365,6 +365,24 @@ async def test_subagent_feedback_marks_unusable_diagnostic_values_without_exposi
     assert "image/png" in raised.value.message
 
 
+async def test_explicit_unavailable_subagent_does_not_fall_back_to_inherited_target() -> None:
+    delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
+    capability = SubagentCapability(
+        (SubagentRef("agent", "child"),), delegate, _default_ref=SubagentRef("agent", "parent"),
+    )
+    toolset = capability.get_toolset()
+    context = _context()
+    tools = await toolset.get_tools(context)
+
+    with pytest.raises(ToolCallRetry, match="list_subagents"):
+        await toolset.call_tool(
+            "delegate_task", {"subagent_id": "parent", "task": "inspect"}, context, tools["delegate_task"],
+        )
+    delegate.assert_not_awaited()
+    await toolset.call_tool("delegate_task", {"task": "inspect"}, context, tools["delegate_task"])
+    assert delegate.await_args.args[0].id == "parent"
+
+
 @pytest.mark.parametrize("field", ("subagent_id", "task", "files"))
 async def test_subagent_argument_errors_remain_model_correctable(field):
     async def delegate(ref, task, *, files, invocation_id):
