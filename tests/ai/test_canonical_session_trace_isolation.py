@@ -20,7 +20,7 @@ from linktools.ai.persistence import Persistence, PersistencePlan, PersistenceSt
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import StorageRoute
 
-from ._runtime_test_helpers import _Models, _UsageFunctionModel, _wait_for_committed, model_features
+from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
 
 
 class _SessionPolicy(TenantAuthorizationPolicy):
@@ -43,7 +43,18 @@ def _writes(statement: str) -> bool:
 async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
     tmp_path: Path, sink: str, expected: ExecutionStatus, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from linktools.ai.persistence.runs import ModelInteractionStateStepArchive
     from linktools.ai.runtime._trace_capture import ModelInteractionCapture
+
+    trace_committed = asyncio.Event()
+    if sink == "healthy":
+        write_trace = ModelInteractionStateStepArchive.write_lossy_trace
+
+        async def write_then_signal(self, stores, write):
+            await write_trace(self, stores, write)
+            trace_committed.set()
+
+        monkeypatch.setattr(ModelInteractionStateStepArchive, "write_lossy_trace", write_then_signal)
 
     captures = 0
     prepare = ModelInteractionCapture.prepare_model_interaction
@@ -133,11 +144,10 @@ async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
                     page = await runtime.history.turn_session("chat", principal=principal)
                     assert page["timeline"]["items"] == [terminal.view]
                     if sink == "healthy":
-                        traces = await _wait_for_committed(
-                            lambda: runtime.history.turn_trace("chat", turn.key.turn_id, principal=principal),
-                            lambda page: {item.payload["kind"] for item in page.items}
-                            >= {"MODEL_REQUEST", "MODEL_RESPONSE"},
-                        )
+                        # Polling with a SQLite reader can contend with this
+                        # intentionally nonwaiting optional writer.
+                        await asyncio.wait_for(trace_committed.wait(), 5)
+                        traces = await runtime.history.turn_trace("chat", turn.key.turn_id, principal=principal)
                         assert [(item.payload["kind"], item.payload["status"]) for item in traces.items] == [
                             ("MODEL_REQUEST", "STARTED"), ("MODEL_RESPONSE", "SUCCEEDED"),
                         ]
