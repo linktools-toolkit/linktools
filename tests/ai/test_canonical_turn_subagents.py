@@ -183,7 +183,14 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             assert result.content["output"] == {"text": _CHILD_OUTPUT}
             returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
-        assert "delegate_task" in {tool.name for tool in info.function_tools}
+        tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
+        schema = tool.parameters_json_schema
+        assert set(schema["required"]) == {"subagent_id", "task"}
+        properties = schema["properties"]
+        assert "list_subagents" in properties["subagent_id"]["description"]
+        assert "references" in properties["task"]["description"]
+        assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
+        assert "not references" in properties["files"]["description"]
         if ordinary:
             return ModelResponse(parts=[ToolCallPart("ordinary_effect", {}, tool_call_id="ordinary-call")])
         return ModelResponse(parts=[ToolCallPart(

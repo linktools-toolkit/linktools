@@ -49,6 +49,8 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             schema = tool.parameters_json_schema
             assert schema["required"] == ["skill_id"]
             assert "list_skills" in schema["properties"]["skill_id"]["description"]
+            assert "resources list" in schema["properties"]["path"]["description"]
+            assert "preloaded instructions" in tool.description
             assert "name" not in schema["properties"]
             stage += 1
             return ModelResponse(parts=[ToolCallPart("list_skills", {}, "list-empty")])

@@ -93,9 +93,9 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             """Delegate one task and an explicit file subset to a selected subagent.
 
             Args:
-                subagent_id: ID from list_subagents or the available list.
-                task: Brief goal, constraints, and deliverable. Reference files instead of pasting their contents.
-                files: Needed workspace-relative file paths; omit if none.
+                subagent_id: Copy an ID from the available subagents or list_subagents.
+                task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
+                files: Workspace-relative paths of files to transfer, not references. Omit if none.
             """
             if not ctx.tool_call_id:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={

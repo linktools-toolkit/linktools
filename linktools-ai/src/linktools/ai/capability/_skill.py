@@ -145,11 +145,11 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             skill_id: str,
             path: str | None = None,
         ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load a skill by ID.
+            """Load skill instructions or a resource. Do not reload preloaded instructions.
 
             Args:
                 skill_id: Exact catalog ID or `id` from `list_skills`, not the display name.
-                path: Skill-relative text path. Omit for instructions and resource list.
+                path: Omit for instructions and resources. Otherwise copy a path from the resources list.
             """
             try:
                 result, receipt = await self._read_skill(skill_id, path)
