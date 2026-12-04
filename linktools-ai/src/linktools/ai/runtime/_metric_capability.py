@@ -37,7 +37,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits, UsageLimitExceeded
 
-from ..capability import AgentContext, SkillCapability
+from ..capability import AgentContext
 from ._trace_capture import record_http_bodies_enabled
 from ..core import ExecutionEventType, JsonValue
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
@@ -525,6 +525,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         model_boundary: Callable[[Model], Awaitable[Model]] | None = None,
         before_first_model_dispatch: Callable[[], Awaitable[None]] | None = None,
         budget: RunBudgetContext | None = None,
+        request_wrapped_by: tuple[type[AbstractCapability[Any]], ...] = (),
     ) -> None:
         self.id = "linktools.ai.model-observation"
         self._metrics = _ModelMetricProjection(
@@ -554,6 +555,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         self._client_recorders: dict[int, ModelClientRequestRecorder] = {}
         self._provider_errors: dict[int, Exception] = {}
         self._pending_model_failure: Callable[[Sequence[ModelMessage]], Awaitable[None]] | None = None
+        self._request_wrapped_by = request_wrapped_by
         self._request_wrappers: tuple[AbstractCapability[Any], ...] = ()
         self._model_request_context: tuple[int, RunUsage, UsageLimits | None, str | None] | None = None
 
@@ -565,7 +567,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         def collect(capability: AbstractCapability[Any]) -> None:
             cls = type(capability)
             ordering = capability.get_ordering()
-            if (not isinstance(capability, (ModelObservationCapability, SkillCapability))
+            if (not isinstance(capability, (ModelObservationCapability, *self._request_wrapped_by))
                     and ordering is not None and ordering.position == "innermost"
                     and cls.wrap_model_request is not AbstractCapability.wrap_model_request):
                 wrappers.append(capability)
@@ -580,7 +582,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         # An inner handler can return a response without invoking the provider.
         # Explicit edges preserve its observation through native recomposition.
         return CapabilityOrdering(
-            position="innermost", wraps=self._request_wrappers, wrapped_by=(SkillCapability,),
+            position="innermost", wraps=self._request_wrappers, wrapped_by=self._request_wrapped_by,
         )
 
     async def wrap_node_run(

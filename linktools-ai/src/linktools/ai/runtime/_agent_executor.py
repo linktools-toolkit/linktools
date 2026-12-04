@@ -1611,6 +1611,7 @@ async def _materialize_agent(
         model_boundary=commit_model_boundary,
         before_first_model_dispatch=scope.before_first_model_dispatch,
         budget=scope.budget,
+        request_wrapped_by=(SkillCapability,),
     )
     model_observation = (
         ModelObservationCapability(None, **model_observation_kwargs)
