@@ -203,6 +203,7 @@ from .contracts import (
     ToolOperationMetadata,
     PendingOperationSource,
     ExecutionMembershipRecord,
+    ExecutionAttachmentInput,
     ExecutionObservationRecord,
     TranscriptChunk,
     TranscriptHeadRecord,
@@ -2057,7 +2058,7 @@ def decode_execution_observation(value: Mapping[str, JsonValue]) -> ExecutionObs
 
 def decode_execution_attachment_input(
     value: Mapping[str, JsonValue], payloads: Mapping,
-) -> tuple[ExecutionObservationRecord, bool, StoredUserInput]:
+) -> ExecutionAttachmentInput:
     """Read accepted input and its execution kind without restoring result content."""
     source, codec = _execution_projection_fields(value)
     observation = decode_execution_observation(value)
@@ -2068,7 +2069,7 @@ def decode_execution_attachment_input(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "persistence_codec", "reason": "execution_attachment_input_type_invalid"},
         )
-    return observation, isinstance(binding, TaskBindingContract), user_input
+    return ExecutionAttachmentInput(observation, isinstance(binding, TaskBindingContract), user_input)
 
 
 def decode_execution_membership(value: Mapping[str, JsonValue]) -> ExecutionMembershipRecord:

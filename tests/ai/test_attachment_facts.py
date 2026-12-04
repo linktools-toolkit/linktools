@@ -10,17 +10,16 @@ import pytest
 from linktools.ai.core import (
     ExecutionStatus,
     ExecutionLineageKind,
-    ResourceKind,
-    ResourceRef,
     HmacCursorSigner,
     agent_conversation_id as make_agent_conversation_id,
     agent_run_id as make_agent_run_id,
 )
-from linktools.ai.execution import ExecutionView
 from linktools.ai.history._projection import StepExecutionHistoryReader
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.contracts import (
     ContextProjection,
+    ExecutionAttachmentInput,
+    ExecutionObservationRecord,
     ModelInteractionRecord,
     RuntimePayloadRef,
     StoredUserInput,
@@ -85,34 +84,18 @@ class _Executions:
     def __init__(self, record: object) -> None:
         self.record = record
 
-    async def get(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-    ) -> object | None:
-        if execution_id == "execution" and tenant_id == "tenant":
-            return self.record
-        return None
-
-    async def get_view(self, execution_id: str, *, tenant_id: str) -> tuple[ResourceRef, ExecutionView] | None:
-        record = await self.get(execution_id, tenant_id=tenant_id)
-        if record is None:
+    async def get_attachment_input(
+        self, execution_id: str, *, tenant_id: str,
+    ) -> ExecutionAttachmentInput | None:
+        if execution_id != "execution" or tenant_id != "tenant":
             return None
-        return ResourceRef(ResourceKind.EXECUTION, execution_id, tenant_id), ExecutionView(
-            execution_id=record.execution_id,
-            agent_id=record.agent_id,
-            status=record.status,
-            lineage_kind=record.lineage_kind,
-            parent_execution_id=record.parent_execution_id,
-            root_execution_id=record.root_execution_id,
-            parent_invocation_id=record.parent_invocation_id,
-            agent_run_seq=record.agent_run_seq,
-            created_at=record.created_at,
-            durable_trace=record.durable_trace,
-            binding_kind=record.binding_kind,
+        record = self.record
+        assert record is not None, "pending input must not read the durable repository"
+        return ExecutionAttachmentInput(
+            ExecutionObservationRecord(record.execution_id, record.agent_run_seq, record.durable_trace, record.status),
+            record.binding_kind == "task",
+            record.stored_user_input,
         )
-
 
 class _Store:
     def __init__(self, run: AgentRunRecord, interactions: list[ModelInteractionRecord]) -> None:
@@ -238,7 +221,8 @@ async def test_attachment_fact_page_does_not_scan_interaction_tail() -> None:
 
 
 @pytest.mark.asyncio
-async def test_attachment_fact_cursor_freezes_model_request_high_water() -> None:
+@pytest.mark.parametrize("pending", [False, True], ids=["committed", "pending"])
+async def test_attachment_fact_cursor_freezes_model_request_high_water(pending: bool) -> None:
     namespace = "attachment-history"
     tenant_id = "tenant"
     execution_id = "execution"
@@ -336,13 +320,20 @@ async def test_attachment_fact_cursor_freezes_model_request_high_water() -> None
     store = _Store(run, interactions)
     reader = StepExecutionHistoryReader(
         namespace=namespace,
-        executions=_Executions(record),  # type: ignore[arg-type]
+        executions=_Executions(None if pending else record),  # type: ignore[arg-type]
         store=store,  # type: ignore[arg-type]
         cursor_signer=HmacCursorSigner(
             "attachment-history",
             b"attachment-history-key",
         ),
     )
+
+    if pending:
+        async def read_pending(identity: str, *, tenant_id: str) -> object:
+            assert (identity, tenant_id) == (execution_id, "tenant")
+            return record
+
+        reader.bind_pending_execution_reader(read_pending)  # type: ignore[arg-type]
 
     first = await reader.attachment_facts(
         execution_id,

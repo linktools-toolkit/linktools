@@ -26,7 +26,6 @@ from ..core import (
     ResourceRef,
 )
 from ..errors import AIError, ErrorCode
-from ..model import StoredUserInput
 from ..storage import ObjectRef
 from ..task import TaskBindingContract
 from ..execution import ExecutionMetadataRecord, ExecutionControlRecord, ExecutionResultRecord, ExecutionRetentionRecord, ExecutionTimelineRecord, ExecutionView
@@ -60,7 +59,7 @@ from .contracts import (
     IdempotencyTerminalUpdate,
     ResultRecord,
 )
-from .contracts import RuntimePayloadRef, ExecutionMembershipRecord, ExecutionObservationRecord
+from .contracts import RuntimePayloadRef, ExecutionAttachmentInput, ExecutionMembershipRecord, ExecutionObservationRecord
 from ._plan import PersistenceDomain
 from .turns import SourceTurnWriteFence
 from .state import (
@@ -466,12 +465,12 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
 
     async def get_attachment_input(
         self, execution_id: str, *, tenant_id: str,
-    ) -> tuple[ExecutionObservationRecord, bool, StoredUserInput] | None:
+    ) -> ExecutionAttachmentInput | None:
         """Capture actual input and observation fields in the same owner snapshot."""
         if tenant_id != self._tenant_id:
             return None
         key = self._key("execution", (execution_id,))
-        async def read(_group: object) -> tuple[ExecutionObservationRecord, bool, StoredUserInput] | None:
+        async def read(_group: object) -> ExecutionAttachmentInput | None:
             await self._execution_content.prefetch_projection_owners((key,), bindings=True, input_body=True)
             record = await self._store.read_record(key)
             if record is None:
