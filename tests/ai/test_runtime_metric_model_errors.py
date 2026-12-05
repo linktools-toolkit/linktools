@@ -10,7 +10,9 @@ from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.model import model_binding_error
-from linktools.ai.observe import Observation
+from linktools.ai.observe import Metrics, Observation
+from linktools.ai.observe._memory import InMemoryMetricStore
+from linktools.ai.observe.service import MetricsService
 from linktools.ai.runtime._agent_executor import _execution_error
 from linktools.ai.runtime._metric_capability import ModelObservationCapability
 from linktools.ai.runtime._model_request_errors import model_error_code
@@ -188,10 +190,12 @@ async def _observe_failure(error: Exception, *, phase: str = "handler") -> Obser
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("original_error", (None, RuntimeError("model failed")))
+@pytest.mark.parametrize("owned", (False, True))
 async def test_model_metric_cancellation_follows_completed_request_handoff(
     original_error: Exception | None,
+    owned: bool,
 ) -> None:
-    entered = asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     phases: list[str] = []
     observations: list[Observation] = []
 
@@ -202,8 +206,17 @@ async def test_model_metric_cancellation_follows_completed_request_handoff(
             await asyncio.Event().wait()
             return True
 
+    class BlockingStore(InMemoryMetricStore):
+        async def put_observations(self, namespace, records):
+            observations.extend(records)
+            entered.set()
+            await release.wait()
+            await super().put_observations(namespace, records)
+
+    recorder = MetricsService(Metrics.from_store(BlockingStore())) if owned else BlockingRecorder()
+
     capability = ModelObservationCapability(
-        BlockingRecorder(), source_namespace="workspace", tenant_id="tenant",
+        recorder, source_namespace="workspace", tenant_id="tenant",
         execution_id="execution", session_id=None, agent_run_id="agent-run",
         agent_id="agent",
     )
@@ -234,11 +247,25 @@ async def test_model_metric_cancellation_follows_completed_request_handoff(
     task = asyncio.create_task(capability.wrap_model_request(
         context, request_context=request, handler=handler,
     ))
-    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.wait_for(entered.wait(), timeout=5)
     terminal_phase = "completed" if original_error is None else "failed"
     assert phases[-2:] == ["durable:" + terminal_phase, "published:" + terminal_phase]
     assert observations[0].status == ("SUCCEEDED" if original_error is None else "FAILED")
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    if owned:
+        try:
+            if original_error is None:
+                await asyncio.wait_for(asyncio.shield(task), 2)
+            else:
+                with pytest.raises(type(original_error)) as caught:
+                    await asyncio.wait_for(asyncio.shield(task), 2)
+                assert caught.value is original_error
+            assert recorder.status().persisted == 0
+        finally:
+            release.set()
+            await recorder.close()
+        assert recorder.status().persisted == 1
+    else:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert phases[-2:] == ["durable:" + terminal_phase, "published:" + terminal_phase]

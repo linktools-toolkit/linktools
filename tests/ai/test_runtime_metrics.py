@@ -841,7 +841,7 @@ async def test_terminal_metric_cancellation_preserves_published_success_and_hist
 
 
 @pytest.mark.asyncio
-async def test_pending_cancel_delivers_terminal_metric_in_caller_after_admission_cleanup(
+async def test_pending_cancel_returns_while_terminal_metric_is_blocked_after_admission_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     prepared = asyncio.Event()
@@ -903,13 +903,12 @@ async def test_pending_cancel_delivers_terminal_metric_in_caller_after_admission
             # releasing its owner and delivering the terminal metric.
             release_prepare.set()
             await asyncio.wait_for(store.entered.wait(), timeout=2)
-            assert store.caller is cancellation
+            assert store.caller is not cancellation
+            assert (await asyncio.wait_for(asyncio.shield(cancellation), 1)).cancelled
+            assert not (await runtime.metrics.flush(timeout_seconds=0)).completed
             assert aborted == [execution_id]
             assert len(store.attempts) == 1
             assert store.attempts[0].status == "CANCELLED"
-            cancellation.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await cancellation
             terminal = await runtime.executions.result(execution_id, principal=runtime.default_principal)
             assert terminal.status is ExecutionStatus.CANCELLED
             repeated = await runtime.executions.cancel(execution_id, request)
@@ -922,3 +921,56 @@ async def test_pending_cancel_delivers_terminal_metric_in_caller_after_admission
                 cancellation.cancel()
             store.release.set()
             await asyncio.gather(starter, *(() if cancellation is None else (cancellation,)), return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_graph_cancel_active_agent_does_not_wait_for_terminal_metric(tmp_path: Path) -> None:
+    from linktools.ai.inputs import AgentTaskInput
+    from pydantic_ai.models.function import FunctionModel
+
+    entered, metric_started, release = (asyncio.Event() for _ in range(3))
+    terminal: list[Observation] = []
+
+    async def block_model(*args):
+        yield "running"
+        entered.set()
+        await asyncio.Event().wait()
+
+    class Models(_TextModels):
+        def materialize(self):
+            return FunctionModel(stream_function=block_model)
+
+    class Store(InMemoryMetricStore):
+        async def put_observations(self, namespace, observations):
+            cancelled = [
+                item for item in observations
+                if item.kind == "linktools.execution.terminal" and item.status == "CANCELLED"
+            ]
+            if cancelled:
+                metric_started.set()
+                await release.wait()
+            await super().put_observations(namespace, observations)
+            terminal.extend(cancelled)
+
+    storage = PersistenceStorage.from_root(tmp_path, exclusive_writer=True)
+    async with Persistence.open("graph-agent-metric", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, metrics=Metrics.from_store(Store()),
+        features=model_features(Models(), _agent_group()),
+    ) as runtime:
+        task = Task.from_agent("cancel.agent", runtime.agents.get())
+        async with TaskEngine.open(task, persistence=persistence, context=runtime.context) as engine:
+            run = await engine.start(
+                TaskGraph("active-agent", (TaskNode("agent", task=task, input=AgentTaskInput("hello")),)),
+                principal=runtime.default_principal, idempotency_key="start",
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                result = await run.cancel(idempotency_key="cancel", settle_timeout_seconds=4)
+                assert result.status is TaskStatus.CANCELLED
+                assert (await run.state()).settled
+                await asyncio.wait_for(metric_started.wait(), 2)
+                assert not (await runtime.metrics.flush(timeout_seconds=0)).completed
+                assert not terminal
+            finally:
+                release.set()
+    assert len(terminal) == 1

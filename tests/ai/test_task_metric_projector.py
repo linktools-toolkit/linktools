@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from linktools.ai.core import (
-    OperationStatus,
+    OperationKind, OperationLedgerInput, OperationStatus, ResourceKind,
     Page,
     Principal,
     TaskStatus,
@@ -23,6 +23,7 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import (
     CancelGraphRequest,
     DefaultTaskGraphService,
+    RecoverGraphRequest,
     TaskGraph,
     TaskGraphAdmission,
     TaskGraphRequest,
@@ -376,6 +377,17 @@ async def test_trigger_waits_for_recorder_in_the_producing_task() -> None:
         await projector.close()
 
 
+async def test_scheduled_projection_is_registered_before_close_and_coalesces() -> None:
+    recorder = _Recorder()
+    projector = _TaskMetricProjector(
+        _terminal_repository("scheduled"), recorder, source_namespace="workspace",
+    )
+    projector.schedule("scheduled", tenant_id="tenant")
+    projector.schedule("scheduled", tenant_id="tenant")
+    await projector.close()
+    assert len(recorder.observations) == 1
+
+
 async def test_duplicate_trigger_waiter_does_not_cancel_active_projection() -> None:
     recorder = _BlockingRecorder()
     projector = _TaskMetricProjector(
@@ -482,6 +494,12 @@ class _DependencyRelease:
     def __init__(self) -> None:
         self.released: set[str] = set()
 
+    async def load_admission(self, admission: TaskGraphAdmission) -> None:
+        pass
+
+    def validate_recovery(self, state: TaskGraphState) -> None:
+        pass
+
     async def release_graph_dependencies(
         self, state: TaskGraphState, *, tenant_id: str,
     ) -> None:
@@ -520,25 +538,29 @@ async def test_metric_cancellation_preserves_cancel_ledger_and_dependency_handof
         operation = service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel"))
     producer = asyncio.create_task(operation)
     try:
+        result = await asyncio.wait_for(asyncio.shield(producer), 1)
+        assert result.status is TaskStatus.CANCELLED
         await asyncio.wait_for(recorder.started.wait(), 1)
-        assert recorder.producer_tasks == [producer]
+        assert len(recorder.producer_tasks) == 1 and recorder.producer_tasks[0] is not producer
         assert dependencies.released == {graph.graph_id}
         ledger = await storage.task.operations.get(
             "cancel", tenant_id="tenant",
         )
         assert ledger is not None
         assert ledger.status is OperationStatus.SUCCEEDED
-        producer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await producer
         await service.preflight_close()
         durable = await storage.task.tasks.graph_state(graph.graph_id, tenant_id="tenant")
         assert durable is not None
         assert durable.status is TaskStatus.CANCELLED
-        recorder.release.set()
-        await service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel"))
-        assert recorder.attempted[0] == recorder.attempted[1]
-        assert len(recorder.observations) == 1
+        await asyncio.wait_for(service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel")), 1)
+        drain = asyncio.create_task(service.drain_metric_projector())
+        try:
+            await asyncio.sleep(0)
+            assert not drain.done() and not recorder.observations
+        finally:
+            recorder.release.set()
+            await asyncio.wait_for(asyncio.shield(drain), 1)
+        assert len(recorder.attempted) == len(recorder.observations) == 1
     finally:
         recorder.release.set()
         await asyncio.gather(producer, return_exceptions=True)
@@ -604,7 +626,8 @@ async def test_detached_cancel_cleanup_does_not_take_over_metric_delivery() -> N
         await storage.close()
 
 
-async def test_terminal_wait_deadline_excludes_metric_io_and_cancellation_preserves_truth() -> None:
+@pytest.mark.parametrize("path", ["wait", "recover", "start_prepared"])
+async def test_terminal_control_returns_with_metrics_blocked(path: str) -> None:
     storage = PersistenceStorage.in_memory()
     storage = Persistence(storage)
     await storage.initialize(namespace="task-metric-wait", tenant_id="tenant")
@@ -620,30 +643,122 @@ async def test_terminal_wait_deadline_excludes_metric_io_and_cancellation_preser
     principal = Principal("owner", "tenant")
     graph = TaskGraph("wait-metric", (TaskNode("node"),))
     request = TaskGraphRequest(graph, principal, "submit")
-    await storage.task.admissions.admit(TaskGraphAdmission.from_request(request), graph)
+    admission = TaskGraphAdmission.from_request(request)
+    await storage.task.admissions.admit(admission, graph)
+    if path == "recover":
+        now = datetime.now(timezone.utc)
+        await storage.task.tasks.register_cancel_request(OperationLedgerInput(
+            "pending-cancel", "tenant", ResourceKind.TASK_GRAPH, graph.graph_id, None,
+            OperationKind.TASK_CANCEL, OperationStatus.PENDING,
+            canonical_sha256({"operation": "test-cancel"}), None, None, None, True, now, now,
+        ))
     await storage.task.tasks.cancel_graph(graph.graph_id, tenant_id="tenant")
-    producer = asyncio.create_task(service.wait(
-        graph.graph_id, principal=principal, timeout_seconds=0.01,
-    ))
+
+    async def invoke():
+        if path == "recover":
+            return await service.recover(graph.graph_id, RecoverGraphRequest(principal, "recover"))
+        if path == "start_prepared":
+            submission = TaskGraphSubmission(storage.task.admissions.namespace, admission, graph)
+            return (await service.start_prepared(submission)).result
+        return await service.wait(graph.graph_id, principal=principal, timeout_seconds=1)
+
+    producer = asyncio.create_task(invoke())
     try:
+        assert (await asyncio.wait_for(asyncio.shield(producer), 1)).status is TaskStatus.CANCELLED
         await asyncio.wait_for(recorder.started.wait(), 1)
         assert dependencies.released == {graph.graph_id}
-        assert recorder.producer_tasks == [producer]
-        await asyncio.sleep(0.03)
-        assert not producer.done()
-        producer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await producer
+        assert recorder.producer_tasks[0] is not producer
+        assert (await asyncio.wait_for(invoke(), 1)).status is TaskStatus.CANCELLED
+        if path == "recover":
+            for key in ("pending-cancel", "recover"):
+                receipt = await storage.task.operations.get(key, tenant_id="tenant")
+                assert receipt is not None and receipt.status is OperationStatus.SUCCEEDED
         durable = await storage.task.tasks.graph_state(graph.graph_id, tenant_id="tenant")
-        assert durable is not None
-        assert durable.status is TaskStatus.CANCELLED
+        assert durable is not None and durable.status is TaskStatus.CANCELLED
+        assert not recorder.observations
         recorder.release.set()
-        result = await service.wait(graph.graph_id, principal=principal, timeout_seconds=1)
-        assert result.status is TaskStatus.CANCELLED
-        assert recorder.attempted[0] == recorder.attempted[1]
+        await service.drain_metric_projector()
         assert len(recorder.observations) == 1
     finally:
         recorder.release.set()
         await asyncio.gather(producer, return_exceptions=True)
         await service.drain_metric_projector()
         await storage.close()
+
+
+async def test_scheduled_projection_coalesces_and_bounds_distinct_graphs(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(task_metrics, "_MAX_ACTIVE_PROJECTIONS", 2)
+    started: list[str] = []
+    both_started, release = asyncio.Event(), asyncio.Event()
+
+    class BlockedRepository(_Repository):
+        async def latest_event(self, graph_id, *, tenant_id):
+            started.append(graph_id)
+            if len(started) == 2:
+                both_started.set()
+            await release.wait()
+            return None
+
+    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    try:
+        for graph_id in ("one", "one", "two", "two", "three", "four"):
+            projector.schedule(graph_id, tenant_id="tenant")
+        await asyncio.wait_for(both_started.wait(), 1)
+        assert started == ["one", "two"]
+        assert projector._capacity_rejected == 2
+        assert sum("projection saturated" in entry.message for entry in caplog.records) == 1
+        release.set()
+        assert await projector.drain(timeout_seconds=1)
+        # Rejection did not mark the graph as delivered; a later observation can retry it.
+        projector.schedule("three", tenant_id="tenant")
+        assert await projector.drain(timeout_seconds=1)
+        assert started == ["one", "two", "three"]
+    finally:
+        release.set()
+        await projector.close()
+
+
+@pytest.mark.parametrize("slow_unwind,source_times_out_first", ((False, False), (True, False), (True, True)))
+async def test_projector_close_cancels_after_grace_but_proves_source_quiescent(
+    monkeypatch, slow_unwind, source_times_out_first,
+) -> None:
+    monkeypatch.setattr(task_metrics, "_CLOSE_GRACE_SECONDS", 0.02)
+    entered, unwinding, close_grace_elapsed, release, exited = (asyncio.Event() for _ in range(5))
+    if source_times_out_first:
+        monkeypatch.setattr(task_metrics, "_PROJECTION_TIMEOUT_SECONDS", 0.01)
+
+    class BlockedRepository(_Repository):
+        async def latest_event(self, graph_id, *, tenant_id):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                unwinding.set()
+                if slow_unwind:
+                    await release.wait()
+                exited.set()
+
+    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    projector.schedule("slow", tenant_id="tenant")
+    await asyncio.wait_for(entered.wait(), 1)
+    original_drain = projector.drain
+
+    async def drain(*, timeout_seconds=None):
+        result = await original_drain(timeout_seconds=timeout_seconds)
+        if timeout_seconds is not None:
+            close_grace_elapsed.set()
+        return result
+
+    monkeypatch.setattr(projector, "drain", drain)
+    closing = asyncio.create_task(projector.close())
+    try:
+        await asyncio.wait_for(unwinding.wait(), 1)
+        if slow_unwind:
+            await asyncio.wait_for(close_grace_elapsed.wait(), 1)
+            assert not exited.is_set()
+            assert not closing.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.shield(closing), 1)
+    assert exited.is_set()
+    assert not projector._active

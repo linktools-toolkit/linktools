@@ -111,6 +111,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
+from ..observe.service import record_metric_observation
 from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
@@ -734,12 +735,7 @@ class AgentExecutor:
             _logger.exception("agent metric observation rejected")
 
     async def _record_agent_run(self, observation: Observation | None) -> None:
-        if self._metrics is None or observation is None:
-            return
-        try:
-            await self._metrics.try_record(observation)
-        except Exception:
-            _logger.exception("agent metric observation rejected")
+        await record_metric_observation(self._metrics, observation, defer=True)
 
     async def _execute_with_workspace(
         self,

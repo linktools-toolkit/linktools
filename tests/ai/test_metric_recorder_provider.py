@@ -79,6 +79,8 @@ async def test_provider_only_agent_and_bound_task_preserve_observation_identity_
         engine = await runtime.tasks.bind(task)
         run = await engine.start(TaskGraph("graph", (TaskNode("node", task=task),)), idempotency_key="graph")
         assert (await run.wait(timeout_seconds=5)).result.status is TaskStatus.SUCCEEDED
+        # Returning the graph result does not wait for optional metric writes.
+        assert (await runtime.metrics.flush()).completed
         assert len(provider.scopes) == 2
         agent, tasks = provider.scopes
         assert agent is not tasks
@@ -91,7 +93,6 @@ async def test_provider_only_agent_and_bound_task_preserve_observation_identity_
         assert len(ids) == len(set(ids))
         terminals = [item for item in agent.observations if item.kind == "linktools.execution.terminal"]
         assert terminals[0].correlation["linktools.execution_id"] == result.result.execution_id
-        assert (await runtime.metrics.flush()).completed
         assert runtime.metrics.status().persisted == 0
         assert runtime.metrics.status().write_failures == 0
     assert all(scope.closed for scope in provider.scopes)

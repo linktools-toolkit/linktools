@@ -450,9 +450,11 @@ class DefaultExecutionService(TaskExecutionService):
         context_archive: ExecutionContextArchive | None = None,
         retained_turn_confirmed: Callable[[ExecutionRecord], bool] | None = None,
         retained_publication: Callable[..., ExecutionTerminalPublication | None] | None = None,
+        schedule_metric_delivery: Callable[[_TerminalMetricDelivery], None] | None = None,
         execution_trace_atomic: bool = True,
         commit: CommitPolicy = CommitPolicy.sync(),
     ) -> None:
+        self._schedule_metric_delivery = schedule_metric_delivery
         self._execution_trace_atomic = execution_trace_atomic
         self._commit = commit
         self._state = state
@@ -2933,15 +2935,20 @@ class DefaultExecutionService(TaskExecutionService):
         self, execution_id: str, request: CancelExecutionRequest
     ) -> CancelExecutionResult:
         metric_delivery: _TerminalMetricDelivery | None = None
+        detached = False
 
         def capture_metric(delivery: _TerminalMetricDelivery) -> None:
             nonlocal metric_delivery
             metric_delivery = delivery
 
+        async def finalize() -> CancelExecutionResult:
+            result = await self._cancel_finalizer_with_handoff(execution_id, request, capture_metric=capture_metric)
+            if not detached and metric_delivery is not None and self._schedule_metric_delivery is not None:
+                self._schedule_metric_delivery(metric_delivery)
+            return result
+
         finalizer = asyncio.create_task(
-            self._cancel_finalizer_with_handoff(
-                execution_id, request, capture_metric=capture_metric,
-            ),
+            finalize(),
             name=f"execution-cancel-finalizer-{request.principal.tenant_id}-{execution_id}",
         )
         self._cancel_tasks.add(finalizer)
@@ -2952,10 +2959,10 @@ class DefaultExecutionService(TaskExecutionService):
             if finalizer.done():
                 result = finalizer.result()
             else:
+                detached = True
                 self._detach_cancel_finalizer(finalizer, execution_id)
                 raise
-        # Only durable settlement is runtime-owned; telemetry remains caller-owned.
-        if metric_delivery is not None:
+        if metric_delivery is not None and self._schedule_metric_delivery is None:
             await metric_delivery()
         return result
 

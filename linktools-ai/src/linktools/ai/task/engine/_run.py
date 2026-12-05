@@ -39,6 +39,7 @@ from ...observe import WaitResult
 from ...observe.cursors import decode_graph_watch_cursor, decode_task_results_cursor, encode_execution_watch_cursor, encode_graph_watch_cursor, encode_task_results_cursor
 from ...execution import ExecutionTreeEvent, ExecutionView, TaskGraphRunEvent, TaskGraphProjection, TaskGraphProjectionCoverage
 from ...observe.stream import ExecutionStreamFailure
+from ..cancel_diagnostics import TaskCancelProgress
 
 if TYPE_CHECKING:
     from ...execution import Execution
@@ -1286,6 +1287,7 @@ class _CancelSettlement:
         self.request = request
         self.deadline = asyncio.get_running_loop().time() + timeout
         self.phase = "activation"
+        self.progress = TaskCancelProgress(run.graph_id)
         self.state: TaskGraphState | None = None
         self.task: asyncio.Task[TaskGraphResult | None] | None = None
         self.detached = False
@@ -1301,13 +1303,16 @@ class _CancelSettlement:
         if self.stopping or not self.remaining():
             return None
         self.phase = "admission"
+        self.progress.enter("authorization")
         try:
-            await self.run._graph.cancel(
-                self.run.graph_id, self.request, admission_guard=self.admit,
-            )
+            with self.progress.track():
+                await self.run._graph.cancel(
+                    self.run.graph_id, self.request, admission_guard=self.admit,
+                )
         except _CancelAdmissionExpired:
             return None
         self.phase = "readback"
+        self.progress.enter("state_readback")
         while not self.stopping and self.remaining():
             try:
                 self.state = await self.run._state()
@@ -1335,6 +1340,7 @@ class _CancelSettlement:
         if self.stopping or not self.remaining():
             raise _CancelAdmissionExpired()
         self.phase = "control"
+        self.progress.enter("control_dispatch")
 
     async def wait(self) -> TaskGraphResult:
         self.task = asyncio.create_task(self._run(), name=f"graph-cancel-settle-{self.run.graph_id}")
@@ -1345,6 +1351,12 @@ class _CancelSettlement:
                 result = self.task.result()
                 if result is not None:
                     return result
+            elapsed, current, stages = self.progress.timings()
+            _logger.warning(
+                "task graph cancel timed out: graph_id=%r node_id=%r step=%s "
+                "elapsed_ms=%.1f step_ms=%.1f stages_ms=%s",
+                self.run.graph_id, self.progress.node_id, self.progress.step, elapsed, current, stages,
+            )
             self.stop()
             raise self.deadline_error()
         except asyncio.CancelledError:
