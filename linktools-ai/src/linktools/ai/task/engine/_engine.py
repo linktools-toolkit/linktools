@@ -699,6 +699,18 @@ class TaskEngine(Generic[AppT]):
             graph_id, principal=self._resolve_principal(principal), require_existing=require_existing,
         )
 
+    async def inspect_published(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal | None = None,
+    ) -> TaskGraphInspection | None:
+        """Inspect an authorized published graph, or return None before publication."""
+        self._ensure_open()
+        return await self._graph_service.inspect_published_state(
+            graph_id, principal=self._resolve_principal(principal),
+        )
+
     async def get(
         self,
         graph_id: str,

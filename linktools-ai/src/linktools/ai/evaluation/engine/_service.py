@@ -242,7 +242,6 @@ class Evaluations:
         self._tenant_id = persistence.tenant_id
         self._plan = persistence.plan
         self._evaluation_repositories = persistence.evaluation
-        self._task_repositories = persistence.task
         self._object_stores = {domain: persistence.object_store(domain) for domain in PersistenceDomain}
         self._state = persistence.evaluation.records
         self._authorization = authorization
@@ -1984,12 +1983,7 @@ class Evaluations:
                                            request.idempotency_key, request.score)
         graph_id = intent.submission.graph.graph_id
         # A decision can be reserved before the scorer graph is published.
-        header = await self._task_repositories.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
-        native = None
-        if header is not None:
-            native = await self._engine_owner.inspect(graph_id, principal=principal)
-            if native is None:
-                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        native = await self._engine_owner.inspect_published(graph_id, principal=principal)
         terminal = native is not None and (native.status in TERMINAL_TASK_STATUSES or any(
             node.node_id == "score" and node.status in TERMINAL_TASK_STATUSES for node in native.node_states))
         def reserve(value: EvaluationRecord) -> EvaluationRecord:
