@@ -258,8 +258,12 @@ class _FileSystemToolSurface:
             offset: Zero-based starting line.
             limit: Maximum lines to return, from 1 to 200.
         """
-        if not isinstance(path, str) or type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
-            raise ToolCallRetry("Supply one text path, a nonnegative offset and a limit between 1 and 200.")
+        if not isinstance(path, str):
+            raise ToolCallRetry("path: A preview reads one text file. Supply a single Workspace-relative path.")
+        if type(offset) is not int or offset < 0:
+            raise ToolCallRetry("offset: Expected a non-negative starting line. Use 0 to start at the beginning.")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ToolCallRetry("limit: Expected 1 to 200 lines. Choose a value in that range or omit it for 100.")
         # A mandatory range makes the existing reader reject non-text after its
         # bounded probe, before it can enter the binary read path.
         return await self.read_file(path, offset=offset, limit=limit)
