@@ -7,6 +7,7 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from itertools import islice
 from typing import Protocol, TypeVar, cast, runtime_checkable
 
 from linktools.core import environ
@@ -120,6 +121,9 @@ class _HistoryOccurrence:
     message_index: int
     item_offset: int
     merge_key: tuple[object, ...]
+
+
+_USAGE_REQUEST_BATCH_LIMIT = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -784,16 +788,28 @@ class StepExecutionHistoryReader:
     async def _capture_model_interaction_cutoffs(
         self, execution_id: str, record: ExecutionRecord | ExecutionView | ExecutionObservationRecord, *, tenant_id: str,
     ) -> ModelInteractionReadBoundary:
-        if record.agent_run_seq < 0:
+        run_ids = self._model_run_ids(execution_id, record.agent_run_seq, tenant_id)
+        captured = await self._store_for(record).capture_history(run_ids)
+        return self._resolve_model_interaction_cutoffs(execution_id, record, tenant_id, run_ids, captured)
+
+    def _model_run_ids(
+        self, execution_id: str, agent_run_seq: int, tenant_id: str,
+    ) -> tuple[str, ...]:
+        if agent_run_seq < 0:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "model_history_cutoff", "reason": "agent_run_sequence_negative"},
             )
-        run_ids = tuple(make_agent_run_id(
+        return tuple(make_agent_run_id(
             namespace=self._namespace, tenant_id=tenant_id,
             execution_id=execution_id, agent_run_seq=sequence,
-        ) for sequence in range(1, record.agent_run_seq + 1))
-        captured = await self._store_for(record).capture_history(run_ids)
+        ) for sequence in range(1, agent_run_seq + 1))
+
+    def _resolve_model_interaction_cutoffs(
+        self, execution_id: str, record: ExecutionRecord | ExecutionView | ExecutionObservationRecord,
+        tenant_id: str,
+        run_ids: Sequence[str], captured: Mapping[str, AgentRunHistoryCapture],
+    ) -> ModelInteractionReadBoundary:
         cutoffs: list[UsageReadCutoff] = []
         available = self._durable_for(record)
         conversation_id = make_agent_conversation_id(
@@ -1299,10 +1315,66 @@ class StepExecutionHistoryReader:
         )
         if record is None:
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        return await self.usage_for_execution(execution_id, record, tenant_id=tenant_id, cutoffs=cutoffs)
+
+    async def usage_for_execution(
+        self, execution_id: str, record: ExecutionRecord | ExecutionView, *,
+        tenant_id: str, cutoffs: tuple[UsageReadCutoff, ...] | None = None,
+    ) -> UsageSummary:
+        """Summarize an already-authorized execution with the correct trace owner."""
         if record.binding_kind == "task":
             return UsageSummary()
-
         boundary = await self._capture_model_interaction_cutoffs(execution_id, record, tenant_id=tenant_id)
+        return await self._usage_for_boundary(record, tenant_id=tenant_id, boundary=boundary, cutoffs=cutoffs)
+
+
+    def can_batch_durable_usage(self) -> bool:
+        return type(self._store) is ModelInteractionStateStepArchive
+
+    async def usage_for_durable_observations(
+        self, records: Sequence[ExecutionView], *, tenant_id: str,
+    ) -> tuple[UsageSummary, ...]:
+        """Summarize already-authorized durable observations in bounded reads."""
+        if not records:
+            return ()
+        store = self._store
+        if type(store) is not ModelInteractionStateStepArchive:
+            raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY)
+        run_ids = [self._model_run_ids(record.execution_id, record.agent_run_seq, tenant_id) if record.binding_kind != "task" else ()
+                   for record in records]
+        captured = await store.capture_history(tuple(run_id for group in run_ids for run_id in group))
+        boundaries = [
+            self._resolve_model_interaction_cutoffs(record.execution_id, record, tenant_id, group, captured)
+            if record.binding_kind != "task" else None
+            for record, group in zip(records, run_ids, strict=True)
+        ]
+        positions = (
+            (group[cutoff.agent_run_seq - 1], sequence)
+            for group, boundary in zip(run_ids, boundaries, strict=True)
+            if boundary is not None
+            for cutoff in boundary.cutoffs
+            for sequence in range(1, cutoff.model_request_seq + 1)
+        )
+        async def read_requests() -> AsyncIterator[ModelInteractionRecord]:
+            while batch := tuple(islice(positions, _USAGE_REQUEST_BATCH_LIMIT)):
+                for value in await store.read_captured_model_interactions(batch):
+                    yield value
+
+        requests = read_requests()
+        return tuple([
+            await self._usage_for_boundary(
+                record, tenant_id=tenant_id, boundary=boundary, cutoffs=None,
+                captured_requests=requests,
+            ) if boundary is not None else UsageSummary()
+            for record, boundary in zip(records, boundaries, strict=True)
+        ])
+
+    async def _usage_for_boundary(
+        self, record: ExecutionRecord | ExecutionView | ExecutionObservationRecord, *,
+        tenant_id: str, boundary: ModelInteractionReadBoundary,
+        cutoffs: tuple[UsageReadCutoff, ...] | None,
+        captured_requests: AsyncIterator[ModelInteractionRecord] | None = None,
+    ) -> UsageSummary:
         current_cutoffs = {value.agent_run_seq: value.model_request_seq for value in boundary.cutoffs}
         explicit_cutoffs = _normalize_usage_cutoffs(cutoffs)
         if explicit_cutoffs is None:
@@ -1340,12 +1412,16 @@ class StepExecutionHistoryReader:
                 raise AIError(ErrorCode.CURSOR_INVALID)
             after_sequence = 0
             while after_sequence < cutoff.model_request_seq:
-                batch_limit = min(500, cutoff.model_request_seq - after_sequence)
-                values = await self._store_for(record).list_model_interactions(
-                    agent_run_id=agent_run_id,
-                    after_model_request_seq=after_sequence,
-                    limit=batch_limit,
-                )
+                batch_limit = min(_USAGE_REQUEST_BATCH_LIMIT, cutoff.model_request_seq - after_sequence)
+                if captured_requests is None:
+                    values = await self._store_for(record).list_model_interactions(
+                        agent_run_id=agent_run_id,
+                        after_model_request_seq=after_sequence,
+                        limit=batch_limit,
+                    )
+                else:
+                    values = [value for _ in range(batch_limit)
+                              if (value := await anext(captured_requests, None)) is not None]
                 if len(values) != batch_limit:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
