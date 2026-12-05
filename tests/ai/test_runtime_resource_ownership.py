@@ -99,12 +99,14 @@ async def test_resolution_is_inspection_only_and_cannot_transfer_asset_ownership
         await assets.close()
 
 
-async def test_owned_asset_declaration_rejects_second_runtime_without_closing_first() -> None:
+@pytest.mark.parametrize("wrap_again", (False, True))
+async def test_owned_asset_store_rejects_second_runtime_without_closing_first(wrap_again: bool) -> None:
     assets = _assets()
     features = _features(AssetCapability(assets))
+    second_features = _features(AssetCapability(assets)) if wrap_again else features
     async with Runtime.open("first", storage=PersistenceStorage.in_memory(), features=features) as first:
         with pytest.raises(AIError, match="already belongs"):
-            async with Runtime.open("second", storage=PersistenceStorage.in_memory(), features=features):
+            async with Runtime.open("second", storage=PersistenceStorage.in_memory(), features=second_features):
                 pytest.fail("ownership was acquired twice")
         assert assets.ready
         assert (await first.agents.get().run("still live")).result.output == {"text": "done"}

@@ -35,7 +35,6 @@ class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
         if not isinstance(store, AssetStore):
             raise TypeError("store must be AssetStore")
         self._store = store
-        self._store_claimed = False
         self._loaders: dict[str, CapabilityLoader[AppT]] = {
             kind: BuiltinDeclarationLoader(kind) for kind in ("agent", "skill", "mcp", "rule")
         }
@@ -47,17 +46,14 @@ class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
 
     def claim_store(self) -> AssetStore:
         """Reserve this declaration for one Runtime before initialization."""
-        if self._store_claimed:
+        if not self._store.claim_ownership(self):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                           "Asset declaration already belongs to an active Runtime")
-        self._store_claimed = True
         return self._store
 
     async def close_store(self) -> None:
         """Release a claimed store only after its close completes successfully."""
-        if self._store_claimed:
-            await self._store.close()
-            self._store_claimed = False
+        await self._store.close_owned(self)
 
     def for_agent(self, agent: object) -> "AssetCapability[AppT]":
         raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
