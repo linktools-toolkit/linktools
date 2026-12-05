@@ -1414,6 +1414,13 @@ class StepExecutionHistoryReader:
             unknown_usage_requests=unknown_usage_requests,
             unknown_duration_requests=unknown_duration_requests,
             transport_retries=None,
+            unrecorded_executions=int(
+                explicit_cutoffs is None
+                and (
+                    len(boundary.cutoffs) < record.agent_run_seq
+                    or (not boundary.cutoffs and not boundary.durable_history_available)
+                )
+            ),
             cutoffs=tuple(fixed_cutoffs),
         )
 

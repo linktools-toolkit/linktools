@@ -54,6 +54,12 @@ async def test_model_metadata_suffix_and_active_reread_keep_identity_and_hide_co
     assert boundary.cutoffs == (UsageReadCutoff("root", 1, 2),)
     assert boundary.durable_cutoffs == boundary.cutoffs
     assert boundary.durable_history_available and not boundary.local_staging_available
+    executions.root.agent_run_seq = 2
+    usage = await reader.usage("root", tenant_id="tenant")
+    assert usage.logical_requests == 2 and usage.unrecorded_executions == 1
+    explicit = await reader.usage("root", tenant_id="tenant", cutoffs=boundary.cutoffs)
+    assert explicit.logical_requests == 2 and explicit.unrecorded_executions == 0
+    executions.root.agent_run_seq = 1
     first = await reader.read_model_interaction_metadata(
         "root", tenant_id="tenant", agent_run_seq=1,
         after_model_request_seq=0, through_model_request_seq=2, limit=1,
@@ -143,6 +149,8 @@ async def test_model_metadata_remote_history_does_not_claim_local_activity() -> 
     assert not missing.local_staging_available
     assert not missing.durable_history_available
     assert missing.cutoffs == ()
+    usage = await reader.usage("root", tenant_id="tenant")
+    assert usage.logical_requests == 0 and usage.unrecorded_executions == 1
 
 
 @pytest.mark.asyncio
