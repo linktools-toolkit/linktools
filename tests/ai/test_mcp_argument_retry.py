@@ -143,6 +143,19 @@ def test_mcp_schema_rejections_are_safe_argument_feedback(
     assert "private-instance-value" not in "".join(traceback.format_exception(caught.value))
 
 
+def test_mcp_draft4_exclusive_bound_explains_how_to_correct_equality() -> None:
+    from linktools.ai.capability import ToolCallRetry
+
+    tool = _schema_tool({
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "type": "object",
+        "properties": {"value": {"type": "number", "minimum": 2, "exclusiveMinimum": True}},
+    })
+    with pytest.raises(ToolCallRetry, match=r"at value .* greater than 2"):
+        tool.args_validator_func(tool_run_context(), value=2)
+    tool.args_validator_func(tool_run_context(), value=2.1)
+
+
 @pytest.mark.parametrize(
     ("schema", "arguments"),
     (
@@ -291,6 +304,8 @@ def test_mcp_broken_local_schema_reference_is_not_argument_feedback(reference: s
     ({"value": "private-instance-value"}, "requests[1].value", "type", "integer"),
     ({"value": 1, "samples": []}, "requests[1].samples", "minItems", "at least 1 item"),
     ({"value": 1, "samples": [1, 2, 3]}, "requests[1].samples", "maxItems", "at most 2 items"),
+    ({"value": 1, "weight": 0.25}, "requests[1].weight", "exclusiveMinimum", "greater than 0.25"),
+    ({"value": 1, "label": "private-instance-value"}, "requests[1].label", "maxLength", "at most 4 characters"),
     ({}, "requests[1].value", "required", "Provide"),
     ({"value": 1, "labels": {"private-dynamic-key": "private-instance-value"}},
      "requests[1].labels", "type", "integer"),
@@ -318,6 +333,8 @@ async def test_registered_mcp_feedback_locates_nested_arguments_without_disclosi
             "type": "array", "items": {"type": "object", "properties": {
                 "value": {"type": "integer"},
                 "samples": {"type": "array", "minItems": 1, "maxItems": 2},
+                "weight": {"type": "number", "exclusiveMinimum": 0.25},
+                "label": {"type": "string", "maxLength": 4},
                 "labels": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "patterns": {"type": "object", "patternProperties": {"^private-": {"type": "integer"}}},
                 "names": {"type": "object", "propertyNames": {"pattern": "^ok_"}},
@@ -330,7 +347,11 @@ async def test_registered_mcp_feedback_locates_nested_arguments_without_disclosi
         server=MCPServerSpec("nested-schema-agent", "in-memory"),
     )
     dispatched: list[dict[str, Any]] = []
-    corrected = {"requests": [{"value": 1}, {"value": 2}]}
+    corrected: dict[str, Any] = {"requests": [{"value": 1}, {"value": 2}]}
+    if "weight" in row:
+        corrected["requests"][1]["weight"] = 0.5
+    if "label" in row:
+        corrected["requests"][1]["label"] = "done"
     requests = 0
 
     async def call_tool(**kwargs: Any) -> object:
