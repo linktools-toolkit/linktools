@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from linktools.ai.core import (
-    OperationStatus,
+    OperationKind, OperationLedgerInput, OperationStatus, ResourceKind,
     Page,
     Principal,
     TaskStatus,
@@ -23,6 +23,7 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import (
     CancelGraphRequest,
     DefaultTaskGraphService,
+    RecoverGraphRequest,
     TaskGraph,
     TaskGraphAdmission,
     TaskGraphRequest,
@@ -493,6 +494,12 @@ class _DependencyRelease:
     def __init__(self) -> None:
         self.released: set[str] = set()
 
+    async def load_admission(self, admission: TaskGraphAdmission) -> None:
+        pass
+
+    def validate_recovery(self, state: TaskGraphState) -> None:
+        pass
+
     async def release_graph_dependencies(
         self, state: TaskGraphState, *, tenant_id: str,
     ) -> None:
@@ -619,7 +626,8 @@ async def test_detached_cancel_cleanup_does_not_take_over_metric_delivery() -> N
         await storage.close()
 
 
-async def test_terminal_wait_deadline_excludes_metric_io_and_cancellation_preserves_truth() -> None:
+@pytest.mark.parametrize("path", ["wait", "recover", "start_prepared"])
+async def test_terminal_control_returns_with_metrics_blocked(path: str) -> None:
     storage = PersistenceStorage.in_memory()
     storage = Persistence(storage)
     await storage.initialize(namespace="task-metric-wait", tenant_id="tenant")
@@ -635,27 +643,41 @@ async def test_terminal_wait_deadline_excludes_metric_io_and_cancellation_preser
     principal = Principal("owner", "tenant")
     graph = TaskGraph("wait-metric", (TaskNode("node"),))
     request = TaskGraphRequest(graph, principal, "submit")
-    await storage.task.admissions.admit(TaskGraphAdmission.from_request(request), graph)
+    admission = TaskGraphAdmission.from_request(request)
+    await storage.task.admissions.admit(admission, graph)
+    if path == "recover":
+        now = datetime.now(timezone.utc)
+        await storage.task.tasks.register_cancel_request(OperationLedgerInput(
+            "pending-cancel", "tenant", ResourceKind.TASK_GRAPH, graph.graph_id, None,
+            OperationKind.TASK_CANCEL, OperationStatus.PENDING,
+            canonical_sha256({"operation": "test-cancel"}), None, None, None, True, now, now,
+        ))
     await storage.task.tasks.cancel_graph(graph.graph_id, tenant_id="tenant")
-    producer = asyncio.create_task(service.wait(
-        graph.graph_id, principal=principal, timeout_seconds=0.01,
-    ))
+
+    async def invoke():
+        if path == "recover":
+            return await service.recover(graph.graph_id, RecoverGraphRequest(principal, "recover"))
+        if path == "start_prepared":
+            submission = TaskGraphSubmission(storage.task.admissions.namespace, admission, graph)
+            return (await service.start_prepared(submission)).result
+        return await service.wait(graph.graph_id, principal=principal, timeout_seconds=1)
+
+    producer = asyncio.create_task(invoke())
     try:
+        assert (await asyncio.wait_for(asyncio.shield(producer), 1)).status is TaskStatus.CANCELLED
         await asyncio.wait_for(recorder.started.wait(), 1)
         assert dependencies.released == {graph.graph_id}
-        assert recorder.producer_tasks == [producer]
-        await asyncio.sleep(0.03)
-        assert not producer.done()
-        producer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await producer
+        assert recorder.producer_tasks[0] is not producer
+        assert (await asyncio.wait_for(invoke(), 1)).status is TaskStatus.CANCELLED
+        if path == "recover":
+            for key in ("pending-cancel", "recover"):
+                receipt = await storage.task.operations.get(key, tenant_id="tenant")
+                assert receipt is not None and receipt.status is OperationStatus.SUCCEEDED
         durable = await storage.task.tasks.graph_state(graph.graph_id, tenant_id="tenant")
-        assert durable is not None
-        assert durable.status is TaskStatus.CANCELLED
+        assert durable is not None and durable.status is TaskStatus.CANCELLED
+        assert not recorder.observations
         recorder.release.set()
-        result = await service.wait(graph.graph_id, principal=principal, timeout_seconds=1)
-        assert result.status is TaskStatus.CANCELLED
-        assert recorder.attempted[0] == recorder.attempted[1]
+        await service.drain_metric_projector()
         assert len(recorder.observations) == 1
     finally:
         recorder.release.set()

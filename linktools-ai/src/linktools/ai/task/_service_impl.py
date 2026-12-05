@@ -517,7 +517,7 @@ class DefaultTaskGraphService(TaskGraphService):
             if self._preflight is not None:
                 self._preflight.validate_recovery(state)
             if _terminal(view.status):
-                await self._observe_metric_history(state, tenant_id=tenant_id)
+                await self._release_and_schedule_metrics(state, tenant_id=tenant_id)
             else:
                 if self._preflight is not None:
                     await self._preflight.prepare_graph(
@@ -672,7 +672,7 @@ class DefaultTaskGraphService(TaskGraphService):
             )
         if state.status not in {TaskStatus.PENDING, TaskStatus.RUNNING}:
             if _terminal(state.status):
-                await self._observe_metric_history(state, tenant_id=tenant_id)
+                await self._release_and_schedule_metrics(state, tenant_id=tenant_id)
             return
         try:
             admission = await self._validated_recovery_admission(
@@ -689,7 +689,7 @@ class DefaultTaskGraphService(TaskGraphService):
             )
             if current is None or current.graph_id != graph_id or not _terminal(current.status):
                 raise
-            await self._observe_metric_history(current, tenant_id=tenant_id)
+            await self._release_and_schedule_metrics(current, tenant_id=tenant_id)
             return
         current = await self._persistence.tasks.get_graph(graph_id, tenant_id=tenant_id)
         if current is None or current.graph_id != graph_id:
@@ -700,7 +700,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if current.status in {TaskStatus.PENDING, TaskStatus.RUNNING}:
             await self._arm_graph(admission.launch())
         elif _terminal(current.status):
-            await self._observe_metric_history(current, tenant_id=tenant_id)
+            await self._release_and_schedule_metrics(current, tenant_id=tenant_id)
 
     async def recover_pending(self) -> None:
         if self._launcher is None:
@@ -736,7 +736,7 @@ class DefaultTaskGraphService(TaskGraphService):
                     state.nodes,
                 )
                 if _terminal(view.status):
-                    await self._observe_metric_history(
+                    await self._release_and_schedule_metrics(
                         state,
                         tenant_id=launch.principal.tenant_id,
                     )
@@ -878,7 +878,7 @@ class DefaultTaskGraphService(TaskGraphService):
             if settled.status is not OperationStatus.SUCCEEDED:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             if _terminal(view.status):
-                await self._observe_metric_history(view, tenant_id=tenant_id)
+                await self._release_and_schedule_metrics(view, tenant_id=tenant_id)
             return await self._result(view, tenant_id)
 
         if node_cancel_operations:
@@ -1094,7 +1094,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if settled.status is not OperationStatus.SUCCEEDED:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         if _terminal(view.status):
-            await self._observe_metric_history(view, tenant_id=tenant_id)
+            await self._release_and_schedule_metrics(view, tenant_id=tenant_id)
         _logger.info(
             "task graph recovery settled: tenant=%s graph=%s status=%s",
             tenant_id,
@@ -2120,7 +2120,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 safe_details={"graph_id": graph_id},
             ) from error
         if _terminal(state.status) and self._metric_projector is not None:
-            await self._metric_projector.trigger(graph_id, tenant_id=principal.tenant_id)
+            self._metric_projector.schedule(graph_id, tenant_id=principal.tenant_id)
         return state
 
     async def cancel_node(
@@ -2944,7 +2944,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 return current
             raise
 
-    async def _observe_metric_history(
+    async def _release_and_schedule_metrics(
         self,
         view: TaskGraphView | TaskGraphState,
         *,
@@ -2952,7 +2952,7 @@ class DefaultTaskGraphService(TaskGraphService):
     ) -> None:
         await self._release_graph_dependencies(view, tenant_id=tenant_id)
         if self._metric_projector is not None:
-            await self._metric_projector.trigger(view.graph_id, tenant_id=tenant_id)
+            self._metric_projector.schedule(view.graph_id, tenant_id=tenant_id)
 
     async def _release_graph_dependencies(
         self,
@@ -3036,6 +3036,11 @@ class DefaultTaskGraphService(TaskGraphService):
                 *(asyncio.shield(task) for task in pending),
                 return_exceptions=True,
             )
+
+    async def flush_metric_projector(self, *, timeout_seconds: float) -> bool:
+        if self._metric_projector is None:
+            return True
+        return await self._metric_projector.drain(timeout_seconds=timeout_seconds)
 
     async def drain_metric_projector(self) -> None:
         if self._metric_projector is not None:

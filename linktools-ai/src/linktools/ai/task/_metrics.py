@@ -141,8 +141,22 @@ class _TaskMetricProjector:
 
     async def close(self) -> None:
         self._accepting = False
-        for active in tuple(self._active.values()):
-            await active.done.wait()
+        await self.drain()
+
+    async def drain(self, *, timeout_seconds: float | None = None) -> bool:
+        active = tuple(self._active.values())
+        if not active:
+            return True
+
+        async def wait() -> None:
+            for projection in active:
+                await projection.done.wait()
+
+        try:
+            await asyncio.wait_for(wait(), timeout_seconds)
+        except asyncio.TimeoutError:
+            return False
+        return True
 
     async def _project(self, graph_id: str, *, tenant_id: str) -> bool:
         try:

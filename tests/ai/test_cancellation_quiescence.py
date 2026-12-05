@@ -89,6 +89,7 @@ def _execution_service() -> DefaultExecutionService:
     service._cancel_tasks = set()
     service._detached_cancel_finalizers = set()
     service._detached_cancel_failure = None
+    service._schedule_metric_delivery = None
     return service
 
 

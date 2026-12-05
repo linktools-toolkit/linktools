@@ -11,7 +11,9 @@ import pytest
 from linktools.ai.capability import ToolCallFailed, ToolCallRetry
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.spec import CapabilityRef
-from linktools.ai.observe import Observation
+from linktools.ai.observe import Metrics, Observation
+from linktools.ai.observe._memory import InMemoryMetricStore
+from linktools.ai.observe.service import MetricsService
 from linktools.ai.runtime._tool import ToolOperationDecision
 from linktools.ai.runtime._tool_boundary import (
     ManagedToolDescriptor,
@@ -301,12 +303,14 @@ async def test_tool_metric_preserves_ai_error_and_defaults_other_errors() -> Non
         (RuntimeError("unknown effect"), "unknown", "FAILED"),
     ),
 )
+@pytest.mark.parametrize("owned", (False, True))
 async def test_tool_metric_cancellation_preserves_settled_effect(
     outcome: BaseException | None,
     settlement: str,
     status: str,
+    owned: bool,
 ) -> None:
-    entered = asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     attempted: list[Observation] = []
 
     class BlockingRecorder(_Recorder):
@@ -316,6 +320,15 @@ async def test_tool_metric_cancellation_preserves_settled_effect(
             await asyncio.Event().wait()
             return True
 
+    class BlockingStore(InMemoryMetricStore):
+        async def put_observations(self, namespace, records):
+            attempted.extend(records)
+            entered.set()
+            await release.wait()
+            await super().put_observations(namespace, records)
+
+    recorder = MetricsService(Metrics.from_store(BlockingStore())) if owned else BlockingRecorder()
+
     async def handler() -> object:
         if outcome is not None:
             raise outcome
@@ -323,16 +336,35 @@ async def test_tool_metric_cancellation_preserves_settled_effect(
 
     boundary, bridge, context, tool = await _boundary(
         ToolOperationDecision("operation", "owner", 1, True),
-        BlockingRecorder(),
+        recorder,
         handler,
     )
     task = asyncio.create_task(boundary.call_tool("tool", {}, context, tool))
-    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.wait_for(entered.wait(), timeout=5)
     assert bridge.calls == ["begin", settlement]
     assert attempted[0].status == status
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    if owned:
+        try:
+            if outcome is None:
+                await asyncio.wait_for(asyncio.shield(task), 2)
+            elif settlement == "unknown":
+                with pytest.raises(AIError) as caught:
+                    await asyncio.wait_for(asyncio.shield(task), 2)
+                assert caught.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
+                assert caught.value.__cause__ is outcome
+            else:
+                with pytest.raises(type(outcome)) as caught:
+                    await asyncio.wait_for(asyncio.shield(task), 2)
+                assert caught.value is outcome
+            assert recorder.status().persisted == 0
+        finally:
+            release.set()
+            await recorder.close()
+        assert recorder.status().persisted == 1
+    else:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert bridge.calls == ["begin", settlement]
 
 

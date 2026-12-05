@@ -238,7 +238,11 @@ class TaskEngine(Generic[AppT]):
     async def _flush_metrics(self, *, timeout_seconds: float = 5.0) -> MetricFlushResult:
         if self._metrics is None:
             return MetricFlushResult(True, self._metric_status())
-        return await self._metrics.flush(timeout_seconds=timeout_seconds)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_seconds
+        if not await self._graph_service.flush_metric_projector(timeout_seconds=timeout_seconds):
+            return MetricFlushResult(False, self._metric_status())
+        return await self._metrics.flush(timeout_seconds=max(0.0, deadline - loop.time()))
 
     def _bind_agent_task(self, task: Task[AppT]) -> Task[AppT]:
         return AgentTaskRunner.from_task(

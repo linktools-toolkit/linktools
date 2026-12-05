@@ -53,6 +53,7 @@ from ..model.messages import model_response_usage, model_attempts_usage, model_a
 from ..observe.service import (
     bind_metric_execution_context,
     metric_correlation,
+    record_metric_observation,
 )
 
 _logger = environ.get_logger("ai.runtime.model_metrics")
@@ -472,12 +473,7 @@ class _ModelMetricProjection:
             _logger.exception("model metric observation rejected")
 
     async def record(self, observation: Observation | None) -> None:
-        if self._recorder is None or observation is None:
-            return
-        try:
-            await self._recorder.try_record(observation)
-        except Exception:
-            _logger.exception("model metric observation rejected")
+        await record_metric_observation(self._recorder, observation, defer=True)
 
     @classmethod
     def usage_measurements(cls, usage: RequestUsage | RunUsage) -> tuple[MetricMeasurement, ...]:

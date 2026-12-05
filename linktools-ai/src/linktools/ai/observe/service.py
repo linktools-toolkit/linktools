@@ -4,7 +4,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -22,12 +23,14 @@ from ..observe import (
     MetricRecorderProvider,
     Observation,
 )
+from ._control import _validate_timeout
 from .identity import stable_observation_id
 if TYPE_CHECKING:
     from ..execution import ExecutionTerminalCommitResult
 
 _logger = environ.get_logger("ai.observe.metrics")
 _WARNING_INTERVAL_SECONDS = 30.0
+_MAX_SCHEDULED_WRITES = 128
 _FRAMEWORK_CORRELATION_KEYS = frozenset(
     {
         "execution_id",
@@ -81,6 +84,8 @@ class MetricsService:
         self._last_failure_code: str | None = None
         self._failure_baseline: tuple[int, int, int, str | None] | None = None
         self._last_warning_at = 0.0
+        self._scheduled: set[asyncio.Task[None]] = set()
+        self._accepting_scheduled = True
 
     def configure_runtime_dimensions(self, dimensions: Mapping[str, str]) -> None:
         normalized = {f"context.{key}": value for key, value in dimensions.items()}
@@ -132,6 +137,35 @@ class MetricsService:
         self._recording_started = True
         return await self._recorder.try_record(captured)
 
+    def schedule(self, observation: Observation) -> None:
+        # Snapshot enrichment before the execution releases its context.
+        captured = self.capture(observation)
+        if captured is None:
+            return
+        self._recording_started = True
+
+        async def deliver() -> None:
+            await self._recorder.try_record(captured)
+
+        self.schedule_delivery(deliver)
+
+    def schedule_delivery(self, delivery: Callable[[], Awaitable[None]]) -> None:
+        if not self._accepting_scheduled or len(self._scheduled) >= _MAX_SCHEDULED_WRITES:
+            self._rejected += 1
+            self._fail("RECORDER_CLOSED" if not self._accepting_scheduled else "METRIC_DELIVERY_FULL")
+            return
+
+        async def write() -> None:
+            try:
+                await delivery()
+            except Exception:
+                self._rejected += 1
+                self._fail("METRIC_DELIVERY_FAILED")
+
+        task = asyncio.create_task(write())
+        self._scheduled.add(task)
+        task.add_done_callback(self._scheduled.discard)
+
     def status(self) -> MetricRecorderStatus:
         status = self._recorder.status()
         last_failure_code = self._last_failure_code
@@ -139,16 +173,29 @@ class MetricsService:
             status.rejected, status.unconfirmed, status.write_failures, status.last_failure_code,
         ):
             last_failure_code = None
+        scheduled = sum(not task.done() for task in self._scheduled)
         return replace(
-            status, rejected=status.rejected + self._rejected,
+            status, accepting=status.accepting and self._accepting_scheduled,
+            rejected=status.rejected + self._rejected,
+            pending=status.pending + scheduled, accepted=status.accepted + scheduled,
             last_failure_code=last_failure_code or status.last_failure_code,
         )
 
     async def flush(self, *, timeout_seconds: float = 5.0) -> MetricFlushResult:
-        result = await self._recorder.flush(timeout_seconds=timeout_seconds)
+        _validate_timeout(timeout_seconds)
+        deadline = monotonic() + timeout_seconds
+        pending = tuple(self._scheduled)
+        if pending:
+            _, remaining = await asyncio.wait(pending, timeout=timeout_seconds)
+            if remaining:
+                return MetricFlushResult(False, self.status())
+        result = await self._recorder.flush(timeout_seconds=max(0.0, deadline - monotonic()))
         return MetricFlushResult(result.completed, self.status())
 
     async def close(self) -> None:
+        self._accepting_scheduled = False
+        if self._scheduled:
+            await asyncio.wait(tuple(self._scheduled))
         try:
             await self._recorder.close()
         finally:
@@ -163,7 +210,7 @@ class MetricsService:
         now = monotonic()
         if now - self._last_warning_at >= _WARNING_INTERVAL_SECONDS:
             self._last_warning_at = now
-            _logger.warning("runtime metric enrichment failed: code=%s", code)
+            _logger.warning("runtime metric delivery degraded: code=%s", code)
 
     def _enrich_observation(self, observation: Observation) -> Observation:
         raw = dict(observation.correlation)
@@ -403,10 +450,13 @@ def _capture_metric_observation(
 
 
 async def record_metric_observation(
-    recorder: MetricRecorder | None, observation: Observation | None,
+    recorder: MetricRecorder | None, observation: Observation | None, *, defer: bool = False,
 ) -> None:
     if observation is not None:
-        await _try_record(recorder, lambda: observation)
+        if defer and isinstance(recorder, MetricsService):
+            recorder.schedule(observation)
+        else:
+            await _try_record(recorder, lambda: observation)
 
 
 async def _try_record(
