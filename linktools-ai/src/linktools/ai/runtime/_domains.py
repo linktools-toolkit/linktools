@@ -29,7 +29,9 @@ from ..session import CloseSessionRequest, CreateSessionRequest, ForkSessionRequ
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from ..core import ExecutionMode, RunBudget
+    from ..core import AuthorizationPolicy, ExecutionMode, RunBudget
+    from ..persistence.turns import SqlSessionTurns
+    from ._agent_binding_resolver import _AgentBindingResolver
     from ..model import UserPromptInput
     from pydantic import BaseModel
     from ._agent import Agent, Session
@@ -347,6 +349,9 @@ class RuntimeSessions(Generic[AppT]):
         turn_runner: "_RegenerableTurnRunner | None" = None,
         runtime: "Runtime[AppT] | None" = None,
         native_turn_read: "_NativeTurnRead | None" = None,
+        turn_store: "SqlSessionTurns | None" = None,
+        authorization: "AuthorizationPolicy | None" = None,
+        binding_resolver: "_AgentBindingResolver | None" = None,
         require_session_available: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._service = service
@@ -356,10 +361,13 @@ class RuntimeSessions(Generic[AppT]):
         self._turn_runner = turn_runner
         self._runtime = runtime
         self._native_turn_read = native_turn_read
+        self._turn_store = turn_store
+        self._authorization = authorization
+        self._binding_resolver = binding_resolver
         self._require_session_available = require_session_available
         # Storage topology is fixed for this facade, even after the Runtime closes.
         # Authorization and Step admission do not select a different session store.
-        self._uses_turn_sessions = runtime is not None and runtime._state.session_turns is not None
+        self._uses_turn_sessions = turn_store is not None
 
     @property
     def supports_turn_sessions(self) -> bool:
@@ -379,7 +387,7 @@ class RuntimeSessions(Generic[AppT]):
     def _require_turn_sessions(self) -> "tuple[_RegenerableTurnRunner, Runtime[AppT]]":
         self._ensure_open()
         runner, runtime = self._turn_runner, self._runtime
-        if runner is None or runtime is None or self._require_session_available is None:
+        if runner is None or runtime is None or self._authorization is None or self._require_session_available is None:
             raise AIError(
                 ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                 safe_details={"reason": "turn_session_authorization_not_configured"
@@ -416,7 +424,7 @@ class RuntimeSessions(Generic[AppT]):
         await self._require_session_available()
         return await runner.create_session(
             session_id, principal=principal, tenant_id=runtime.tenant_id,
-            authorization=runtime._authorization,
+            authorization=self._authorization,
             metadata=metadata, request_key=idempotency_key, cwd=cwd,
         )
 
@@ -434,7 +442,7 @@ class RuntimeSessions(Generic[AppT]):
         await self._require_session_available()
         return await runner.fork_session(
             source_id, target_id, principal=principal, tenant_id=runtime.tenant_id,
-            authorization=runtime._authorization, expected_revision=expected_revision, request_id=idempotency_key,
+            authorization=self._authorization, expected_revision=expected_revision, request_id=idempotency_key,
         )
 
     async def update_turn_session(
@@ -467,13 +475,13 @@ class RuntimeSessions(Generic[AppT]):
         if principal.tenant_id != runtime.tenant_id:
             raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._require_session_available()
-        store = runtime._state.session_turns
+        store = self._turn_store
         if store is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         row = await store.get_session(session_id)
         if row is None:
             raise AIError(ErrorCode.AUTHORIZATION_DENIED)
-        await runtime._authorization.authorize(
+        await self._authorization.authorize(
             principal, action, ResourceRef(ResourceKind.SESSION, session_id, runtime.tenant_id),
         )
         # The write must use the snapshot read before policy evaluation.
@@ -544,7 +552,7 @@ class RuntimeSessions(Generic[AppT]):
             agent_id = agent
         else:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "agent"})
-        resolver = runtime._binding_resolver
+        resolver = self._binding_resolver
         if resolver is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         validate_session_id(session_id)
@@ -556,7 +564,7 @@ class RuntimeSessions(Generic[AppT]):
         await self._require_session_available()
         return await runner.start_session(
             session_id, agent_id=agent_id, prompt=prompt, principal=principal, namespace=runtime.namespace,
-            tenant_id=runtime.tenant_id, app=runtime.app, authorization=runtime._authorization,
+            tenant_id=runtime.tenant_id, app=runtime.app, authorization=self._authorization,
             resolver=resolver, request_key=idempotency_key, limits=runner.attachment_limits,
             event_sink=_discard_turn_emission, thinking=thinking, files=files, output=output,
             session_context=normalize_session_context(session_context), selected_binding=selected_binding,
@@ -572,7 +580,7 @@ class RuntimeSessions(Generic[AppT]):
         validate_execution_id(turn_id)
         return await runner.read_budget_usage(
             SessionTurnKey(session_id, turn_id), principal=principal,
-            tenant_id=runtime.tenant_id, authorization=runtime._authorization,
+            tenant_id=runtime.tenant_id, authorization=self._authorization,
         )
 
     async def cancel_turn(self, session_id: str, turn_id: str, *, principal: Principal) -> bool:
@@ -581,7 +589,7 @@ class RuntimeSessions(Generic[AppT]):
         validate_execution_id(turn_id)
         return await runner.cancel_session_turn(
             SessionTurnKey(session_id, turn_id), principal=principal,
-            tenant_id=runtime.tenant_id, authorization=runtime._authorization,
+            tenant_id=runtime.tenant_id, authorization=self._authorization,
         )
 
     async def recover_turn(
@@ -601,14 +609,14 @@ class RuntimeSessions(Generic[AppT]):
         if mode == "end":
             return await runner.abandon_session_turn(
                 SessionTurnKey(session_id, turn_id), expected_generation=expected_generation, principal=principal,
-                tenant_id=runtime.tenant_id, authorization=runtime._authorization,
+                tenant_id=runtime.tenant_id, authorization=self._authorization,
             )
-        resolver = runtime._binding_resolver
+        resolver = self._binding_resolver
         if resolver is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         return await runner.recover_session_turn(
             SessionTurnKey(session_id, turn_id), principal=principal, namespace=runtime.namespace,
-            tenant_id=runtime.tenant_id, app=runtime.app, authorization=runtime._authorization,
+            tenant_id=runtime.tenant_id, app=runtime.app, authorization=self._authorization,
             resolver=resolver, limits=runner.attachment_limits, event_sink=_discard_turn_emission,
         )
 
@@ -679,7 +687,7 @@ class RuntimeSessions(Generic[AppT]):
         history = runtime.history
         if history is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        actor = runtime._resolve_principal(principal)
+        actor = runtime.default_principal if principal is None else principal
         return actor, await history.turn_session_state(session_id, principal=actor)
 
     async def get(
@@ -776,7 +784,7 @@ class RuntimeSessions(Generic[AppT]):
             validate_session_request_key(idempotency_key)
             await self._inspect_native_session(session_id, principal)
             return await runner.lookup_admission(
-                session_id, idempotency_key, principal=principal, authorization=runtime._authorization,
+                session_id, idempotency_key, principal=principal, authorization=self._authorization,
             )
         return await self._agent_session_service().lookup_admission(
             session_id, principal=principal, idempotency_key=idempotency_key,

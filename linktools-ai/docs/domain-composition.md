@@ -71,6 +71,15 @@ engines even if an attached evaluation borrows one. Metrics do not own task
 status, model usage, or cancellation receipts; flushing is optional, not a
 prerequisite for execution settlement.
 
+The Session facade receives its store, host authorization and Agent binding
+resolver explicitly. Agent and Session handles assemble their own requests.
+For an Agent-backed graph, the scheduler still asks the admitted Agent producer
+for execution control. Persistence verifies the parked node, fences Graph and
+Session updates together, and admits turn budgets under the existing authority.
+The split Step implementation owns the supported execution profile. Runtime
+wires these owners together; it does not add another checkpoint or recovery
+path.
+
 ## Important signatures and semantics
 
 - `Runtime.open(namespace, *, storage, tenant_id="default", context=None,

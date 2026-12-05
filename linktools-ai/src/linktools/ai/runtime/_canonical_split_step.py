@@ -4,12 +4,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, TypeVar
 
+from pydantic_ai_harness.step_persistence import StepPersistence
+
+from ..capability import tool_class_from_metadata
 from ..core import canonical_json_bytes, canonical_sha256, deterministic_id
+from ._capabilities import runtime_feature_leaves
+from ._step_capability import _StepPersistenceCapability
 from ..errors import AIError, ErrorCode
+from ..spec import CapabilityRef
 from ..persistence.runs import PreparedArchive, StepRunAlreadyRegistered
 from ..persistence.state import SqlStateTransaction
 from ..persistence.turns import (
@@ -22,6 +28,7 @@ if TYPE_CHECKING:
     from pydantic_ai_harness.step_persistence import ContinuableSnapshot
     from ..agent import AgentBinding
     from ._agent_binding_resolver import _AgentBindingResolver
+    from ._feature_policy import _RuntimeFeaturePolicy
     from ._tool import RuntimeToolOperationBridge
     from ..core import JsonValue
     from ..persistence.contracts import (
@@ -65,6 +72,43 @@ class _PreparedSplitWaitingRecovery:
 
 class _CanonicalSplitStep:
     """Compose committed source and target receipts; never infer an unknown outcome."""
+
+    @classmethod
+    def approval_tool(
+        cls, binding: AgentBinding, policy: _RuntimeFeaturePolicy, *,
+        capture_frontier: bool, generation: int, settled: bool,
+    ) -> CapabilityRef | None:
+        """Admit only the split Step profiles with recoverable writes."""
+        compiled = binding.compiled_agent
+        candidates = compiled.selected_tools
+        business = False
+        tool_kind = None
+        candidate = candidates[0] if len(candidates) == 1 and capture_frontier else None
+        if candidate is not None:
+            contract = candidate.contract
+            metadata = contract.get("metadata")
+            business = (tuple(compiled.spec.allow_tools) == (candidate.id,)
+                        and isinstance(metadata, Mapping)
+                        and tool_class_from_metadata(metadata) == "business"
+                        and not contract.get("defer_loading", False)
+                        and candidate.materialize_tool().prepare is None)
+            tool_kind = contract.get("kind", "function")
+        approval_profile = business and tool_kind == "unapproved"
+        settled_profile = business and settled and generation >= 2 and tool_kind in ("function", "unapproved")
+        if ((candidates and not (approval_profile or settled_profile))
+                or (settled and not settled_profile)
+                or compiled.selected_skills or compiled.selected_mcp
+                or compiled.selected_subagents or compiled.selected_capabilities
+                or binding.output_binding.mode != "text"
+                or policy.durable_trace or policy.memory_scope is not None
+                or any(type(leaf) not in (StepPersistence, _StepPersistenceCapability)
+                       for item in policy.capabilities for leaf in runtime_feature_leaves(item))):
+            raise AIError(
+                ErrorCode.STORAGE_CAPABILITY_MISSING,
+                "Ordinary sessions with tools require Conversation, Step and tool receipts in one SQL transaction. "
+                "Cross-store Step supports only text sessions without tools or with one fixed approval tool.",
+            )
+        return CapabilityRef("tool", candidate.id, candidate.revision) if approval_profile and candidate is not None else None
 
     def __init__(
         self, turns: SqlSessionTurns, source_store: SqlStateStore, step_store: SqlStepStore, *,

@@ -356,6 +356,7 @@ class Runtime(Generic[AppT]):
             turn_runner=turn_runner,
             runtime=self,
             native_turn_read=native_turn_read, require_session_available=require_session_available,
+            turn_store=persistence.session_turns, authorization=self._authorization, binding_resolver=_binding_resolver,
         )
         self._approvals = approval
         self._external_calls = external

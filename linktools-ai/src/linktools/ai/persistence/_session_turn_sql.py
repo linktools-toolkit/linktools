@@ -725,9 +725,10 @@ class SqlSessionTurnReader:
         async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(self._turns.select().filter_by(**self._turn_values(key)))).mappings().one_or_none()
 
-    async def _linked_graph_turn(
+    async def linked_graph_turn(
         self, execution_id: str, *, transaction: StateTransaction | None = None,
     ) -> tuple[SessionTurnKey, int] | None:
+        """Read the canonical turn key and generation recorded for a Graph execution."""
         from sqlalchemy import select
 
         if not 1 <= len(execution_id.encode("utf-8")) <= NATIVE_TURN_ID_MAX_BYTES:

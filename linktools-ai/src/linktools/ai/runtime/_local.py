@@ -2404,6 +2404,14 @@ class LocalExecutionBackend:
             attachments=() if stored is None else stored_input_attachment_views(stored),
         )
 
+    async def queue_parked_graph_turn(
+        self, record: ExecutionRecord, *, graph: GraphDeferredWait, graph_id: str, node_id: str,
+    ) -> bool:
+        """Settle the parked frontier and queue its Task node in one transaction."""
+        return await self._runtime_commands.mark_parked_graph_deferred_ready(
+            record, graph=graph, graph_id=graph_id, node_id=node_id,
+        )
+
     async def _recover_undispatched_attached_graph(
         self, execution: ExecutionRecord, *, runner: "_RegenerableTurnRunner",
         authorization: "AuthorizationPolicy", task_repository: "TaskRepository",
@@ -2416,7 +2424,7 @@ class LocalExecutionBackend:
         if execution.session_id is not None or not execution.requires_task_invocation_capture:
             return None
         turns = runner._store
-        linked = await turns._linked_graph_turn(execution.execution_id)
+        linked = await turns.linked_graph_turn(execution.execution_id)
         if linked is None:
             return None
         key, generation = linked
