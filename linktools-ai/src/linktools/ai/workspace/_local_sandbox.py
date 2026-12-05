@@ -1908,7 +1908,7 @@ def _validate_expected_hash(value: str | None) -> str | None:
         or value != value.lower()
         or any(character not in "0123456789abcdef" for character in value)
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_expected_hash"})
     return value
 
 
@@ -1923,7 +1923,7 @@ def _validate_glob(value: str) -> None:
         or re.match(r"^[A-Za-z]:", value)
         or any(part == ".." for part in value.split("/"))
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_search_glob"})
 
 
 def _check_expected_digest(actual: str | None, expected: str) -> None:
@@ -2161,11 +2161,11 @@ def _compile_pattern(pattern: str) -> re.Pattern[str]:
         or len(pattern) > _MAX_SEARCH_PATTERN_CHARS
         or "\x00" in pattern
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_search_pattern"})
     try:
         return re.compile(pattern)
     except re.error as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_search_regex"}) from error
 
 
 def _validate_command(command: str) -> None:

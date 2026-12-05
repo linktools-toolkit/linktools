@@ -38,6 +38,7 @@ def test_builtin_tool_schemas_describe_each_parameter():
             assert field.get("description"), f"{tool.name}.{name}"
 
     delegation = subagents.tools["delegate_task"].tool_def.parameters_json_schema
-    assert set(delegation["required"]) == {"subagent_id", "task"}
+    assert set(delegation["required"]) == {"id", "task"}
+    assert set(delegation["properties"]) == {"id", "task", "files"}
     assert "instead of pasting" in delegation["properties"]["task"]["description"]
     assert delegation["properties"]["files"]["default"] == []

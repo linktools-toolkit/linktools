@@ -4,6 +4,7 @@
 
 import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from pydantic import JsonValue as PydanticJsonValue
@@ -11,11 +12,11 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from ..core import JsonValue, validate_user_prompt
+from ..core import JsonValue, Principal, validate_user_prompt
 from ..errors import AIError, ErrorCode
 from ..spec import SubagentRef
 from ._context import AgentContext
-from ._tool_signal import ToolCallFailed, ToolCallRetry
+from ._tool_signal import ToolCallFailed, ToolCallRetry, _MAX_MESSAGE_LENGTH
 from ._tool_metadata import _registered_preview, tool_metadata
 
 SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
@@ -36,6 +37,24 @@ class SubagentDelegate(Protocol):
     ) -> "dict[str, JsonValue]": ...
 
 
+@dataclass(frozen=True, slots=True)
+class SubagentFailure:
+    """The exact authorized invocation whose child has failed."""
+
+    principal: Principal
+    parent_execution_id: str
+    invocation_id: str
+    child_execution_id: str
+
+
+class SubagentFailureProjection(Protocol):
+    """Read confirmed facts of this invocation; never perform effects or return secrets."""
+
+    async def __call__(self, failure: SubagentFailure, /) -> str | None:
+        """Return a short model-safe summary or None when no confirmed facts are available."""
+        ...
+
+
 class SubagentCapability(AbstractCapability[AgentContext[object]]):
     def __init__(
         self,
@@ -43,6 +62,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         delegate: SubagentDelegate,
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
+        _default_ref: SubagentRef | None = None,
         _wrap_toolset: Callable[
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
@@ -64,6 +84,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         self._by_id = {item.id: item for item in ordered}
         self._descriptions = metadata
         self._delegate = delegate
+        self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
@@ -78,37 +99,55 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         async def list_subagents(
             _ctx: PydanticRunContext[AgentContext[object]],
         ) -> list[dict[str, str]]:
-            """List subagents available for this agent run."""
+            """List available subagents. Copy a returned id into delegate_task."""
             return await self.list_subagents()
 
-        @toolset.tool(
-            metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("subagent_id"))
-        )
         async def delegate_task(
             ctx: PydanticRunContext[AgentContext[object]],
-            subagent_id: str,
             task: str,
+            id: str | None = None,
             files: tuple[str, ...] = (),
         ) -> dict[str, PydanticJsonValue]:
-            """Delegate one task and an explicit file subset to a selected subagent.
+            """Delegate one task and an explicit file subset to a subagent.
 
             Args:
-                subagent_id: ID from list_subagents or the available list.
-                task: Brief goal, constraints, and deliverable. Reference files instead of pasting their contents.
-                files: Needed workspace-relative file paths; omit if none.
+                id: Exact target subagent ID, not its display name or a task ID. Use it directly if known; otherwise call list_subagents. Omit to inherit this Agent's configuration.
+                task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
+                files: Workspace-relative paths of files to transfer, not references. Omit if none.
             """
             if not ctx.tool_call_id:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                     "phase": "subagent_invocation", "reason": "tool_call_id_missing",
                 })
             return await self.invoke_delegate_tool(
-                subagent_id, task, files=files, invocation_id=ctx.tool_call_id,
+                id, task, files=files, invocation_id=ctx.tool_call_id,
+            )
+
+        if self._default_ref is None:
+            async def delegate_named_task(
+                ctx: PydanticRunContext[AgentContext[object]],
+                id: str,
+                task: str,
+                files: tuple[str, ...] = (),
+            ) -> dict[str, PydanticJsonValue]:
+                return await delegate_task(ctx, task, id, files)
+
+            delegate_named_task.__doc__ = (delegate_task.__doc__ or "").replace(
+                " Omit to inherit this Agent's configuration.", "",
+            )
+            toolset.add_function(
+                delegate_named_task, name="delegate_task",
+                metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
+            )
+        else:
+            toolset.add_function(
+                delegate_task, metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
             )
 
         return toolset if self._wrap_toolset is None else self._wrap_toolset(self, toolset)
 
     async def invoke_delegate_tool(
-        self, subagent_id: str, task: str, *, files: Sequence[str],
+        self, subagent_id: str | None, task: str, *, files: Sequence[str],
         invocation_id: str, delegate: SubagentDelegate | None = None,
     ) -> dict[str, PydanticJsonValue]:
         try:
@@ -129,15 +168,15 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 raise ToolCallFailed(self.format_failure(error, subagent_id=subagent_id)) from error
             if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
                 raise ToolCallRetry(
-                    "The requested subagent id is not available. Call "
-                    "list_subagents and retry with one of the returned ids."
+                    "id: The requested subagent ID is not available. Call "
+                    "list_subagents and retry with a returned ID."
                 ) from error
             if error.code is ErrorCode.REQUEST_FIELD_INVALID:
                 field = error.safe_details.get("field")
                 if field == "subagent_id":
                     message = (
-                        "The subagent id is invalid. Call list_subagents and retry "
-                        "with one of the returned ids."
+                        "id: The subagent ID is invalid. Call list_subagents and retry "
+                        "with a returned ID."
                     )
                 elif field == "task":
                     message = (
@@ -145,8 +184,10 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                         "and retry."
                     )
                 elif field == "files":
+                    index = error.safe_details.get("input_index")
+                    location = f"files[{index}]" if type(index) is int and index >= 0 else "files"
                     message = (
-                        "The delegated files are invalid. Provide non-empty "
+                        f"{location}: The delegated files are invalid. Provide non-empty "
                         "workspace file paths or omit files and retry."
                     )
                 else:
@@ -165,6 +206,8 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             "The following subagents are available for delegated tasks.",
             "Use `delegate_task` when a listed subagent is better suited to the task.",
         ]
+        if self._default_ref is not None:
+            lines.append("Omit `id` to delegate using this Agent's configuration.")
         lines.extend(
             f"- {ref.id}: {self._description(ref.id)}"
             for ref in self._refs
@@ -190,14 +233,14 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
 
     async def delegate_task(
         self,
-        subagent_id: str,
+        subagent_id: str | None,
         task: str,
         *,
         files: Sequence[str] = (),
         invocation_id: str,
         _delegate: SubagentDelegate | None = None,
     ) -> "dict[str, JsonValue]":
-        if not isinstance(subagent_id, str) or not subagent_id.strip():
+        if subagent_id is not None and (not isinstance(subagent_id, str) or not subagent_id.strip()):
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
                 safe_details={"field": "subagent_id"},
@@ -226,12 +269,13 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 safe_details={"field": "files"},
             )
         paths = tuple(files)
-        if any(not isinstance(path, str) or not path for path in paths):
-            raise AIError(
-                ErrorCode.REQUEST_FIELD_INVALID,
-                safe_details={"field": "files"},
-            )
-        ref = self._by_id.get(subagent_id)
+        for index, path in enumerate(paths):
+            if not isinstance(path, str) or not path:
+                raise AIError(
+                    ErrorCode.REQUEST_FIELD_INVALID,
+                    safe_details={"field": "files", "input_index": index},
+                )
+        ref = self._default_ref if subagent_id is None else self._by_id.get(subagent_id)
         if ref is None:
             raise AIError(
                 ErrorCode.CAPABILITY_RESOLUTION_INVALID,
@@ -249,7 +293,9 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
 
 
     @classmethod
-    def format_failure(cls, error: AIError, *, subagent_id: str) -> str:
+    def format_failure(
+        cls, error: AIError, *, subagent_id: str | None, supplement: str | None = None,
+    ) -> str:
         def diagnostic_value(value: object) -> str | None:
             if not isinstance(value, str) or not value:
                 return None
@@ -287,8 +333,14 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         message = f"{subject} {description} and produced no result."
         if projected:
             message += " Details: " + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + "."
-        return (message + " Do not infer findings or claim completion from this missing result. "
-                "If the task depends on this work, resolve or report the failure.")
+        message += (" Do not infer findings or claim completion from this missing result. "
+                    "If the task depends on this work, resolve or report the failure.")
+        if not cancelled and supplement and supplement.isprintable() and "://" not in supplement:
+            confirmed = f" Confirmed before failure: {supplement}"
+            if len(message) + len(confirmed) <= _MAX_MESSAGE_LENGTH:
+                return message + confirmed
+        return message
 
 
-__all__ = ["SUBAGENT_CAPABILITY_ID", "SubagentCapability", "SubagentDelegate"]
+__all__ = ["SUBAGENT_CAPABILITY_ID", "SubagentCapability", "SubagentDelegate",
+           "SubagentFailure", "SubagentFailureProjection"]

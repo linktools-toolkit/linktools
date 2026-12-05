@@ -23,10 +23,10 @@ class _SessionHostPolicy(TenantAuthorizationPolicy):
 
 
 @asynccontextmanager
-async def _open_runtime(tmp_path, features):
+async def _open_runtime(tmp_path, features, *, checkpoints: bool = True):
     configure_execution(features, retain_history=True)
     async with Persistence.open("canonical-tools", storage=PersistenceStorage.from_root(tmp_path)) as state:
-        features.capability(SessionCapability(checkpoints=True), scope="runtime")
+        features.capability(SessionCapability(checkpoints=checkpoints), scope="runtime")
         async with Runtime.open(persistence=state, features=features, authorization=_SessionHostPolicy()) as runtime:
             yield state, runtime
 
@@ -47,13 +47,13 @@ async def test_native_session_loads_a_skill_and_persists_only_preload_reference(
             if not returns:
                 loader = next(tool for tool in info.function_tools if tool.name == "load_skill")
                 schema = loader.parameters_json_schema
-                assert schema["required"] == ["skill_id"]
-                assert set(schema["properties"]) == {"skill_id", "path"}
-                assert "`id` from `list_skills`" in schema["properties"]["skill_id"]["description"]
+                assert schema["required"] == ["id"]
+                assert set(schema["properties"]) == {"id", "path"}
+                assert "`id` from `list_skills`" in schema["properties"]["id"]["description"]
                 assert "Omit for instructions" in schema["properties"]["path"]["description"]
                 assert "PINNED_RULE" in str((messages, info))
                 await assets.put(key, rule.replace(b"PINNED_RULE", b"CHANGED_RULE"))
-                return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "skill")])
+                return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "skill")])
             assert returns[-1].content["instructions"].endswith("PINNED_RULE")
             return ModelResponse(parts=[TextPart("done")])
 
@@ -93,3 +93,61 @@ async def test_native_session_executes_selected_mcp_tool_once(tmp_path, monkeypa
             assert replay.key == first.key
             assert (await replay.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
             assert len(remote.effects) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("checkpoints", "field", "invalid", "hint"), [
+    (False, "offset", -1, "non-negative"),
+    (False, "limit", 201, "1 to 200"),
+    (True, "offset", -1, "non-negative"),
+    (True, "limit", 0, "positive"),
+])
+async def test_native_session_read_range_routes_correction_to_its_field(
+    tmp_path, checkpoints: bool, field: str, invalid: int, hint: str,
+) -> None:
+    from linktools.ai.workspace import Workspace
+    from ._runtime_test_helpers import is_tool_retry, workspace_features
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "note.txt").write_text("the requested line\n", encoding="utf-8")
+    requests = 0
+
+    async def model(messages, info):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            tool, = info.function_tools
+            schema = tool.parameters_json_schema
+            assert tool.name == "read_file"
+            assert schema["required"] == ["path"]
+            if checkpoints:
+                assert set(schema["properties"]) == {"path", "as_file", "offset", "limit", "cursor", "full_metadata"}
+            else:
+                assert set(schema["properties"]) == {"path", "offset", "limit"}
+                assert schema["properties"]["offset"]["default"] == 0
+                assert schema["properties"]["limit"]["default"] == 100
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "note.txt", field: invalid}, "bad")])
+        receipt = messages[-1].parts[-1]
+        if requests == 2:
+            assert is_tool_retry(receipt)
+            assert isinstance(receipt.content, str)
+            assert receipt.content.startswith(f"{field}:")
+            assert hint in receipt.content
+            return ModelResponse(parts=[ToolCallPart("read_file", {"path": "note.txt"}, "fixed")])
+        assert isinstance(receipt, ToolReturnPart)
+        assert "the requested line" in str(receipt.content)
+        return ModelResponse(parts=[TextPart("done")])
+
+    features = workspace_features("read-preview-contract", workspace=Workspace.load(root))
+    features.agent("default", allow_tools=("read_file",), allow_skills=(), allow_subagents=())
+    model_features(_Models(_UsageFunctionModel(model)), features)
+    async with _open_runtime(tmp_path / "state", features, checkpoints=checkpoints) as (_state, runtime):
+        actor = runtime.default_principal
+        await runtime.sessions.create_turn_session("session", principal=actor, idempotency_key="create")
+        turn = await runtime.sessions.start_turn(
+            "session", "Read the note", agent="default", principal=actor, idempotency_key="first",
+        )
+        result = await turn.wait_final(timeout_seconds=10)
+        assert result.status is ExecutionStatus.SUCCEEDED, result
+        assert requests == 3

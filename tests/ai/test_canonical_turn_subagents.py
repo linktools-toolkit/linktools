@@ -4,7 +4,8 @@
 
 import asyncio
 import json
-from contextlib import asynccontextmanager
+import sqlite3
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from traceback import extract_tb
 
@@ -13,7 +14,7 @@ import pytest
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
+from linktools.ai.capability import AgentContext, SessionCapability, SubagentFailure, TraceCapability
 from linktools.ai.core import (
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
 )
@@ -86,20 +87,44 @@ def _model(role, fn):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel",
-    ((False, False, False, False, False, False), (True, False, False, False, False, False),
-     (True, False, False, True, False, False), (False, True, False, False, False, False),
-     (False, True, True, False, False, False), (True, False, False, True, True, False),
-     (True, False, False, True, True, True), (True, False, False, True, False, True)),
+    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit,project_failure",
+    ((False, False, False, False, False, False, False, False), (True, False, False, False, False, False, False, False),
+     (True, False, False, True, False, False, False, False), (False, True, False, False, False, False, False, False),
+     (False, True, True, False, False, False, False, False), (True, False, False, True, True, False, False, False),
+     (True, False, False, True, True, True, False, False), (True, False, False, True, False, True, False, False),
+     (False, False, False, False, False, False, True, False),
+     (False, False, False, False, False, False, False, True),
+     (False, True, True, False, False, False, True, True),
+     (True, False, False, False, False, False, False, True),
+     (False, False, False, False, False, False, False, "unavailable")),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
-         "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop"),
+         "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit",
+         "project-failure", "project-failure-replay", "project-cancel", "project-unavailable"),
 )
 async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, trace: bool, recover: bool, wrapped_cancel: bool,
-    ordinary: bool, bare_cancel: bool,
+    ordinary: bool, bare_cancel: bool, inherit: bool, project_failure: bool | str,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
+
+    project_calls = []
+    artifact_path = tmp_path / "artifacts.sqlite3"
+    if project_failure:
+        with closing(sqlite3.connect(artifact_path)) as conn, conn:
+            conn.execute("CREATE TABLE artifact (tenant TEXT, principal TEXT, child TEXT, note TEXT, current INTEGER)")
+
+    async def project(failure: SubagentFailure) -> str | None:
+        project_calls.append(failure)
+        if project_failure == "unavailable":
+            raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
+        with closing(sqlite3.connect(artifact_path)) as conn:
+            row = conn.execute(
+                "SELECT note FROM artifact WHERE tenant=? AND principal=? AND child=? AND current=1",
+                (failure.principal.tenant_id, failure.principal.principal_id, failure.child_execution_id),
+            ).fetchone()
+        return row[0] if row else None
+
 
     if wrapped_cancel:
         from linktools.ai.runtime._tool import RuntimeToolOperationBridge
@@ -149,6 +174,16 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         except asyncio.CancelledError:
             tool_cancelled.set()
             raise
+        if project_failure:
+            tenant, principal, child = context.principal.tenant_id, context.principal.principal_id, context.execution_id
+            with closing(sqlite3.connect(artifact_path)) as conn, conn:
+                conn.executemany("INSERT INTO artifact VALUES (?, ?, ?, ?, ?)", (
+                    (tenant, principal, child, "Synthetic committed item: NOTE-example", 1),
+                    (tenant, principal, child, "Superseded note", 0),
+                    (tenant, principal, "sibling-child", "Sibling note", 1),
+                    ("other-tenant", principal, child, "Other tenant note", 1),
+                    (tenant, "other-principal", child, "Other principal note", 1),
+                ))
         return _CHILD_OUTPUT
 
     async def ordinary_effect(_context: AgentContext[None]) -> str:
@@ -168,27 +203,54 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if results:
             assert [(part.tool_call_id, part.content) for part in results] == [("lookup-A", _CHILD_OUTPUT)]
+            if project_failure:
+                raise AIError(ErrorCode.TOOL_EXECUTION_FAILED)
             return ModelResponse(parts=[TextPart(_CHILD_OUTPUT)])
         assert "lookup" in {tool.name for tool in info.function_tools}
         assert "delegate_task" not in {tool.name for tool in info.function_tools}
         return ModelResponse(parts=[ToolCallPart("lookup", {"entry": "A"}, tool_call_id="lookup-A")])
 
     async def parent(messages, info):
+        if inherit:
+            assert "INHERITED-AGENT-RULE" in (info.instructions or "")
+            if not any(tool.name == "delegate_task" for tool in info.function_tools):
+                return await child(messages, info)
         calls.append("parent model")
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if results:
             [result] = results
-            assert result.tool_call_id == _DELEGATE_CALL and result.outcome == "success"
-            assert result.content["status"] == "SUCCEEDED"
-            assert result.content["output"] == {"text": _CHILD_OUTPUT}
-            returned_ids.append(result.content["execution_id"])
+            assert result.tool_call_id == _DELEGATE_CALL
+            if project_failure:
+                assert result.outcome == "failed"
+                assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in result.content
+                        ) == (project_failure != "unavailable")
+                assert "produced no result" in result.content and "PRIVATE_PROJECTION_DETAILS" not in result.content
+                assert all(note not in result.content for note in (
+                    "Superseded note", "Sibling note", "Other tenant note", "Other principal note",
+                ))
+                returned_ids.append(child_ids[0])
+            else:
+                assert result.outcome == "success"
+                assert result.content["status"] == "SUCCEEDED"
+                assert result.content["output"] == {"text": _CHILD_OUTPUT}
+                returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
-        assert "delegate_task" in {tool.name for tool in info.function_tools}
+        tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
+        schema = tool.parameters_json_schema
+        assert set(schema["required"]) == {"task"}
+        properties = schema["properties"]
+        assert set(properties) == {"id", "task", "files"}
+        assert "list_subagents" in properties["id"]["description"]
+        assert "inherit" in properties["id"]["description"]
+        assert "references" in properties["task"]["description"]
+        assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
+        assert "not references" in properties["files"]["description"]
         if ordinary:
             return ModelResponse(parts=[ToolCallPart("ordinary_effect", {}, tool_call_id="ordinary-call")])
-        return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
-        )])
+        args = {"task": _CHILD_TASK}
+        if not inherit:
+            args["id"] = "reviewer"
+        return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=_DELEGATE_CALL)])
 
     name = "canonical-web-subagent"
     features = RuntimeFeatures(name, defaults={"execution": {"retain_history": True}})
@@ -200,7 +262,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     if ordinary:
         features.tool(ordinary_effect, effect_policy="non_replay_safe")
     features.agent("default", model="parent", allow_subagents=("reviewer",),
-                   allow_tools=("ordinary_effect",) if ordinary else (), allow_skills=())
+                   allow_tools=("ordinary_effect",) if ordinary else ("lookup",) if inherit else (),
+                   allow_skills=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
     features.agent("reviewer", model="child", allow_subagents=(), allow_tools=("lookup",), allow_skills=())
     if trace:
         # Like the CLI, use the default unbuffered Trace policy with SQL Step.
@@ -256,6 +319,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     turn_id = await request(http)
                     stage = "enter tool"
                     await entered.wait()
+                    if project_failure:
+                        features.subagent_failure_projection = project
                     assert await request(http) == turn_id
                     if cancel:
                         stage = "Stop request"
@@ -289,7 +354,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     if cancel and not ordinary:
                         assert tool_statuses and tool_statuses[0] == "RUNNING" and "SUCCEEDED" not in tool_statuses
                     elif not ordinary:
-                        assert tool_statuses == ["RUNNING", "SUCCEEDED"]
+                        assert tool_statuses == ["RUNNING", "FAILED" if project_failure else "SUCCEEDED"]
             except TimeoutError:
                 pytest.fail(f"native delegation timed out at {stage}", pytrace=False)
             finally:
@@ -328,6 +393,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                             if item.payload["kind"] == "TOOL_RESULT"}
             assert parent_tools == {_DELEGATE_CALL}
 
+    features.subagent_failure_projection = None
     async with open_host() as (state, runtime, _, http):
         if recover:
             key = SessionTurnKey(_SESSION, turn_id)
@@ -361,6 +427,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             assert_answer(published)
         assert calls == expected_calls and child_ids == [child_id]
         assert returned_ids == ([] if cancel else [child_id])
+        if project_failure:
+            assert [(value.parent_execution_id, value.invocation_id, value.child_execution_id)
+                    for value in project_calls] == ([] if cancel else [(turn_id, _DELEGATE_CALL, child_id)])
         if trace:
             child_trace = await runtime.history.trace(child_id, principal=runtime.default_principal)
             assert child_trace.items and all(item.execution_id == child_id for item in child_trace.items)
@@ -402,7 +471,7 @@ async def test_approved_parent_tool_continues_to_native_subagent(tmp_path: Path,
         if result.tool_call_id == "approval":
             assert result.content == "confirmed"
             return ModelResponse(parts=[ToolCallPart(
-                "delegate_task", {"subagent_id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
+                "delegate_task", {"id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
             )])
         assert result.tool_call_id == _DELEGATE_CALL and result.outcome == "success"
         assert result.content["output"] == {"text": _CHILD_OUTPUT}

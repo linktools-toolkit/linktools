@@ -130,66 +130,58 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         async def list_skills(
             _ctx: PydanticRunContext[AgentContext[object]],
         ) -> list[dict[str, str]]:
-            """List available skill IDs and descriptions."""
+            """List available skills. Copy a returned id into load_skill."""
             return await self.list_skills()
 
         @toolset.tool(
             metadata=tool_metadata(
                 plan_safe=True,
                 compaction_keep_result=True,
-                base=_registered_preview("skill_id"),
+                base=_registered_preview("id"),
             )
         )
         async def load_skill(
             _ctx: PydanticRunContext[AgentContext[object]],
-            skill_id: str,
+            id: str,
             path: str | None = None,
         ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load a skill by ID.
+            """Load skill instructions or a resource. Do not reload preloaded instructions.
 
             Args:
-                skill_id: Use the catalog ID or `id` from `list_skills`.
-                path: Skill-relative text path. Omit for instructions and resource list.
+                id: Skill ID, not its display name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
+                path: Omit for instructions and resources. Otherwise copy a path from the resources list.
             """
             try:
-                result, receipt = await self._read_skill(skill_id, path)
+                result, receipt = await self._read_skill(id, path)
                 return ToolReturn(return_value=result, metadata={SKILL_READ_METADATA_KEY: receipt.to_payload()})
             except AIError as error:
                 if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
                     raise ToolCallRetry(
-                        "The requested skill id is not available. Call list_skills and "
-                        "retry with one of the returned skill ids."
+                        "id: not available. Call list_skills and copy the ID of an available skill."
                     ) from error
                 if error.code is ErrorCode.REQUEST_FIELD_INVALID:
                     raise ToolCallRetry(
-                        "The skill resource path is invalid. Load the skill root and "
-                        "retry with one of its listed resource paths."
+                        "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
                     ) from error
                 if error.code is ErrorCode.ASSET_PATH_OUTSIDE_ROOT:
                     raise ToolCallFailed(
-                        "The requested skill resource is outside the skill root and "
-                        "cannot be accessed. Use a listed resource inside the skill "
-                        "root or continue without it."
+                        "path: outside the skill root. Omit path to list resources, then copy a listed path."
                     ) from error
                 if error.code is ErrorCode.ASSET_NOT_FOUND:
                     if path is None:
                         message = (
-                            "The requested skill resource root is unavailable. Repeating "
-                            "the same load_skill call will not resolve it; use another "
-                            "skill or continue without it."
+                            "id: the resource root is unavailable. Choose another skill; "
+                            "repeating the same load_skill call will not resolve it."
                         )
                     else:
-                        message = (
-                            "The requested skill resource does not exist. Load the skill "
-                            "root and choose one of its listed resources, or continue "
-                            "without it."
-                        )
+                        message = "path: skill resource does not exist. Omit path, then copy a listed resource path."
                     raise ToolCallFailed(message) from error
                 if error.code is ErrorCode.ASSET_CODEC_UNKNOWN:
-                    raise ToolCallFailed(
-                        "The requested skill resource is not UTF-8 text and cannot be "
-                        "loaded by load_skill. Use another resource or another tool."
-                    ) from error
+                    message = (
+                        "id: instructions are not UTF-8 text. Choose another skill." if path is None
+                        else "path: skill resource is not UTF-8 text. Choose another listed resource."
+                    )
+                    raise ToolCallFailed(message) from error
                 raise
 
         return toolset
@@ -202,8 +194,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
         lines = [
-            "Available skills (`skill_id`: description):",
-            "Call `load_skill` for relevant skills.",
+            "Available skills (`id`: description):",
+            "Call `load_skill` directly when the exact Skill ID is known; otherwise use `list_skills`.",
         ]
         if self._discover is not None:
             lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
@@ -410,7 +402,7 @@ def _usage_hint(view: SkillSourceView) -> str:
             "When invoking a script, always use its resolved absolute path and do not rely on the current working directory."
         )
     return (
-        "Resources are relative to the virtual skill location. Use `load_skill(skill_id, path)` to read them. "
+        "Resources are relative to the virtual skill location. Use `load_skill(id, path)` to read them. "
         "Virtual paths are not operating-system paths and must not be passed directly to filesystem or shell tools."
     )
 

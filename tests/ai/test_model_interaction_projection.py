@@ -646,7 +646,7 @@ async def test_parent_tool_result_round_trip_materializes_two_model_requests() -
             parts=[
                 ToolCallPart(
                     tool_name="delegate_task",
-                    args={"subagent_id": "child", "task": "work"},
+                    args={"id": "child", "task": "work"},
                     tool_call_id="call-1",
                 )
             ],

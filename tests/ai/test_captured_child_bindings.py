@@ -43,7 +43,7 @@ def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
                        for message in messages for part in message.parts)
         if not returned:
             return ModelResponse(parts=[ToolCallPart("delegate_task", {
-                "subagent_id": "child", "task": "inspect the synthetic sample",
+                "id": "child", "task": "inspect the synthetic sample",
             })])
         if info.output_tools:
             return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"summary": "complete"})])

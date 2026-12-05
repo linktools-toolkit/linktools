@@ -105,6 +105,12 @@ paths are distinct occurrences. `files` contains only attachments;
 `texts` contains only preview text, each linked by `input_index`.
 A failing member publishes neither earlier text nor attachments.
 
+When a Session turn uses the bounded preview surface without native checkpoints,
+the model sees only `read_file(path, offset=0, limit=100)`: one text file,
+a zero-based offset, and a limit of 1–200 lines. Batch reads, attachments,
+cursors, and full metadata are not accepted by this surface. The following
+details apply to the full tool when that surface is available.
+
 Range/cursor/metadata arguments require exactly one text preview (a singleton
 array qualifies). Default range is 200 lines. `offset` is zero-based;
 `cursor` is opaque and mutually exclusive with offset. Only `full_metadata=true`

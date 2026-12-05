@@ -42,7 +42,7 @@ async def test_task_agent_trace_survives_terminal_release_and_reopen(tmp_path, d
             if delegated:
                 assert "delegate_task" in {tool.name for tool in info.function_tools}
                 return ModelResponse(parts=[ToolCallPart(
-                    "delegate_task", {"subagent_id": "child", "task": "child answer"},
+                    "delegate_task", {"id": "child", "task": "child answer"},
                     tool_call_id="delegate-child",
                 )])
         if delegated and any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):

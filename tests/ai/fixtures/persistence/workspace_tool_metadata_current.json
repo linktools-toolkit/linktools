@@ -140,15 +140,15 @@
             }
           ],
           "default": null,
-          "description": "Optional relative glob; \"*\" stays local, \"**\" spans directories."
+          "description": "Glob relative to the search path; omit for no filter."
         },
         "path": {
           "default": ".",
-          "description": "Workspace-relative search directory.",
+          "description": "Workspace-relative file or directory; \".\" searches the root.",
           "type": "string"
         },
         "pattern": {
-          "description": "Regex to match text lines.",
+          "description": "Nonempty Python regex matched against each text line.",
           "type": "string"
         }
       },
@@ -190,7 +190,7 @@
             }
           ],
           "default": null,
-          "description": "Optional SHA-256 of the current file bytes."
+          "description": "Optional SHA-256 guard. Use the caller's current hash or read_file with full_metadata=true if available."
         },
         "old_text": {
           "anyOf": [

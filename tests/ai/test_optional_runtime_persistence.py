@@ -894,7 +894,7 @@ async def test_remote_force_cancel_of_model_delegation_respects_root_owner(
                 return ModelResponse(parts=[TextPart("late parent answer")])
             assert "delegate_task" in {tool.name for tool in info.function_tools}
             return ModelResponse(parts=[ToolCallPart(
-                "delegate_task", {"subagent_id": "child", "task": "child"}, tool_call_id="delegate-child",
+                "delegate_task", {"id": "child", "task": "child"}, tool_call_id="delegate-child",
             )])
         entered.set()
         await release.wait()

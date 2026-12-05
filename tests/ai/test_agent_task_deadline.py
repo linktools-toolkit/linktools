@@ -84,7 +84,7 @@ async def test_agent_node_deadline_cancels_work_and_preserves_unknown_effects(
         del messages
         if phase == "subagent":
             if any(tool.name == "delegate_task" for tool in info.function_tools):
-                return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "work"})])
+                return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "work"})])
             return ModelResponse(parts=[TextPart(await work())])
         if phase == "model":
             return ModelResponse(parts=[TextPart(await work())])
@@ -227,7 +227,7 @@ def _start_interrupted_graph(
         async def model(messages, info):
             del messages
             if subagent and interrupt_child and any(tool.name == "delegate_task" for tool in info.function_tools):
-                return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "work"})])
+                return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "work"})])
             entered.set()
             await asyncio.sleep(30)
             return ModelResponse(parts=[TextPart("late")])
@@ -468,7 +468,7 @@ async def test_agent_recovery_relaunches_with_original_binding(tmp_path: Path, s
         del messages
         calls += 1
         if subagent and calls == 1 and any(tool.name == "delegate_task" for tool in info.function_tools):
-            return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "work"})])
+            return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "work"})])
         return ModelResponse(parts=[TextPart("recovered")])
 
     group = _recovery_group(subagent, auto_recover=not subagent)

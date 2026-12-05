@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import FileSystemCapability, SessionCapability
+from linktools.ai.capability import FileSystemCapability, SessionCapability, SubagentFailure
 from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe import turn_diagnostics
@@ -27,12 +27,24 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("outcome", ("recovered", "unknown-start-no-dispatch", "unknown-settlement-no-handoff", "reservation-missing"))
+@pytest.mark.parametrize(("outcome", "inherit"), (
+    ("recovered", False), ("unknown-start-no-dispatch", False), ("unknown-settlement-no-handoff", False),
+    ("reservation-missing", False), ("recovered", True), ("recovered-failure", False), ("recovered-failure", True), ("recovered-projector-error", False),
+))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
+
+    project_failure = outcome in {"recovered-failure", "recovered-projector-error"}
+    project_calls = []
+
+    async def project_failed_child(failure: SubagentFailure) -> str:
+        project_calls.append(failure)
+        if outcome == "recovered-projector-error":
+            raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
+        return "Synthetic committed item: NOTE-example"
 
     project = tmp_path / "project"
     project.mkdir()
@@ -51,23 +63,32 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     invocation = "original-delegate"
 
     async def parent(messages, info):
+        results = [part for message in messages for part in message.parts
+                   if isinstance(part, ToolReturnPart) and part.tool_call_id == invocation]
+        if inherit and not results and not any(tool.name == "delegate_task" for tool in info.function_tools):
+            return await child(messages, info)
         assert "PINNED-PARENT-RULE" in (info.instructions or "")
         assert "PINNED-CHILD-RULE" not in (info.instructions or "")
-        results = [part.content for message in messages for part in message.parts
-                   if isinstance(part, ToolReturnPart) and part.tool_call_id == invocation]
         if results:
             calls.append("parent continuation")
             [result] = results
-            assert result["status"] == "SUCCEEDED" and result["output"] == {"text": "read the retained file"}
-            returned_children.append(result["execution_id"])
+            if project_failure:
+                assert result.outcome == "failed"
+                assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in result.content
+                        ) == (outcome != "recovered-projector-error")
+                assert "produced no result" in result.content and "PRIVATE_PROJECTION_DETAILS" not in result.content
+                returned_children.append(project_calls[-1].child_execution_id)
+            else:
+                assert result.content["status"] == "SUCCEEDED"
+                assert result.content["output"] == {"text": "read the retained file"}
+                returned_children.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart("completed from retained delegation")])
         calls.append("parent dispatch")
         root_rule.write_text("CHANGED-PARENT-RULE", encoding="utf-8")
-        return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "Read the retained file",
-                              "files": [attachment.relative_to(project).as_posix()]},
-            tool_call_id=invocation,
-        )])
+        args = {"task": "Read the retained file", "files": [attachment.relative_to(project).as_posix()]}
+        if not inherit:
+            args["id"] = "child"
+        return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=invocation)])
 
     async def child(messages, info):
         calls.append("child dispatch")
@@ -76,6 +97,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         assert "CHANGED-PARENT-RULE" not in instructions and "CHANGED-CHILD-RULE" not in instructions
         [prompt] = [part for message in messages for part in message.parts if isinstance(part, UserPromptPart)]
         assert [item.data for item in prompt.content if isinstance(item, BinaryContent)] == [original_bytes]
+        if project_failure:
+            raise AIError(ErrorCode.TOOL_EXECUTION_FAILED)
         return ModelResponse(parts=[TextPart("read the retained file")])
 
     async def stop_before_start(_proof, _commands, _claim):
@@ -88,7 +111,12 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         "execution": {"retain_history": True},
         "session": {"phase_logging": True},
     })
-    features.model("parent", _model("parent", parent))
+    if project_failure:
+        features.subagent_failure_projection = project_failed_child
+    parent_model = _model("parent", parent)
+    if inherit:
+        parent_model.contract["input_mime_types"] = ["text/plain"]
+    features.model("parent", parent_model)
     child_model = _model("child", child)
     child_model.contract["input_mime_types"] = ["text/plain"]
     features.model("child", child_model)
@@ -247,9 +275,17 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             assert calls == ["parent dispatch", "child dispatch"] and returned_children == []
         else:
             assert recovered.status_code == 200 and recovered.json()["accepted"], recovered.text
-            assert row["state"] == "succeeded" and settled.status is ToolOperationStatus.COMPLETED
-            assert same_child.status is ExecutionStatus.SUCCEEDED and same_child.retention_closed
-            assert receipt.status is IdempotencyStatus.COMPLETED
+            assert row["state"] == "succeeded"
+            if project_failure:
+                assert settled.status is ToolOperationStatus.FAILED
+                assert same_child.status is ExecutionStatus.FAILED
+                assert [(value.parent_execution_id, value.invocation_id, value.child_execution_id)
+                        for value in project_calls] == [(turn_id, invocation, reserved.execution_id)]
+            else:
+                assert settled.status is ToolOperationStatus.COMPLETED
+                assert same_child.status is ExecutionStatus.SUCCEEDED
+                assert receipt.status is IdempotencyStatus.COMPLETED
+            assert same_child.retention_closed
             assert calls == ["parent dispatch", "child dispatch", "parent continuation"]
             assert returned_children == [reserved.execution_id]
             replay = await http.post("/api/session/messages", params=params, headers=_HEADERS, json=payload)

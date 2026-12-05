@@ -138,11 +138,12 @@ async def test_unified_read_later_failure_returns_no_partial_batch(tmp_path: Pat
         denied = create_model_binding(api='openai', model="no-inputs", input_types=())
         with pytest.raises(ToolCallRetry) as rejected:
             await _tools(tmp_path, session, binding=denied)["read_file"].function(["notes.txt", "image.png"])
+        assert str(rejected.value).startswith("path[1]:")
         facts = json.loads(str(rejected.value).split(" File: ", 1)[1])
         assert facts == {"reason": "model_input_not_supported", "mime_type": "image/png",
                          "size": len(_PNG), "path": "image.png"}
         assert "private preview" not in str(rejected.value)
-        with pytest.raises(ToolCallRetry):
+        with pytest.raises(ToolCallRetry, match=r"path\[1\].*Correct the path"):
             await _tools(tmp_path, session)["read_file"].function(["notes.txt", "missing.txt"])
     finally:
         await session.close()
@@ -155,8 +156,15 @@ async def test_unified_read_counts_texts_against_batch_limits(tmp_path: Path) ->
     await session.working_dir()
     try:
         tools = _tools(tmp_path, session, limits=PromptLimits(max_binary_input_parts=1))
-        with pytest.raises(ToolCallRetry):
+        with pytest.raises(ToolCallRetry, match="batch item limit") as count:
             await tools["read_file"].function(["notes.txt", "notes.txt"])
+        assert "path[" not in str(count.value)
+
+        (tmp_path / "image.png").write_bytes(_PNG)
+        tools = _tools(tmp_path, session, limits=PromptLimits(max_binary_input_bytes=16))
+        with pytest.raises(ToolCallRetry) as size:
+            await tools["read_file"].function(["notes.txt", "image.png"])
+        assert "path[" not in str(size.value)
     finally:
         await session.close()
 
@@ -376,5 +384,58 @@ async def test_default_attachment_deny_keeps_bounded_text_preview_available(tmp_
         assert result.return_value["texts"][0]["content"] == "line\nline\n"
         assert result.return_value["files"] == []
         assert not result.content
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize(("second", "correction"), [
+    ("missing.txt", "Correct the path"), ("image.png", "Choose a compatible route"),
+])
+@pytest.mark.asyncio
+async def test_unified_read_batch_reports_failed_index_to_model(
+    tmp_path: Path, second: str, correction: str,
+) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from linktools.ai.capability import PydanticToolControlCapability
+    from ._runtime_test_helpers import is_tool_retry
+
+    (tmp_path / "notes.txt").write_text("private preview", encoding="utf-8")
+    (tmp_path / "image.png").write_bytes(_PNG)
+    session = LocalWorkspaceBackend(tmp_path)
+    await session.working_dir()
+    denied = create_model_binding(api="openai", model="no-inputs", input_types=())
+    capabilities = filesystem_capabilities(Workspace.load(tmp_path), ("read_file",),
+                                           backend=session, model_binding=denied)
+    requests = 0
+
+    def respond(messages, info):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            assert "read_file" in {tool.name for tool in info.function_tools}
+            return ModelResponse(parts=[ToolCallPart(
+                "read_file", {"path": ["notes.txt", second]}, tool_call_id="invalid",
+            )])
+        if requests == 2:
+            assert not any(isinstance(part, ToolReturnPart) and part.outcome == "success" for part in messages[-1].parts)
+            [retry] = [part for part in messages[-1].parts if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid"
+            assert str(retry.content).startswith("path[1]:")
+            assert correction in str(retry.content) and "private preview" not in str(retry.content)
+            return ModelResponse(parts=[ToolCallPart(
+                "read_file", {"path": "notes.txt"}, tool_call_id="corrected",
+            )])
+        [result] = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        assert "private preview" in str(result.content)
+        return ModelResponse(parts=[TextPart("done")])
+
+    try:
+        agent = Agent(FunctionModel(respond), toolsets=[capabilities[0].get_toolset()],
+                      capabilities=[PydanticToolControlCapability()], retries=1)
+        assert (await agent.run("Read the files")).output == "done"
+        assert requests == 3
     finally:
         await session.close()

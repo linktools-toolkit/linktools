@@ -17,15 +17,14 @@ from pydantic_ai.capabilities import AbstractCapability, CombinedCapability
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.tools import RunContext
-from pydantic_ai_harness.step_persistence import SqliteStepStore, StepPersistence
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
 from linktools.ai.capability import (
     AgentContext, AssetCapability,
     FileSystemCapability, MemoryCapability, SessionCapability, ShellCapability, TraceCapability,
 )
-from linktools.ai.core import ExecutionStatus, JsonValue
-from linktools.ai.persistence import PersistenceStorage
+from linktools.ai.core import CommitPolicy, ExecutionStatus, JsonValue, TenantAuthorizationPolicy
+from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import StorageOverlay
 from linktools.ai.workspace import Workspace
@@ -94,8 +93,8 @@ async def captured_assets_and_workspace(root: Path) -> None:
         names = {tool.name for tool in info.function_tools}
         assert {"load_skill", "files_list_files", "run_command"} <= names
         return ModelResponse(parts=[
-            ToolCallPart("load_skill", {"skill_id": "guide"}, tool_call_id="skill"),
-            ToolCallPart("load_skill", {"skill_id": "guide", "path": "reference.txt"}, tool_call_id="reference"),
+            ToolCallPart("load_skill", {"id": "guide"}, tool_call_id="skill"),
+            ToolCallPart("load_skill", {"id": "guide", "path": "reference.txt"}, tool_call_id="reference"),
             ToolCallPart("files_list_files", {}, tool_call_id="files"),
             ToolCallPart("run_command", {"command": "printf capability-example"}, tool_call_id="command"),
         ])
@@ -203,35 +202,48 @@ async def planning_and_sessions(root: Path) -> None:
             returned.extend(part.content for part in results)
             return ModelResponse(parts=[TextPart("planned")])
         assert {tool.name for tool in info.function_tools} == {"write_plan"}
-        return ModelResponse(parts=[ToolCallPart("write_plan", {"items": [
-            {"id": "inspect", "content": "Inspect the example", "status": "completed"},
-        ]}, tool_call_id="plan")])
+        tool = info.function_tools[0]
+        item_schema = tool.parameters_json_schema["properties"]["items"]["items"]
+        step = {"content": "Inspect the example", "status": "completed"}
+        assert set(item_schema["required"]) <= step.keys() <= item_schema["properties"].keys()
+        return ModelResponse(parts=[ToolCallPart("write_plan", {"items": [step]}, tool_call_id="plan")])
 
-    # The official database-backed store opens and closes a connection per call.
-    # Runtime borrows the store; its lifetime also covers reads after Runtime closes.
-    steps = SqliteStepStore(database=root / "steps.db")
+    class ExampleAuthorization(TenantAuthorizationPolicy):
+        """Authorize sessions within this offline example's tenant."""
+
     features = RuntimeFeatures("planning-session", defaults={"execution": {"retain_history": True}})
-    features.capability(CombinedCapability([
-        StepPersistence(store=steps, capture_frontier=True),
-        TraceCapability(), SessionCapability(), ObserveRuns(runs),
-    ], id="example.session-policy"))
+    features.capability(SessionCapability(checkpoints=True), scope="runtime")
+    features.capability(TraceCapability(commit=CommitPolicy.sync()), scope="runtime")
+    features.capability(ObserveRuns(runs), scope="runtime")
     features.model("offline", OfflineModel("planning", respond))
     features.agent("default", model="offline", allow_tools=(), allow_skills=(),
                    allow_subagents=(), allow_capabilities=())
-    async with Runtime.open("capability-planning", storage=PersistenceStorage.from_root(root, exclusive_writer=True),
-                            features=features) as runtime:
-        session = runtime.agents.get().session("example")
-        outcome = await session.run("make a plan", planning=True, timeout_seconds=30)
-        assert outcome.result.status is ExecutionStatus.SUCCEEDED
-        execution = await runtime.executions.get(outcome.result.execution_id)
+    async with (
+        Persistence.open("capability-planning", storage=PersistenceStorage.from_root(root, wal=True)) as persistence,
+        Runtime.open(persistence=persistence, features=features, authorization=ExampleAuthorization()) as runtime,
+    ):
+        agent = runtime.agents.get()
+        principal = runtime.default_principal
+        await agent.create_session("example", principal=principal)
+        session = agent.session("example")
+        turn = await session.start("make a plan", planning=True)
+        outcome = await turn.wait_final(timeout_seconds=30)
+        assert outcome.status is ExecutionStatus.SUCCEEDED
         assert (await session.history()).items
-        assert (await execution.transcript(include_content=True)).items
-        assert (await execution.model_interactions()).items
-        assert returned and runs == [execution.execution_id]
-    saved_runs = await steps.list_runs()
-    assert len(saved_runs) == 1
-    assert await steps.latest_snapshot(run_id=saved_runs[0].run_id) is not None
-    print("Planning, Session, retained history, native StepPersistence and Trace composition passed")
+        turn_id = turn.key.turn_id
+        assert returned and runs == [turn_id]
+
+        # Turn settlement and Trace publication have independent lifecycles.
+        async with asyncio.timeout(5):
+            while not (await runtime.history.turn_model_interactions("example", turn_id, principal=principal)).items:
+                await asyncio.sleep(0.05)
+        assert (await runtime.history.turn_trace("example", turn_id, principal=principal)).items
+        steps = await persistence.create_step_store()
+        try:
+            assert await steps.latest_snapshot(run_id=turn_id)
+        finally:
+            await steps.close()
+    print("Planning, Session, retained history, checkpoint and Trace composition passed")
 
 
 async def main() -> None:
