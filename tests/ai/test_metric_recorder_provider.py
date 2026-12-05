@@ -172,7 +172,7 @@ async def test_provider_preserves_stable_observation_and_enriches_without_datase
 
 
 @pytest.mark.asyncio
-async def test_task_constructor_failure_leaves_unstarted_recorder_without_background_work(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_task_constructor_failure_does_not_open_a_recorder(monkeypatch: pytest.MonkeyPatch) -> None:
     from linktools.ai.task.engine import _engine
 
     provider = _HostProvider()
@@ -185,11 +185,11 @@ async def test_task_constructor_failure_leaves_unstarted_recorder_without_backgr
             with pytest.raises(RuntimeError, match="task dependency unavailable"):
                 TaskEngine(persistence=persistence, metrics=provider)
         assert asyncio.all_tasks() == before
-        assert len(provider.scopes) == 1
-        assert not provider.scopes[0].observations
+        assert provider.scopes == []
         async with TaskEngine.open(persistence=persistence, metrics=provider):
-            assert len(provider.scopes) == 2
-        assert provider.scopes[1].closed
+            assert len(provider.scopes) == 1
+            assert not provider.scopes[0].closed
+        assert provider.scopes[0].closed
         assert persistence.ready
 
 
