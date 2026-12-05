@@ -30,6 +30,7 @@ from ..core import (
 )
 from ..errors import AIError, ErrorCode
 from ..observe import MetricRecorder
+from .cancel_diagnostics import _cancel_step
 from ._event import TaskEvent
 from ._handler import TaskEffectResolution
 from ._graph import (
@@ -2347,6 +2348,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 self._detach_finalizer(cast("asyncio.Task[object]", finalizer), graph_id)
                 raise
         if self._metric_projector is not None:
+            _cancel_step(graph_id, "metric_projection")
             await self._metric_projector.trigger(graph_id, tenant_id=tenant_id)
         return view
 
@@ -2461,12 +2463,14 @@ class DefaultTaskGraphService(TaskGraphService):
         request_digest: str,
     ) -> TaskGraphView:
         tenant_id = request.principal.tenant_id
+        _cancel_step(graph_id, "control_registration")
         claimed, operation = await self._claim_cancel_operation(
             operation_id,
             tenant_id,
             graph_id,
             request_digest,
         )
+        _cancel_step(graph_id, "initial_graph_read")
         try:
             view = await self._persistence.tasks.get_graph(
                 graph_id,
@@ -2503,6 +2507,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 safe_details={"phase": "task_cancel_finalizer", "reason": "graph_view_missing"},
             )
         if operation.status is OperationStatus.SUCCEEDED:
+            _cancel_step(graph_id, "dependency_release")
             await self._release_graph_dependencies(view, tenant_id=tenant_id)
             return view
 
@@ -2514,10 +2519,12 @@ class DefaultTaskGraphService(TaskGraphService):
 
         if drive_cancel and not late_terminal:
             try:
+                _cancel_step(graph_id, "cancel_intent_write")
                 view = await self._persistence.tasks.cancel_graph(
                     graph_id,
                     tenant_id=tenant_id,
                 )
+                _cancel_step(graph_id, "cancel_intent_readback")
                 reloaded = await self._persistence.tasks.get_graph(
                     graph_id,
                     tenant_id=tenant_id,
@@ -2541,12 +2548,14 @@ class DefaultTaskGraphService(TaskGraphService):
             or view.status is TaskStatus.CANCELLED
         ):
             try:
+                _cancel_step(graph_id, "runtime_cleanup")
                 await self._cleanup_graph_runtime(
                     view,
                     request.principal,
                     invoke_effects=True,
                     cancel_authority=(operation, request.principal),
                 )
+                _cancel_step(graph_id, "cleanup_graph_readback")
                 reloaded = await self._persistence.tasks.get_graph(
                     graph_id,
                     tenant_id=tenant_id,
@@ -2569,6 +2578,7 @@ class DefaultTaskGraphService(TaskGraphService):
 
         if view.status is TaskStatus.RECOVERY_REQUIRED:
             if operation.status is OperationStatus.RUNNING:
+                _cancel_step(graph_id, "receipt_write")
                 await self._record_effect_unknown(operation, tenant_id)
             _logger.info(
                 "task graph cancel deferred for recovery: tenant=%s graph=%s",
@@ -2579,10 +2589,12 @@ class DefaultTaskGraphService(TaskGraphService):
 
         if drive_cancel and not late_terminal and _terminal(view.status):
             try:
+                _cancel_step(graph_id, "terminal_graph_write")
                 view = await self._persistence.tasks.cancel_graph(
                     graph_id,
                     tenant_id=tenant_id,
                 )
+                _cancel_step(graph_id, "terminal_graph_readback")
                 reloaded = await self._persistence.tasks.get_graph(
                     graph_id,
                     tenant_id=tenant_id,
@@ -2604,6 +2616,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if not _terminal(view.status):
             return view
         if drive_cancel:
+            _cancel_step(graph_id, "receipt_write")
             current = await self._record_success(
                 operation,
                 tenant_id,
@@ -2612,6 +2625,7 @@ class DefaultTaskGraphService(TaskGraphService):
             )
             if current.status is not OperationStatus.SUCCEEDED:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
+        _cancel_step(graph_id, "dependency_release")
         await self._release_graph_dependencies(view, tenant_id=tenant_id)
         _logger.info(
             "task graph cancel settled: tenant=%s graph=%s status=%s",
@@ -2629,6 +2643,7 @@ class DefaultTaskGraphService(TaskGraphService):
         error: BaseException,
     ) -> TaskGraphView:
         tenant_id = request.principal.tenant_id
+        _cancel_step(graph_id, "error_readback")
         try:
             view = await self._persistence.tasks.get_graph(
                 graph_id,
@@ -2642,6 +2657,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 error.code.value if isinstance(error, AIError) else None, type(reload_error).__name__,
                 reload_error.code.value if isinstance(reload_error, AIError) else None,
             )
+            _cancel_step(graph_id, "receipt_write")
             await self._record_effect_unknown(operation, tenant_id)
             if isinstance(error, AIError):
                 raise error
@@ -2656,6 +2672,7 @@ class DefaultTaskGraphService(TaskGraphService):
                 },
             ) from reload_error
         if view is None:
+            _cancel_step(graph_id, "receipt_write")
             await self._record_failure(
                 operation,
                 tenant_id,
@@ -2667,6 +2684,7 @@ class DefaultTaskGraphService(TaskGraphService):
             )
         if view.status is TaskStatus.RECOVERY_REQUIRED:
             try:
+                _cancel_step(graph_id, "runtime_cleanup")
                 await self._cleanup_graph_runtime(
                     view,
                     request.principal,
@@ -2675,6 +2693,7 @@ class DefaultTaskGraphService(TaskGraphService):
             except BaseException as cleanup_error:  # noqa: BLE001
                 if isinstance(cleanup_error, asyncio.CancelledError):
                     raise
+                _cancel_step(graph_id, "receipt_write")
                 await self._record_effect_unknown(operation, tenant_id)
                 raise AIError(
                     ErrorCode.STORAGE_RECOVERY_REQUIRED,
@@ -2683,11 +2702,13 @@ class DefaultTaskGraphService(TaskGraphService):
                         "graph_id": graph_id,
                     },
                 ) from cleanup_error
+            _cancel_step(graph_id, "receipt_write")
             await self._record_effect_unknown(operation, tenant_id)
             return view
         if _terminal(view.status):
             if view.status is TaskStatus.CANCELLED:
                 try:
+                    _cancel_step(graph_id, "runtime_cleanup")
                     await self._cleanup_graph_runtime(
                         view,
                         request.principal,
@@ -2700,6 +2721,7 @@ class DefaultTaskGraphService(TaskGraphService):
                         graph_id,
                         cleanup_error,
                     )
+            _cancel_step(graph_id, "receipt_write")
             current = await self._record_success(
                 operation,
                 tenant_id,
@@ -2708,6 +2730,7 @@ class DefaultTaskGraphService(TaskGraphService):
             )
             if current.status is not OperationStatus.SUCCEEDED:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
+            _cancel_step(graph_id, "dependency_release")
             await self._release_graph_dependencies(view, tenant_id=tenant_id)
             return view
         if isinstance(error, AIError) and error.code in {
@@ -2717,15 +2740,18 @@ class DefaultTaskGraphService(TaskGraphService):
             ErrorCode.TASK_EFFECT_UNKNOWN,
             ErrorCode.TOOL_EFFECT_UNKNOWN,
         }:
+            _cancel_step(graph_id, "receipt_write")
             await self._record_effect_unknown(operation, tenant_id)
             raise error
         if isinstance(error, AIError):
+            _cancel_step(graph_id, "receipt_write")
             await self._record_failure(
                 operation,
                 tenant_id,
                 error.code.value,
             )
             raise error
+        _cancel_step(graph_id, "receipt_write")
         await self._record_effect_unknown(operation, tenant_id)
         raise AIError(
             ErrorCode.INTERNAL_ERROR,
@@ -2739,6 +2765,7 @@ class DefaultTaskGraphService(TaskGraphService):
         graph_id: str,
         error: BaseException,
     ) -> None:
+        _cancel_step(graph_id, "receipt_write")
         await self._record_effect_unknown(operation, tenant_id)
         if isinstance(error, asyncio.CancelledError):
             raise error

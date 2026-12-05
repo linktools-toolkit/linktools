@@ -21,6 +21,7 @@ from ..core import (
     validate_lease_owner,
 )
 from ..errors import AIError, ErrorCode
+from .cancel_diagnostics import _cancel_step
 from ._event import TaskEvent
 from ._handler import TaskDependencyState, TaskEffectResolution
 from ._graph import (
@@ -846,7 +847,9 @@ class LocalTaskGraphLauncher:
         *,
         invoke_cancel: bool,
     ) -> None:
+        graph_id = graph_state.graph_id
         cancellation_error: BaseException | None = None
+        _cancel_step(graph_id, "node_state_read", node_id)
         try:
             current_state = await self._repository.graph_state(
                 graph_state.graph_id,
@@ -879,6 +882,7 @@ class LocalTaskGraphLauncher:
         finally:
             if not inflight.task.done():
                 inflight.task.cancel()
+            _cancel_step(graph_id, "node_exit", node_id)
             (node_outcome,) = await asyncio.gather(
                 inflight.task, return_exceptions=True,
             )
@@ -898,11 +902,13 @@ class LocalTaskGraphLauncher:
             }
         ):
             try:
+                _cancel_step(graph_id, "node_dependencies_read", node_id)
                 dependency_results, dependency_states = await self._dependency_context(
                     current_state.graph_id,
                     node,
                     tenant_id=run.request.principal.tenant_id,
                 )
+                _cancel_step(graph_id, "node_cancel_callback", node_id)
                 await self._runner.cancel(
                     TaskNodeInvocation(
                         node,
@@ -1008,6 +1014,7 @@ class LocalTaskGraphLauncher:
         for node_state in graph_state.node_states:
             if node_state.status in _TERMINAL:
                 if run is not None and node_state.node_id in run.inflight:
+                    _cancel_step(graph_id, "node_quiesce", node_state.node_id)
                     await self._quiesce_node(
                         run,
                         graph_state,
@@ -1017,6 +1024,7 @@ class LocalTaskGraphLauncher:
                 continue
             if node_state.status is TaskStatus.RECOVERY_REQUIRED:
                 if run is not None and node_state.node_id in run.inflight:
+                    _cancel_step(graph_id, "node_quiesce", node_state.node_id)
                     await self._quiesce_node(
                         run,
                         graph_state,
@@ -1032,10 +1040,12 @@ class LocalTaskGraphLauncher:
                         )
                     if (invoke_effects and cancel_authority is not None
                             and isinstance(self._runner, _LinkedGraphCancellation)):
+                        _cancel_step(graph_id, "linked_node_cancel", node_state.node_id)
                         await self._runner.settle_linked_graph_cancel(TaskNodeInvocation(
                             node, graph_id, launch.principal, launch.correlation, {},
                             node_state.execution_id, cancel_authority=cancel_authority,
                         ))
+                    _cancel_step(graph_id, "node_result_read", node_state.node_id)
                     await self._settle_bound_node(
                         settlement_run,
                         node,
@@ -1043,6 +1053,7 @@ class LocalTaskGraphLauncher:
                         node_state.fence,
                         wait_for_completion=False,
                     )
+                    _cancel_step(graph_id, "node_result_readback", node_state.node_id)
                     refreshed = await self._repository.graph_state(
                         graph_id,
                         tenant_id=tenant_id,
@@ -1057,6 +1068,7 @@ class LocalTaskGraphLauncher:
             if node_state.execution_id is None:
                 if run is not None and node_state.node_id in run.inflight:
                     inflight = run.inflight.get(node_state.node_id)
+                    _cancel_step(graph_id, "node_quiesce", node_state.node_id)
                     await self._quiesce_node(
                         run,
                         graph_state,
@@ -1064,6 +1076,7 @@ class LocalTaskGraphLauncher:
                         invoke_cancel=False,
                     )
                     if inflight is not None and inflight.lease_state is not None:
+                        _cancel_step(graph_id, "node_result_write", node_state.node_id)
                         await self._mark_cancel_recovery(
                             settlement_run,
                             definitions[node_state.node_id],
@@ -1099,6 +1112,7 @@ class LocalTaskGraphLauncher:
             )
             if inflight is not None:
                 try:
+                    _cancel_step(graph_id, "node_quiesce", node_state.node_id)
                     await self._quiesce_node(
                         run,
                         graph_state,
@@ -1108,6 +1122,7 @@ class LocalTaskGraphLauncher:
                 except BaseException as error:  # noqa: BLE001
                     if isinstance(error, asyncio.CancelledError):
                         raise
+                    _cancel_step(graph_id, "node_result_write", node_state.node_id)
                     await self._mark_cancel_recovery(
                         settlement_run,
                         node,
@@ -1123,11 +1138,13 @@ class LocalTaskGraphLauncher:
                     continue
             elif invoke_effects:
                 try:
+                    _cancel_step(graph_id, "node_dependencies_read", node_state.node_id)
                     dependency_results, dependency_states = await self._dependency_context(
                         graph_id,
                         node,
                         tenant_id=tenant_id,
                     )
+                    _cancel_step(graph_id, "node_cancel_callback", node_state.node_id)
                     await self._runner.cancel(
                         TaskNodeInvocation(
                             node,
@@ -1143,6 +1160,7 @@ class LocalTaskGraphLauncher:
                 except BaseException as error:  # noqa: BLE001
                     if isinstance(error, asyncio.CancelledError):
                         raise
+                    _cancel_step(graph_id, "node_result_write", node_state.node_id)
                     await self._mark_cancel_recovery(
                         settlement_run,
                         node,
@@ -1153,6 +1171,7 @@ class LocalTaskGraphLauncher:
                     unknown_effect = True
                     continue
 
+            _cancel_step(graph_id, "node_result_read", node_state.node_id)
             await self._settle_bound_node(
                 settlement_run,
                 node,
@@ -1160,6 +1179,7 @@ class LocalTaskGraphLauncher:
                 node_state.fence,
                 wait_for_completion=invoke_effects,
             )
+            _cancel_step(graph_id, "node_result_readback", node_state.node_id)
             graph_state = await self._repository.graph_state(
                 graph_id,
                 tenant_id=tenant_id,
@@ -1170,6 +1190,7 @@ class LocalTaskGraphLauncher:
                     safe_details={"phase": "task_settle_cancel", "reason": "persisted_graph_state_missing"},
                 )
 
+        _cancel_step(graph_id, "scheduler_exit")
         if run is not None:
             async with self._lock:
                 current = self._graphs.get(key)
@@ -1183,6 +1204,7 @@ class LocalTaskGraphLauncher:
                 await asyncio.gather(task, return_exceptions=True)
             await self._notify(run)
 
+        _cancel_step(graph_id, "cleanup_graph_readback")
         view = await self._repository.get_graph(graph_id, tenant_id=tenant_id)
         if view is None:
             raise AIError(
@@ -1190,6 +1212,7 @@ class LocalTaskGraphLauncher:
                 safe_details={"phase": "task_settle_cancel", "reason": "node_view_missing"},
             )
         if view.status in _TERMINAL and isinstance(self._runner, _TaskDependencyPreparation):
+            _cancel_step(graph_id, "dependency_release")
             state = await self._repository.graph_state(graph_id, tenant_id=tenant_id)
             if state is None:
                 raise AIError(
@@ -1782,6 +1805,7 @@ class LocalTaskGraphLauncher:
             dependency_results,
             dependency_states=dependency_states,
         )
+        _cancel_step(graph_id, "node_result_wait" if wait_for_completion else "node_result_read", node.node_id)
         try:
             if wait_for_completion:
                 completion = await self._runner.wait_bound(invocation, execution_id)
@@ -1795,6 +1819,7 @@ class LocalTaskGraphLauncher:
         except asyncio.CancelledError:
             raise
         except BaseException as error:  # noqa: BLE001
+            _cancel_step(graph_id, "node_result_write", node.node_id)
             if isinstance(error, TaskNodeRunError):
                 code = error.code.value
                 digest = canonical_sha256(
@@ -1902,6 +1927,7 @@ class LocalTaskGraphLauncher:
         if completion.deferred:
             await self._notify(run)
             return
+        _cancel_step(graph_id, "node_result_write", node.node_id)
         try:
             if completion.retry_at is not None:
                 await self._repository.requeue_waiting_retry(

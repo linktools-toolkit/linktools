@@ -85,3 +85,160 @@ async def test_declared_cancel_callback_runs_without_claiming_external_rollback(
             recovered = await run.recover(idempotency_key="recover")
             assert recovered.status is TaskStatus.RECOVERY_REQUIRED
         assert calls == [execution.execution_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stage", "node_id", "receipt_at_timeout"),
+    [
+        ("control_registration", None, None),
+        ("node_exit", "model_node", "RUNNING"),
+        ("node_cancel_callback", "model_node", "RUNNING"),
+        ("receipt_write", None, "RUNNING"),
+        ("metric_projection", None, "SUCCEEDED"),
+    ],
+)
+async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
+    tmp_path, monkeypatch, caplog, stage, node_id, receipt_at_timeout,
+) -> None:
+    from pydantic_ai import Agent, NativeOutput
+    from pydantic_ai.exceptions import OutputTokenLimitExceeded
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai.models.function import FunctionModel
+    from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits
+
+    from linktools.ai.errors import AIError
+    from linktools.ai.runtime._agent_executor import _execution_error
+    from linktools.ai.task._metrics import _TaskMetricProjector
+
+    started = asyncio.Event()
+    stalled = asyncio.Event()
+    release = asyncio.Event()
+
+    async def gate() -> None:
+        stalled.set()
+        await release.wait()
+
+    async def execute(context: TaskNodeContext[None]) -> JsonValue:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            if stage == "node_exit":
+                await gate()
+        return None
+
+    async def cancel(context: TaskNodeContext[None]) -> None:
+        if stage == "node_cancel_callback":
+            await gate()
+
+    graph_id = "cancel-diagnostics-graph"
+    key = graph_id + ":timeout-cancel"
+    task = Task("cancel-timeout-diagnostics", execute, effect_policy="none", cancel=cancel)
+    tasks = (task,)
+    nodes = (TaskNode("model_node", task=task),)
+    model_failure = asyncio.Event()
+    if stage == "metric_projection":
+        async def model_reaches_cap(context: TaskNodeContext[None]) -> JsonValue:
+            model = FunctionModel(lambda *_: ModelResponse(
+                parts=[TextPart('{"result":')],
+                finish_reason="length",
+                usage=RequestUsage(output_tokens=32_768),
+            ))
+            try:
+                await Agent(model, model_settings={"max_tokens": 32_768}, output_type=NativeOutput(dict)).run("test")
+            except OutputTokenLimitExceeded as error:
+                mapped = _execution_error(error, usage_limits=UsageLimits(), run_usage=RunUsage())
+                assert mapped.code is ErrorCode.MODEL_RESPONSE_INVALID
+                model_failure.set()
+                raise mapped from error
+            raise AssertionError("incomplete provider output did not fail")
+
+        model_task = Task("cancel-diagnostics-model-cap", model_reaches_cap, effect_policy="none")
+        tasks = (task, model_task)
+        nodes = (TaskNode("model_node", task=model_task), TaskNode("pending", task=task))
+    graph = TaskGraph(graph_id, nodes)
+    principal = Principal("owner", "default")
+    storage = PersistenceStorage.from_root(tmp_path / "state", exclusive_writer=True)
+    async with Persistence.open("cancel-diagnostics", storage=storage) as persistence, TaskEngine.open(
+        *tasks, persistence=persistence,
+    ) as engine:
+        run = await engine.start(graph, principal=principal, idempotency_key="start")
+        await asyncio.wait_for(started.wait(), timeout=10)
+        if stage == "metric_projection":
+            await asyncio.wait_for(model_failure.wait(), timeout=10)
+            with pytest.raises(AIError) as wait_error:
+                await run.wait(timeout_seconds=0.5)
+            assert wait_error.value.code is ErrorCode.WAIT_TIMEOUT
+            model_node = next(node for node in (await run.state()).node_states if node.node_id == "model_node")
+            assert model_node.status is TaskStatus.FAILED
+            assert model_node.error_code == ErrorCode.MODEL_RESPONSE_INVALID.value
+        service = engine._graph_service
+        if stage == "control_registration":
+            original = service._claim_cancel_operation
+
+            async def claim(*args, **kwargs):
+                await gate()
+                return await original(*args, **kwargs)
+
+            monkeypatch.setattr(service, "_claim_cancel_operation", claim)
+        elif stage == "receipt_write":
+            record_success = service._record_success
+
+            async def write_receipt(*args, **kwargs):
+                await gate()
+                return await record_success(*args, **kwargs)
+
+            monkeypatch.setattr(service, "_record_success", write_receipt)
+        elif stage == "metric_projection":
+            # Delay the metric recorder after the real durable finalizer has returned.
+            class Recorder:
+                async def try_record(self, observation) -> bool:
+                    await gate()
+                    return True
+
+            projector = _TaskMetricProjector(
+                persistence.task.tasks, Recorder(), source_namespace="cancel-diagnostics",
+                admissions=persistence.task.admissions,
+            )
+            monkeypatch.setattr(service, "_metric_projector", projector)
+
+        try:
+            with pytest.raises(AIError) as caught:
+                await run.cancel(idempotency_key=key, settle_timeout_seconds=4 if stage == "metric_projection" else 1)
+            assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+            assert caught.value.safe_details["reason"] == "control_pending"
+            assert caught.value.safe_details["cleanup_pending"] is True
+            assert stalled.is_set()
+            warnings = [r for r in caplog.records if "task graph cancel timed out:" in r.message]
+            (warning,) = warnings
+            assert warning.levelname == "WARNING"
+            assert f"graph_id={graph_id!r} node_id={node_id!r} step={stage}" in warning.message
+            assert key not in warning.message
+            elapsed_ms, step_ms, stages_ms = warning.args[3:]
+            assert elapsed_ms >= (3900 if stage == "metric_projection" else 900)
+            assert step_ms >= 0
+            assert stage in stages_ms and "activation" in stages_ms
+            assert abs(sum(stages_ms.values()) - elapsed_ms) < 2
+
+            receipt = await persistence.task.operations.get(key, tenant_id=principal.tenant_id)
+            assert (receipt.status.name if receipt else None) == receipt_at_timeout
+            if stage == "metric_projection":
+                assert receipt.result_ref == graph_id
+                assert (await run.state()).status is TaskStatus.FAILED
+        finally:
+            release.set()
+
+        (settlement,) = engine._cancel_settlements
+        await asyncio.wait_for(asyncio.shield(settlement.task), timeout=10)
+        settled = await run.state()
+        expected_status = TaskStatus.FAILED if stage == "metric_projection" else TaskStatus.CANCELLED
+        assert settled.status is expected_status
+        expected = {"model_node": TaskStatus.CANCELLED}
+        if stage == "metric_projection":
+            expected = {"model_node": TaskStatus.FAILED, "pending": TaskStatus.CANCELLED}
+        assert {node.node_id: node.status for node in settled.node_states} == expected
+        committed = await persistence.task.operations.get(key, tenant_id=principal.tenant_id)
+        assert committed.status.name == "SUCCEEDED"
+        assert committed.result_ref == graph_id
+        assert not engine._cancel_settlements
