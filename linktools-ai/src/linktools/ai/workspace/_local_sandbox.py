@@ -1908,7 +1908,7 @@ def _validate_expected_hash(value: str | None) -> str | None:
         or value != value.lower()
         or any(character not in "0123456789abcdef" for character in value)
     ):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_expected_hash"})
     return value
 
 

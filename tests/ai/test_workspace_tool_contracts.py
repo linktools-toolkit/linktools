@@ -207,3 +207,74 @@ async def test_workspace_denied_shell_command_is_model_retry(tmp_path: Path) -> 
             await toolset.tools["run_command"].function("ssh example.invalid")
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("can_read", [True, False])
+async def test_real_runtime_corrects_guarded_workspace_write(tmp_path: Path, can_read: bool) -> None:
+    import hashlib
+    from pydantic_ai.messages import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from linktools.ai.capability import FileSystemCapability
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import Runtime, RuntimeFeatures
+    from linktools.ai.workspace import Workspace
+    from ._runtime_test_helpers import _Models
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    note = root / "note.txt"
+    note.write_text("before", encoding="utf-8")
+    current_hash = hashlib.sha256(b"before").hexdigest()
+    calls = 0
+
+    async def model(messages, info):
+        nonlocal calls
+        calls += 1
+        name = "write_file"
+        args = {"path": "note.txt", "content": "after"}
+        if calls == 1:
+            schema = next(tool.parameters_json_schema for tool in info.function_tools if tool.name == name)
+            description = schema["properties"]["expected_hash"]["description"]
+            assert "caller" in description and "full_metadata=true if available" in description
+            args["expected_hash"] = "invalid-SYNTHETIC_SECRET"
+        else:
+            receipt = next(part.content for message in reversed(messages) for part in reversed(message.parts)
+                           if isinstance(part, ToolReturnPart))
+            if calls == 2:
+                assert receipt.startswith("expected_hash:")
+                assert "64 lowercase hex" in receipt
+                assert "caller" in receipt and "full_metadata=true if available" in receipt
+                assert "SYNTHETIC_SECRET" not in receipt
+                assert note.read_text(encoding="utf-8") == "before"
+                args["expected_hash"] = "0" * 64
+            elif calls == 3:
+                assert receipt.startswith("expected_hash:")
+                assert "no longer matches" in receipt
+                assert "caller" in receipt and "full_metadata=true if available" in receipt
+                assert "0" * 64 not in receipt
+                assert note.read_text(encoding="utf-8") == "before"
+                if can_read:
+                    name, args = "read_file", {"path": "note.txt", "full_metadata": True}
+                else:
+                    args["expected_hash"] = current_hash
+            elif calls == 4 and can_read:
+                args["expected_hash"] = receipt["texts"][0]["hash"]
+            else:
+                assert note.read_text(encoding="utf-8") == "after"
+                yield "checked"
+                return
+        yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f"guard-{calls}")}
+
+    features = RuntimeFeatures("guarded-file-write", defaults={"execution": {"retain_history": True}})
+    features.capability(FileSystemCapability(Workspace.load(root)))
+    features.model("default", _Models(FunctionModel(stream_function=model)))
+    tools = ("read_file", "write_file") if can_read else ("write_file",)
+    features.agent("default", allow_tools=tools, allow_skills=(), allow_subagents=())
+    async with Runtime.open("guarded-file-write", features=features, storage=PersistenceStorage.from_root(tmp_path / "state")) as runtime:
+        prompt = "Update the note using a guarded write."
+        if not can_read:
+            prompt += f" The current hash is {current_hash}."
+        execution = await runtime.agents.get().run(prompt, timeout_seconds=10)
+        assert str(execution.result.status) == "SUCCEEDED", execution.result
+        assert calls == (5 if can_read else 4)

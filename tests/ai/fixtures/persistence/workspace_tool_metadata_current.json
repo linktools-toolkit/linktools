@@ -190,7 +190,7 @@
             }
           ],
           "default": null,
-          "description": "Optional SHA-256 of the current file bytes."
+          "description": "Optional SHA-256 guard. Use the caller's current hash or read_file with full_metadata=true if available."
         },
         "old_text": {
           "anyOf": [

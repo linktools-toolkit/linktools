@@ -406,7 +406,7 @@ class _FileSystemToolSurface:
             path: Workspace-relative file path.
             content: Whole file or replacement text. May be empty.
             old_text: Unique nonempty text to replace; omit for a whole-file write.
-            expected_hash: Optional SHA-256 of the current file bytes.
+            expected_hash: Optional SHA-256 guard. Use the caller's current hash or read_file with full_metadata=true if available.
         """
         if not isinstance(content, str) or old_text is not None and (
             not isinstance(old_text, str) or not old_text
@@ -697,6 +697,15 @@ _FILE_REASON_MESSAGES = {
     'metadata_byte_limit': 'Full metadata exceeds the scan budget. Use a bounded preview without full_metadata or an authorized external hash operation.',
     'scan_byte_limit': 'Finding the requested range exceeds the scan budget. Continue from an existing cursor or choose an earlier offset.',
     'scan_time_limit': 'The text scan exceeded its time budget. Use a smaller range or continue from an existing cursor.',
+    'invalid_expected_hash': (
+        "expected_hash: Must be 64 lowercase hex digits. "
+        "Use the caller's current hash or read_file with full_metadata=true if available."
+    ),
+    'expected_digest_mismatch': (
+        "expected_hash: The file is missing or its hash no longer matches. "
+        "Confirm the edit still applies and get a fresh hash from the caller or "
+        "read_file with full_metadata=true if available before retrying."
+    ),
     'edit_scan_byte_limit': 'The edit exceeds the source scan budget. Use an authorized large-file editing workflow.',
     'edit_scan_time_limit': 'The edit exceeded its scan time budget. Read the current source before choosing a smaller authorized editing workflow.',
     'edit_staging_byte_limit': 'The edited file exceeds the temporary output budget. Use a smaller replacement or an authorized large-file editing workflow.',
