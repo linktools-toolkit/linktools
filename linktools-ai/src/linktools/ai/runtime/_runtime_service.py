@@ -265,7 +265,7 @@ class Runtime(Generic[AppT]):
                         self._owned_assets = assets
                         await store.initialize()
                         current_assets = self._features.assets
-                        if current_assets is not None and current_assets.reader is not store:
+                        if current_assets is None or current_assets.reader is not store:
                             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                                           safe_details={"reason": "runtime_resource_replacement"})
                     self._feature_source = self._features.borrow()

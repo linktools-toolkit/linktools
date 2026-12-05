@@ -309,10 +309,13 @@ async def compose_runtime_components(
             current = None if source is None else await source.resolve()
             if current is not None:
                 selected_workspace = current.workspace
-                if (selected_workspace is not None and (workspace is None
-                        or selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy)
+                selected_assets = _resolution_asset_readers(current)
+                if ((selected_workspace is None) != (workspace is None)
+                        or (selected_workspace is not None and workspace is not None
+                            and (selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy))
                         or current.workspace_factory is not workspace_factory
-                        or any(asset_sources.get(key) is not reader for key, reader in _resolution_asset_readers(current).items())
+                        or asset_sources.keys() != selected_assets.keys()
+                        or any(asset_sources[key] is not reader for key, reader in selected_assets.items())
                         or current.execution_commit.buffer is not execution_commit.buffer
                         or current.execution_commit.mode != execution_commit.mode):
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
