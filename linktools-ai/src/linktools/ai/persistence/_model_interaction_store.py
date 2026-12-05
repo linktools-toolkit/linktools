@@ -107,6 +107,31 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         )
         return interactions
 
+    async def read_captured_model_interactions(
+        self, positions: Sequence[tuple[str, int]],
+    ) -> tuple[ModelInteractionRecord, ...]:
+        """Read exact positions from already-captured, authorized run cutoffs."""
+        if not positions:
+            return ()
+        require_no_run_history_lock("StateStepArchive.read_captured_model_interactions")
+        self._ensure_open()
+        keys = tuple(self._interaction_key(run_id, sequence) for run_id, sequence in positions)
+
+        async def read(transaction: StateTransaction) -> tuple[ModelInteractionRecord, ...]:
+            records = await transaction.get_records(keys)
+            result = []
+            for key in keys:
+                record = records.get(key)
+                if record is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "model_interaction_store", "reason": "interaction_record_missing"},
+                    )
+                result.append(self._decode_interaction_record(record))
+            return tuple(result)
+
+        return await self._store.read(read)
+
     async def read_model_interactions_with_run(
         self, *, agent_run_id: str, after_model_request_seq: int | None = None,
         limit: int | None = None,

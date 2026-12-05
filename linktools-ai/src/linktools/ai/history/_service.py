@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """Authorized read-only execution query and history service."""
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 
 from ..core import JsonValue
 
@@ -495,6 +496,47 @@ class DefaultExecutionHistoryService:
             tenant_id=self._executions.tenant_id,
             cutoffs=cutoffs,
         )
+
+    async def batch_listed_usage(
+        self, views: Sequence[ExecutionView], *, principal: Principal,
+    ) -> tuple[UsageSummary, ...] | None:
+        """Summarize a listed page with batch reads when its owners permit it."""
+        executions = self._executions
+        reader = self._reader
+        if (
+            len(views) < 2
+            or type(executions) is not ExecutionRepositoryImpl
+            or type(reader) is not StepExecutionHistoryReader
+            or self._pending_execution is not None
+            or not reader.can_batch_durable_usage()
+        ):
+            return None
+
+        execution_ids = tuple(view.execution_id for view in views)
+        headers = await executions.get_headers(execution_ids, tenant_id=principal.tenant_id)
+        for execution_id in execution_ids:
+            header = headers.get(execution_id)
+            if header is None:
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            await self._authorization.authorize(principal, AuthorizationAction.EXECUTION_READ, header)
+        observations = await executions.get_observations(execution_ids, tenant_id=principal.tenant_id)
+        if any(execution_id not in observations for execution_id in execution_ids):
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        refreshed: list[ExecutionView] = []
+        for view in views:
+            observation = observations[view.execution_id]
+            refreshed.append(replace(
+                view, status=observation.status, agent_run_seq=observation.agent_run_seq,
+                durable_trace=observation.durable_trace,
+            ))
+        durable = tuple(view for view in refreshed if view.durable_trace)
+        results = await reader.usage_for_durable_observations(durable, tenant_id=principal.tenant_id)
+        summaries = {view.execution_id: result for view, result in zip(durable, results, strict=True)}
+        return tuple([
+            summaries[view.execution_id] if view.durable_trace else
+            await reader.usage_for_execution(view.execution_id, view, tenant_id=principal.tenant_id)
+            for view in refreshed
+        ])
 
     def _content_filter_digest(
         self,

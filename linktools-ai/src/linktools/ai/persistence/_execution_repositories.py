@@ -448,6 +448,34 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             )
         return header
 
+    async def get_headers(
+        self, execution_ids: Sequence[str], *, tenant_id: str,
+    ) -> Mapping[str, ResourceRef]:
+        """Read authoritative execution identity for each selected record."""
+        _require_repository_tenant(tenant_id, self._tenant_id)
+        keys = {identity: self._key("execution", (identity,)) for identity in execution_ids}
+        records = await self._store.read_records(tuple(keys.values())) if keys else {}
+        return {identity: self._decode_header(records[key], identity)
+                for identity, key in keys.items() if key in records}
+
+    async def get_observations(
+        self, execution_ids: Sequence[str], *, tenant_id: str,
+    ) -> Mapping[str, ExecutionObservationRecord]:
+        """Read a bounded batch of usage control facts under the owning state store."""
+        _require_repository_tenant(tenant_id, self._tenant_id)
+        keys = {identity: self._key("execution", (identity,)) for identity in execution_ids}
+        if not keys:
+            return {}
+        async def read(_group: object) -> Mapping[str, ExecutionObservationRecord]:
+            records = await self._store.read_records(tuple(keys.values()))
+            present = tuple((identity, records[key]) for identity, key in keys.items() if key in records)
+            for identity, record in present:
+                self._decode_header(record, identity)
+            expanded = await self._execution_content.expand_policies(tuple(record for _, record in present))
+            return {identity: decode_execution_observation(record.data)
+                    for (identity, _), record in zip(present, expanded, strict=True)}
+        return await self.read_content(read)
+
     async def get_observation(self, execution_id: str, *, tenant_id: str) -> ExecutionObservationRecord | None:
         """Read model coverage control and policy without restoring binding or result."""
         if tenant_id != self._tenant_id:
