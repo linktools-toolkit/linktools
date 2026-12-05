@@ -54,7 +54,19 @@ async def test_planning_capability_reuse_reads_and_writes_current_run_store() ->
     assert [item.content for item in await stores["first"].get_items()] == ["first result marker"]
 
 
-async def test_invalid_plan_retries_before_changing_store() -> None:
+@pytest.mark.parametrize(
+    ("changes", "field", "reason", "correction"),
+    [
+        ({"id": "first"}, "id", "ids must be unique", "Choose an unused id"),
+        ({"content": " "}, "content", "must not be blank", "Describe this step"),
+        ({"parent_id": "first"}, "parent_id", "subtasks are not supported", "Omit parent_id"),
+        ({"depends_on": ["first"]}, "depends_on", "dependencies are not supported", "Omit depends_on"),
+        ({"status": "blocked"}, "status", "blocked is not supported", "Use pending"),
+    ],
+)
+async def test_invalid_plan_retries_before_changing_store(
+    changes: dict[str, object], field: str, reason: str, correction: str,
+) -> None:
     store = InMemoryPlanStore()
     await store.set_items([PlanItem(content="original plan")])
     calls = 0
@@ -65,8 +77,8 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
         if calls == 1:
             return ModelResponse(parts=[ToolCallPart(
                 "write_plan", {"items": [
-                    {"id": "same", "content": "first invalid item"},
-                    {"id": "same", "content": "second invalid item"},
+                    {"id": "first", "content": "first step"},
+                    {"id": "second", "content": "second step", **changes},
                 ]}, tool_call_id="invalid-plan",
             )])
         if calls == 2:
@@ -75,7 +87,9 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
                 isinstance(part, ToolReturnPart)
                 and part.outcome == "retried"
                 and part.tool_call_id == "invalid-plan"
-                and "ids must be unique" in str(part.content)
+                and f"items[1].{field}" in str(part.content)
+                and reason in str(part.content)
+                and correction in str(part.content)
                 for message in messages for part in message.parts
             )
             return ModelResponse(parts=[ToolCallPart(
@@ -88,6 +102,7 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
         PydanticToolControlCapability(), HarnessPlanning.bind(lambda _ctx: store),
     ])
     await agent.run("plan the work")
+    assert calls == 3
     assert [item.content for item in await store.get_items()] == ["corrected plan"]
 
 

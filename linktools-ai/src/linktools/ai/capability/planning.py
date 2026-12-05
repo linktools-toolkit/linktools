@@ -21,13 +21,6 @@ from ._tool_metadata import tool_metadata
 _PLANNING_CAPABILITY_ID = "linktools.ai.planning"
 _PLANNING_TOOL_NAME = "write_plan"
 _INVALID_PLAN = "The plan content is invalid. Correct the plan and retry."
-_EMPTY_PLAN_CONTENT = (
-    "Each plan item must have non-empty content. Fill every item and retry."
-)
-_DUPLICATE_PLAN_IDS = "Plan item ids must be unique. Remove duplicate ids and retry."
-_FLAT_PLAN = (
-    "Subtasks and dependencies are not enabled. Use a flat plan and retry."
-)
 _PLAIN_PLAN_STATUSES = frozenset(
     {
         TaskStatus.pending,
@@ -43,19 +36,24 @@ def _validate_model_plan(ctx: PydanticRunContext[None], items: object) -> None:
     del ctx
     if not isinstance(items, list):
         raise ToolCallRetry(_INVALID_PLAN)
-    identifiers: list[str] = []
-    for item in items:
+    identifiers: set[str] = set()
+    for index, item in enumerate(items):
         if not isinstance(item, HarnessPlanItem):
             raise ToolCallRetry(_INVALID_PLAN)
-        identifiers.append(item.id)
-        if item.parent_id is not None or item.depends_on:
-            raise ToolCallRetry(_FLAT_PLAN)
+        path = f"items[{index}]"
+        if item.parent_id is not None:
+            raise ToolCallRetry(f"{path}.parent_id: subtasks are not supported. Omit parent_id.")
+        if item.depends_on:
+            raise ToolCallRetry(f"{path}.depends_on: dependencies are not supported. Omit depends_on.")
         if item.status not in _PLAIN_PLAN_STATUSES:
-            raise ToolCallRetry(_FLAT_PLAN)
+            raise ToolCallRetry(
+                f"{path}.status: blocked is not supported. Use pending, in_progress, completed, or cancelled."
+            )
         if not isinstance(item.content, str) or not item.content.strip():
-            raise ToolCallRetry(_EMPTY_PLAN_CONTENT)
-    if len(identifiers) != len(set(identifiers)):
-        raise ToolCallRetry(_DUPLICATE_PLAN_IDS)
+            raise ToolCallRetry(f"{path}.content: content must not be blank. Describe this step.")
+        if item.id in identifiers:
+            raise ToolCallRetry(f"{path}.id: plan item ids must be unique. Choose an unused id.")
+        identifiers.add(item.id)
 
 
 class HarnessPlanning(Planning[None]):
