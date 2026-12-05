@@ -133,13 +133,6 @@ def _runtime_feature_policy(
             return None
         if isinstance(capability, AssetCapability):
             return None
-        if isinstance(capability, WrapperCapability):
-            wrapped = capability.wrapped.visit_and_replace(consume_runtime_declaration)
-            if wrapped is None:
-                return None
-            rebound = copy(capability)
-            rebound.wrapped = wrapped
-            return rebound
         return capability
 
     capability_revisions: dict[str, int] = {}

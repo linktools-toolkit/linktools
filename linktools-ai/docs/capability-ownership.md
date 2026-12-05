@@ -132,7 +132,7 @@ whether the caller may read it.
 
 | Evaluation read | State it needs | Boundary to preserve |
 | --- | --- | --- |
-| Report preview and scoring summary | Graph status, score node state, and sequence | Use authorized lightweight inspection where these fields are sufficient. Preview must not publish a report or open graph definitions. |
+| Report preview | Trial outcomes, scorer status and sequence, authorized evidence and usage | Preview does not publish a report. The scorer usage pass uses lightweight inspection; trial/evidence paths retain full graph reads where their contracts require them. |
 | Human score submission | Distinguish a graph not yet published from a graph already present and settled | Preserve prepublication scoring, authorization, and concurrent settlement. Do not turn absence into successful readback. |
 | Current trial list | Graph status and the subject execution identity | The current strict read denies a missing graph without asking host policy about a fabricated resource. Optional inspection can ask host policy when no graph exists. Do not interchange these paths merely because their projections agree for an existing graph. |
 | Evidence or recovery | Authoritative definitions, bindings, and retained outcomes as required | Keep the full read when callers actually consume these fields. Recovery authorization does not replace the producer's admitted execution identity. |
