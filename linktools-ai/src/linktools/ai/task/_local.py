@@ -1269,7 +1269,7 @@ class LocalTaskGraphLauncher:
     async def cancel(self, launch: TaskGraphLaunch) -> TaskGraphView:
         view = await self.settle_cancel(launch, invoke_effects=True)
         if self._metric_projector is not None and view.status in _TERMINAL:
-            await self._metric_projector.trigger(
+            self._metric_projector.schedule(
                 launch.graph_id, tenant_id=launch.principal.tenant_id,
             )
         return view
@@ -1437,7 +1437,7 @@ class LocalTaskGraphLauncher:
                                     tenant_id=tenant_id,
                                 )
                             if self._metric_projector is not None:
-                                await self._metric_projector.trigger(
+                                self._metric_projector.schedule(
                                     request.graph_id,
                                     tenant_id=tenant_id,
                                 )

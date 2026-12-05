@@ -376,6 +376,17 @@ async def test_trigger_waits_for_recorder_in_the_producing_task() -> None:
         await projector.close()
 
 
+async def test_scheduled_projection_is_registered_before_close_and_coalesces() -> None:
+    recorder = _Recorder()
+    projector = _TaskMetricProjector(
+        _terminal_repository("scheduled"), recorder, source_namespace="workspace",
+    )
+    projector.schedule("scheduled", tenant_id="tenant")
+    projector.schedule("scheduled", tenant_id="tenant")
+    await projector.close()
+    assert len(recorder.observations) == 1
+
+
 async def test_duplicate_trigger_waiter_does_not_cancel_active_projection() -> None:
     recorder = _BlockingRecorder()
     projector = _TaskMetricProjector(
@@ -520,25 +531,29 @@ async def test_metric_cancellation_preserves_cancel_ledger_and_dependency_handof
         operation = service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel"))
     producer = asyncio.create_task(operation)
     try:
+        result = await asyncio.wait_for(asyncio.shield(producer), 1)
+        assert result.status is TaskStatus.CANCELLED
         await asyncio.wait_for(recorder.started.wait(), 1)
-        assert recorder.producer_tasks == [producer]
+        assert len(recorder.producer_tasks) == 1 and recorder.producer_tasks[0] is not producer
         assert dependencies.released == {graph.graph_id}
         ledger = await storage.task.operations.get(
             "cancel", tenant_id="tenant",
         )
         assert ledger is not None
         assert ledger.status is OperationStatus.SUCCEEDED
-        producer.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await producer
         await service.preflight_close()
         durable = await storage.task.tasks.graph_state(graph.graph_id, tenant_id="tenant")
         assert durable is not None
         assert durable.status is TaskStatus.CANCELLED
-        recorder.release.set()
-        await service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel"))
-        assert recorder.attempted[0] == recorder.attempted[1]
-        assert len(recorder.observations) == 1
+        await asyncio.wait_for(service.cancel(graph.graph_id, CancelGraphRequest(principal, "cancel")), 1)
+        drain = asyncio.create_task(service.drain_metric_projector())
+        try:
+            await asyncio.sleep(0)
+            assert not drain.done() and not recorder.observations
+        finally:
+            recorder.release.set()
+            await asyncio.wait_for(asyncio.shield(drain), 1)
+        assert len(recorder.attempted) == len(recorder.observations) == 1
     finally:
         recorder.release.set()
         await asyncio.gather(producer, return_exceptions=True)

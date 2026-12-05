@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol, cast
 
@@ -80,6 +80,12 @@ class _Projection:
     correlation: CorrelationData
 
 
+@dataclass(slots=True)
+class _ProjectionRun:
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[None] | None = None  # strong reference for scheduled delivery
+
+
 class _TaskMetricProjector:
     def __init__(
         self,
@@ -93,7 +99,7 @@ class _TaskMetricProjector:
         self._recorder = recorder
         self._admissions = admissions
         self._source_namespace = source_namespace
-        self._active: dict[tuple[str, str], asyncio.Event] = {}
+        self._active: dict[tuple[str, str], _ProjectionRun] = {}
         self._projected: dict[tuple[str, str], None] = {}
         self._accepting = True
 
@@ -102,30 +108,41 @@ class _TaskMetricProjector:
         while self._accepting and key not in self._projected:
             active = self._active.get(key)
             if active is not None:
-                await active.wait()
+                await active.done.wait()
                 continue
-            completed = asyncio.Event()
-            self._active[key] = completed
-            try:
-                if await self._project(graph_id, tenant_id=tenant_id):
-                    self._projected[key] = None
-                    while len(self._projected) > _PROJECTED_CACHE_SIZE:
-                        self._projected.pop(next(iter(self._projected)))
-            except Exception as error:
-                _logger.warning(
-                    "task metric projection skipped: graph=%s error=%s",
-                    graph_id,
-                    type(error).__name__,
-                )
-            finally:
-                self._active.pop(key)
-                completed.set()
+            active = self._active[key] = _ProjectionRun()
+            await self._run_projection(key, active)
             return
+
+    def schedule(self, graph_id: str, *, tenant_id: str) -> None:
+        """Start terminal metric delivery without holding up graph control."""
+        key = (tenant_id, graph_id)
+        if not self._accepting or key in self._projected or key in self._active:
+            return
+        active = self._active[key] = _ProjectionRun()
+        active.task = asyncio.create_task(self._run_projection(key, active))
+
+    async def _run_projection(self, key: tuple[str, str], active: _ProjectionRun) -> None:
+        tenant_id, graph_id = key
+        try:
+            if await self._project(graph_id, tenant_id=tenant_id):
+                self._projected[key] = None
+                while len(self._projected) > _PROJECTED_CACHE_SIZE:
+                    self._projected.pop(next(iter(self._projected)))
+        except Exception as error:
+            _logger.warning(
+                "task metric projection skipped: graph=%s error=%s",
+                graph_id,
+                type(error).__name__,
+            )
+        finally:
+            self._active.pop(key)
+            active.done.set()
 
     async def close(self) -> None:
         self._accepting = False
-        for completed in tuple(self._active.values()):
-            await completed.wait()
+        for active in tuple(self._active.values()):
+            await active.done.wait()
 
     async def _project(self, graph_id: str, *, tenant_id: str) -> bool:
         try:

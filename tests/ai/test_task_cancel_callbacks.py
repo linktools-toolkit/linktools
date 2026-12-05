@@ -96,11 +96,14 @@ async def test_declared_cancel_callback_runs_without_claiming_external_rollback(
         ("node_cancel_callback", "model_node", "RUNNING"),
         ("receipt_write", None, "RUNNING"),
         ("metric_projection", None, "SUCCEEDED"),
+        ("scheduler_metrics", None, "SUCCEEDED"),
     ],
 )
 async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
     tmp_path, monkeypatch, caplog, stage, node_id, receipt_at_timeout,
 ) -> None:
+    from time import monotonic
+
     from pydantic_ai import Agent, NativeOutput
     from pydantic_ai.exceptions import OutputTokenLimitExceeded
     from pydantic_ai.messages import ModelResponse, TextPart
@@ -138,7 +141,8 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
     tasks = (task,)
     nodes = (TaskNode("model_node", task=task),)
     model_failure = asyncio.Event()
-    if stage == "metric_projection":
+    slow_metrics = stage in {"metric_projection", "scheduler_metrics"}
+    if slow_metrics:
         async def model_reaches_cap(context: TaskNodeContext[None]) -> JsonValue:
             model = FunctionModel(lambda *_: ModelResponse(
                 parts=[TextPart('{"result":')],
@@ -165,7 +169,7 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
     ) as engine:
         run = await engine.start(graph, principal=principal, idempotency_key="start")
         await asyncio.wait_for(started.wait(), timeout=10)
-        if stage == "metric_projection":
+        if slow_metrics:
             await asyncio.wait_for(model_failure.wait(), timeout=10)
             with pytest.raises(AIError) as wait_error:
                 await run.wait(timeout_seconds=0.5)
@@ -190,11 +194,15 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
                 return await record_success(*args, **kwargs)
 
             monkeypatch.setattr(service, "_record_success", write_receipt)
-        elif stage == "metric_projection":
-            # Delay the metric recorder after the real durable finalizer has returned.
+        elif slow_metrics:
+            # This is the same model-cap/slow-recorder scenario that previously
+            # used up the entire cancellation deadline after settlement.
+            recorded = []
+
             class Recorder:
                 async def try_record(self, observation) -> bool:
                     await gate()
+                    recorded.append(observation)
                     return True
 
             projector = _TaskMetricProjector(
@@ -202,10 +210,37 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
                 admissions=persistence.task.admissions,
             )
             monkeypatch.setattr(service, "_metric_projector", projector)
+            if stage == "scheduler_metrics":
+                # Scheduler termination can also share the projector with cancellation.
+                engine._launcher.bind_metric_projector(projector)
+            closing = None
+            try:
+                t0 = monotonic()
+                result = await run.cancel(idempotency_key=key, settle_timeout_seconds=4)
+                assert monotonic() - t0 < 4
+                assert result.status is TaskStatus.FAILED
+                receipt = await persistence.task.operations.get(key, tenant_id=principal.tenant_id)
+                assert receipt.status.name == receipt_at_timeout and receipt.result_ref == graph_id
+                settled = await run.state()
+                assert {node.node_id: node.status for node in settled.node_states} == {
+                    "model_node": TaskStatus.FAILED, "pending": TaskStatus.CANCELLED,
+                }
+                await asyncio.wait_for(stalled.wait(), timeout=3)
+                closing = asyncio.create_task(engine.close())
+                # The sink remains stalled beyond the old 4 s cancel deadline.
+                done, _ = await asyncio.wait({closing}, timeout=4.05)
+                assert not done and not recorded
+                assert not [r for r in caplog.records if "task graph cancel timed out:" in r.message]
+            finally:
+                release.set()
+                if closing is not None:
+                    await asyncio.wait_for(asyncio.shield(closing), timeout=10)
+            assert len(recorded) == 3  # one graph and two node-attempt observations
+            return
 
         try:
             with pytest.raises(AIError) as caught:
-                await run.cancel(idempotency_key=key, settle_timeout_seconds=4 if stage == "metric_projection" else 1)
+                await run.cancel(idempotency_key=key, settle_timeout_seconds=1)
             assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
             assert caught.value.safe_details["reason"] == "control_pending"
             assert caught.value.safe_details["cleanup_pending"] is True
@@ -216,28 +251,21 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
             assert f"graph_id={graph_id!r} node_id={node_id!r} step={stage}" in warning.message
             assert key not in warning.message
             elapsed_ms, step_ms, stages_ms = warning.args[3:]
-            assert elapsed_ms >= (3900 if stage == "metric_projection" else 900)
+            assert elapsed_ms >= 900
             assert step_ms >= 0
             assert stage in stages_ms and "activation" in stages_ms
             assert abs(sum(stages_ms.values()) - elapsed_ms) < 2
 
             receipt = await persistence.task.operations.get(key, tenant_id=principal.tenant_id)
             assert (receipt.status.name if receipt else None) == receipt_at_timeout
-            if stage == "metric_projection":
-                assert receipt.result_ref == graph_id
-                assert (await run.state()).status is TaskStatus.FAILED
         finally:
             release.set()
 
         (settlement,) = engine._cancel_settlements
         await asyncio.wait_for(asyncio.shield(settlement.task), timeout=10)
         settled = await run.state()
-        expected_status = TaskStatus.FAILED if stage == "metric_projection" else TaskStatus.CANCELLED
-        assert settled.status is expected_status
-        expected = {"model_node": TaskStatus.CANCELLED}
-        if stage == "metric_projection":
-            expected = {"model_node": TaskStatus.FAILED, "pending": TaskStatus.CANCELLED}
-        assert {node.node_id: node.status for node in settled.node_states} == expected
+        assert settled.status is TaskStatus.CANCELLED
+        assert {node.node_id: node.status for node in settled.node_states} == {"model_node": TaskStatus.CANCELLED}
         committed = await persistence.task.operations.get(key, tenant_id=principal.tenant_id)
         assert committed.status.name == "SUCCEEDED"
         assert committed.result_ref == graph_id

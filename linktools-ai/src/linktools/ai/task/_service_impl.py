@@ -599,10 +599,8 @@ class DefaultTaskGraphService(TaskGraphService):
                     cast("asyncio.Task[object]", finalizer), submission.graph_id,
                 )
                 raise
-        if result.admitted and self._metric_projector is not None:
-            await self._metric_projector.trigger(
-                submission.graph_id, tenant_id=principal.tenant_id,
-            )
+        if self._metric_projector is not None and result.admitted and _terminal(result.status):
+            self._metric_projector.schedule(submission.graph_id, tenant_id=principal.tenant_id)
         return result
 
 
@@ -2304,7 +2302,9 @@ class DefaultTaskGraphService(TaskGraphService):
         if operation.status is OperationStatus.FAILED:
             raise _stable_operation_error(operation.error_code)
         if _terminal(view.status):
-            await self._observe_metric_history(view, tenant_id=tenant_id)
+            await self._release_graph_dependencies(view, tenant_id=tenant_id)
+            if self._metric_projector is not None:
+                self._metric_projector.schedule(graph_id, tenant_id=tenant_id)
         return view
 
     async def cancel(
@@ -2347,9 +2347,8 @@ class DefaultTaskGraphService(TaskGraphService):
             else:
                 self._detach_finalizer(cast("asyncio.Task[object]", finalizer), graph_id)
                 raise
-        if self._metric_projector is not None:
-            _cancel_step(graph_id, "metric_projection")
-            await self._metric_projector.trigger(graph_id, tenant_id=tenant_id)
+        if self._metric_projector is not None and _terminal(view.status):
+            self._metric_projector.schedule(graph_id, tenant_id=tenant_id)
         return view
 
     async def _claim_cancel_operation(
