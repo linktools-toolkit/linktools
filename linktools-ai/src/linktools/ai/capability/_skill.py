@@ -130,7 +130,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         async def list_skills(
             _ctx: PydanticRunContext[AgentContext[object]],
         ) -> list[dict[str, str]]:
-            """List available skill IDs and descriptions."""
+            """List available skills. Pass a returned id to load_skill as skill_id."""
             return await self.list_skills()
 
         @toolset.tool(
@@ -165,29 +165,23 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                     ) from error
                 if error.code is ErrorCode.ASSET_PATH_OUTSIDE_ROOT:
                     raise ToolCallFailed(
-                        "The requested skill resource is outside the skill root and "
-                        "cannot be accessed. Use a listed resource inside the skill "
-                        "root or continue without it."
+                        "path: outside the skill root. Omit path to list resources, then copy a listed path."
                     ) from error
                 if error.code is ErrorCode.ASSET_NOT_FOUND:
                     if path is None:
                         message = (
-                            "The requested skill resource root is unavailable. Repeating "
-                            "the same load_skill call will not resolve it; use another "
-                            "skill or continue without it."
+                            "skill_id: the resource root is unavailable. Choose another skill; "
+                            "repeating the same load_skill call will not resolve it."
                         )
                     else:
-                        message = (
-                            "The requested skill resource does not exist. Load the skill "
-                            "root and choose one of its listed resources, or continue "
-                            "without it."
-                        )
+                        message = "path: skill resource does not exist. Omit path, then copy a listed resource path."
                     raise ToolCallFailed(message) from error
                 if error.code is ErrorCode.ASSET_CODEC_UNKNOWN:
-                    raise ToolCallFailed(
-                        "The requested skill resource is not UTF-8 text and cannot be "
-                        "loaded by load_skill. Use another resource or another tool."
-                    ) from error
+                    message = (
+                        "skill_id: instructions are not UTF-8 text. Choose another skill." if path is None
+                        else "path: skill resource is not UTF-8 text. Choose another listed resource."
+                    )
+                    raise ToolCallFailed(message) from error
                 raise
 
         return toolset

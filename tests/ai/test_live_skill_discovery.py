@@ -45,6 +45,10 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
         names = {tool.name for tool in info.function_tools}
         assert {"list_skills", "load_skill"}.issubset(names)
         if stage == 0:
+            directory = next(tool for tool in info.function_tools if tool.name == "list_skills")
+            assert directory.parameters_json_schema["properties"] == {}
+            assert not directory.parameters_json_schema.get("required")
+            assert "load_skill" in directory.description
             tool = next(tool for tool in info.function_tools if tool.name == "load_skill")
             schema = tool.parameters_json_schema
             assert schema["required"] == ["skill_id"]
@@ -82,11 +86,29 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             assert returns[-1].content["content"] == "new resource"
             stage += 1
             return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "hidden"}, "hidden")])
-        assert returns[-1].tool_call_id == "hidden"
-        assert returns[-1].outcome == "retried"
-        assert "skill_id: not available" in str(returns[-1].content)
-        assert "list_skills" in str(returns[-1].content)
-        assert "Secret" not in str(returns[-1].content)
+        if stage == 6:
+            assert returns[-1].tool_call_id == "hidden"
+            assert returns[-1].outcome == "retried"
+            assert "skill_id: not available" in str(returns[-1].content)
+            assert "list_skills" in str(returns[-1].content)
+            assert "Secret" not in str(returns[-1].content)
+            skill_id = returns[-2].content["id"]
+            stage += 1
+            return ModelResponse(parts=[ToolCallPart(
+                "load_skill", {"skill_id": skill_id, "path": "missing-resource.txt"}, "missing")])
+        if stage == 7:
+            assert returns[-1].tool_call_id == "missing"
+            assert returns[-1].outcome == "failed"
+            feedback = str(returns[-1].content)
+            assert "path: skill resource does not exist" in feedback
+            assert "omit path" in feedback.lower()
+            assert "missing-resource.txt" not in feedback
+            listed = next(part.content for part in returns if part.tool_call_id == "load-new")
+            stage += 1
+            return ModelResponse(parts=[ToolCallPart(
+                "load_skill", {"skill_id": listed["id"], "path": listed["resources"][0]}, "reused")])
+        assert returns[-1].tool_call_id == "reused"
+        assert returns[-1].content["content"] == "new resource"
         stage += 1
         return ModelResponse(parts=[TextPart("done")])
 
@@ -106,7 +128,7 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             turn = await agent.session("session").start("Use the new skill", idempotency_key="input")
             result = await turn.wait_final(timeout_seconds=10)
             assert result.status is ExecutionStatus.SUCCEEDED, result
-    assert stage == 7
+    assert stage == 9
 
 
 @pytest.mark.asyncio
