@@ -286,7 +286,7 @@ async def test_runtime_capability_covers_delegated_agents_and_tool_hooks() -> No
         if any(isinstance(part, ToolReturnPart) for msg in messages for part in msg.parts):
             return ModelResponse(parts=[TextPart("done")])
         if any(tool.name == "delegate_task" for tool in info.function_tools):
-            return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "work"})])
+            return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "work"})])
         return ModelResponse(parts=[ToolCallPart("ping", {})])
 
     async def ping(_context: AgentContext[None]) -> str:

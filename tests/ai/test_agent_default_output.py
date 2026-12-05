@@ -211,7 +211,7 @@ async def test_delegated_child_returns_declared_structured_output() -> None:
         if returned:
             delegated.append(returned[-1].content)
             return ModelResponse(parts=[TextPart("reviewed")])
-        return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "review"})])
+        return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "review"})])
 
     features = RuntimeFeatures("child-output")
     features.agent("default", allow_tools=(), allow_skills=(), allow_subagents=("child",))

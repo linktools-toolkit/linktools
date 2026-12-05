@@ -51,8 +51,10 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             assert "load_skill" in directory.description
             tool = next(tool for tool in info.function_tools if tool.name == "load_skill")
             schema = tool.parameters_json_schema
-            assert schema["required"] == ["skill_id"]
-            assert "list_skills" in schema["properties"]["skill_id"]["description"]
+            assert schema["required"] == ["id"]
+            description = schema["properties"]["id"]["description"]
+            assert "Skill ID" in description and "list_skills" in description and "display name" in description
+            assert "directly if known" in description
             assert "resources list" in schema["properties"]["path"]["description"]
             assert "preloaded instructions" in tool.description
             assert "name" not in schema["properties"]
@@ -67,7 +69,7 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
         if stage == 2:
             assert returns[-1].content == [{"id": "guide", "description": "First"}]
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "load-old")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "load-old")])
         if stage == 3:
             old_observation = returns[-1].content
             assert old_observation["instructions"].endswith("First")
@@ -75,27 +77,27 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "Second"))
             await store.put(AssetKey("skill", "guide/new.txt"), b"new resource")
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "load-new")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "load-new")])
         if stage == 4:
             assert returns[-1].content["instructions"].endswith("Second")
             assert returns[-1].content["resources"] == ["new.txt"]
             assert next(part.content for part in returns if part.tool_call_id == "load-old") == old_observation
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide", "path": "new.txt"}, "resource")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide", "path": "new.txt"}, "resource")])
         if stage == 5:
             assert returns[-1].content["content"] == "new resource"
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "hidden"}, "hidden")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "hidden"}, "hidden")])
         if stage == 6:
             assert returns[-1].tool_call_id == "hidden"
             assert returns[-1].outcome == "retried"
-            assert "skill_id: not available" in str(returns[-1].content)
+            assert "id: not available" in str(returns[-1].content)
             assert "list_skills" in str(returns[-1].content)
             assert "Secret" not in str(returns[-1].content)
             skill_id = returns[-2].content["id"]
             stage += 1
             return ModelResponse(parts=[ToolCallPart(
-                "load_skill", {"skill_id": skill_id, "path": "missing-resource.txt"}, "missing")])
+                "load_skill", {"id": skill_id, "path": "missing-resource.txt"}, "missing")])
         if stage == 7:
             assert returns[-1].tool_call_id == "missing"
             assert returns[-1].outcome == "failed"
@@ -106,7 +108,7 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             listed = next(part.content for part in returns if part.tool_call_id == "load-new")
             stage += 1
             return ModelResponse(parts=[ToolCallPart(
-                "load_skill", {"skill_id": listed["id"], "path": listed["resources"][0]}, "reused")])
+                "load_skill", {"id": listed["id"], "path": listed["resources"][0]}, "reused")])
         assert returns[-1].tool_call_id == "reused"
         assert returns[-1].content["content"] == "new resource"
         stage += 1
@@ -200,7 +202,7 @@ async def test_next_run_materializes_current_local_skill_resources(tmp_path):
     async def respond(messages, info):
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide", "path": "guide.txt"}, "read")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide", "path": "guide.txt"}, "read")])
         assert returns[-1].content["content"] == expected
         return ModelResponse(parts=[TextPart("done")])
 
@@ -258,7 +260,7 @@ async def test_recovery_keeps_committed_skill_observation_and_reads_current_with
             assert old_observation["instructions"].endswith("Original")
             blocked.set()
             await asyncio.Event().wait()
-        return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "original")])
+        return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "original")])
 
     async with open_runtime(interrupted, "analyst") as (runtime, persistence, steps):
         execution = await runtime.agents.get().start("Read the skill", idempotency_key="start")
@@ -282,7 +284,7 @@ async def test_recovery_keeps_committed_skill_observation_and_reads_current_with
         assert next(part.content for part in returns if part.tool_call_id == "original") == old_observation
         calls += 1
         if calls == 1:
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "current")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "current")])
         assert returns[-1].content["instructions"].endswith("Current")
         return ModelResponse(parts=[TextPart("recovered")])
 
@@ -347,12 +349,12 @@ async def test_custom_skill_loader_keeps_ownership_and_resolves_current_slot(tmp
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if stage == 0:
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "custom"}, "first")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "custom"}, "first")])
         if stage == 1:
             assert returns[-1].content["instructions"] == "First"
             await store.put(key, b"Second")
             stage += 1
-            return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "custom"}, "second")])
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "custom"}, "second")])
         if stage == 2:
             assert returns[-1].content["instructions"] == "Second"
             await store.delete(key)

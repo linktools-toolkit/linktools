@@ -103,7 +103,7 @@ async def test_parent_and_parallel_children_keep_independent_turn_owners(tmp_pat
         parent_requests += 1
         if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
             return ModelResponse(parts=[TextPart("complete")])
-        return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": f"work-{number}"}, tool_call_id=f"child-{number}") for number in (1, 2)])
+        return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": f"work-{number}"}, tool_call_id=f"child-{number}") for number in (1, 2)])
 
     async def child(messages, info):
         nonlocal entered, child_requests
@@ -255,7 +255,7 @@ async def test_runtime_handoff_stops_child_wait_without_cancelling_logical_child
 
     async def parent(messages, info):
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "work"}, tool_call_id="child-call",
+            "delegate_task", {"id": "child", "task": "work"}, tool_call_id="child-call",
         )])
 
     async def child(messages, info):
@@ -316,7 +316,7 @@ async def test_parent_lease_loss_stops_only_old_workers_without_logical_child_ca
 
     async def parent(messages, info):
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "work"}, tool_call_id="child-call",
+            "delegate_task", {"id": "child", "task": "work"}, tool_call_id="child-call",
         )])
 
     async def child(messages, info):
@@ -374,7 +374,7 @@ async def test_child_owner_loss_does_not_force_cancel_logical_child(tmp_path: Pa
 
     async def parent(messages, info):
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "work"}, tool_call_id="child-call",
+            "delegate_task", {"id": "child", "task": "work"}, tool_call_id="child-call",
         )])
 
     async def child(messages, info):

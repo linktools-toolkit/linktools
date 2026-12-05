@@ -47,13 +47,13 @@ async def test_native_session_loads_a_skill_and_persists_only_preload_reference(
             if not returns:
                 loader = next(tool for tool in info.function_tools if tool.name == "load_skill")
                 schema = loader.parameters_json_schema
-                assert schema["required"] == ["skill_id"]
-                assert set(schema["properties"]) == {"skill_id", "path"}
-                assert "`id` from `list_skills`" in schema["properties"]["skill_id"]["description"]
+                assert schema["required"] == ["id"]
+                assert set(schema["properties"]) == {"id", "path"}
+                assert "`id` from `list_skills`" in schema["properties"]["id"]["description"]
                 assert "Omit for instructions" in schema["properties"]["path"]["description"]
                 assert "PINNED_RULE" in str((messages, info))
                 await assets.put(key, rule.replace(b"PINNED_RULE", b"CHANGED_RULE"))
-                return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "skill")])
+                return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "skill")])
             assert returns[-1].content["instructions"].endswith("PINNED_RULE")
             return ModelResponse(parts=[TextPart("done")])
 

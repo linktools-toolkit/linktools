@@ -54,11 +54,11 @@ async def test_public_capabilities_allow_model_correction_without_runtime(kind: 
     session = BorrowedSession()
     if kind == "skill":
         capability = SkillCapability([], SkillSourceRegistry())
-        failed_call = ToolCallPart("load_skill", {"skill_id": "missing"}, tool_call_id="missing")
+        failed_call = ToolCallPart("load_skill", {"id": "missing"}, tool_call_id="missing")
         corrected_call = ToolCallPart("list_skills", {}, tool_call_id="corrected")
     elif kind == "subagent":
         capability = SubagentCapability([], delegate)  # type: ignore[arg-type]
-        failed_call = ToolCallPart("delegate_task", {"subagent_id": "missing", "task": "inspect"},
+        failed_call = ToolCallPart("delegate_task", {"id": "missing", "task": "inspect"},
                                    tool_call_id="missing")
         corrected_call = ToolCallPart("list_subagents", {}, tool_call_id="corrected")
     else:

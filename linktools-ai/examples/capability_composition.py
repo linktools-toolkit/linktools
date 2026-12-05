@@ -94,8 +94,8 @@ async def captured_assets_and_workspace(root: Path) -> None:
         names = {tool.name for tool in info.function_tools}
         assert {"load_skill", "files_list_files", "run_command"} <= names
         return ModelResponse(parts=[
-            ToolCallPart("load_skill", {"skill_id": "guide"}, tool_call_id="skill"),
-            ToolCallPart("load_skill", {"skill_id": "guide", "path": "reference.txt"}, tool_call_id="reference"),
+            ToolCallPart("load_skill", {"id": "guide"}, tool_call_id="skill"),
+            ToolCallPart("load_skill", {"id": "guide", "path": "reference.txt"}, tool_call_id="reference"),
             ToolCallPart("files_list_files", {}, tool_call_id="files"),
             ToolCallPart("run_command", {"command": "printf capability-example"}, tool_call_id="command"),
         ])

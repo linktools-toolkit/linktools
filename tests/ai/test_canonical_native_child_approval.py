@@ -54,7 +54,7 @@ async def test_native_parent_approves_exact_child_without_shadow_execution(
             returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart("parent complete")])
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "Inspect test fixture"}, tool_call_id="delegate",
+            "delegate_task", {"id": "child", "task": "Inspect test fixture"}, tool_call_id="delegate",
         )])
 
     features = RuntimeFeatures("native-child-approval", defaults={"execution": {"retain_history": True}})

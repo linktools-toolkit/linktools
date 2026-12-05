@@ -33,7 +33,7 @@ async def test_recovered_native_start_requires_retained_receipt_and_pristine_chi
 
     async def parent(_messages, _info):
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "Read the fixture"}, tool_call_id=invocation,
+            "delegate_task", {"id": "child", "task": "Read the fixture"}, tool_call_id=invocation,
         )])
 
     async def child(messages, _info):

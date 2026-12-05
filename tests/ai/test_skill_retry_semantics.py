@@ -59,8 +59,8 @@ def _context() -> RunContext[None]:
 
 
 @pytest.mark.parametrize(("arguments", "feedback"), [
-    ({"skill_id": "missing"}, r"^skill_id: not available\. Call list_skills and copy"),
-    ({"skill_id": "known", "path": "SKILL.md"}, r"^path: invalid skill-relative path\. Omit path"),
+    ({"id": "missing"}, r"^id: not available\. Call list_skills and copy"),
+    ({"id": "known", "path": "SKILL.md"}, r"^path: invalid skill-relative path\. Omit path"),
 ])
 async def test_correctable_skill_selection_identifies_the_field(arguments, feedback) -> None:
     capability = SkillCapability(
@@ -92,7 +92,7 @@ async def test_missing_skill_resource_is_tool_failure() -> None:
     with pytest.raises(ToolCallFailed, match="resource does not exist"):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known", "path": "missing.txt"},
+            {"id": "known", "path": "missing.txt"},
             context,
             tools["load_skill"],
         )
@@ -114,7 +114,7 @@ async def test_missing_skill_root_does_not_suggest_retrying_the_same_call() -> N
     with pytest.raises(ToolCallFailed) as raised:
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known"},
+            {"id": "known"},
             context,
             tools["load_skill"],
         )
@@ -143,7 +143,7 @@ async def test_outside_root_skill_resource_is_only_tool_failure_at_model_boundar
     with pytest.raises(ToolCallFailed, match="outside the skill root"):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known", "path": "resource.txt"},
+            {"id": "known", "path": "resource.txt"},
             context,
             tools["load_skill"],
         )

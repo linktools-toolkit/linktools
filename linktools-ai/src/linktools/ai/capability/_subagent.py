@@ -99,19 +99,19 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         async def list_subagents(
             _ctx: PydanticRunContext[AgentContext[object]],
         ) -> list[dict[str, str]]:
-            """List subagents available for this agent run."""
+            """List available subagents. Copy a returned id into delegate_task."""
             return await self.list_subagents()
 
         async def delegate_task(
             ctx: PydanticRunContext[AgentContext[object]],
             task: str,
-            subagent_id: str | None = None,
+            id: str | None = None,
             files: tuple[str, ...] = (),
         ) -> dict[str, PydanticJsonValue]:
             """Delegate one task and an explicit file subset to a subagent.
 
             Args:
-                subagent_id: Copy an ID from the available subagents or list_subagents. Omit to inherit this Agent's configuration.
+                id: Exact target subagent ID, not its display name or a task ID. Use it directly if known; otherwise call list_subagents. Omit to inherit this Agent's configuration.
                 task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
                 files: Workspace-relative paths of files to transfer, not references. Omit if none.
             """
@@ -120,28 +120,28 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                     "phase": "subagent_invocation", "reason": "tool_call_id_missing",
                 })
             return await self.invoke_delegate_tool(
-                subagent_id, task, files=files, invocation_id=ctx.tool_call_id,
+                id, task, files=files, invocation_id=ctx.tool_call_id,
             )
 
         if self._default_ref is None:
             async def delegate_named_task(
                 ctx: PydanticRunContext[AgentContext[object]],
-                subagent_id: str,
+                id: str,
                 task: str,
                 files: tuple[str, ...] = (),
             ) -> dict[str, PydanticJsonValue]:
-                return await delegate_task(ctx, task, subagent_id, files)
+                return await delegate_task(ctx, task, id, files)
 
             delegate_named_task.__doc__ = (delegate_task.__doc__ or "").replace(
                 " Omit to inherit this Agent's configuration.", "",
             )
             toolset.add_function(
                 delegate_named_task, name="delegate_task",
-                metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("subagent_id")),
+                metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
             )
         else:
             toolset.add_function(
-                delegate_task, metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("subagent_id")),
+                delegate_task, metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
             )
 
         return toolset if self._wrap_toolset is None else self._wrap_toolset(self, toolset)
@@ -168,15 +168,15 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 raise ToolCallFailed(self.format_failure(error, subagent_id=subagent_id)) from error
             if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
                 raise ToolCallRetry(
-                    "The requested subagent id is not available. Call "
-                    "list_subagents and retry with one of the returned ids."
+                    "id: The requested subagent ID is not available. Call "
+                    "list_subagents and retry with a returned ID."
                 ) from error
             if error.code is ErrorCode.REQUEST_FIELD_INVALID:
                 field = error.safe_details.get("field")
                 if field == "subagent_id":
                     message = (
-                        "The subagent id is invalid. Call list_subagents and retry "
-                        "with one of the returned ids."
+                        "id: The subagent ID is invalid. Call list_subagents and retry "
+                        "with a returned ID."
                     )
                 elif field == "task":
                     message = (
@@ -207,7 +207,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             "Use `delegate_task` when a listed subagent is better suited to the task.",
         ]
         if self._default_ref is not None:
-            lines.append("Omit `subagent_id` to delegate using this Agent's configuration.")
+            lines.append("Omit `id` to delegate using this Agent's configuration.")
         lines.extend(
             f"- {ref.id}: {self._description(ref.id)}"
             for ref in self._refs

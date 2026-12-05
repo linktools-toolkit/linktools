@@ -574,9 +574,9 @@ async def test_skill_resources_and_delegated_child_execute_with_independent_nati
     ], SkillSourceRegistry([source]))
     subagent = SubagentCapability([SubagentRef("agent", "child")], delegate)
     calls = [
-        ToolCallPart("load_skill", {"skill_id": "guide"}, tool_call_id="root"),
-        ToolCallPart("load_skill", {"skill_id": "guide", "path": "guide.txt"}, tool_call_id="resource"),
-        ToolCallPart("delegate_task", {"subagent_id": "child", "task": " inspect "}, tool_call_id="delegate"),
+        ToolCallPart("load_skill", {"id": "guide"}, tool_call_id="root"),
+        ToolCallPart("load_skill", {"id": "guide", "path": "guide.txt"}, tool_call_id="resource"),
+        ToolCallPart("delegate_task", {"id": "child", "task": " inspect "}, tool_call_id="delegate"),
     ]
     def respond(messages, info):
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]

@@ -255,7 +255,7 @@ async def test_concurrent_subagents_keep_original_attempts_with_their_own_execut
             delta = {"role": "assistant", "tool_calls": [{
                 "index": 0, "id": "delegate-" + prompt, "type": "function",
                 "function": {"name": "delegate_task", "arguments": json.dumps({
-                    "subagent_id": "child", "task": prompt.replace("root-", "child-"),
+                    "id": "child", "task": prompt.replace("root-", "child-"),
                 })},
             }]}
             finish = "tool_calls"

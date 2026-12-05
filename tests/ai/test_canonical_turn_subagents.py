@@ -239,8 +239,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         schema = tool.parameters_json_schema
         assert set(schema["required"]) == {"task"}
         properties = schema["properties"]
-        assert "list_subagents" in properties["subagent_id"]["description"]
-        assert "inherit" in properties["subagent_id"]["description"]
+        assert set(properties) == {"id", "task", "files"}
+        assert "list_subagents" in properties["id"]["description"]
+        assert "inherit" in properties["id"]["description"]
         assert "references" in properties["task"]["description"]
         assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
         assert "not references" in properties["files"]["description"]
@@ -248,7 +249,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             return ModelResponse(parts=[ToolCallPart("ordinary_effect", {}, tool_call_id="ordinary-call")])
         args = {"task": _CHILD_TASK}
         if not inherit:
-            args["subagent_id"] = "reviewer"
+            args["id"] = "reviewer"
         return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=_DELEGATE_CALL)])
 
     name = "canonical-web-subagent"
@@ -470,7 +471,7 @@ async def test_approved_parent_tool_continues_to_native_subagent(tmp_path: Path,
         if result.tool_call_id == "approval":
             assert result.content == "confirmed"
             return ModelResponse(parts=[ToolCallPart(
-                "delegate_task", {"subagent_id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
+                "delegate_task", {"id": "reviewer", "task": _CHILD_TASK}, tool_call_id=_DELEGATE_CALL,
             )])
         assert result.tool_call_id == _DELEGATE_CALL and result.outcome == "success"
         assert result.content["output"] == {"text": _CHILD_OUTPUT}

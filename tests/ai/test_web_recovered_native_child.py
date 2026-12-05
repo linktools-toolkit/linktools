@@ -87,7 +87,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         root_rule.write_text("CHANGED-PARENT-RULE", encoding="utf-8")
         args = {"task": "Read the retained file", "files": [attachment.relative_to(project).as_posix()]}
         if not inherit:
-            args["subagent_id"] = "child"
+            args["id"] = "child"
         return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=invocation)])
 
     async def child(messages, info):

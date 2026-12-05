@@ -263,7 +263,7 @@ async def test_child_event_locator_does_not_mix_same_call_id_in_parent_history()
             return ModelResponse(parts=[TextPart("parent done" if parent else "child done")])
         return ModelResponse(parts=[ToolCallPart(
             "delegate_task" if parent else "echo",
-            {"subagent_id": "child", "task": "echo child-value"} if parent else {"value": "child-value"},
+            {"id": "child", "task": "echo child-value"} if parent else {"value": "child-value"},
             tool_call_id="same-call",
         )])
 

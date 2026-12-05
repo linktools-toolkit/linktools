@@ -62,7 +62,7 @@ class _Scenario:
             return ModelResponse(parts=[TextPart("parent complete")])
         assert self.parent_requests <= 3, self.parent_returns
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "perform checked work"},
+            "delegate_task", {"id": "child", "task": "perform checked work"},
             tool_call_id="child-invocation",
         )])
 

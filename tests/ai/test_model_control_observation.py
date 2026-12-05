@@ -546,7 +546,7 @@ async def test_volatile_task_and_descendant_keep_strong_model_boundaries(
         has_return = any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts)
         if delegated and not has_return and "delegate_task" in {tool.name for tool in info.function_tools}:
             return ModelResponse(parts=[ToolCallPart(
-                "delegate_task", {"subagent_id": "child", "task": "child answer"}, tool_call_id="child",
+                "delegate_task", {"id": "child", "task": "child answer"}, tool_call_id="child",
             )])
         return ModelResponse(parts=[TextPart("answer")])
 

@@ -70,7 +70,7 @@ async def test_child_stream_failure_details_survive_parent_history_and_reopen(
             return ModelResponse(parts=[TextPart("Child work failed; no findings are available.")])
         assert any(tool.name == "delegate_task" for tool in info.function_tools)
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "inspect the synthetic input"},
+            "delegate_task", {"id": "child", "task": "inspect the synthetic input"},
             tool_call_id="delegate-child",
         )])
 

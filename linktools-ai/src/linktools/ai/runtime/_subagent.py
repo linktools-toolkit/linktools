@@ -171,7 +171,8 @@ class SubagentDispatcher:
         reserved: NativeSubagentAdmission | None = None,
     ) -> tuple[ExecutionRecord, dict[str, JsonValue] | str]:
         """Project a previously established terminal child into its original tool result."""
-        agent_id = args.get("subagent_id")
+        # Only stored calls can predate the model-facing id field.
+        agent_id = args.get("id", args.get("subagent_id"))
         task = args.get("task")
         if (agent_id is not None and not isinstance(agent_id, str)) or not isinstance(task, str):
             raise AIError(
@@ -258,7 +259,7 @@ class SubagentDispatcher:
                 )
 
             return await capability.invoke_delegate_tool(
-                args.get("subagent_id"), args["task"], files=args.get("files", ()),
+                args.get("id"), args["task"], files=args.get("files", ()),
                 invocation_id=call.tool_call_id, delegate=launch,
             )
 
