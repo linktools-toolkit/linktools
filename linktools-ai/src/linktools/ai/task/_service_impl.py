@@ -1761,8 +1761,11 @@ class DefaultTaskGraphService(TaskGraphService):
         graph_id: str,
         *,
         principal: Principal,
+        require_existing: bool = False,
     ) -> TaskGraphInspection | None:
         header = await self._persistence.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        if header is None and require_existing:
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
         await self._authorization.authorize(
             principal, AuthorizationAction.TASK_READ,
             header if header is not None else ResourceRef(ResourceKind.TASK_GRAPH, graph_id, principal.tenant_id),

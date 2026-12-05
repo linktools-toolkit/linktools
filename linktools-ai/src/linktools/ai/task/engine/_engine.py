@@ -687,11 +687,16 @@ class TaskEngine(Generic[AppT]):
         graph_id: str,
         *,
         principal: Principal | None = None,
+        require_existing: bool = False,
     ) -> TaskGraphInspection | None:
-        """Inspect an authorized graph without opening a run or activating its tasks."""
+        """Inspect a graph without opening a run or activating its tasks.
+
+        By default, an absent graph returns None after authorization. With
+        require_existing, absence is denied before calling the policy, like get().
+        """
         self._ensure_open()
         return await self._graph_service.inspect_state(
-            graph_id, principal=self._resolve_principal(principal),
+            graph_id, principal=self._resolve_principal(principal), require_existing=require_existing,
         )
 
     async def get(

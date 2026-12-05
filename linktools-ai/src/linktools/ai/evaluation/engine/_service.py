@@ -48,7 +48,7 @@ from ...evaluation import (
     build_evaluation_report, capture_mapping, evaluation_completion,
 )
 from ...task import (
-    Task, TaskExpander, TaskGraph, TaskGraphState, TaskInputSupplyRequest,
+    Task, TaskExpander, TaskGraph, TaskGraphInspection, TaskGraphState, TaskInputSupplyRequest,
     TaskNode, TaskNodeContext, TaskNodeResultRef, TaskRef, TaskGraphLimits, TaskSubmissionCancellation,
 )
 from ...inputs import AgentTaskInput
@@ -980,13 +980,32 @@ class Evaluations:
             item = TrialView(trial, plan.case_ref, plan.candidate_slot_id, plan.repetition,
                              disposition=dispositions.get(slot), evidence_ref=evidence.get(trial))
             intent = intents.get(slot)
-            if include_execution and intent is not None:
-                state = await self._graph_state(intent, principal)
+            if include_execution and intent is not None and intent.confirmed:
+                state: TaskGraphState | TaskGraphInspection | None
+                if selected is None:
+                    state = await self._graph_state(intent, principal)
+                else:
+                    # Current trial views need outcomes, not hydrated graph definitions.
+                    try:
+                        state = await self._engine_owner.inspect(
+                            intent.submission.graph.graph_id, principal=principal, require_existing=True,
+                        )
+                    except AIError as error:
+                        if error.code is not ErrorCode.STORAGE_NOT_FOUND:
+                            raise
+                        state = None
                 if state is not None:
                     graph_ref = GraphSubjectRef(self._namespace, principal.tenant_id, state.graph_id)
                     revisions[f"graph:{state.graph_id}"] = state.event_seq
                     if candidates[plan.candidate_slot_id].task is not None:
-                        node = state.node_states[0]
+                        node = (state.node_states[0] if selected is None else next(
+                            (node for node in state.node_states if node.node_id == "target"), None,
+                        ))
+                        if node is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "evaluation_engine", "reason": "target_node_missing"},
+                            )
                         subject = (None if node.execution_id is None else ExecutionSubjectRef(
                             self._namespace, principal.tenant_id, node.execution_id))
                         status = None
