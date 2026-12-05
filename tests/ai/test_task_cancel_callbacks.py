@@ -240,7 +240,9 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
 
         try:
             with pytest.raises(AIError) as caught:
-                await run.cancel(idempotency_key=key, settle_timeout_seconds=1)
+                # The receipt probe first has to settle a real SQLite-backed node.
+                timeout = 4 if stage == "receipt_write" else 1
+                await run.cancel(idempotency_key=key, settle_timeout_seconds=timeout)
             assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
             assert caught.value.safe_details["reason"] == "control_pending"
             assert caught.value.safe_details["cleanup_pending"] is True
