@@ -6,8 +6,11 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import cast, get_args
 
+from pydantic_ai.capabilities import RawToolArgs
+from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.toolsets import AbstractToolset
-from pydantic_ai.tools import RunContext as PydanticRunContext
+from pydantic_ai.tools import RunContext as PydanticRunContext, ToolDefinition
+from pydantic_core import from_json
 from pydantic_ai_harness.planning import (
     PlanItem as HarnessPlanItem,
     Planning,
@@ -45,24 +48,16 @@ def _validate_model_plan(ctx: PydanticRunContext[None], items: object) -> None:
     del ctx
     if not isinstance(items, list):
         raise ToolCallRetry(_INVALID_PLAN)
-    identifiers: set[str] = set()
     for index, item in enumerate(items):
         if not isinstance(item, HarnessPlanItem):
             raise ToolCallRetry(_INVALID_PLAN)
         path = f"items[{index}]"
-        if item.parent_id is not None:
-            raise ToolCallRetry(f"{path}.parent_id: subtasks are not supported. Omit parent_id.")
-        if item.depends_on:
-            raise ToolCallRetry(f"{path}.depends_on: dependencies are not supported. Omit depends_on.")
         if item.status not in _PLAN_STATUSES:
             raise ToolCallRetry(
                 f"{path}.status: blocked is not supported. Use pending, in_progress, completed, or cancelled."
             )
         if not isinstance(item.content, str) or not item.content.strip():
             raise ToolCallRetry(f"{path}.content: content must not be blank. Describe this step.")
-        if item.id in identifiers:
-            raise ToolCallRetry(f"{path}.id: plan item ids must be unique. Choose an unused id.")
-        identifiers.add(item.id)
 
 
 class HarnessPlanning(Planning[None]):
@@ -77,6 +72,35 @@ class HarnessPlanning(Planning[None]):
             descriptions={_PLANNING_TOOL_NAME: "Replace the whole flat plan. If any step is invalid, nothing changes."},
             store_resolver=store_resolver,
         )
+
+    async def before_tool_validate(
+        self, ctx: PydanticRunContext[None], *, call: ToolCallPart, tool_def: ToolDefinition, args: RawToolArgs,
+    ) -> RawToolArgs:
+        if tool_def.name != _PLANNING_TOOL_NAME:
+            return args
+        # Harness fills default fields and drops unknown keys during parsing.
+        try:
+            fields = from_json(args) if isinstance(args, str) else args
+        except ValueError:
+            return args
+        if not isinstance(fields, dict):
+            return args
+        items = fields.get("items")
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if not isinstance(item, dict):
+                    continue
+                unsupported = item.keys() - _PLAN_ITEM_SCHEMA["properties"].keys()
+                if not unsupported:
+                    continue
+                path = f"items[{index}]"
+                if "id" in unsupported:
+                    raise ToolCallRetry(f"{path}.id: IDs are host-generated. Omit id.")
+                for name in ("active_form", "parent_id", "depends_on"):
+                    if name in unsupported:
+                        raise ToolCallRetry(f"{path}.{name}: This field is not supported. Omit {name}.")
+                raise ToolCallRetry(f"{path}: Contains an unsupported field. Keep only content and status.")
+        return fields
 
     def get_toolset(self) -> AbstractToolset[None] | None:
         toolset = super().get_toolset()

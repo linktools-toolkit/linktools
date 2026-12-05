@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Planning reads and writes stay with the current run's resolved store."""
 
+import json
 from copy import deepcopy
 
 import pytest
@@ -72,11 +73,15 @@ async def test_planning_capability_reuse_reads_and_writes_current_run_store() ->
 @pytest.mark.parametrize(
     ("changes", "field", "reason", "correction"),
     [
-        ({"id": "first"}, "id", "ids must be unique", "Choose an unused id"),
-        ({"content": " "}, "content", "must not be blank", "Describe this step"),
-        ({"parent_id": "first"}, "parent_id", "subtasks are not supported", "Omit parent_id"),
-        ({"depends_on": ["first"]}, "depends_on", "dependencies are not supported", "Omit depends_on"),
-        ({"status": "blocked"}, "status", "blocked is not supported", "Use pending"),
+        ({"id": "model-supplied"}, ".id", "host-generated", "Omit id"),
+        ({"parent_id": None}, ".parent_id", "not supported", "Omit parent_id"),
+        ({"depends_on": []}, ".depends_on", "not supported", "Omit depends_on"),
+        ({"active_form": ""}, ".active_form", "not supported", "Omit active_form"),
+        ({"DO_NOT_ECHO_ME": "DO_NOT_ECHO_ME"}, "", "unsupported", "Keep only content and status"),
+        ({"content": " "}, ".content", "must not be blank", "Describe this step"),
+        ({"parent_id": "first"}, ".parent_id", "not supported", "Omit parent_id"),
+        ({"depends_on": ["first"]}, ".depends_on", "not supported", "Omit depends_on"),
+        ({"status": "blocked"}, ".status", "blocked is not supported", "Use pending"),
     ],
 )
 async def test_invalid_plan_retries_before_changing_store(
@@ -91,10 +96,10 @@ async def test_invalid_plan_retries_before_changing_store(
         calls += 1
         if calls == 1:
             return ModelResponse(parts=[ToolCallPart(
-                "write_plan", {"items": [
-                    {"id": "first", "content": "first step"},
-                    {"id": "second", "content": "second step", **changes},
-                ]}, tool_call_id="invalid-plan",
+                "write_plan", json.dumps({"items": [
+                    {"content": "first step"},
+                    {"content": "second step", **changes},
+                ]}), tool_call_id="invalid-plan",
             )])
         if calls == 2:
             assert [item.content for item in await store.get_items()] == ["original plan"]
@@ -102,7 +107,8 @@ async def test_invalid_plan_retries_before_changing_store(
                 isinstance(part, ToolReturnPart)
                 and part.outcome == "retried"
                 and part.tool_call_id == "invalid-plan"
-                and f"items[1].{field}" in str(part.content)
+                and f"items[1]{field}:" in str(part.content)
+                and "DO_NOT_ECHO_ME" not in str(part.content)
                 and reason in str(part.content)
                 and correction in str(part.content)
                 for message in messages for part in message.parts
