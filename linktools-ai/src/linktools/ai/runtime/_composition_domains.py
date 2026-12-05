@@ -3,6 +3,7 @@
 """On-demand composition of Task and Evaluation producers."""
 
 from asyncio import Lock
+from builtins import ExceptionGroup
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Generic, TypeVar
 
