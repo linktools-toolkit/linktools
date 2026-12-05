@@ -147,10 +147,6 @@ class TaskEngine(Generic[AppT]):
         self._budgets = persistence.execution.budgets
         self._history = None
         self._agent_execution_ports = {}
-        self._metrics = None if metrics is None else MetricsService(metrics)
-        if self._metrics is not None:
-            self._metrics.configure_runtime_dimensions(self._context.metric_dimensions)
-        self._metrics_control = MetricsControl(self._metric_status, self._flush_metrics)
         key_factory = ObjectKeyFactory(self.namespace)
         self._execution_service = TaskExecutionService(
             persistence.execution, self._authorization,
@@ -194,13 +190,6 @@ class TaskEngine(Generic[AppT]):
             acquire_execution_hold=self._execution_reads.acquire_dependency_hold,
             release_execution_hold=self._execution_reads.release_dependency_hold,
         )
-        self._graph_service = DefaultTaskGraphService(
-            persistence.task, self._authorization, self._launcher,
-            local_waiter=self._launcher, preflight=self._task_node_runtime,
-            bound_execution_recovery=self._task_node_runtime,
-            metric_recorder=self._metrics,
-            metric_source_namespace=self.namespace if self._metrics is not None else None,
-        )
         event = DefaultEventService(
             persistence.execution.executions, persistence.execution.events, self._authorization,
             lambda *args, **kwargs: None,
@@ -215,6 +204,17 @@ class TaskEngine(Generic[AppT]):
             release_observation=self._release_observation,
             capture_tree=self._capture_execution_tree, replay_tree=self._replay_execution_tree,
             observation_close_timeout_seconds=self._observation_close_timeout_seconds,
+        )
+        self._metrics = None if metrics is None else MetricsService(metrics)
+        if self._metrics is not None:
+            self._metrics.configure_runtime_dimensions(self._context.metric_dimensions)
+        self._metrics_control = MetricsControl(self._metric_status, self._flush_metrics)
+        self._graph_service = DefaultTaskGraphService(
+            persistence.task, self._authorization, self._launcher,
+            local_waiter=self._launcher, preflight=self._task_node_runtime,
+            bound_execution_recovery=self._task_node_runtime,
+            metric_recorder=self._metrics,
+            metric_source_namespace=self.namespace if self._metrics is not None else None,
         )
         self._release_persistence = persistence.bind_task_engine()
 
