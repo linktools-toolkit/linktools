@@ -1221,7 +1221,11 @@ The fixed prefix is not appended as a new conversation message on each model cal
 
 `allow_tools` controls ordinary/external model-visible tools. `mode="plan"` selects plan mode for an execution; `planning` controls whether the Agent has the planning capability. Plan mode implies `planning=True`. Runtime infrastructure capabilities such as planning, memory, Skill loading, and Subagent delegation are composed by Runtime according to the resolved execution contract.
 
-Subagents are root Agent definitions selected from the current declaration source when their parent is admitted. A root Agent cannot select itself as a Subagent, and the Runtime does not create a second registration system for child Agents.
+Named subagents are root Agent definitions selected from the current declaration source when their parent is admitted. A root Agent cannot select itself as a named subagent, and Runtime does not create a second registry for child Agents.
+
+The model calls `delegate_task(task, id?, files?)`. Use a known exact Subagent ID directly, or call `list_subagents` when it is unknown. Where default delegation is available, omitting `id` creates a separate child using the parent's admitted configuration, not its conversation history. `files` contains actual Workspace-relative file paths; references belong in `task`.
+
+For example, `{"task":"Summarize the supplied notes.","id":"triage","files":["notes.md"]}`. Role instructions belong to the host's Agent definition, not the tool arguments.
 
 A Runtime may set `features.subagent_failure_projection` to an async
 `SubagentFailureProjection`. It receives the admitted principal and the exact
