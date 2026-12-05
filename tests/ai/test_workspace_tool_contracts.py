@@ -328,3 +328,49 @@ async def test_real_runtime_corrects_unknown_command_id(tmp_path: Path, operatio
         execution = await runtime.agents.get().run("Check a local command.", timeout_seconds=10)
         assert str(execution.result.status) == "SUCCEEDED", execution.result
         assert calls == 4
+
+
+@pytest.mark.asyncio
+async def test_real_runtime_corrects_empty_workspace_edit_target(tmp_path: Path) -> None:
+    from pydantic_ai.messages import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from linktools.ai.core import ExecutionStatus
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import Runtime
+    from ._runtime_test_helpers import _Models
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / "note.txt"
+    target.write_text("before suffix", encoding="utf-8")
+    calls = 0
+
+    async def model(messages, info):
+        nonlocal calls
+        calls += 1
+        args = {"path": "note.txt", "content": "after"}
+        if calls == 1:
+            tool, = info.function_tools
+            assert tool.name == "write_file"
+            args["old_text"] = ""
+        elif calls == 2:
+            receipt = next(part.content for message in reversed(messages) for part in reversed(message.parts)
+                           if isinstance(part, ToolReturnPart))
+            assert receipt.startswith("old_text:")
+            assert "nonempty" in receipt and "whole file" in receipt
+            assert target.read_text(encoding="utf-8") == "before suffix"
+            args["old_text"] = "before"
+        else:
+            assert target.read_text(encoding="utf-8") == "after suffix"
+            yield "done"
+            return
+        yield {0: DeltaToolCall(name="write_file", json_args=json.dumps(args), tool_call_id=f"edit-{calls}")}
+
+    features = workspace_features("empty-edit-target", workspace=Workspace.load(root))
+    features.model("default", _Models(FunctionModel(stream_function=model)))
+    features.agent("default", allow_tools=("write_file",), allow_skills=(), allow_subagents=())
+    async with Runtime.open("empty-edit-target", features=features,
+                            storage=PersistenceStorage.from_root(tmp_path / "state")) as runtime:
+        result = await runtime.agents.get().run("Replace the leading word.", timeout_seconds=10)
+        assert result.result.status is ExecutionStatus.SUCCEEDED, result.result
+        assert calls == 3

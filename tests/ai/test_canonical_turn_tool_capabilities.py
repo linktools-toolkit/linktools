@@ -96,12 +96,14 @@ async def test_native_session_executes_selected_mcp_tool_once(tmp_path, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("field", "invalid", "hint"), [
-    ("offset", -1, "non-negative"),
-    ("limit", 201, "1 to 200"),
+@pytest.mark.parametrize(("checkpoints", "field", "invalid", "hint"), [
+    (False, "offset", -1, "non-negative"),
+    (False, "limit", 201, "1 to 200"),
+    (True, "offset", -1, "non-negative"),
+    (True, "limit", 0, "positive"),
 ])
-async def test_native_session_read_preview_routes_correction_to_its_field(
-    tmp_path, field: str, invalid: int, hint: str,
+async def test_native_session_read_range_routes_correction_to_its_field(
+    tmp_path, checkpoints: bool, field: str, invalid: int, hint: str,
 ) -> None:
     from linktools.ai.workspace import Workspace
     from ._runtime_test_helpers import is_tool_retry, workspace_features
@@ -118,10 +120,13 @@ async def test_native_session_read_preview_routes_correction_to_its_field(
             tool, = info.function_tools
             schema = tool.parameters_json_schema
             assert tool.name == "read_file"
-            assert set(schema["properties"]) == {"path", "offset", "limit"}
             assert schema["required"] == ["path"]
-            assert schema["properties"]["offset"]["default"] == 0
-            assert schema["properties"]["limit"]["default"] == 100
+            if checkpoints:
+                assert set(schema["properties"]) == {"path", "as_file", "offset", "limit", "cursor", "full_metadata"}
+            else:
+                assert set(schema["properties"]) == {"path", "offset", "limit"}
+                assert schema["properties"]["offset"]["default"] == 0
+                assert schema["properties"]["limit"]["default"] == 100
             return ModelResponse(parts=[ToolCallPart("read_file", {"path": "note.txt", field: invalid}, "bad")])
         receipt = messages[-1].parts[-1]
         if requests == 2:
@@ -137,7 +142,7 @@ async def test_native_session_read_preview_routes_correction_to_its_field(
     features = workspace_features("read-preview-contract", workspace=Workspace.load(root))
     features.agent("default", allow_tools=("read_file",), allow_skills=(), allow_subagents=())
     model_features(_Models(_UsageFunctionModel(model)), features)
-    async with _open_runtime(tmp_path / "state", features, checkpoints=False) as (_state, runtime):
+    async with _open_runtime(tmp_path / "state", features, checkpoints=checkpoints) as (_state, runtime):
         actor = runtime.default_principal
         await runtime.sessions.create_turn_session("session", principal=actor, idempotency_key="create")
         turn = await runtime.sessions.start_turn(

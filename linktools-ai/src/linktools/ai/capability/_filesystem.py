@@ -412,10 +412,10 @@ class _FileSystemToolSurface:
             old_text: Unique nonempty text to replace; omit for a whole-file write.
             expected_hash: Optional SHA-256 guard. Use the caller's current hash or read_file with full_metadata=true if available.
         """
-        if not isinstance(content, str) or old_text is not None and (
-            not isinstance(old_text, str) or not old_text
-        ):
-            raise ToolCallRetry("content must be text; old_text must be nonempty or omitted.")
+        if not isinstance(content, str):
+            raise ToolCallRetry("content: Expected text. Supply the full file or replacement text.")
+        if old_text is not None and (not isinstance(old_text, str) or not old_text):
+            raise ToolCallRetry("old_text: Expected nonempty text. Copy a unique match or omit it only to replace the whole file.")
         backend = self._require_backend()
         operation = backend.write_file(path, content, old_text=old_text, expected_hash=expected_hash)
         rejected_codes = _WORKSPACE_REJECTED_CODES
@@ -697,7 +697,9 @@ _FILE_REASON_MESSAGES = {
     'cursor_path_mismatch': 'cursor: This cursor belongs to another path. Continue the original path or start a fresh read.',
     'invalid_cursor_position': 'cursor: The cursor position is outside this file. Start a fresh read.',
     'invalid_cursor_boundary': 'cursor: The cursor does not start at a complete text character boundary. Use a returned cursor or start a fresh read.',
-    'offset_out_of_range': 'The requested line offset is past the file. Start at an earlier offset.',
+    'invalid_text_offset': 'offset: Expected a non-negative offset. Use 0 to start at the beginning.',
+    'invalid_text_limit': 'limit: Expected a positive line count. Choose a positive count or omit it for the default.',
+    'offset_out_of_range': 'offset: The requested line is past the file. Start at an earlier offset.',
     'metadata_byte_limit': 'Full metadata exceeds the scan budget. Use a bounded preview without full_metadata or an authorized external hash operation.',
     'scan_byte_limit': 'Finding the requested range exceeds the scan budget. Continue from an existing cursor or choose an earlier offset.',
     'scan_time_limit': 'The text scan exceeded its time budget. Use a smaller range or continue from an existing cursor.',
