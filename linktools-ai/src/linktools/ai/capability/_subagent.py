@@ -50,8 +50,13 @@ class SubagentFailure:
 class SubagentFailureProjection(Protocol):
     """Read confirmed facts of this invocation; never perform effects or return secrets."""
 
-    async def __call__(self, failure: SubagentFailure, /) -> str | None:
-        """Return a short model-safe summary or None when no confirmed facts are available."""
+    async def __call__(self, failure: SubagentFailure, /) -> str | dict[str, JsonValue] | None:
+        """Return short text, confirmed JSON object fields, or None.
+
+        JSON fields are added to the failed receipt alongside the reserved
+        `error` field. Provide only model-safe facts, no credentials, signed URLs
+        or raw diagnostics. Structured details are limited to 64 KiB of JSON.
+        """
         ...
 
 

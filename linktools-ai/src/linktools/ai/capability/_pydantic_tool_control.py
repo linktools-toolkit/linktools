@@ -3,6 +3,7 @@
 """Own the final conversion of LinkTools tool signals to Pydantic controls."""
 
 from collections.abc import Callable
+from typing import cast
 
 from linktools.core import environ
 from pydantic_ai.capabilities import (
@@ -17,6 +18,7 @@ from pydantic_ai.messages import ToolCallPart
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.tools import ToolDefinition
 
+from ..core import JsonValue
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 
@@ -47,9 +49,11 @@ class PydanticToolControlCapability(AbstractCapability[AgentContext[object]]):
         return ModelRetry(message)
 
     @classmethod
-    def build_tool_failed(cls, message: str) -> ToolFailed:
+    def build_tool_failed(cls, message: str | dict[str, JsonValue]) -> ToolFailed:
         """Construct SDK failed-call feedback, including for deferred recovery."""
-        return ToolFailed(message)
+        # The SDK copies this value directly into the failed ToolReturnPart,
+        # including on deferred replay; its exception annotation is text-only.
+        return ToolFailed(cast(str, message))
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="outermost")
@@ -71,7 +75,7 @@ class PydanticToolControlCapability(AbstractCapability[AgentContext[object]]):
         except ToolCallRetry as error:
             raise self.build_model_retry(error.message) from error
         except ToolCallFailed as error:
-            raise self.build_tool_failed(error.message) from error
+            raise self.build_tool_failed(error.content) from error
 
     async def after_tool_validate(
         self, ctx: PydanticRunContext[AgentContext[object]], *,
@@ -104,7 +108,7 @@ class PydanticToolControlCapability(AbstractCapability[AgentContext[object]]):
                 tool_def.name,
                 call.tool_call_id,
             )
-            raise self.build_tool_failed(error.message) from error
+            raise self.build_tool_failed(error.content) from error
         raise error
 
 

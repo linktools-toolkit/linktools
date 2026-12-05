@@ -16,6 +16,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 
 from linktools.ai.capability import AgentContext, SessionCapability, SubagentFailure, TraceCapability
 from linktools.ai.core import (
+    JsonValue,
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
 )
 from linktools.ai.errors import AIError, ErrorCode
@@ -96,10 +97,11 @@ def _model(role, fn):
      (False, False, False, False, False, False, False, True),
      (False, True, True, False, False, False, True, True),
      (True, False, False, False, False, False, False, True),
-     (False, False, False, False, False, False, False, "unavailable")),
+     (False, False, False, False, False, False, False, "unavailable"),
+     (False, True, True, False, False, False, False, "structured")),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
          "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit",
-         "project-failure", "project-failure-replay", "project-cancel", "project-unavailable"),
+         "project-failure", "project-failure-replay", "project-cancel", "project-unavailable", "project-structured-replay"),
 )
 async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, trace: bool, recover: bool, wrapped_cancel: bool,
@@ -114,7 +116,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         with closing(sqlite3.connect(artifact_path)) as conn, conn:
             conn.execute("CREATE TABLE artifact (tenant TEXT, principal TEXT, child TEXT, note TEXT, current INTEGER)")
 
-    async def project(failure: SubagentFailure) -> str | None:
+    async def project(failure: SubagentFailure) -> str | dict[str, JsonValue] | None:
         project_calls.append(failure)
         if project_failure == "unavailable":
             raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
@@ -123,6 +125,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 "SELECT note FROM artifact WHERE tenant=? AND principal=? AND child=? AND current=1",
                 (failure.principal.tenant_id, failure.principal.principal_id, failure.child_execution_id),
             ).fetchone()
+        if row and project_failure == "structured":
+            return {"saved": [{"ref": "NOTE-example", "summary": row[0]}]}
         return row[0] if row else None
 
 
@@ -222,10 +226,16 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             assert result.tool_call_id == _DELEGATE_CALL
             if project_failure:
                 assert result.outcome == "failed"
-                assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in result.content
-                        ) == (project_failure != "unavailable")
-                assert "produced no result" in result.content and "PRIVATE_PROJECTION_DETAILS" not in result.content
-                assert all(note not in result.content for note in (
+                if project_failure == "structured":
+                    assert result.content["saved"] == [{"ref": "NOTE-example",
+                        "summary": "Synthetic committed item: NOTE-example"}]
+                    message = result.content["error"]
+                else:
+                    message = result.content
+                    assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in message
+                            ) == (project_failure != "unavailable")
+                assert "produced no result" in message and "PRIVATE_PROJECTION_DETAILS" not in message
+                assert all(note not in repr(result.content) for note in (
                     "Superseded note", "Sibling note", "Other tenant note", "Other principal note",
                 ))
                 returned_ids.append(child_ids[0])
