@@ -71,6 +71,7 @@ async def test_model_can_correct_memory_content_after_feedback() -> None:
             feedback = messages[-1].parts[0]
             assert is_tool_retry(feedback)
             assert isinstance(feedback.content, str)
+            assert feedback.content.startswith("content:")
             assert "NUL" in feedback.content
             assert "private" not in feedback.content
             return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "valid memory"}, tool_call_id="corrected")])
