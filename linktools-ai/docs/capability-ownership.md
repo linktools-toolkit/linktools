@@ -154,9 +154,9 @@ Do not duplicate the authorization check in Evaluation.
 | `FileSystemCapability(workspace).prefix_tools("files")` | Native SDK wrapping changes model-visible names, not logical Workspace path or original tool policy | Runtime binds the backend and closes its owned resources; the declaration is reusable |
 | `MemoryCapability(scope="default")` | Host declaration supplies Memory tools for ordinary new runs; selected tools still follow the Agent's tool policy | Runtime resolves the admitted scope. Per-call `memory_scope` is not a user parameter |
 | `defaults["execution"]["retain_history"] = True` | Retains committed model context used by retries and later turns | It does not enable all Checkpoint/Trace guarantees implicitly |
-| `StepPersistence(store=steps, capture_frontier=True)` / `TraceCapability()` | Independent native checkpoint and execution-evidence declarations; frontier capture also saves accepted input and tool calls before dispatch | Runtime borrows the caller's StepStore. A trace does not grant interrupted-run recovery; checkpoint-enabled successful execution alone does not demonstrate crash recovery |
-| `SqliteStepStore(database=path)` | Official file-backed StepStore, separate from Runtime's control and Trace storage | Opens and closes short-lived connections per operation; it has no store-level close/context API. With `connection=...` instead, the caller must keep that connection open until Runtime closes, then close it |
-| `agent.session(session_id).run(prompt, planning=True, timeout_seconds=...)` | Returns `WaitResult[ExecutionResult]`; planning enables `write_plan` even with empty ordinary tool selection | Session is a handle, not a new resource context. A wait timeout does not terminate the producer |
+| `SessionCapability(checkpoints=True)` / `TraceCapability()` | Enable durable checkpoints and execution evidence for authorized SQL turns independently | A trace does not grant interrupted-turn recovery; a saved checkpoint alone does not demonstrate crash recovery |
+| `persistence.create_step_store()` | Opens an adapter for the same Persistence owner's Step checkpoints | Keep Persistence open while reading and close the adapter when done |
+| `session.start(prompt, planning=True)` then `turn.wait_final(timeout_seconds=...)` | On an authorized SQL Session, planning exposes `write_plan` even with empty ordinary tool selection | The host creates the Session before starting a turn. A wait timeout does not terminate the producer |
 | `runtime.executions.get(execution_id)` then `source.retry(prompt, idempotency_key=...)` | Gets the retained execution and starts a retry using its admitted semantics | Reopen must provide the required current definitions/resources. The example demonstrates retained Memory, not arbitrary removal of every capability |
 | `execution.transcript(include_content=True)` / `execution.model_interactions()` | Read producer-owned history and model facts | Trace/retention policy still determines what exists; observers do not own the producer |
 
@@ -168,11 +168,10 @@ The native host hook remains active even when Agent-selected capabilities are
 empty. The Memory scenario writes real state, closes Runtime, opens a host with
 no Memory declaration and checks a fresh run has no Memory tools. It then adds
 Memory to that same live source and retries the original execution using current
-tools and the original admitted scope, rather than the new host default. The Planning scenario
-uses the real native tool and reads Session/Trace outputs through public APIs.
-Its caller-owned SQLite StepStore remains available after Runtime closes, and
-the example verifies that the official run and committed snapshot still exist.
-The temporary directory outlives both Runtime and these final store reads.
+tools and the original admitted scope, rather than the new host default. The Planning
+scenario sends only `content` and optional `status` per item to the real tool.
+It reads the authorized turn with its Session and turn IDs, waits for independent
+Trace publication, and checks the Step checkpoint from the same Persistence owner.
 
 These examples do not exercise a killed worker, unknown external-effect
 outcome, rejected authorization, cleanup retry, Subagent recovery, custom

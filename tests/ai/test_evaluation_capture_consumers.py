@@ -52,7 +52,7 @@ class DelegatingModels(FixtureModels):
                     assert "delegate_task" in {tool.name for tool in info.function_tools}
                     self.delegations += 1
                     yield {0: DeltaToolCall(name="delegate_task", json_args=json.dumps({
-                        "subagent_id": "child", "task": "the accepted child question",
+                        "id": "child", "task": "the accepted child question",
                     }))}
             else:
                 assert prompt == "the accepted child question"

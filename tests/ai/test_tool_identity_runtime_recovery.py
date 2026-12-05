@@ -56,7 +56,7 @@ async def test_nested_tool_identity_matches_durable_ancestry_and_independent_sou
             observations.append((target, [(p.tool_call_id, p.content) for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]))
             if any(isinstance(part, ToolReturnPart) and part.tool_call_id == f"delegate-{target}" for message in messages for part in message.parts):
                 return ModelResponse([TextPart("delegated")])
-            return ModelResponse([ToolCallPart("delegate_task", {"subagent_id": target, "task": "inspect"}, f"delegate-{target}")])
+            return ModelResponse([ToolCallPart("delegate_task", {"id": target, "task": "inspect"}, f"delegate-{target}")])
         return respond
 
     async def leaf(messages, info):

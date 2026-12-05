@@ -772,6 +772,29 @@ class History:
     ) -> Page[ExecutionView]:
         return await self._service.list(request)
 
+    async def list_execution_usage(
+        self, request: ListExecutionRequest,
+    ) -> Page[tuple[str, UsageSummary]]:
+        """List usage per authorized execution without aggregating descendants.
+
+        Uses the same filters and continuation cursor as :meth:`list_executions`.
+        An execution that disappears or fails its individual read authorization
+        after listing rejects the page.
+        """
+        service = self._service
+        page = await service.list(request)
+        principal = request.principal
+        summaries = (await service.batch_listed_usage(page.items, principal=principal)
+                     if type(service) is DefaultExecutionHistoryService else None)
+        if summaries is None:
+            summaries = tuple([
+                await service.usage(view.execution_id, principal=principal) for view in page.items
+            ])
+        return Page(
+            tuple((view.execution_id, usage) for view, usage in zip(page.items, summaries, strict=True)),
+            page.next_cursor,
+        )
+
     async def task_graph(
         self,
         graph_id: str,

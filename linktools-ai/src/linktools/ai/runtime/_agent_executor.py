@@ -111,7 +111,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
-from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec
+from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
     SupportsClose,
@@ -1490,6 +1490,7 @@ async def _materialize_agent(
     budget = scope.budget
 
     if scope.subagent_available and scope.binding.binding_contract.subagents:
+        parent_spec = scope.binding.binding_contract.agent_spec
         native_leaf = scope.native_subagent_leaf
         delegate = scope.subagent_delegate
         wrap = None
@@ -1510,6 +1511,7 @@ async def _materialize_agent(
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         capabilities.append(SubagentCapability(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
+            _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
         ))
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions

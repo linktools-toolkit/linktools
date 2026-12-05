@@ -143,6 +143,19 @@ def test_mcp_schema_rejections_are_safe_argument_feedback(
     assert "private-instance-value" not in "".join(traceback.format_exception(caught.value))
 
 
+def test_mcp_draft4_exclusive_bound_explains_how_to_correct_equality() -> None:
+    from linktools.ai.capability import ToolCallRetry
+
+    tool = _schema_tool({
+        "$schema": "http://json-schema.org/draft-04/schema#",
+        "type": "object",
+        "properties": {"value": {"type": "number", "minimum": 2, "exclusiveMinimum": True}},
+    })
+    with pytest.raises(ToolCallRetry, match=r"at value .* greater than 2"):
+        tool.args_validator_func(tool_run_context(), value=2)
+    tool.args_validator_func(tool_run_context(), value=2.1)
+
+
 @pytest.mark.parametrize(
     ("schema", "arguments"),
     (
@@ -284,3 +297,94 @@ def test_mcp_broken_local_schema_reference_is_not_argument_feedback(reference: s
     assert tool.args_validator_func is not None
     with pytest.raises(Unresolvable):
         tool.args_validator_func(tool_run_context(), value="not-the-problem")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("row", "location", "reason", "correction"), [
+    ({"value": "private-instance-value"}, "requests[1].value", "type", "integer"),
+    ({"value": 1, "samples": []}, "requests[1].samples", "minItems", "at least 1 item"),
+    ({"value": 1, "samples": [1, 2, 3]}, "requests[1].samples", "maxItems", "at most 2 items"),
+    ({"value": 1, "weight": 0.25}, "requests[1].weight", "exclusiveMinimum", "greater than 0.25"),
+    ({"value": 1, "label": "private-instance-value"}, "requests[1].label", "maxLength", "at most 4 characters"),
+    ({}, "requests[1].value", "required", "Provide"),
+    ({"value": 1, "labels": {"private-dynamic-key": "private-instance-value"}},
+     "requests[1].labels", "type", "integer"),
+    ({"value": 1, "patterns": {"private-dynamic-key": "private-instance-value"}},
+     "requests[1].patterns", "type", "integer"),
+    ({"value": 1, "names": {"private-dynamic-key": 1}},
+     "requests[1].names", "pattern", "property names"),
+    ({"value": 1, "private-dynamic-key": "private-instance-value"},
+     "requests[1]", "additionalProperties", "Remove"),
+])
+async def test_registered_mcp_feedback_locates_nested_arguments_without_disclosing_values(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], location: str, reason: str, correction: str,
+) -> None:
+    from copy import deepcopy
+    from types import SimpleNamespace
+
+    from linktools.ai.capability import PydanticToolControlCapability
+    from mcp.types import TextContent
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    schema = {
+        "type": "object", "properties": {"requests": {
+            "type": "array", "items": {"type": "object", "properties": {
+                "value": {"type": "integer"},
+                "samples": {"type": "array", "minItems": 1, "maxItems": 2},
+                "weight": {"type": "number", "exclusiveMinimum": 0.25},
+                "label": {"type": "string", "maxLength": 4},
+                "labels": {"type": "object", "additionalProperties": {"type": "integer"}},
+                "patterns": {"type": "object", "patternProperties": {"^private-": {"type": "integer"}}},
+                "names": {"type": "object", "propertyNames": {"pattern": "^ok_"}},
+            }, "required": ["value"], "additionalProperties": False},
+        }}, "required": ["requests"],
+    }
+    original_schema = deepcopy(schema)
+    toolset = CapabilityMCPToolset(
+        StdioTransport(command="unused-in-memory-client", args=[]),
+        server=MCPServerSpec("nested-schema-agent", "in-memory"),
+    )
+    dispatched: list[dict[str, Any]] = []
+    corrected: dict[str, Any] = {"requests": [{"value": 1}, {"value": 2}]}
+    if "weight" in row:
+        corrected["requests"][1]["weight"] = 0.5
+    if "label" in row:
+        corrected["requests"][1]["label"] = "done"
+    requests = 0
+
+    async def call_tool(**kwargs: Any) -> object:
+        dispatched.append(kwargs["arguments"])
+        return SimpleNamespace(content=[TextContent(type="text", text="done")], structured_content=None, is_error=False)
+
+    async def get_tools(ctx: Any) -> dict[str, Any]:
+        definition = ToolDefinition(name="mutate", parameters_json_schema=schema)
+        return {"mutate": toolset.tool_for_tool_def(definition, ctx=ctx)}
+
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal requests
+        requests += 1
+        published = next(tool.parameters_json_schema for tool in info.function_tools if tool.name == "mutate")
+        assert published == original_schema
+        if requests == 1:
+            return ModelResponse(parts=[ToolCallPart(
+                "mutate", {"requests": [{"value": 1}, row]}, tool_call_id="invalid",
+            )])
+        if requests == 2:
+            assert dispatched == []
+            [retry] = [part for part in messages[-1].parts if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid"
+            feedback = str(retry.content)
+            assert f"MCP tool arguments at {location} violate" in feedback
+            assert reason in feedback and correction in feedback
+            assert "private-instance-value" not in feedback and "private-dynamic-key" not in feedback
+            return ModelResponse(parts=[ToolCallPart("mutate", corrected, tool_call_id="corrected")])
+        return ModelResponse(parts=[TextPart("done")])
+
+    monkeypatch.setattr(toolset, "client", _Client(toolset.client.transport, call_tool))
+    monkeypatch.setattr(toolset, "get_tools", get_tools)
+    agent = Agent(FunctionModel(respond), toolsets=[toolset], capabilities=[PydanticToolControlCapability()], retries=1)
+    assert (await agent.run("Call the registered tool")).output == "done"
+    assert requests == 3
+    assert dispatched == [corrected]

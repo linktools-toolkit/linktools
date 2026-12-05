@@ -182,7 +182,7 @@ async def test_subagent_inherits_parent_tool_limit_for_live_child_declarations(t
                 return ModelResponse(parts=[TextPart("child finished")])
             features.tool(write, effect_policy="replay_safe")
             return ModelResponse(parts=[ToolCallPart("delegate_task", {
-                "subagent_id": "child", "task": "go",
+                "id": "child", "task": "go",
             }, "delegate-call")])
         if returned:
             return ModelResponse(parts=[TextPart("written")])

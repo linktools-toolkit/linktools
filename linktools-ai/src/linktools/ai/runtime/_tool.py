@@ -49,7 +49,8 @@ from ..spec import CapabilityRef
 from ..persistence.durability import CommitObservation, DurableCommitState, await_owned_task, run_durable_commit
 from ..persistence.contracts import (
     ApprovalRecord, ExternalCallRecord, ToolOperationRecord, ToolStateRepository,
-    decode_tool_operation_failure, deferred_resource_id,
+    decode_tool_operation_failure,
+    decode_tool_operation_failure_receipt, deferred_resource_id,
 )
 from ..execution import tool_operation_id, TOOL_OPERATION_ID_METADATA_KEY
 
@@ -149,9 +150,10 @@ def _encode_tool_failure(error: ToolCallRetry | ToolCallFailed) -> tuple[str, St
         kind = "tool_call_failed"
     else:
         raise TypeError("tool failure must be a LinkTools tool signal")
-    return code, StoredPayload.inline_bytes(canonical_json_bytes({
-        "version": 1, "kind": kind, "message": error.message,
-    }))
+    receipt: dict[str, JsonValue] = {"version": 1, "kind": kind, "message": error.message}
+    if isinstance(error, ToolCallFailed) and error.details is not None:
+        receipt["details"] = error.details
+    return code, StoredPayload.inline_bytes(canonical_json_bytes(receipt))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1436,10 +1438,10 @@ class RuntimeToolOperationBridge:
         return results if pending_calls or checkpoint_completed_calls else None
 
     async def native_delegate_payload(
-        self, original: ToolOperationRecord, child: "ExecutionRecord", result: dict[str, JsonValue] | str,
+        self, original: ToolOperationRecord, child: "ExecutionRecord", result: dict[str, JsonValue] | ToolCallFailed,
     ) -> tuple[StoredPayload | None, str | None, StoredPayload | None]:
-        if isinstance(result, str):
-            code, payload = _encode_tool_failure(ToolCallFailed(result))
+        if isinstance(result, ToolCallFailed):
+            code, payload = _encode_tool_failure(result)
             return None, code, payload
         if child.completed_at is None:
             raise AIError(
@@ -1464,7 +1466,7 @@ class RuntimeToolOperationBridge:
         error = await self._decode_error(value)
         if isinstance(error, ToolCallRetry):
             return PydanticToolControlCapability.build_model_retry(error.message)
-        return PydanticToolControlCapability.build_tool_failed(error.message)
+        return PydanticToolControlCapability.build_tool_failed(error.content)
 
     async def _decision_from_record(
         self,
@@ -1948,10 +1950,10 @@ class RuntimeToolOperationBridge:
         self,
         record: ToolOperationRecord,
     ) -> ToolCallRetry | ToolCallFailed:
-        message = decode_tool_operation_failure(record.error_code, record.error_payload)
+        message, details = decode_tool_operation_failure_receipt(record.error_code, record.error_payload)
         if record.error_code == ErrorCode.TOOL_RETRY_REQUIRED.value:
             return ToolCallRetry(message)
-        return ToolCallFailed(message)
+        return ToolCallFailed(message, details=details)
 
     async def _error_payload(
         self,

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Planning reads and writes stay with the current run's resolved store."""
 
+import json
 from copy import deepcopy
 
 import pytest
@@ -23,12 +24,26 @@ def _writing_model(content: str, captured: list) -> FunctionModel:
     async def respond(messages, info):
         nonlocal called
         captured.append(deepcopy(messages))
+        (tool,) = info.function_tools
+        assert tool.name == "write_plan"
+        assert "nothing changes" in tool.description
+        schema = tool.parameters_json_schema
+        assert schema["required"] == ["items"]
+        items = schema["properties"]["items"]
+        assert items["type"] == "array"
+        item = items["items"]
+        assert item["required"] == ["content"]
+        assert set(item["properties"]) == {"content", "status"}
+        assert item["properties"]["status"]["default"] == "pending"
+        assert item["properties"]["status"]["enum"] == [
+            "pending", "in_progress", "completed", "cancelled",
+        ]
         if called:
             return ModelResponse(parts=[TextPart("done")])
         called = True
         return ModelResponse(parts=[ToolCallPart(
             "write_plan",
-            {"items": [{"id": "step", "content": content, "status": "pending"}]},
+            {"items": [{"content": content}]},
             tool_call_id="write-current-plan",
         )])
 
@@ -49,12 +64,29 @@ async def test_planning_capability_reuse_reads_and_writes_current_run_store() ->
         other = "second" if name == "first" else "first"
         assert f"{other} seed marker" not in str(captured[0])
         assert f"{other} result marker" not in str(captured[0])
-        assert [item.content for item in await stores[name].get_items()] == [f"{name} result marker"]
+        (item,) = await stores[name].get_items()
+        assert (item.content, item.status) == (f"{name} result marker", "pending")
 
     assert [item.content for item in await stores["first"].get_items()] == ["first result marker"]
 
 
-async def test_invalid_plan_retries_before_changing_store() -> None:
+@pytest.mark.parametrize(
+    ("changes", "field", "reason", "correction"),
+    [
+        ({"id": "model-supplied"}, ".id", "host-generated", "Omit id"),
+        ({"parent_id": None}, ".parent_id", "not supported", "Omit parent_id"),
+        ({"depends_on": []}, ".depends_on", "not supported", "Omit depends_on"),
+        ({"active_form": ""}, ".active_form", "not supported", "Omit active_form"),
+        ({"DO_NOT_ECHO_ME": "DO_NOT_ECHO_ME"}, "", "unsupported", "Keep only content and status"),
+        ({"content": " "}, ".content", "must not be blank", "Describe this step"),
+        ({"parent_id": "first"}, ".parent_id", "not supported", "Omit parent_id"),
+        ({"depends_on": ["first"]}, ".depends_on", "not supported", "Omit depends_on"),
+        ({"status": "blocked"}, ".status", "blocked is not supported", "Use pending"),
+    ],
+)
+async def test_invalid_plan_retries_before_changing_store(
+    changes: dict[str, object], field: str, reason: str, correction: str,
+) -> None:
     store = InMemoryPlanStore()
     await store.set_items([PlanItem(content="original plan")])
     calls = 0
@@ -64,10 +96,10 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
         calls += 1
         if calls == 1:
             return ModelResponse(parts=[ToolCallPart(
-                "write_plan", {"items": [
-                    {"id": "same", "content": "first invalid item"},
-                    {"id": "same", "content": "second invalid item"},
-                ]}, tool_call_id="invalid-plan",
+                "write_plan", json.dumps({"items": [
+                    {"content": "first step"},
+                    {"content": "second step", **changes},
+                ]}), tool_call_id="invalid-plan",
             )])
         if calls == 2:
             assert [item.content for item in await store.get_items()] == ["original plan"]
@@ -75,11 +107,14 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
                 isinstance(part, ToolReturnPart)
                 and part.outcome == "retried"
                 and part.tool_call_id == "invalid-plan"
-                and "ids must be unique" in str(part.content)
+                and f"items[1]{field}:" in str(part.content)
+                and "DO_NOT_ECHO_ME" not in str(part.content)
+                and reason in str(part.content)
+                and correction in str(part.content)
                 for message in messages for part in message.parts
             )
             return ModelResponse(parts=[ToolCallPart(
-                "write_plan", {"items": [{"id": "valid", "content": "corrected plan"}]},
+                "write_plan", {"items": [{"content": "corrected plan", "status": "completed"}]},
                 tool_call_id="valid-plan",
             )])
         return ModelResponse(parts=[TextPart("done")])
@@ -88,7 +123,9 @@ async def test_invalid_plan_retries_before_changing_store() -> None:
         PydanticToolControlCapability(), HarnessPlanning.bind(lambda _ctx: store),
     ])
     await agent.run("plan the work")
-    assert [item.content for item in await store.get_items()] == ["corrected plan"]
+    assert calls == 3
+    (item,) = await store.get_items()
+    assert (item.content, item.status) == ("corrected plan", "completed")
 
 
 async def test_planning_store_reopens_owner_state_without_owning_persistence(tmp_path) -> None:

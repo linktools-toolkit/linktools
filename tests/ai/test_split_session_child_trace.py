@@ -88,7 +88,7 @@ async def test_split_session_trace_preserves_native_leaf_without_enabling_execut
         if not returns:
             assert "delegate_task" in {tool.name for tool in info.function_tools}
             return ModelResponse(parts=[ToolCallPart(
-                "delegate_task", {"subagent_id": "reviewer", "task": "Read synthetic entry"}, tool_call_id=call_id,
+                "delegate_task", {"id": "reviewer", "task": "Read synthetic entry"}, tool_call_id=call_id,
             )])
         [returned] = returns
         assert returned.tool_call_id == call_id and returned.outcome == "success"

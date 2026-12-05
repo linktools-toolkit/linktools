@@ -76,9 +76,9 @@ async def test_preload_root_is_preloaded_while_resources_and_other_skills_stay_l
     await store.put(resource, b"original resource")
     await store.put(AssetKey("skill", "optional/SKILL.md"), _declaration("optional", "ORIGINAL_OPTIONAL"))
     original_ref, = await store.resolve_versions((root,))
-    calls = (("root", {"skill_id": "guide"}), ("resource", {"skill_id": "guide", "path": "resource.txt"}),
-             ("optional", {"skill_id": "optional"}), ("unknown", {"skill_id": "inline"}),
-             ("missing", {"skill_id": "guide", "path": "missing.txt"}))
+    calls = (("root", {"id": "guide"}), ("resource", {"id": "guide", "path": "resource.txt"}),
+             ("optional", {"id": "optional"}), ("unknown", {"id": "inline"}),
+             ("missing", {"id": "guide", "path": "missing.txt"}))
     stage = 0
 
     async def model(messages, info):
@@ -267,7 +267,7 @@ async def test_preload_rules_recover_from_sql_history_after_source_changes(tmp_p
             assert returns[-1].content["resources"] == []
             blocked.set()
             await asyncio.Event().wait()
-        return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "before")])
+        return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "before")])
 
     try:
         async with open_runtime(first, initial=True) as (runtime, store):
@@ -285,7 +285,7 @@ async def test_preload_rules_recover_from_sql_history_after_source_changes(tmp_p
             assert "CHANGED_RULE" not in str((messages, info))
             returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
             if returns[-1].tool_call_id == "before":
-                return ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "after")])
+                return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "after")])
             assert returns[-1].content["instructions"].endswith("ORIGINAL_RULE")
             assert returns[-1].content["resource_status"] == "unavailable"
             return ModelResponse(parts=[TextPart("done")])
@@ -412,15 +412,15 @@ async def test_preload_scope_includes_its_live_resources_but_no_unlisted_skill(t
             result = ModelResponse(parts=[ToolCallPart("list_skills", {}, "list")])
         elif stage == 1:
             assert [item["id"] for item in returns[-1].content] == ["guide"]
-            result = ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide"}, "root")])
+            result = ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "root")])
         elif stage == 2:
             assert returns[-1].content["instructions"].endswith("PRELOADED_RULE")
             assert returns[-1].content["resources"] == ["resource.txt"]
             await store.put(resource, b"current resource")
-            result = ModelResponse(parts=[ToolCallPart("load_skill", {"skill_id": "guide", "path": "resource.txt"}, "resource")])
+            result = ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide", "path": "resource.txt"}, "resource")])
         elif stage == 3:
             assert returns[-1].content["content"] == "current resource"
-            args = {"skill_id": "other"}
+            args = {"id": "other"}
             if denied_path is not None:
                 args["path"] = denied_path
             result = ModelResponse(parts=[ToolCallPart("load_skill", args, "denied")])

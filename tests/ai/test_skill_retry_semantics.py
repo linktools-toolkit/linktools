@@ -58,7 +58,11 @@ def _context() -> RunContext[None]:
     )
 
 
-async def test_missing_skill_id_is_model_retry() -> None:
+@pytest.mark.parametrize(("arguments", "feedback"), [
+    ({"id": "missing"}, r"^id: not available\. Call list_skills and copy"),
+    ({"id": "known", "path": "SKILL.md"}, r"^path: invalid skill-relative path\. Omit path"),
+])
+async def test_correctable_skill_selection_identifies_the_field(arguments, feedback) -> None:
     capability = SkillCapability(
         (SkillDefinition(SkillSpec("known", content="instructions")),),
         SkillSourceRegistry(),
@@ -67,10 +71,10 @@ async def test_missing_skill_id_is_model_retry() -> None:
     context = _context()
     tools = await toolset.get_tools(context)
 
-    with pytest.raises(ToolCallRetry, match="skill id is not available"):
+    with pytest.raises(ToolCallRetry, match=feedback):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "missing"},
+            arguments,
             context,
             tools["load_skill"],
         )
@@ -88,7 +92,7 @@ async def test_missing_skill_resource_is_tool_failure() -> None:
     with pytest.raises(ToolCallFailed, match="resource does not exist"):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known", "path": "missing.txt"},
+            {"id": "known", "path": "missing.txt"},
             context,
             tools["load_skill"],
         )
@@ -110,7 +114,7 @@ async def test_missing_skill_root_does_not_suggest_retrying_the_same_call() -> N
     with pytest.raises(ToolCallFailed) as raised:
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known"},
+            {"id": "known"},
             context,
             tools["load_skill"],
         )
@@ -139,7 +143,7 @@ async def test_outside_root_skill_resource_is_only_tool_failure_at_model_boundar
     with pytest.raises(ToolCallFailed, match="outside the skill root"):
         await toolset.call_tool(
             "load_skill",
-            {"skill_id": "known", "path": "resource.txt"},
+            {"id": "known", "path": "resource.txt"},
             context,
             tools["load_skill"],
         )

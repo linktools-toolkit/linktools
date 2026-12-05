@@ -149,7 +149,7 @@ async def test_subagent_adapter_returns_child_failure_to_parent_model() -> None:
     with pytest.raises(ToolCallFailed) as raised:
         await toolset.call_tool(
             "delegate_task",
-            {"subagent_id": "child", "task": "do work"},
+            {"id": "child", "task": "do work"},
             context,
             tools["delegate_task"],
         )
@@ -187,7 +187,7 @@ async def test_subagent_tool_retries_its_own_oversized_task() -> None:
     with pytest.raises(ToolCallRetry, match="exceeds the allowed prompt size"):
         await toolset.call_tool(
             "delegate_task",
-            {"subagent_id": "child", "task": "x" * (1024 * 1024 + 1)},
+            {"id": "child", "task": "x" * (1024 * 1024 + 1)},
             context,
             tools["delegate_task"],
         )
@@ -217,7 +217,7 @@ async def test_unknown_subagent_id_gives_model_a_selection_action() -> None:
     with pytest.raises(ToolCallRetry, match="Call list_subagents"):
         await toolset.call_tool(
             "delegate_task",
-            {"subagent_id": "missing", "task": "do work"},
+            {"id": "missing", "task": "do work"},
             context,
             tools["delegate_task"],
         )
@@ -245,7 +245,7 @@ async def test_subagent_downstream_prompt_error_is_not_reclassified() -> None:
     with pytest.raises(AIError) as raised:
         await toolset.call_tool(
             "delegate_task",
-            {"subagent_id": "child", "task": "do work"},
+            {"id": "child", "task": "do work"},
             context,
             tools["delegate_task"],
         )
@@ -294,7 +294,7 @@ async def test_model_input_failure_reaches_parent_and_receipt_without_losing_saf
     def respond(messages, info):
         found = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not found:
-            return ModelResponse(parts=[ToolCallPart("delegate_task", {"subagent_id": "child", "task": "inspect"},
+            return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": "child", "task": "inspect"},
                                                        tool_call_id="delegate")])
         returns.append(found[-1].content)
         return ModelResponse(parts=[TextPart("failure reported")])
@@ -339,7 +339,7 @@ async def test_subagent_failure_feedback_is_bounded_and_does_not_copy_private_pa
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallFailed) as raised:
-        await toolset.call_tool("delegate_task", {"subagent_id": "child", "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": "child", "task": "inspect"},
                                 context, tools["delegate_task"])
     message = raised.value.message
     assert len(message) <= 2048 and "produced no result" in message and "Do not infer findings" in message
@@ -358,11 +358,29 @@ async def test_subagent_feedback_marks_unusable_diagnostic_values_without_exposi
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallFailed) as raised:
-        await toolset.call_tool("delegate_task", {"subagent_id": "child", "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": "child", "task": "inspect"},
                                 context, tools["delegate_task"])
     assert value not in raised.value.message
     assert '"reason":"[omitted]"' in raised.value.message
     assert "image/png" in raised.value.message
+
+
+async def test_explicit_unavailable_subagent_does_not_fall_back_to_inherited_target() -> None:
+    delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
+    capability = SubagentCapability(
+        (SubagentRef("agent", "child"),), delegate, _default_ref=SubagentRef("agent", "parent"),
+    )
+    toolset = capability.get_toolset()
+    context = _context()
+    tools = await toolset.get_tools(context)
+
+    with pytest.raises(ToolCallRetry, match="list_subagents"):
+        await toolset.call_tool(
+            "delegate_task", {"id": "parent", "task": "inspect"}, context, tools["delegate_task"],
+        )
+    delegate.assert_not_awaited()
+    await toolset.call_tool("delegate_task", {"task": "inspect"}, context, tools["delegate_task"])
+    assert delegate.await_args.args[0].id == "parent"
 
 
 @pytest.mark.parametrize("field", ("subagent_id", "task", "files"))
@@ -373,7 +391,7 @@ async def test_subagent_argument_errors_remain_model_correctable(field):
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallRetry):
-        await toolset.call_tool("delegate_task", {"subagent_id": "child", "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": "child", "task": "inspect"},
                                 context, tools["delegate_task"])
 
 
@@ -409,7 +427,7 @@ async def test_subagent_feedback_preserves_opaque_identities_and_real_fallback_m
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallFailed) as raised:
-        await toolset.call_tool("delegate_task", {"subagent_id": identity, "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": identity, "task": "inspect"},
                                 context, tools["delegate_task"])
     assert identity in raised.value.message
     assert binding.model_identity in raised.value.message
@@ -428,7 +446,7 @@ async def test_subagent_feedback_bounds_escaped_identity_values():
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallFailed) as raised:
-        await toolset.call_tool("delegate_task", {"subagent_id": "child", "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": "child", "task": "inspect"},
                                 context, tools["delegate_task"])
     assert len(raised.value.message) <= 2048
     assert "[omitted]" in raised.value.message and "Do not infer findings" in raised.value.message
@@ -452,7 +470,7 @@ async def test_observed_stream_attempt_identity_survives_parent_receipt_without_
     context = _context()
     tools = await toolset.get_tools(context)
     with pytest.raises(ToolCallFailed) as raised:
-        await toolset.call_tool("delegate_task", {"subagent_id": "child", "task": "inspect"},
+        await toolset.call_tool("delegate_task", {"id": "child", "task": "inspect"},
                                context, tools["delegate_task"])
     message = raised.value.message
     for key, value in indices.items():
@@ -470,3 +488,92 @@ async def test_observed_stream_attempt_identity_survives_parent_receipt_without_
     code, payload = await bridge._error_payload(raised.value)
     restored = await bridge._decode_error(SimpleNamespace(error_code=code, error_payload=payload))
     assert isinstance(restored, ToolCallFailed) and restored.message == message
+
+
+async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from linktools.ai.capability import PydanticToolControlCapability
+    from ._runtime_test_helpers import is_tool_retry
+
+    delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
+    capability = SubagentCapability((SubagentRef("agent", "child"),), delegate)
+    requests = 0
+
+    def respond(messages, info):
+        nonlocal requests
+        requests += 1
+        args = {"id": "child", "task": "check this", "files": ["notes.txt"]}
+        if requests == 1:
+            assert "delegate_task" in {tool.name for tool in info.function_tools}
+            return ModelResponse(parts=[ToolCallPart(
+                "delegate_task", {**args, "files": ["notes.txt", ""]}, tool_call_id="invalid",
+            )])
+        if requests == 2:
+            [retry] = [part for part in messages[-1].parts if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid"
+            assert "files[1]" in str(retry.content) and "non-empty" in str(retry.content)
+            delegate.assert_not_awaited()
+            return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id="corrected")])
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(FunctionModel(respond), toolsets=[capability.get_toolset()],
+                  capabilities=[PydanticToolControlCapability()], retries=1)
+    assert (await agent.run("Delegate a task")).output == "done"
+    assert requests == 3
+    delegate.assert_awaited_once()
+    assert delegate.await_args.kwargs["files"] == ("notes.txt",)
+
+
+@pytest.mark.parametrize("supplement", (
+    "Read https://private.invalid/?signature=not-for-the-model",
+    "record ID\nprivate stack",
+    "x" * 2049,
+))
+async def test_failed_delegation_keeps_base_feedback_when_supplement_is_unusable(supplement):
+    failure = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details={"status": "FAILED"})
+    assert SubagentCapability.format_failure(
+        failure, subagent_id="child", supplement=supplement,
+    ) == SubagentCapability.format_failure(failure, subagent_id="child")
+
+
+@pytest.mark.parametrize("stored_id_field", ("id", "subagent_id"))
+async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(stored_id_field: str) -> None:
+    from linktools.ai.core import ExecutionLineageKind
+    from linktools.ai.execution import StoredUserInput
+    from linktools.ai.storage import StoredPayload
+
+    principal = Principal("owner", "tenant")
+    key = SimpleNamespace(turn_id="parent")
+    original = SimpleNamespace(tool_call_id="delegate")
+    frozen = SimpleNamespace(binding_digest="named-binding")
+    binding = SimpleNamespace(subagents=(), subagent_binding_map={"child": frozen})
+    child = SimpleNamespace(
+        lineage_kind=ExecutionLineageKind.SUBAGENT,
+        parent_execution_id=key.turn_id,
+        root_execution_id=key.turn_id,
+        parent_invocation_id=original.tool_call_id,
+        principal_id=principal.principal_id,
+        principal_kind=principal.kind,
+        binding_digest=frozen.binding_digest,
+        mode="run",
+        stored_user_input=StoredUserInput("text", StoredPayload.inline_text("inspect")),
+    )
+    result = ExecutionResult("child-execution", ExecutionStatus.SUCCEEDED, {"ok": True}, UsageMetrics())
+    execution = SimpleNamespace(
+        _load_native_child=AsyncMock(return_value=child),
+        _wait_native_child_result=AsyncMock(return_value=(child, result)),
+    )
+    dispatcher = SubagentDispatcher(None, None, execution)
+    saved = StoredPayload.inline_json({stored_id_field: "child", "task": "inspect"})
+    recovered, receipt = await dispatcher.recover_native_result(
+        key=key, original=original, args=saved.decode(), principal=principal,
+        binding=binding, mode="run", timeout_seconds=0.0,
+    )
+    assert recovered is child
+    assert receipt["execution_id"] == "child-execution"
+    assert receipt["output"] == {"ok": True}
+    execution._load_native_child.assert_awaited_once()
+    assert execution._wait_native_child_result.await_args.args[0] is child

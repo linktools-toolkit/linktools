@@ -314,9 +314,9 @@ def _read_text_range(
     validator: Callable[[BinaryIO], None] | None = None,
 ) -> dict[str, JsonValue]:
     if offset is not None and (type(offset) is not int or offset < 0):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_text_offset"})
     if limit is not None and (type(limit) is not int or limit < 1):
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "invalid_text_limit"})
     if type(full_metadata) is not bool or (cursor is not None and offset is not None):
         raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
     if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 4):

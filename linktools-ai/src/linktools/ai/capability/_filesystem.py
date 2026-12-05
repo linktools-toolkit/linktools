@@ -129,6 +129,7 @@ _WORKSPACE_REJECTED_CODES = frozenset({
     ErrorCode.AUTHORIZATION_DENIED,
     ErrorCode.TOOL_ARGUMENTS_TOO_LARGE,
 })
+_READ_FILE_REJECTED_CODES = _WORKSPACE_REJECTED_CODES | {ErrorCode.STORAGE_CONFLICT}
 _INVALID_WORKSPACE_REQUEST = (
     "The workspace tool arguments or target are invalid. Correct them and retry."
 )
@@ -206,17 +207,18 @@ class _FileSystemToolSurface:
         name: str,
         rejected_codes: frozenset[ErrorCode] = _WORKSPACE_REJECTED_CODES,
         rejected_message: str = _INVALID_WORKSPACE_REQUEST,
+        input_index: int | None = None,
     ) -> _ResultT:
         try:
             return await operation
         except WorkspaceOperationRejected as error:
             if error.code not in rejected_codes:
                 raise
-            raise _filesystem_tool_rejected(name, error, rejected_message) from error
+            raise _filesystem_tool_rejected(name, error, rejected_message, input_index=input_index) from error
         except AIError as error:
             if name in _EFFECTFUL_WORKSPACE_TOOLS or error.code not in rejected_codes:
                 raise
-            raise _filesystem_tool_rejected(name, error, rejected_message) from error
+            raise _filesystem_tool_rejected(name, error, rejected_message, input_index=input_index) from error
 
 
 
@@ -245,7 +247,7 @@ class _FileSystemToolSurface:
                                      limit=limit, cursor=cursor,
                                      full_metadata=full_metadata),
             name="read_file",
-            rejected_codes=_WORKSPACE_REJECTED_CODES | {ErrorCode.STORAGE_CONFLICT},
+            rejected_codes=_READ_FILE_REJECTED_CODES,
         )
 
     async def _read_text_preview(self, path: str, *, offset: int = 0, limit: int = 100) -> ToolReturn:
@@ -256,8 +258,12 @@ class _FileSystemToolSurface:
             offset: Zero-based starting line.
             limit: Maximum lines to return, from 1 to 200.
         """
-        if not isinstance(path, str) or type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 200:
-            raise ToolCallRetry("Supply one text path, a nonnegative offset and a limit between 1 and 200.")
+        if not isinstance(path, str):
+            raise ToolCallRetry("path: A preview reads one text file. Supply a single Workspace-relative path.")
+        if type(offset) is not int or offset < 0:
+            raise ToolCallRetry("offset: Expected a non-negative starting line. Use 0 to start at the beginning.")
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ToolCallRetry("limit: Expected 1 to 200 lines. Choose a value in that range or omit it for 100.")
         # A mandatory range makes the existing reader reject non-text after its
         # bounded probe, before it can enter the binary read path.
         return await self.read_file(path, offset=offset, limit=limit)
@@ -280,28 +286,35 @@ class _FileSystemToolSurface:
         self, path: str | list[str], *, as_file: bool, offset: int | None,
         limit: int | None, cursor: str | None, full_metadata: bool,
     ) -> ToolReturn:
-        paths = [path] if isinstance(path, str) else path
-        if (not isinstance(paths, list) or not paths
-                or any(not isinstance(item, str) or not item for item in paths)
-                or len(paths) > self._limits.max_binary_input_parts):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
-                          safe_details={"reason": "file_batch_invalid"})
+        batch = not isinstance(path, str)
+        paths = path if batch else [path]
+        if not isinstance(paths, list) or not 1 <= len(paths) <= self._limits.max_binary_input_parts:
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "file_batch_invalid"})
+        for index, item in enumerate(paths):
+            if not isinstance(item, str) or not item:
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
+                              safe_details={"reason": "file_item_invalid", "input_index": index if batch else None})
         ranged = offset is not None or limit is not None or cursor is not None or full_metadata
         if (type(as_file) is not bool or type(full_metadata) is not bool
-                or ranged and (len(paths) != 1 or as_file)
-                or cursor is not None and offset is not None):
+                or ranged and (len(paths) != 1 or as_file)):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
                           safe_details={"reason": "text_range_invalid"})
+        if cursor is not None and offset is not None:
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
+                          safe_details={"reason": "cursor_offset_conflict"})
         backend = self._require_backend()
         facts = []
         probe_bytes = 0
         source_budget = self._limits.max_binary_input_bytes + 8192 * len(paths)
-        for item in paths:
+        for index, item in enumerate(paths):
             remaining = source_budget - probe_bytes
             if remaining <= 0:
                 raise AIError(ErrorCode.TOOL_ARGUMENTS_TOO_LARGE,
                               safe_details={"reason": "file_batch_bytes_limit"})
-            fact = await backend.inspect_file(item, max_bytes=remaining)
+            fact = await self._call(
+                backend.inspect_file(item, max_bytes=remaining), name="read_file",
+                rejected_codes=_READ_FILE_REJECTED_CODES, input_index=index if batch else None,
+            )
             probe_bytes += cast(int, fact["bytes_read"])
             facts.append(fact)
         if ranged and not facts[0]["is_text"]:
@@ -321,20 +334,22 @@ class _FileSystemToolSurface:
         files: list[dict[str, object]] = []
         content: list[UserContent] = []
         for index, (item, fact) in enumerate(zip(paths, facts)):
+            input_index = index if batch else None
             if fact["is_text"] and not as_file:
                 available = min(output_limit - output_bytes,
                                 self._limits.max_binary_input_bytes - total_bytes)
                 if available < 4:
                     raise AIError(ErrorCode.TOOL_ARGUMENTS_TOO_LARGE,
                                   safe_details={"reason": "file_batch_output_limit"})
-                text = dict(await backend.read_text(
-                    item, offset=offset, limit=limit, cursor=cursor,
-                    full_metadata=full_metadata, max_bytes=available,
-                    max_read_bytes=source_budget - source_bytes,
+                text = dict(await self._call(
+                    backend.read_text(item, offset=offset, limit=limit, cursor=cursor,
+                                      full_metadata=full_metadata, max_bytes=available,
+                                      max_read_bytes=source_budget - source_bytes),
+                    name="read_file", rejected_codes=_READ_FILE_REJECTED_CODES, input_index=input_index,
                 ))
                 if text.pop("state") != fact["state"]:
                     raise AIError(ErrorCode.STORAGE_CONFLICT,
-                                  safe_details={"reason": "file_changed"})
+                                  safe_details={"reason": "file_changed", "input_index": input_index})
                 source_bytes += cast(int, text.pop("bytes_read"))
                 text.update(input_index=index, mime_type=fact["mime_type"],
                             type_source=fact["type_source"])
@@ -348,7 +363,7 @@ class _FileSystemToolSurface:
             media_type = fact["mime_type"]
             if not isinstance(media_type, str) or not media_type:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
-                              safe_details={"reason": "media_type_unknown"})
+                              safe_details={"reason": "media_type_unknown", "input_index": input_index})
             size = fact["size"]
             if not isinstance(size, int):
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
@@ -360,15 +375,17 @@ class _FileSystemToolSurface:
                 try:
                     validate_model_input(self._model_binding, media_type)
                 except AIError as error:
-                    raise _file_input_error(error, item, media_type, size) from error
-            body = await backend.read_bytes(item, max_bytes=remaining,
-                                            expected_state=cast(str, fact["state"]))
+                    raise _file_input_error(error, item, media_type, size, input_index=input_index) from error
+            body = await self._call(
+                backend.read_bytes(item, max_bytes=remaining, expected_state=cast(str, fact["state"])),
+                name="read_file", rejected_codes=_READ_FILE_REJECTED_CODES, input_index=input_index,
+            )
             binary = BinaryContent(data=body, media_type=media_type)
             if self._model_binding is not None:
                 try:
                     validate_model_inputs(self._model_binding, (binary,))
                 except AIError as error:
-                    raise _file_input_error(error, item, media_type, size) from error
+                    raise _file_input_error(error, item, media_type, size, input_index=input_index) from error
             total_bytes += len(body)
             source_bytes += len(body)
             files.append({"path": item, "input_index": index,
@@ -393,12 +410,12 @@ class _FileSystemToolSurface:
             path: Workspace-relative file path.
             content: Whole file or replacement text. May be empty.
             old_text: Unique nonempty text to replace; omit for a whole-file write.
-            expected_hash: Optional SHA-256 of the current file bytes.
+            expected_hash: Optional SHA-256 guard. Use the caller's current hash or read_file with full_metadata=true if available.
         """
-        if not isinstance(content, str) or old_text is not None and (
-            not isinstance(old_text, str) or not old_text
-        ):
-            raise ToolCallRetry("content must be text; old_text must be nonempty or omitted.")
+        if not isinstance(content, str):
+            raise ToolCallRetry("content: Expected text. Supply the full file or replacement text.")
+        if old_text is not None and (not isinstance(old_text, str) or not old_text):
+            raise ToolCallRetry("old_text: Expected nonempty text. Copy a unique match or omit it only to replace the whole file.")
         backend = self._require_backend()
         operation = backend.write_file(path, content, old_text=old_text, expected_hash=expected_hash)
         rejected_codes = _WORKSPACE_REJECTED_CODES
@@ -453,9 +470,9 @@ class _FileSystemToolSurface:
         """Search text and report matching lines and coverage limits.
 
         Args:
-            pattern: Regex to match text lines.
-            path: Workspace-relative search directory.
-            include_glob: Optional relative glob; "*" stays local, "**" spans directories.
+            pattern: Nonempty Python regex matched against each text line.
+            path: Workspace-relative file or directory; "." searches the root.
+            include_glob: Glob relative to the search path; omit for no filter.
         """
         return await self._call(
             self._require_backend().search_text(
@@ -651,27 +668,50 @@ def _filesystem_tool(
 
 
 _FILE_REASON_MESSAGES = {
+    'invalid_search_glob': (
+        'include_glob: invalid relative glob. Use a relative POSIX glob without "..", '
+        'such as "*.txt", or omit it and retry.'
+    ),
+    'invalid_search_pattern': (
+        'pattern: empty, too long, or contains a NUL character. Use a short nonempty regex without NUL and retry.'
+    ),
+    'invalid_search_regex': (
+        'pattern: invalid regular expression. Fix the regex syntax or escape literal metacharacters and retry.'
+    ),
     'model_input_not_supported': 'This model route explicitly does not support this file type. Choose a compatible route or an authorized conversion.',
     'input_encoding_not_supported': 'The current provider endpoint cannot encode this input. Use a supported transport or an authorized conversion.',
     'model_input_mime_type_unknown': 'The input has no known media type. Provide a recognized file type or explicitly convert it with an authorized tool.',
     'uploaded_file_provider_mismatch': 'The uploaded file belongs to a different provider. Use a file reference for this provider or an authorized local copy.',
     'text_input_not_utf8': 'Whole-file text input must be valid UTF-8. Use a bounded text preview to inspect decoding loss, or explicitly convert the source.',
     'file_batch_timeout': 'The file batch exceeded its time budget. Retry with fewer files or a smaller text range.',
+    'file_item_invalid': 'Supply a nonempty workspace-relative file path and retry.',
     'file_batch_invalid': 'Supply one path or a nonempty path array within the batch item limit; split larger batches.',
     'file_batch_bytes_limit': 'The file batch exceeds its byte budget. Split the batch or use smaller supported files.',
     'file_batch_output_limit': 'The file batch cannot fit its output budget. Use fewer files or a smaller text range.',
-    'text_range_invalid': 'offset, limit, cursor and full_metadata require exactly one text preview; cursor cannot be combined with offset.',
+    'text_range_invalid': 'offset, limit, cursor and full_metadata require exactly one text preview.',
+    'cursor_offset_conflict': 'offset: Cannot be combined with cursor. Omit offset and reuse next_cursor to continue.',
     'file_byte_limit': 'The file exceeds the remaining byte budget. Use a smaller file or split the batch.',
-    'stale_cursor': 'The source changed after this cursor was issued. Read the current file again to obtain a new cursor.',
+    'stale_cursor': 'cursor: The source changed after this cursor was issued. Read the current file again to obtain a new cursor.',
     'file_changed': 'The source changed during the operation. Read the current file again before retrying.',
-    'invalid_cursor': 'The cursor is malformed. Use the next_cursor returned by a successful read of this file.',
-    'cursor_path_mismatch': 'This cursor belongs to another path. Continue the original path or start a fresh read.',
-    'invalid_cursor_position': 'The cursor position is outside this file. Start a fresh read.',
-    'invalid_cursor_boundary': 'The cursor does not start at a complete text character boundary. Use a returned cursor or start a fresh read.',
-    'offset_out_of_range': 'The requested line offset is past the file. Start at an earlier offset.',
+    'invalid_cursor': 'cursor: The cursor is malformed. Use the next_cursor returned by a successful read of this file.',
+    'cursor_path_mismatch': 'cursor: This cursor belongs to another path. Continue the original path or start a fresh read.',
+    'invalid_cursor_position': 'cursor: The cursor position is outside this file. Start a fresh read.',
+    'invalid_cursor_boundary': 'cursor: The cursor does not start at a complete text character boundary. Use a returned cursor or start a fresh read.',
+    'invalid_text_offset': 'offset: Expected a non-negative offset. Use 0 to start at the beginning.',
+    'invalid_text_limit': 'limit: Expected a positive line count. Choose a positive count or omit it for the default.',
+    'offset_out_of_range': 'offset: The requested line is past the file. Start at an earlier offset.',
     'metadata_byte_limit': 'Full metadata exceeds the scan budget. Use a bounded preview without full_metadata or an authorized external hash operation.',
     'scan_byte_limit': 'Finding the requested range exceeds the scan budget. Continue from an existing cursor or choose an earlier offset.',
     'scan_time_limit': 'The text scan exceeded its time budget. Use a smaller range or continue from an existing cursor.',
+    'invalid_expected_hash': (
+        "expected_hash: Must be 64 lowercase hex digits. "
+        "Use the caller's current hash or read_file with full_metadata=true if available."
+    ),
+    'expected_digest_mismatch': (
+        "expected_hash: The file is missing or its hash no longer matches. "
+        "Confirm the edit still applies and get a fresh hash from the caller or "
+        "read_file with full_metadata=true if available before retrying."
+    ),
     'edit_scan_byte_limit': 'The edit exceeds the source scan budget. Use an authorized large-file editing workflow.',
     'edit_scan_time_limit': 'The edit exceeded its scan time budget. Read the current source before choosing a smaller authorized editing workflow.',
     'edit_staging_byte_limit': 'The edited file exceeds the temporary output budget. Use a smaller replacement or an authorized large-file editing workflow.',
@@ -682,9 +722,11 @@ _FILE_REASON_MESSAGES = {
 
 
 
-def _file_input_error(error: AIError, path: str, mime_type: str, size: int) -> AIError:
+def _file_input_error(
+    error: AIError, path: str, mime_type: str, size: int, *, input_index: int | None,
+) -> AIError:
     details = dict(error.safe_details)
-    details.update(mime_type=mime_type, size=size)
+    details.update(mime_type=mime_type, size=size, input_index=input_index)
     # Only logical workspace-relative paths may enter model-visible failures.
     if path and not path.startswith("/") and "\\" not in path and ":" not in path and ".." not in path.split("/"):
         details["path"] = path
@@ -697,6 +739,8 @@ def _filesystem_tool_rejected(
     name: str,
     error: AIError,
     default_message: str,
+    *,
+    input_index: int | None = None,
 ) -> ToolCallRetry:
     reason = error.safe_details.get("reason")
     if name == "read_file" and reason == "image_input_not_supported":
@@ -724,6 +768,10 @@ def _filesystem_tool_rejected(
         name,
         error.code.value,
     )
+    if name == "read_file" and error.code is not ErrorCode.TOOL_ARGUMENTS_TOO_LARGE:
+        index = input_index if input_index is not None else error.safe_details.get("input_index")
+        if type(index) is int and index >= 0:
+            message = f"path[{index}]: {message}"
     if name == "read_file" and "size" in error.safe_details and "mime_type" in error.safe_details:
         facts = {key: value[:160] if isinstance(value, str) else value
                  for key, value in error.safe_details.items()

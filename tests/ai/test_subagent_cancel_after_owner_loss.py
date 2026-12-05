@@ -33,7 +33,7 @@ async def test_explicit_parent_cancel_reaches_child_after_owner_loss(tmp_path: P
     async def parent(messages, info):
         calls["parent"] += 1
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "work"}, tool_call_id="child-call",
+            "delegate_task", {"id": "child", "task": "work"}, tool_call_id="child-call",
         )])
 
     async def child(messages, info):
@@ -111,7 +111,7 @@ async def test_terminal_child_cleanup_preserves_prior_failed_cancel_receipt(tmp_
         if any(isinstance(part, ToolReturnPart) for message in messages for part in message.parts):
             return ModelResponse(parts=[TextPart("parent complete")])
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"subagent_id": "child", "task": "work"}, tool_call_id="child-call",
+            "delegate_task", {"id": "child", "task": "work"}, tool_call_id="child-call",
         )])
 
     async def child(messages, info):

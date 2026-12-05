@@ -30,12 +30,12 @@ caller-supplied descriptors do not authorize arbitrary Asset reads. Recovery of
 an already admitted execution retains its original descriptors and does not
 replace them with the current directory contents.
 
-Only preloaded root instructions are frozen. A subsequent `load_skill("policy")`
+Only preloaded root instructions are frozen. A subsequent `load_skill(id="policy")`
 returns that root and advertises **current** auxiliary resources with
 `resource_status="current"`. A currently available package may have an empty
 resource list. If no current package is available, the pinned root remains
 usable and the resource view reports `resource_status="unavailable"`.
-`load_skill("policy", path="...")` and ordinary, non-preloaded Skills retain their
+`load_skill(id="policy", path="...")` and ordinary, non-preloaded Skills retain their
 existing live behavior. Each successful resource read describes the version
 actually read, not the preloaded root's version.
 

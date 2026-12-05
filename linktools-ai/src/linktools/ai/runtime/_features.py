@@ -40,6 +40,7 @@ from ..capability import (
     AssetCapability,
     CapabilityContribution,
     CapabilityLoadContext,
+    SubagentFailureProjection,
     ToolEffectPolicy,
     TraceCapability,
     is_tool_effect_policy,
@@ -180,6 +181,7 @@ class RuntimeFeatures(Generic[AppT]):
         if not isinstance(self._limits, PromptLimits):
             raise TypeError("limits must be PromptLimits")
         self._filter = filter
+        self._subagent_failure_projection: SubagentFailureProjection | None = None
         self._id = group_id
         self._workspace_factory = workspace_factory
         self._contributions: list[CapabilityContribution[AppT]] = []
@@ -210,6 +212,18 @@ class RuntimeFeatures(Generic[AppT]):
     def filter(self, value: Callable[[AgentSpec, CapabilityContribution[object]], bool] | None) -> None:
         _validate_filter(value)
         self._filter = value
+
+    @property
+    def subagent_failure_projection(self) -> SubagentFailureProjection | None:
+        """Optional host projection for confirmed failed subagent tool receipts."""
+        return self._subagent_failure_projection
+
+    @subagent_failure_projection.setter
+    def subagent_failure_projection(self, projector: SubagentFailureProjection | None) -> None:
+        """Register a host read of committed facts; existing receipts never call it again."""
+        if projector is not None and not callable(projector):
+            raise TypeError("subagent failure projection must be callable or None")
+        self._subagent_failure_projection = projector
 
     @property
     def assets(self) -> "AssetCapability[AppT] | None":

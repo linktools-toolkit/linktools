@@ -136,7 +136,7 @@ def test_durable_subagent_binding_does_not_fall_back_to_current_catalog() -> Non
             for agent_id, spec in agents.items()
         }
     )
-    binding_contract = compiler.bind(catalog.root_agent("parent")).binding_contract
+    binding = compiler.bind(catalog.root_agent("parent"))
     dispatcher = SubagentDispatcher(
         catalog,
         compiler,
@@ -150,8 +150,8 @@ def test_durable_subagent_binding_does_not_fall_back_to_current_catalog() -> Non
             root_execution_id="parent-execution",
             memory_scope=None,
             principal=Principal("principal", "tenant"),
-            refs=binding_contract.subagents,
-            binding=binding_contract,
+            refs=binding.binding_contract.subagents,
+            binding=binding,
             mode="run",
             require_frozen_bindings=True,
         )
@@ -164,8 +164,8 @@ def test_durable_subagent_binding_does_not_fall_back_to_current_catalog() -> Non
             root_execution_id="parent-execution",
             memory_scope=None,
             principal=Principal("principal", "tenant"),
-            refs=binding_contract.subagents,
-            binding=binding_contract,
+            refs=binding.binding_contract.subagents,
+            binding=binding,
             mode="run",
             require_frozen_bindings=False,
         )
@@ -388,7 +388,7 @@ async def test_subagent_delegate_captures_worker_generation_without_changing_ide
     }
     compiler = _compiler(agents)
     catalog = AgentCatalog({key: compiler.compile(spec) for key, spec in agents.items()})
-    binding = compiler.bind(catalog.root_agent("parent")).binding_contract
+    binding = compiler.bind(catalog.root_agent("parent"))
     handle = ExecutionHandle("child-execution")
     replay_results = {
         "start": [None, None],
@@ -416,7 +416,7 @@ async def test_subagent_delegate_captures_worker_generation_without_changing_ide
             root_execution_id="parent-execution",
             memory_scope=None,
             principal=Principal("principal", "tenant"),
-            refs=binding.subagents,
+            refs=binding.binding_contract.subagents,
             binding=binding,
             mode="run",
         )
@@ -426,7 +426,7 @@ async def test_subagent_delegate_captures_worker_generation_without_changing_ide
     # The old delegate remains bound to its worker even after a successor exists.
     for delegate in delegates:
         result = await delegate(
-            binding.subagents[0], "inspect", files=(), invocation_id="same-call",
+            binding.binding_contract.subagents[0], "inspect", files=(), invocation_id="same-call",
         )
         assert result["execution_id"] == handle.execution_id
 

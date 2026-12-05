@@ -200,7 +200,7 @@ class _SubagentDispatcher(Protocol):
         memory_scope: "str | None",
         principal: Principal,
         refs: "tuple[SubagentRef, ...]",
-        binding: AgentBindingContract,
+        binding: AgentBinding,
         mode: ExecutionMode,
         require_frozen_bindings: bool = False,
     ) -> SubagentDelegate: ...
@@ -6107,7 +6107,7 @@ class LocalExecutionBackend:
                                 memory_scope=current.memory_scope,
                                 principal=request.principal,
                                 refs=subagent_refs,
-                                binding=binding.binding_contract,
+                                binding=binding,
                                 mode=current.mode,
                                 require_frozen_bindings=self._execution_objects_durable,
                             )

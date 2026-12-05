@@ -64,7 +64,7 @@ if TYPE_CHECKING:
         SkillSourceRef,
         SkillSourceRegistry,
     )
-    from ._subagent import SubagentCapability, SubagentDelegate
+    from ._subagent import SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection
     from ._pydantic_tool_control import PydanticToolControlCapability
     from ._shell import ShellCapability
     from ._filesystem import (
@@ -124,6 +124,8 @@ __all__ = [
     "SkillSourceRef",
     "SkillSourceRegistry",
     "SubagentDelegate",
+    "SubagentFailure",
+    "SubagentFailureProjection",
     "ToolCallFailed",
     "ToolCallRetry",
     "PydanticToolControlCapability",
@@ -184,6 +186,8 @@ _EXPORT_MODULES = {
     "SkillSourceRegistry": "._skill_source",
     "SubagentCapability": "._subagent",
     "SubagentDelegate": "._subagent",
+    "SubagentFailure": "._subagent",
+    "SubagentFailureProjection": "._subagent",
     "PydanticToolControlCapability": "._pydantic_tool_control",
     "ShellCapability": "._shell",
     "FileSystemCapability": "._filesystem",

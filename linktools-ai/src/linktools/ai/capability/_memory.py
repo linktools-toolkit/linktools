@@ -98,11 +98,11 @@ def _validate_memory_content(ctx: RunContext[None], content: str, **_kwargs: obj
     """Reject unsupported model-authored text before accessing storage."""
     del ctx
     if "\x00" in content:
-        raise ToolCallRetry("Memory content cannot contain NUL characters. Remove them from content and retry.")
+        raise ToolCallRetry("content: NUL characters are not allowed. Remove them and retry.")
     try:
         content.encode("utf-8", errors="strict")
     except UnicodeEncodeError:
-        raise ToolCallRetry("Memory content must be valid UTF-8 text. Replace invalid Unicode characters in content and retry.") from None
+        raise ToolCallRetry("content: Invalid UTF-8 text. Replace invalid Unicode characters and retry.") from None
 
 
 @dataclass

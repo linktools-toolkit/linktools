@@ -700,7 +700,7 @@ async def test_subagent_attachments_extend_but_do_not_refresh_parent_pin_or_sess
             if parent_requests == 1:
                 root_rule.write_text("MUTATED-ROOT", encoding="utf-8")
                 return ModelResponse(parts=[ToolCallPart("delegate_task", {
-                    "subagent_id": "child", "task": "inspect", "files": ["pkg/file.txt"],
+                    "id": "child", "task": "inspect", "files": ["pkg/file.txt"],
                 }, "delegate")])
             return ModelResponse(parts=[TextPart("done")])
         child_requests.append(instructions)
