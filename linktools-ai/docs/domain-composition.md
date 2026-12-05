@@ -36,6 +36,41 @@ public APIs. TaskEngine uses the existing `AgentExecutionPort`, exposed by
 `Agent.execution_port` and `runtime.agent_execution`, for Agent-backed nodes.
 That port preserves the Agent producer's execution authority.
 
+## Choose a composition
+
+Use the managed entry points when an application already has a Runtime. Bind
+the TaskEngine once per producer and reuse it. Evaluations ride on that engine
+instead of acquiring a second scheduler:
+
+```python
+async with Runtime.open(persistence=persistence, features=features, metrics=metrics) as runtime:
+    tasks = await runtime.tasks.bind(task)
+    evaluations = await runtime.evaluations.bind(tasks)
+    # Use tasks.start(...) and evaluations.start(...) in this scope.
+```
+
+Use the independent entry points for a Task-only worker or a standalone scorer.
+The outer scope owns the engine; the evaluation scope borrows it:
+
+```python
+async with TaskEngine.open(task, persistence=persistence, metrics=metrics) as tasks:
+    async with Evaluations.open(tasks) as evaluations:
+        # Use the same task and evaluation APIs without starting Agent Runtime.
+        ...
+```
+
+Closing a managed evaluation stops its admissions before releasing its Task
+borrow. Runtime closes managed evaluations before managed engines, then the
+Agent producer and owned storage. An unresolved close prevents dependent
+resources from closing. If an evaluation has already released its resources
+but reports a failed operation, cleanup continues and the error remains visible.
+
+Use `engine.metrics` to inspect or flush that producer, or `runtime.metrics`
+for the recorders attached to one Runtime. The aggregate excludes independent
+engines even if an attached evaluation borrows one. Metrics do not own task
+status, model usage, or cancellation receipts; flushing is optional, not a
+prerequisite for execution settlement.
+
 ## Important signatures and semantics
 
 - `Runtime.open(namespace, *, storage, tenant_id="default", context=None,

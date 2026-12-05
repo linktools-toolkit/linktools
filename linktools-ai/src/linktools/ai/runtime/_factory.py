@@ -54,7 +54,7 @@ from ..core import (
 )
 from ..errors import AIError, ErrorCode
 from ..session import SessionPendingExecutionLookup
-from ..observe import MetricRecorderProvider
+from ..observe import MetricRecorderProvider, MetricsControl
 from ..spec import (
     AgentSpec,
     CapabilityRef,
@@ -131,7 +131,7 @@ class _RuntimeComponents:
     close_callback: Callable[[], Awaitable[None]]
     handoff_callback: Callable[[], Awaitable[None]] | None
     tree_streamer: ExecutionTreeStreamer
-    metric_control: MetricsService | None
+    metric_control: MetricsControl
     binding_resolver: _AgentBindingResolver
     history: object
     native_turn_read: _NativeTurnRead | None
@@ -215,6 +215,7 @@ async def compose_runtime_components(
     authorization: AuthorizationPolicy | None = None,
     lifecycle: "_AgentLifecycle | None" = None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None = None,
+    metric_dimensions: Mapping[str, str] | None = None,
 ) -> _RuntimeComponents:
     """Open host resources and resolve declarations when they are used."""
     if not isinstance(persistence, Persistence) or not persistence.ready:
@@ -496,6 +497,7 @@ async def compose_runtime_components(
             tool_responses=tool_responses,
             failure_projection=project_subagent_failure if source is not None else None,
             wake_graph=wake_graph,
+            metric_dimensions=metric_dimensions,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
         return replace(components, defaults={} if captured is None else captured.defaults)
@@ -673,6 +675,7 @@ async def _build_local_components(
     tool_responses: ToolResponseFixture | None,
     failure_projection: SubagentFailureProjection | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
+    metric_dimensions: Mapping[str, str] | None,
 ) -> _RuntimeComponents:
     metric_buffer: MetricsService | None = None
     backend: LocalExecutionBackend | None = None
@@ -730,6 +733,8 @@ async def _build_local_components(
             history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
         metric_buffer = None if metrics is None else MetricsService(metrics)
         lifecycle.metric_buffer = metric_buffer
+        if metric_buffer is not None:
+            metric_buffer.configure_runtime_dimensions(metric_dimensions or {})
         runtime_bridge.pending_turns.bind_coordination(state.pending_turn_coordination)
         stream_cache = (state.turn_stream
                         if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
@@ -1572,7 +1577,8 @@ async def _build_local_components(
         handoff_callback=(lifecycle.handoff if all(state.plan.route(domain).retention is StorageRetentionMode.DURABLE
                     for domain in (PersistenceDomain.EXECUTION, PersistenceDomain.CHECKPOINT)) else None),
         tree_streamer=tree_streamer,
-        metric_control=metric_buffer,
+        metric_control=(MetricsControl.disabled() if metric_buffer is None
+                        else MetricsControl(metric_buffer.status, metric_buffer.flush)),
         binding_resolver=binding_resolver,
         history=history,
         native_turn_read=native_turn_read,

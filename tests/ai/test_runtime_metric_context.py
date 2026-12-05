@@ -88,7 +88,7 @@ async def test_runtime_metric_dimensions_flow_into_automatic_observations_and_qu
 
     features = workspace_features("workspace", workspace=workspace)
     async with Persistence.open('default', storage=PersistenceStorage.in_memory(), tenant_id='tenant') as persistence_93, Runtime.open(persistence=persistence_93, metrics=metrics, context=context, features=model_features(models, features)) as runtime:
-        control = runtime._metric_control  # type: ignore[attr-defined]
+        control = runtime._agent_lifecycle.metric_buffer  # type: ignore[attr-defined]
         assert isinstance(control, MetricsService)
         assert await control.try_record(observation) is True
         flushed = await runtime.metrics.flush()
@@ -187,7 +187,7 @@ async def test_runtimes_sharing_metrics_close_only_their_own_write_scopes() -> N
                 tenant_id="default", status="SUCCEEDED", error_code=None,
                 correlation={}, dimensions={}, measurements=(),
             )
-            assert await second._metric_control.try_record(observation)
+            assert await second._agent_lifecycle.metric_buffer.try_record(observation)
             await first.close()
             assert second.metrics.status().accepting
             assert second.metrics.status().pending == 0
@@ -234,7 +234,7 @@ async def test_runtime_cancelled_close_keeps_storage_open_until_metric_sink_sett
             tenant_id="default", status="SUCCEEDED", error_code=None,
             correlation={}, dimensions={}, measurements=(),
         )
-        writing = asyncio.create_task(runtime._metric_control.try_record(observation))
+        writing = asyncio.create_task(runtime._agent_lifecycle.metric_buffer.try_record(observation))
         await asyncio.wait_for(entered.wait(), 1)
         closing = asyncio.create_task(runtime.close())
         try:
@@ -292,7 +292,7 @@ async def test_owned_metric_close_interrupts_slow_write_but_waits_for_real_exit(
         "scheduled-close-owner", storage=PersistenceStorage.in_memory(),
         metrics=Metrics.from_store(BlockingStore()), features=RuntimeFeatures("scheduled-close"),
     ) as runtime:
-        runtime._metric_control.schedule(Observation(
+        runtime._agent_lifecycle.metric_buffer.schedule(Observation(
             version=1, observation_id="close-inflight", kind="test.metric",
             occurred_at=datetime.now(timezone.utc), source_namespace="scheduled-close-owner",
             tenant_id="default", status="SUCCEEDED", error_code=None,

@@ -3,6 +3,7 @@
 """Plural Runtime domain entry points."""
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
@@ -12,14 +13,15 @@ from linktools.types import MISSING, MissingType
 from ..session import SessionTurnNotice, SessionAdmission, SessionTurnAdmission, PublishedSessionTurn, SessionService, SessionContext, normalize_session_context
 from ..agent import AgentBindingContract
 from ..core import (
-    AuthorizationAction, BudgetUsage, JsonValue, Principal, PromptLimits, ResourceKind, ResourceRef, normalize_json_value, overlay_correlation,
+    AuthorizationAction, BudgetUsage, CorrelationData, JsonValue, Principal, PromptLimits, ResourceKind, ResourceRef, normalize_correlation, normalize_json_value, overlay_correlation,
     validate_agent_id, validate_execution_id, validate_session_id, validate_session_request_key,
 )
 from ..errors import AIError, ErrorCode
 from ..persistence.turns import SessionTurnKey
 from ..observe import WaitResult, RuntimeMetricsControl
 from ..observe.stream import validate_timeout
-from ..inputs import CaptureInputRequest, ExecutionInputCaptureRef, InputCaptures
+from ..model import normalize_input_files
+from ..inputs import CanonicalUserInput, CaptureInputRequest, ExecutionInputCaptureRef, InputCaptures
 from ..execution import ExecutionRecoveryEffect, ResolveToolEffectRequest, ToolEffectResolutionResult
 from ..execution import ApprovalDecisionRequest, ApprovalDecisionResult, ApprovalView, ArtifactDownload, ArtifactView, CancelExecutionRequest, CancelExecutionResult, ExecutionEvent, ExecutionHistoryItem, ExecutionResult, ExecutionTraceItem, ExecutionTreeEvent, ExecutionObservationEvent, ExecutionView, ExternalCallView, ExternalResolution, ExternalSupplyRequest, ExternalSupplyResult, ForkExecutionRequest, ListExecutionRequest, ModelInteractionItem, Page, RetryExecutionRequest, UsageReadCutoff, ExecutionService
 from ._turn_notices import TurnNotice, TurnNoticeScope, TurnNoticeTransport
@@ -40,6 +42,13 @@ if TYPE_CHECKING:
     from .turn_clients import _SessionOccupancy
 
 AppT = TypeVar("AppT")
+
+
+def _request_correlation(value: "Mapping[str, object] | None") -> CorrelationData:
+    try:
+        return normalize_correlation(value)
+    except (TypeError, ValueError) as error:
+        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 def _snapshot_session_metadata(metadata: "Mapping[str, JsonValue] | None") -> dict[str, JsonValue]:
@@ -84,6 +93,48 @@ class RuntimeExecutions(Generic[AppT]):
         self._bind_execution = bind_execution
         self._input_captures = input_captures
         self._ensure_open = ensure_open
+
+    async def _retry_execution(
+        self,
+        execution_id: str,
+        user_prompt: CanonicalUserInput,
+        *,
+        files: "Sequence[str]",
+        principal: Principal,
+        idempotency_key: "str | None",
+        correlation: "Mapping[str, object] | None" = None,
+    ) -> "Execution[AppT]":
+        self._ensure_open()
+        request = RetryExecutionRequest(
+            user_prompt=user_prompt,
+            principal=principal,
+            idempotency_key=secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
+            correlation=_request_correlation(correlation),
+            files=normalize_input_files(files),
+        )
+        return await self.retry(execution_id, request)
+
+    async def _fork_execution(
+        self,
+        execution_id: str,
+        user_prompt: CanonicalUserInput,
+        *,
+        files: "Sequence[str]",
+        budget: "RunBudget | None" = None,
+        principal: Principal,
+        idempotency_key: "str | None",
+        correlation: "Mapping[str, object] | None" = None,
+    ) -> "Execution[AppT]":
+        self._ensure_open()
+        request = ForkExecutionRequest(
+            user_prompt=user_prompt,
+            principal=principal,
+            idempotency_key=secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
+            correlation=_request_correlation(correlation),
+            files=normalize_input_files(files),
+            budget=budget,
+        )
+        return await self.fork(execution_id, request)
 
     async def get(
         self,

@@ -10,6 +10,7 @@ import secrets
 import uuid
 from copy import copy
 from contextlib import aclosing, asynccontextmanager
+from functools import partial
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from linktools.types import MISSING, MissingType
@@ -20,7 +21,7 @@ from ...core.defaults import DEFAULTS
 from ...core import (AuthorizationPolicy, CorrelationData, ExecutionContext, PrincipalKind, PromptLimits, ToolEffects,
     TenantAuthorizationPolicy, canonical_sha256, overlay_correlation, principal_identity_payload, validate_idempotency_key, validate_tenant_id)
 from ...persistence import Persistence, PersistenceDomain, PersistenceStorage
-from ...observe import MetricRecorderProvider, MetricsControl, MetricFlushResult, MetricRecorderStatus
+from ...observe import MetricRecorderProvider, MetricsControl, MetricFlushResult
 from ...storage import StorageRetentionMode
 from ...task import (
     DefaultTaskGraphService,
@@ -35,7 +36,7 @@ from ...execution.events import DefaultEventService
 from ...execution.tree import ExecutionTreeBroker, ExecutionTreeStreamer
 from ...execution.coordinator import ExecutionStreamCoordinator
 from ...inputs import ExecutionInputMaterializer
-from ...observe.service import MetricsService, disabled_metric_status
+from ...observe.service import MetricsService
 from ...persistence.objects import ObjectKeyFactory
 from ._runner import TaskNodeExecutor
 from ...inputs import TaskGraphBindingCaptureStore
@@ -206,9 +207,11 @@ class TaskEngine(Generic[AppT]):
             observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
         self._metrics = None if metrics is None else MetricsService(metrics)
-        if self._metrics is not None:
+        if self._metrics is None:
+            self._metrics_control = MetricsControl.disabled()
+        else:
             self._metrics.configure_runtime_dimensions(self._context.metric_dimensions)
-        self._metrics_control = MetricsControl(self._metric_status, self._flush_metrics)
+            self._metrics_control = MetricsControl(self._metrics.status, partial(self._flush_metrics, self._metrics))
         self._graph_service = DefaultTaskGraphService(
             persistence.task, self._authorization, self._launcher,
             local_waiter=self._launcher, preflight=self._task_node_runtime,
@@ -232,17 +235,12 @@ class TaskEngine(Generic[AppT]):
     def metrics(self) -> MetricsControl:
         return self._metrics_control
 
-    def _metric_status(self) -> MetricRecorderStatus:
-        return disabled_metric_status() if self._metrics is None else self._metrics.status()
-
-    async def _flush_metrics(self, *, timeout_seconds: float = 5.0) -> MetricFlushResult:
-        if self._metrics is None:
-            return MetricFlushResult(True, self._metric_status())
+    async def _flush_metrics(self, recorder: MetricsService, *, timeout_seconds: float) -> MetricFlushResult:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout_seconds
         if not await self._graph_service.flush_metric_projector(timeout_seconds=timeout_seconds):
-            return MetricFlushResult(False, self._metric_status())
-        return await self._metrics.flush(timeout_seconds=max(0.0, deadline - loop.time()))
+            return MetricFlushResult(False, recorder.status())
+        return await recorder.flush(timeout_seconds=max(0.0, deadline - loop.time()))
 
     def _bind_agent_task(self, task: Task[AppT]) -> Task[AppT]:
         return AgentTaskRunner.from_task(

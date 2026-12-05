@@ -58,7 +58,7 @@ async def test_metrics_writes_and_flush_do_not_publish_pending_trace():
         archive = store.read_store(PersistenceDomain.TRACE)
         await _observe(store, 1)
         assert await archive.list_events(agent_run_id="run") == []
-        assert await runtime._metric_control.try_record(_observation("metric"))
+        assert await runtime._agent_lifecycle.metric_buffer.try_record(_observation("metric"))
         assert await metrics.get_observation("metric") is not None
         assert (await runtime.metrics.flush()).completed
         assert await archive.list_events(agent_run_id="run") == []
@@ -84,8 +84,8 @@ async def test_shared_metrics_does_not_share_trace_pressure_across_runtimes():
         second_store = await _prepare_trace(second, policy)
         await _observe(first_store, 1)
         await _observe(second_store, 1)
-        assert await first._metric_control.try_record(_observation("first"))
-        assert await second._metric_control.try_record(_observation("second"))
+        assert await first._agent_lifecycle.metric_buffer.try_record(_observation("first"))
+        assert await second._agent_lifecycle.metric_buffer.try_record(_observation("second"))
         assert await metrics.get_observation("first") is not None
         assert await metrics.get_observation("second") is not None
         assert await first_store.read_store(PersistenceDomain.TRACE).list_events(agent_run_id="run") == []
@@ -107,7 +107,7 @@ async def test_trace_stop_does_not_close_metric_recorder():
         await _observe(store, 1)
         await store.trace_persistence.stop("run")
         assert runtime.metrics.status().accepting
-        assert await runtime._metric_control.try_record(_observation("after-trace-stop"))
+        assert await runtime._agent_lifecycle.metric_buffer.try_record(_observation("after-trace-stop"))
         assert await metrics.get_observation("after-trace-stop") is not None
 
 
@@ -124,7 +124,7 @@ async def test_metric_source_failure_does_not_prevent_trace_flush():
         persistence=persistence, features=model_features(_FeatureModels(), _features(TraceCapability(commit=policy))), metrics=metrics,
     ) as runtime:
         store = await _prepare_trace(runtime, policy)
-        assert not await runtime._metric_control.try_record(_observation("failed"))
+        assert not await runtime._agent_lifecycle.metric_buffer.try_record(_observation("failed"))
         await _observe(store, 1)
         await _observe(store, 2)
         await _wait_for(lambda: store.read_store(PersistenceDomain.TRACE).list_events(agent_run_id="run"))

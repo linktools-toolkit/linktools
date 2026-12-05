@@ -3,10 +3,7 @@
 """Public Runtime composition boundary and runtime-bound convenience behavior."""
 
 import asyncio
-import secrets
-from builtins import ExceptionGroup
 from dataclasses import replace
-from functools import partial
 from types import MappingProxyType
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Generic, Protocol, TypedDict, TypeVar, overload
@@ -27,12 +24,10 @@ from ..execution.handle import ExecutionBinding
 from ..execution.tree import ExecutionTreeStreamer
 from ..core.defaults import DEFAULTS
 from ..core import (
-    RunBudget,
     CorrelationData,
     JsonValue,
     Principal,
     PrincipalKind,
-    normalize_correlation,
     AuthorizationPolicy,
     TenantAuthorizationPolicy,
     validate_persistence_namespace,
@@ -47,11 +42,7 @@ if TYPE_CHECKING:
     from ._regenerable_turn import _RegenerableTurnRunner
     from ..inputs import InputCaptures
     from ..history import History
-    from ..asset import AssetStoreReader
     from ..capability import AssetCapability
-    from ..evaluation.engine import Evaluations
-    from ..task import Task, TaskExpander
-    from ..task.engine import TaskEngine
     from ._factory import _AgentLifecycle
     from ._native_session import _NativeTurnRead
 from .agent_execution import AgentExecutionPort
@@ -61,11 +52,7 @@ from ._agent_binding_resolver import _AgentBindingResolver
 from ..observe.stream import ObservationSession, await_stream_cleanup, validate_timeout
 from ._domains import RuntimeAgents, RuntimeExecutions, RuntimeMetrics, RuntimeSessions
 from ..core import ExecutionContext
-from ..model import normalize_input_files
-from ..inputs import CanonicalUserInput
-from ..observe import (MetricRecorderProvider, MetricRecorderStatus, MetricFlushResult, MetricsControl,
-                       RuntimeMetricsStatus)
-from ..observe.service import disabled_metric_status
+from ..observe import MetricRecorderProvider, MetricsControl, RuntimeMetricsStatus
 from ..execution import (
     ExecutionView,
     ApprovalService,
@@ -73,12 +60,9 @@ from ..execution import (
     EventService,
     ExternalService,
     ExecutionService,
-    ForkExecutionRequest,
-    RetryExecutionRequest,
     ExecutionTreeEvent,
 )
-from ..session import CloseSessionRequest, CreateSessionRequest, ForkSessionRequest, SessionView, UpdateSessionRequest
-from ..session import SessionService
+from ..session import SessionService, SessionView
 from ..persistence import Persistence, PersistenceStatus, PersistenceStorage
 from ..persistence.runs import RuntimeAgentRunStore
 from ._composition_domains import RuntimeTasks, RuntimeEvaluations
@@ -88,16 +72,6 @@ _logger = environ.get_logger("ai.runtime")
 AppT = TypeVar("AppT")
 
 
-
-
-class _MetricControl(Protocol):
-    def status(self) -> MetricRecorderStatus: ...
-
-    async def flush(
-        self,
-        *,
-        timeout_seconds: float = 5.0,
-    ) -> MetricFlushResult: ...
 
 
 class _ExecutionTreeStreamer(Protocol):
@@ -130,12 +104,6 @@ class _ExecutionTreeStreamer(Protocol):
         include_descendants: bool = True,
     ) -> AsyncIterator[ExecutionTreeEvent]: ...
 
-
-def _request_correlation(value: "Mapping[str, object] | None") -> CorrelationData:
-    try:
-        return normalize_correlation(value)
-    except (TypeError, ValueError) as error:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
 
 
 
@@ -172,11 +140,9 @@ class Runtime(Generic[AppT]):
         self._context = ExecutionContext(None) if context is None else context
         self._features = features
         self._feature_source: RuntimeFeaturesSource[AppT] | None = None
-        self._defaults: Mapping[str, JsonValue] = MappingProxyType({})
         self._observation_close_timeout_seconds = DEFAULTS["stream"]["close_timeout_seconds"]
-        self._asset_sources: Mapping[str, "AssetStoreReader"] = MappingProxyType({})
         self._owned_assets: AssetCapability[AppT] | None = None
-        self._metrics_dataset = metrics
+        self._metric_provider = metrics
         self._authorization = TenantAuthorizationPolicy(self._tenant_id) if authorization is None else authorization
         self._default_principal = Principal("runtime", self._tenant_id, PrincipalKind.LOCAL_TRUSTED.value)
         self._entered = False
@@ -188,18 +154,19 @@ class Runtime(Generic[AppT]):
         self._close_lock = asyncio.Lock()
         self._close_task: asyncio.Task[None] | None = None
         self._close_coordinator: _RuntimeCloseCoordinator | None = None
-        self._settled_evaluation_errors: list[Exception] = []
         self._agent_lifecycle: _AgentLifecycle | None = None
         self._close_callback: Callable[[], Awaitable[None]] | None = None
         self._handoff_callback: Callable[[], Awaitable[None]] | None = None
-        self._metric_control: _MetricControl | None = None
-        self._agent_metric_control = MetricsControl(self._metric_status, self._flush_metrics)
+        self._agent_metric_control: MetricsControl | None = None
         self._observation_sessions: set[ObservationSession] = set()
-        self._task_engines: dict[TaskEngine[AppT], None] = {}
-        self._evaluations: dict[Evaluations, None] = {}
         self.agents = RuntimeAgents(self._get_agent, self._restore_agent)
-        self.tasks = RuntimeTasks(self._bind_tasks)
-        self.evaluations = RuntimeEvaluations(self._bind_evaluations)
+        self.tasks = RuntimeTasks(
+            persistence=persistence, context=self.context, authorization=self._authorization,
+            metrics=metrics, lifecycle_lock=self._close_lock, ensure_open=self._ensure_open,
+        )
+        self.evaluations = RuntimeEvaluations[AppT](
+            lifecycle_lock=self._close_lock, ensure_open=self._ensure_open,
+        )
         self.metrics = RuntimeMetrics(self._metric_controls)
 
     @classmethod
@@ -277,19 +244,19 @@ class Runtime(Generic[AppT]):
                     self._agent_lifecycle = _AgentLifecycle()
                     components = await compose_runtime_components(
                         persistence=self._state, app=self.app, features=self._feature_source,
-                        metrics=self._metrics_dataset, authorization=self._authorization,
+                        metrics=self._metric_provider, authorization=self._authorization,
                         lifecycle=self._agent_lifecycle,
-                        wake_graph=self._wake_owned_graph,
+                        wake_graph=self.tasks._wake, metric_dimensions=self.context.metric_dimensions,
                     )
-                    self._asset_sources = MappingProxyType(dict(components.asset_sources))
-                    self._defaults = components.defaults
-                    stream = self._defaults.get("stream", {})
+                    stream = components.defaults.get("stream", {})
                     assert isinstance(stream, dict)
                     close_timeout = stream.get("close_timeout_seconds", DEFAULTS["stream"]["close_timeout_seconds"])
                     validate_timeout(close_timeout, positive=True)
                     self._observation_close_timeout_seconds = float(close_timeout)
-                    if components.metric_control is not None:
-                        components.metric_control.configure_runtime_dimensions(self.context.metric_dimensions)
+                    self.tasks._configure(
+                        asset_sources=components.asset_sources, defaults=components.defaults,
+                        observation_close_timeout_seconds=self._observation_close_timeout_seconds,
+                    )
                     self._bind_agent_components(
                         components.catalog, components.compiler, components.execution,
                         components.session, components.approval, components.external,
@@ -323,54 +290,9 @@ class Runtime(Generic[AppT]):
                 raise exc from cleanup_error
             raise
 
-    async def _wake_owned_graph(self, graph_id: str, tenant_id: str) -> None:
-        for engine in tuple(self._task_engines):
-            if await engine.wake_owned_graph(graph_id, tenant_id=tenant_id):
-                return
-
-    async def _bind_tasks(self, *definitions: "Task[AppT, object] | TaskExpander") -> "TaskEngine[AppT]":
-        from ..task.engine import TaskEngine
-
-        async with self._close_lock:
-            self._ensure_open()
-            defaults = self._defaults.get("task", {})
-            assert isinstance(defaults, dict)
-            engine = TaskEngine(
-                *definitions, persistence=self._state, context=self.context,
-                authorization=self._authorization, metrics=self._metrics_dataset,
-                asset_sources=self._asset_sources, observation_close_timeout_seconds=self._observation_close_timeout_seconds,
-                model_refresh_interval_seconds=defaults.get(
-                    "model_refresh_interval_seconds", DEFAULTS["task"]["model_refresh_interval_seconds"],
-                ),
-                stream_reconnect_attempts=defaults.get(
-                    "stream_reconnect_attempts", DEFAULTS["task"]["stream_reconnect_attempts"],
-                ),
-            )
-            self._task_engines[engine] = None
-            engine.add_close_callback(self._release_task_engine)
-            return engine
-
-    async def _bind_evaluations(
-        self, engine: "TaskEngine[AppT]", *, assets: Sequence["AssetStoreReader"] = (),
-    ) -> "Evaluations":
-        from ..evaluation.engine import Evaluations
-
-        async with self._close_lock:
-            self._ensure_open()
-            evaluations = await Evaluations.create(engine, assets=assets)
-            self._evaluations[evaluations] = None
-            evaluations.add_close_callback(self._release_evaluations)
-            return evaluations
-
-    def _release_task_engine(self, engine: "TaskEngine[AppT]") -> None:
-        self._task_engines.pop(engine, None)
-
-    def _release_evaluations(self, evaluations: "Evaluations") -> None:
-        self._evaluations.pop(evaluations, None)
-
     def _metric_controls(self) -> tuple[MetricsControl, ...]:
-        controls = (() if not self._agent_ready else (self._agent_metric_control,))
-        return (*controls, *(engine.metrics for engine in self._task_engines))
+        agent = self._agent_metric_control
+        return (*(() if agent is None else (agent,)), *self.tasks._metric_controls())
 
     def _require_agents(self) -> None:
         if not self._agent_ready:
@@ -395,7 +317,7 @@ class Runtime(Generic[AppT]):
         close_callback: "Callable[[], Awaitable[None]] | None" = None,
         handoff_callback: "Callable[[], Awaitable[None]] | None" = None,
         tree_streamer: "_ExecutionTreeStreamer | None" = None,
-        metric_control: "_MetricControl | None" = None,
+        metric_control: MetricsControl | None = None,
         _binding_resolver: "_AgentBindingResolver | None" = None,
         input_captures: "InputCaptures | None" = None,
         memory_scope: str | None = None,
@@ -443,7 +365,7 @@ class Runtime(Generic[AppT]):
         self._close_callback = close_callback
         self._handoff_callback = handoff_callback
         self._tree_streamer = tree_streamer
-        self._metric_control = metric_control
+        self._agent_metric_control = metric_control if metric_control is not None else MetricsControl.disabled()
         self._binding_resolver = _binding_resolver
         self._state = persistence
         self._run_store = run_store
@@ -453,7 +375,7 @@ class Runtime(Generic[AppT]):
             release_observation=self._release_observation,
             capture_tree=self._capture_execution_tree, replay_tree=self._replay_execution_tree,
             history=history, list_events=None if history is None else history.list_execution_events,
-            retry=self._retry_execution, fork=self._fork_execution,
+            retry=self._executions._retry_execution, fork=self._executions._fork_execution,
             share_tree_capture=type(tree_streamer) is ExecutionTreeStreamer,
             observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
@@ -578,21 +500,6 @@ class Runtime(Generic[AppT]):
     @property
     def correlation(self) -> CorrelationData:
         return self._context.correlation
-
-    def _metric_status(self) -> MetricRecorderStatus:
-        control = self._metric_control
-        return disabled_metric_status() if control is None else control.status()
-
-    async def _flush_metrics(
-        self,
-        *,
-        timeout_seconds: float,
-    ) -> MetricFlushResult:
-        self._ensure_open()
-        control = self._metric_control
-        if control is None:
-            return MetricFlushResult(True, disabled_metric_status())
-        return await control.flush(timeout_seconds=timeout_seconds)
 
     def _get_agent(self, agent_id: str = "default") -> "Agent[AppT]":
         self._ensure_open()
@@ -740,147 +647,6 @@ class Runtime(Generic[AppT]):
             observed_binding=observed_binding,
         )
 
-    async def _retry_execution(
-        self,
-        execution_id: str,
-        user_prompt: CanonicalUserInput,
-        *,
-        files: Sequence[str],
-        principal: Principal,
-        idempotency_key: "str | None",
-        correlation: "Mapping[str, object] | None" = None,
-    ) -> "Execution[AppT]":
-        self._ensure_open()
-        request = RetryExecutionRequest(
-            user_prompt=user_prompt,
-            principal=principal,
-            idempotency_key=secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-            correlation=_request_correlation(correlation),
-            files=normalize_input_files(files),
-        )
-        return await self.executions.retry(execution_id, request)
-
-    async def _fork_execution(
-        self,
-        execution_id: str,
-        user_prompt: CanonicalUserInput,
-        *,
-        files: Sequence[str],
-        budget: RunBudget | None = None,
-        principal: Principal,
-        idempotency_key: "str | None",
-        correlation: "Mapping[str, object] | None" = None,
-    ) -> "Execution[AppT]":
-        self._ensure_open()
-        request = ForkExecutionRequest(
-            user_prompt=user_prompt,
-            principal=principal,
-            idempotency_key=secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-            correlation=_request_correlation(correlation),
-            files=normalize_input_files(files),
-            budget=budget,
-        )
-        return await self.executions.fork(execution_id, request)
-
-    async def _create_session_for_agent(
-        self,
-        agent_id: str,
-        session_id: str,
-        *,
-        principal: "Principal | None",
-        cwd: "str | None",
-        metadata: "Mapping[str, JsonValue] | None",
-        idempotency_key: "str | None",
-    ) -> Session[AppT]:
-        resolved_principal = self._resolve_principal(principal)
-        validate_agent_id(agent_id)
-        values = dict(metadata or {})
-        if any(key.startswith("linktools.ai.") for key in values):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        return await self.sessions.create(
-            agent_id,
-            CreateSessionRequest(
-                resolved_principal,
-                session_id,
-                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-                cwd,
-                values,
-            ),
-        )
-
-    async def _fork_session(
-        self,
-        agent_id: str,
-        session_id: str,
-        new_session_id: str,
-        *,
-        principal: "Principal | None",
-        idempotency_key: "str | None",
-        cwd: "str | None",
-    ) -> None:
-        resolved_principal = self._resolve_principal(principal)
-        await self.sessions.fork(
-            agent_id,
-            session_id,
-            ForkSessionRequest(
-                resolved_principal,
-                new_session_id,
-                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-                cwd,
-            ),
-        )
-
-    async def _update_session(
-        self,
-        agent_id: str,
-        session_id: str,
-        *,
-        expected_revision: int,
-        metadata: Mapping[str, JsonValue],
-        principal: "Principal | None",
-        idempotency_key: "str | None",
-        cwd: "str | None",
-    ) -> SessionView:
-        resolved_principal = self._resolve_principal(principal)
-        return await self.sessions.update(
-            agent_id,
-            session_id,
-            UpdateSessionRequest(
-                resolved_principal,
-                expected_revision,
-                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-                metadata,
-                cwd,
-            ),
-        )
-
-    async def _close_session(
-        self,
-        session_id: str,
-        *,
-        principal: "Principal | None",
-        idempotency_key: "str | None",
-        force: bool,
-        wait_timeout_seconds: int,
-    ) -> SessionView:
-        resolved_principal = self._resolve_principal(principal)
-        return await self.sessions.close(
-            session_id,
-            CloseSessionRequest(
-                resolved_principal,
-                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
-                force,
-                wait_timeout_seconds,
-            ),
-        )
-
-
-
-
-
-
-
-
     def _ensure_open(self) -> None:
         if not self._ready or self._closed or self._closing or not self._state.ready:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=False)
@@ -918,12 +684,10 @@ class Runtime(Generic[AppT]):
                     if self._handoff_callback is None:
                         raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING,
                             safe_details={"capability": "durable_runtime_handoff"})
-                    for domain in self._evaluations:
-                        domain.preflight_handoff()
+                    self.evaluations._preflight_handoff()
                     self._execution_service.preflight_handoff()
                     self._handoff_requested = True
-                for domain in self._evaluations:
-                    domain.stop_admission()
+                self.evaluations._stop_admission()
                 self._closing = True
                 for session in tuple(self._observation_sessions):
                     session.stop()
@@ -981,8 +745,8 @@ class Runtime(Generic[AppT]):
     async def _cleanup(self) -> None:
         if self._close_coordinator is None:
             actions: list[Callable[[], Awaitable[None]]] = [
-                *(partial(self._close_evaluation, domain) for domain in reversed(self._evaluations)),
-                *(engine.close for engine in reversed(self._task_engines)),
+                self.evaluations._close,
+                self.tasks._close,
                 self._close_agent,
             ]
             if self._owned_assets is not None:
@@ -998,21 +762,7 @@ class Runtime(Generic[AppT]):
             self._closed = True
             self._ready = False
             _logger.info("runtime close completed: tenant=%s", self.tenant_id)
-        errors, self._settled_evaluation_errors = self._settled_evaluation_errors, []
-        if len(errors) == 1:
-            raise errors[0]
-        if errors:
-            raise ExceptionGroup("Evaluation cleanup failed", errors)
-
-    async def _close_evaluation(self, evaluation: "Evaluations") -> None:
-        try:
-            await evaluation.close()
-        except Exception as error:
-            if not evaluation.closed:
-                raise
-            # A consumed scope error cannot be retried. Its Task and Persistence
-            # dependencies must still close in order before surfacing the error.
-            self._settled_evaluation_errors.append(error)
+        self.evaluations._report_close_errors()
 
     async def _close_agent(self) -> None:
         sessions = tuple(self._observation_sessions)

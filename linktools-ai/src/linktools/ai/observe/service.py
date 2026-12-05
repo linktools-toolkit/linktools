@@ -50,10 +50,6 @@ _FRAMEWORK_CORRELATION_KEYS = frozenset(
 )
 
 
-def disabled_metric_status() -> MetricRecorderStatus:
-    return MetricRecorderStatus(False, False, 0, 0, 0, 0, 0, 0)
-
-
 def metric_correlation(
     correlation: CorrelationData | Mapping[str, object] | None,
     **system: str | int | None,
@@ -480,4 +476,4 @@ async def _try_record(
         return False
 
 
-__all__ = ['MetricsService', 'disabled_metric_status', 'metric_correlation', 'bind_metric_execution_context', 'release_metric_execution_context', 'capture_execution_terminal', 'record_metric_observation', 'record_storage_operation']
+__all__ = ['MetricsService', 'metric_correlation', 'bind_metric_execution_context', 'release_metric_execution_context', 'capture_execution_terminal', 'record_metric_observation', 'record_storage_operation']
