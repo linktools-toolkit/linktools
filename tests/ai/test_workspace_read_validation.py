@@ -219,3 +219,62 @@ def test_authorization_precedes_validator_and_page_budget_is_unchanged(tmp_path:
             await baseline.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,field,value,reason", [
+    ("search_files", "pattern", "(SYNTHETIC_SECRET", "invalid regular expression"),
+    ("search_files", "include_glob", "/SYNTHETIC_SECRET", "invalid relative glob"),
+    ("list_files", "include_glob", "/SYNTHETIC_SECRET", "invalid relative glob"),
+])
+async def test_real_runtime_search_and_listing_identify_invalid_filter(
+    tmp_path: Path, name: str, field: str, value: str, reason: str,
+) -> None:
+    import json
+    from pydantic_ai.messages import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from linktools.ai.capability import FileSystemCapability
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import Runtime, RuntimeFeatures
+    from linktools.ai.workspace import Workspace
+    from ._runtime_test_helpers import _Models
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "source.txt").write_text("needle\n", encoding="utf-8")
+    calls = 0
+
+    async def model(messages, info):
+        nonlocal calls
+        calls += 1
+        args = {"pattern": "needle"} if name == "search_files" else {}
+        if calls == 1:
+            schema = next(tool.parameters_json_schema for tool in info.function_tools if tool.name == name)
+            assert schema.get("required", []) == (["pattern"] if name == "search_files" else [])
+            assert schema["properties"][field]["description"]
+        else:
+            results = [part.content for message in messages for part in message.parts
+                       if isinstance(part, ToolReturnPart) and part.tool_name == name]
+            if calls == 2:
+                assert "source.txt" in results[-1]
+                args[field] = value
+            elif calls == 3:
+                receipt = results[-1]
+                assert receipt.startswith(f"{field}: ")
+                assert reason in receipt
+                assert "retry" in receipt
+                assert "SYNTHETIC_SECRET" not in receipt
+            else:
+                assert "source.txt" in results[-1]
+                yield "checked"
+                return
+        yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f"call-{calls}")}
+
+    features = RuntimeFeatures("file-filters", defaults={"execution": {"retain_history": True}})
+    features.capability(FileSystemCapability(Workspace.load(root)))
+    features.model("default", _Models(FunctionModel(stream_function=model)))
+    features.agent("default", allow_tools=(name,), allow_skills=(), allow_subagents=())
+    async with Runtime.open("file-filters", features=features, storage=PersistenceStorage.from_root(tmp_path / "state")) as runtime:
+        execution = await runtime.agents.get().run("Find the requested source.", timeout_seconds=10)
+        assert str(execution.result.status) == "SUCCEEDED", execution.result
+        assert calls == 4

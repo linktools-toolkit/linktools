@@ -464,9 +464,9 @@ class _FileSystemToolSurface:
         """Search text and report matching lines and coverage limits.
 
         Args:
-            pattern: Regex to match text lines.
-            path: Workspace-relative search directory.
-            include_glob: Optional relative glob; "*" stays local, "**" spans directories.
+            pattern: Nonempty Python regex matched against each text line.
+            path: Workspace-relative file or directory; "." searches the root.
+            include_glob: Glob relative to the search path; omit for no filter.
         """
         return await self._call(
             self._require_backend().search_text(
@@ -662,6 +662,16 @@ def _filesystem_tool(
 
 
 _FILE_REASON_MESSAGES = {
+    'invalid_search_glob': (
+        'include_glob: invalid relative glob. Use a relative POSIX glob without "..", '
+        'such as "*.txt", or omit it and retry.'
+    ),
+    'invalid_search_pattern': (
+        'pattern: empty, too long, or contains a NUL character. Use a short nonempty regex without NUL and retry.'
+    ),
+    'invalid_search_regex': (
+        'pattern: invalid regular expression. Fix the regex syntax or escape literal metacharacters and retry.'
+    ),
     'model_input_not_supported': 'This model route explicitly does not support this file type. Choose a compatible route or an authorized conversion.',
     'input_encoding_not_supported': 'The current provider endpoint cannot encode this input. Use a supported transport or an authorized conversion.',
     'model_input_mime_type_unknown': 'The input has no known media type. Provide a recognized file type or explicitly convert it with an authorized tool.',
