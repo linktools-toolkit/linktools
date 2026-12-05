@@ -725,9 +725,10 @@ class SqlSessionTurnReader:
         async with self._context.read_connection("session.read") as connection:
             return (await connection.execute(self._turns.select().filter_by(**self._turn_values(key)))).mappings().one_or_none()
 
-    async def _linked_graph_turn(
+    async def linked_graph_turn(
         self, execution_id: str, *, transaction: StateTransaction | None = None,
     ) -> tuple[SessionTurnKey, int] | None:
+        """Read the canonical turn key and generation recorded for a Graph execution."""
         from sqlalchemy import select
 
         if not 1 <= len(execution_id.encode("utf-8")) <= NATIVE_TURN_ID_MAX_BYTES:
@@ -2075,6 +2076,16 @@ class SqlSessionTurns(SqlSessionTurnReader):
     @property
     def transcript_state_store(self) -> StateStore | None:
         return None if self._transcript_write_binding is None else self._transcript_write_binding[0]
+
+    def shares_transcript_checkpoint(self, step_store: SqlStepStore, state: StateStore) -> bool:
+        """Check whether the bound transcript writer joins this checkpoint and state."""
+        binding = self._transcript_write_binding
+        if binding is None:
+            return False
+        store, _, native = binding
+        return (native.storage_context.engine is step_store.storage_context.engine
+                and native.store_key == step_store.store_key
+                and store.storage_group is state.storage_group)
 
     async def with_claimed_subagent_parent(
         self, key: SessionTurnKey, *, generation: int, tools: ToolRepositoryImpl,

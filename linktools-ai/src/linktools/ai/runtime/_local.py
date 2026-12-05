@@ -2404,6 +2404,14 @@ class LocalExecutionBackend:
             attachments=() if stored is None else stored_input_attachment_views(stored),
         )
 
+    async def queue_parked_graph_turn(
+        self, record: ExecutionRecord, *, graph: GraphDeferredWait, graph_id: str, node_id: str,
+    ) -> bool:
+        """Settle the parked frontier and queue its Task node in one transaction."""
+        return await self._runtime_commands.mark_parked_graph_deferred_ready(
+            record, graph=graph, graph_id=graph_id, node_id=node_id,
+        )
+
     async def _recover_undispatched_attached_graph(
         self, execution: ExecutionRecord, *, runner: "_RegenerableTurnRunner",
         authorization: "AuthorizationPolicy", task_repository: "TaskRepository",
@@ -2416,7 +2424,7 @@ class LocalExecutionBackend:
         if execution.session_id is not None or not execution.requires_task_invocation_capture:
             return None
         turns = runner._store
-        linked = await turns._linked_graph_turn(execution.execution_id)
+        linked = await turns.linked_graph_turn(execution.execution_id)
         if linked is None:
             return None
         key, generation = linked
@@ -2576,18 +2584,14 @@ class LocalExecutionBackend:
         )
 
     def _require_attached_graph_step_source(self, execution: ExecutionRecord, turns: "SqlSessionTurns") -> SqlStepStore:
-        binding = turns._transcript_write_binding
-        if (not isinstance(self._run_store, RuntimeAgentRunStore) or binding is None
-                or execution.durable_trace and not self._run_store._shares_graph_step_projection()):
+        if (not isinstance(self._run_store, RuntimeAgentRunStore) or turns.transcript_state_store is None
+                or execution.durable_trace and not self._run_store.can_join_graph_step_projection()):
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-        store, _, transcript_source = binding
         native = self._run_store.step_store
         state = self._execution.executions.state_store
         if (not isinstance(native, SqlStepStore) or native.backup_source is None
                 or execution.native_step_source != native.backup_source
-                or transcript_source.storage_context.engine is not native.storage_context.engine
-                or transcript_source.store_key != native.store_key
-                or store.storage_group is not state.storage_group):
+                or not turns.shares_transcript_checkpoint(native, state)):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
         return native

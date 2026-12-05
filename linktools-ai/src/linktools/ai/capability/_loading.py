@@ -25,7 +25,7 @@ from ..spec import (
 )
 from ..storage import StorageRevision
 from ._contribution import CapabilityContribution
-from ._skill import SkillDefinition
+from ._skill_source import SkillDefinition
 
 AppT = TypeVar("AppT")
 

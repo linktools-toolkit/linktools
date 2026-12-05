@@ -15,7 +15,7 @@ from ..agent import AgentBindingContract, AgentInputCaptureRef
 from ..asset import AssetStoreReader, AssetVersionRef
 from ..core import (
     AuthorizationAction, AuthorizationPolicy, ImmutableJsonMapping, JsonValue,
-    Principal, ResourceKind, ResourceRef, TaskStatus, WorkspaceFileInput,
+    Principal, ResourceKind, ResourceRef, TERMINAL_TASK_STATUSES, TaskStatus, WorkspaceFileInput,
     canonical_sha256, deterministic_id, validate_idempotency_key, principal_identity_payload, validate_page_limit,
 )
 from ..errors import AIError, ErrorCode
@@ -976,7 +976,7 @@ class InputCaptures:
         if state is None:
             raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         if request.mode == "materialized_graph":
-            if state.status not in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED}:
+            if state.status not in TERMINAL_TASK_STATUSES:
                 raise AIError(ErrorCode.TASK_NOT_READY)
             nodes = state.nodes
         else:

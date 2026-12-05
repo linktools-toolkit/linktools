@@ -34,6 +34,8 @@ _ENTRY_POINTS = [
     pytest.param(lambda s, p: s.resolve_effect(_GRAPH_ID, "node", TaskEffectResolutionRequest(
         p, 1, TaskEffectResolution("unknown"), "resolve")),
                  AuthorizationAction.TASK_RUN, id="resolve_effect"),
+    pytest.param(lambda s, p: s.inspect_state(_GRAPH_ID, principal=p, require_existing=True),
+                 AuthorizationAction.TASK_READ, id="inspect_state_required"),
     pytest.param(lambda s, p: s.inspect(_GRAPH_ID, principal=p),
                  AuthorizationAction.TASK_READ, id="inspect"),
     pytest.param(lambda s, p: s.state(_GRAPH_ID, principal=p),
@@ -234,3 +236,48 @@ async def test_inspect_state_projects_metadata_without_returning_inputs() -> Non
         ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),
         ("state", _GRAPH_ID, "tenant"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_required_inspection_reports_a_graph_lost_during_authorization() -> None:
+    from linktools.ai.task import TaskGraphInspection
+
+    events = []
+    awaiting_authorization = asyncio.Event()
+    resume_authorization = asyncio.Event()
+    state: TaskGraphInspection | None = TaskGraphInspection(_GRAPH_ID, TaskStatus.PENDING, (), 0)
+
+    class Graphs(_Headers):
+        async def inspect_graph_state(self, graph_id: str, *, tenant_id: str) -> TaskGraphInspection | None:
+            events.append(("state", graph_id, tenant_id))
+            return state
+
+    class Authorization(_Authorization):
+        async def authorize(
+            self, principal: Principal, action: AuthorizationAction, resource: ResourceRef,
+        ) -> None:
+            await super().authorize(principal, action, resource)
+            awaiting_authorization.set()
+            await resume_authorization.wait()
+
+    service = DefaultTaskGraphService(
+        SimpleNamespace(tasks=Graphs(_HEADER, events)), Authorization(events, None),
+    )
+    read = asyncio.create_task(service.inspect_state(_GRAPH_ID, principal=_PRINCIPAL, require_existing=True))
+    try:
+        await asyncio.wait_for(awaiting_authorization.wait(), 1)
+        assert events == [
+            ("header", _GRAPH_ID, "tenant"),
+            ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),
+        ]
+        state = None
+        resume_authorization.set()
+        with pytest.raises(AIError) as caught:
+            await asyncio.wait_for(read, 1)
+        assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert events[-1] == ("state", _GRAPH_ID, "tenant")
+    finally:
+        if not read.done():
+            read.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await read

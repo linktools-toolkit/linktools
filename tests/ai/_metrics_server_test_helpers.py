@@ -86,13 +86,20 @@ def _server_process(name: str) -> Iterator[tuple[str, list[str]]]:
                 )
                 try:
                     deadline = time.monotonic() + 30
-                    while True:
-                        ready = subprocess.run(command, input="SELECT 1;", capture_output=True, text=True, timeout=3)
+                    while (remaining := deadline - time.monotonic()) > 0 and process.poll() is None:
+                        try:
+                            ready = subprocess.run(
+                                command, input="SELECT 1;", capture_output=True, text=True, timeout=min(3, remaining),
+                            )
+                        except subprocess.TimeoutExpired:
+                            continue
                         if ready.returncode == 0:
                             break
-                        if process.poll() is not None or time.monotonic() >= deadline:
-                            pytest.fail((root / "server.log").read_text())
-                        time.sleep(0.1)
+                        time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+                    else:
+                        logs = (root / "server.log", root / "server-output.log")
+                        diagnostics = "\n".join(log.read_text() for log in logs if log.is_file())
+                        pytest.fail(f"MySQL did not become ready.\n{diagnostics}")
                     yield name, [*command, "mysql"]
                 finally:
                     process.terminate()

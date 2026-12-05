@@ -7,7 +7,7 @@ import math
 from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Protocol, cast, runtime_checkable
+from typing import Literal, Protocol, cast, runtime_checkable
 
 from linktools.core import environ
 
@@ -24,6 +24,7 @@ from ..core import (
     Principal,
     ResourceKind,
     ResourceRef,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_sha256,
     principal_identity_payload,
@@ -1759,8 +1760,33 @@ class DefaultTaskGraphService(TaskGraphService):
         graph_id: str,
         *,
         principal: Principal,
+        require_existing: bool = False,
+    ) -> TaskGraphInspection | None:
+        return await self._inspect_state(
+            graph_id, principal=principal, missing="deny" if require_existing else "authorize",
+        )
+
+    async def inspect_published_state(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+    ) -> TaskGraphInspection | None:
+        return await self._inspect_state(graph_id, principal=principal, missing="unpublished")
+
+    async def _inspect_state(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+        missing: Literal["authorize", "deny", "unpublished"],
     ) -> TaskGraphInspection | None:
         header = await self._persistence.tasks.get_header(graph_id, tenant_id=principal.tenant_id)
+        if header is None:
+            if missing == "deny":
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            if missing == "unpublished":
+                return None
         await self._authorization.authorize(
             principal, AuthorizationAction.TASK_READ,
             header if header is not None else ResourceRef(ResourceKind.TASK_GRAPH, graph_id, principal.tenant_id),
@@ -3127,12 +3153,7 @@ def _task_service_failure(
 
 
 def _terminal(status: TaskStatus) -> bool:
-    return status in {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.CANCELLED,
-        TaskStatus.BLOCKED,
-    }
+    return status in TERMINAL_TASK_STATUSES
 
 
 def _observation_boundary(status: TaskStatus) -> bool:

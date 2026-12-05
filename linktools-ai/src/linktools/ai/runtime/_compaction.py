@@ -46,7 +46,7 @@ from ..workspace import validate_workspace_path
 from ._budget import RunBudgetContext
 from ..observe.journal import ModelRequestFact, ModelRequestJournal, await_request_handoff
 from ._harness import SummaryProviderModel, prepare_input_retention
-from ._metric_capability import model_request_error
+from ._model_request_errors import model_request_error
 from ..model import model_input_content, project_model_response_attempts
 from ..model.messages import SummaryPromptPart, binary_content_usage, project_transient_binary_content
 

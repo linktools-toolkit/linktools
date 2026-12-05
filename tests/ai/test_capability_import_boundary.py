@@ -35,3 +35,14 @@ for name in ("TraceCapability", "MemoryCapability", "SessionCapability"):
     assert pickle.loads(pickle.dumps(exports[name])) is exports[name]
 """
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+
+
+def test_skill_declarations_do_not_activate_native_skill_tools() -> None:
+    code = """
+import sys
+from linktools.ai.capability import SkillDefinition
+assert "pydantic_ai" not in sys.modules
+from linktools.ai.capability import SkillCapability
+assert "pydantic_ai" in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)

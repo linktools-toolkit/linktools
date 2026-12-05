@@ -293,16 +293,12 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         if not isinstance(tool_args, dict):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         bridge = self._tool_operations
-        split_approved = None
-        if isinstance(bridge, RuntimeToolOperationBridge) and (
-            bridge._settled_split_resume or bridge._split_approval_ref is not None
-        ):
-            split_approved = bridge._split_approved_operation
-            if (split_approved is None or not ctx.tool_call_approved
-                    or (ctx.tool_call_id, name) != (split_approved.tool_call_id, split_approved.tool_name)
-                    or tool_capability_ref(tool.tool_def) != split_approved.capability_ref):
-                # A later model-proposed call never acquires this approval.
-                raise AIError(ErrorCode.EXECUTION_NOT_READY)
+        split_approved = (
+            bridge.require_split_tool_approval(
+                call_id=ctx.tool_call_id, name=name, tool_def=tool.tool_def, approved=ctx.tool_call_approved,
+            )
+            if isinstance(bridge, RuntimeToolOperationBridge) else None
+        )
         processors = () if self._result_callbacks is None else self._result_callbacks.tool_results(ctx.tool_call_id)
         if not isinstance(tool, _BoundaryTool) or tool.boundary is not self or tool.tool_def.name != name:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)

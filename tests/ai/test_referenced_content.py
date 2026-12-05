@@ -46,7 +46,7 @@ from linktools.ai.model.messages import (
 )
 from linktools.ai.persistence._views import project_session_history_message
 from linktools.ai.model._tool_return_codec import decode_tool_return_content, encode_tool_return_content
-from linktools.ai.runtime._metric_capability import model_request_error
+from linktools.ai.runtime._model_request_errors import model_request_error
 from linktools.ai.storage import StorageEntryRevision
 from linktools.ai.spec import CapabilityRef
 from ._runtime_test_helpers import model_features

@@ -68,6 +68,7 @@ async def test_reselected_provider_capture_includes_final_skill_receipt(
     observation = ModelObservationCapability(
         None, source_namespace="reselection", tenant_id="default", execution_id="execution",
         session_id=None, agent_run_id="run", agent_id="agent", interaction_recorder=recorder,
+        request_wrapped_by=(SkillCapability,),
     )
     skill = SkillCapability((), SkillSourceRegistry(),
                             preload_skills=(SkillDefinition(SkillSpec("guide", "PINNED_RULE")),))

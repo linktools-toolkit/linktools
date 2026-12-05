@@ -170,6 +170,7 @@ class AssetStore:
         self._ready = False
         self._closing = False
         self._closed = False
+        self._exclusive_owner: object | None = None
 
     @property
     def ready(self) -> bool:
@@ -185,6 +186,19 @@ class AssetStore:
         """Return the current effective storage revision."""
         self._ensure_ready()
         return await self._storage.current_revision()
+
+    def claim_ownership(self, owner: object) -> bool:
+        """Claim this store for one lifecycle owner without initializing it."""
+        if self._exclusive_owner is not None:
+            return False
+        self._exclusive_owner = owner
+        return True
+
+    async def close_owned(self, owner: object) -> None:
+        """Close only for the owning declaration; retain ownership on failure."""
+        if self._exclusive_owner is not None and self._exclusive_owner is owner:
+            await self.close()
+            self._exclusive_owner = None
 
     async def initialize(self) -> None:
         """Initialize configured storage backends before serving requests."""

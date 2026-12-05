@@ -7,8 +7,11 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai import Agent, RetryModelRequest
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
+from pydantic_ai.capabilities.abstract import WrapModelRequestHandler
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
+from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.tools import RunContext
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
 from linktools.ai.capability import (
@@ -137,3 +140,44 @@ async def test_standalone_preload_wrapper_validates_nonstream_request_before_pro
     await model.request([message], None, ModelRequestParameters(instruction_parts=None))
     assert delivered == ["PINNED_RULE"]
     assert PRELOAD_SKILL_READS_METADATA_KEY in message.metadata
+
+
+@pytest.mark.asyncio
+async def test_direct_result_with_preloaded_skill_does_not_claim_delivery(tmp_path: Path) -> None:
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "PINNED_RULE"))
+    provider_calls = []
+
+    async def provider(messages, info):
+        provider_calls.append(info)
+        raise AssertionError("a direct result must not invoke the provider")
+
+    class DirectAnswer(AbstractCapability[object]):
+        def get_ordering(self) -> CapabilityOrdering:
+            return CapabilityOrdering(position="innermost")
+
+        async def wrap_model_request(
+            self, ctx: RunContext[object], *, request_context: ModelRequestContext,
+            handler: WrapModelRequestHandler,
+        ) -> ModelResponse:
+            return ModelResponse(parts=[TextPart("direct answer")])
+
+    features = _features(store, provider, allowed=())
+    features.capability(DirectAnswer(), id="direct-answer", scope="agent")
+    try:
+        async with Persistence.open("direct-preload", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as persistence:
+            async with Runtime.open(persistence=persistence, features=features) as runtime:
+                execution = await runtime.agents.get().start("go")
+                result = (await execution.wait(timeout_seconds=15)).result
+                assert result.status is ExecutionStatus.SUCCEEDED, result
+                interaction, = await runtime.history.read_model_interactions(
+                    execution.execution_id, principal=runtime.default_principal,
+                    identities=((1, 1),), include_content=True,
+                )
+                assert interaction.response["parts"][0]["content"] == "direct answer"
+                assert interaction.request == {}
+                assert provider_calls == []
+    finally:
+        await store.close()

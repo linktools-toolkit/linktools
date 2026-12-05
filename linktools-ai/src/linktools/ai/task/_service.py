@@ -57,6 +57,7 @@ class TaskGraphQueryService(Protocol):
         graph_id: str,
         *,
         principal: Principal,
+        require_existing: bool = False,
     ) -> TaskGraphInspection | None: ...
 
     async def inspect(
