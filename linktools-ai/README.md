@@ -1223,6 +1223,18 @@ The fixed prefix is not appended as a new conversation message on each model cal
 
 Subagents are root Agent definitions selected from the current declaration source when their parent is admitted. A root Agent cannot select itself as a Subagent, and the Runtime does not create a second registration system for child Agents.
 
+A Runtime may set `features.subagent_failure_projection` to an async
+`SubagentFailureProjection`. It receives the admitted principal and the exact
+parent execution, invocation, and failed child IDs as a `SubagentFailure`. Read
+only already committed facts for that invocation and return a short, model-safe,
+single-line summary, or `None`. Do not return credentials, links, raw payloads,
+or diagnostic stacks. The Runtime keeps the delegation failed and stores the
+summary in the same tool receipt as its normal failure message. Nothing changes
+on success, cancellation, or for unconfigured Runtime features. Recovery can
+project a confirmed failure if the original receipt is missing; replay of a
+committed receipt never invokes the projector again. If the projection fails,
+the Runtime records the original failure without a summary.
+
 ## 5. Output contracts
 
 The resolved output contract belongs to an execution, not to Session identity.

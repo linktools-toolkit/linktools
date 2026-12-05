@@ -11,7 +11,9 @@ from typing import Protocol, cast
 from linktools.core import environ
 
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
-from ..capability import SubagentCapability, SubagentDelegate
+from ..capability import (
+    SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection, ToolCallFailed,
+)
 from ..core import (
     ExecutionLineageKind,
     ExecutionMode,
@@ -62,12 +64,15 @@ class SubagentDispatcher:
         execution: DefaultExecutionService,
         child_observer: _ChildExecutionObserver | None = None,
         restore_binding: Callable[[AgentBindingContract], Awaitable[AgentBinding]] | None = None,
+        *,
+        failure_projection: SubagentFailureProjection | None = None,
     ) -> None:
         self._catalog = catalog
         self._compiler = compiler
         self._restore_binding = restore_binding
         self._execution = execution
         self._child_observer = child_observer
+        self._failure_projection = failure_projection
         self._detached_tasks: set[asyncio.Task[object]] = set()
         self._background_failures: dict[str, AIError] = {}
 
@@ -205,7 +210,12 @@ class SubagentDispatcher:
             child, key=key, principal=principal, original=original, timeout_seconds=timeout_seconds, reserved=reserved,
         )
         try:
-            return child, self._format_child_result(result, agent_id)
+            return child, await self._format_child_result(
+                result, agent_id, principal=principal, parent_execution_id=key.turn_id,
+                invocation_id=invocation_id,
+            )
+        except ToolCallFailed as error:
+            return child, error.message
         except AIError as error:
             if error.code is not ErrorCode.TOOL_EXECUTION_FAILED:
                 raise
@@ -310,6 +320,7 @@ class SubagentDispatcher:
             parent_execution_id=parent_execution_id,
             principal=principal,
             ref=ref,
+            invocation_id=invocation_id,
             native=_native_parent is not None,
         )
 
@@ -417,6 +428,7 @@ class SubagentDispatcher:
         parent_execution_id: str,
         principal: Principal,
         ref: SubagentRef,
+        invocation_id: str,
         native: bool = False,
     ) -> "dict[str, JsonValue]":
         scope = execution_handoff_scope.get()
@@ -482,10 +494,15 @@ class SubagentDispatcher:
             if scope is not None and waiter is not None:
                 scope.unregister_child_wait(waiter)
         self._background_failures.pop(execution_id, None)
-        return self._format_child_result(result, ref.id)
+        return await self._format_child_result(
+            result, ref.id, principal=principal, parent_execution_id=parent_execution_id,
+            invocation_id=invocation_id,
+        )
 
-    @staticmethod
-    def _format_child_result(result: ExecutionResult, agent_id: str) -> dict[str, JsonValue]:
+    async def _format_child_result(
+        self, result: ExecutionResult, agent_id: str, *, principal: Principal,
+        parent_execution_id: str, invocation_id: str,
+    ) -> dict[str, JsonValue]:
         if result.status is ExecutionStatus.SUCCEEDED:
             return _subagent_result(result)
         if result.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
@@ -498,10 +515,23 @@ class SubagentDispatcher:
             }
             if result.error_code is not None:
                 details["error_code"] = result.error_code
-            raise AIError(
-                ErrorCode.TOOL_EXECUTION_FAILED,
-                safe_details=details,
-            )
+            error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details=details)
+            if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
+                try:
+                    supplement = await self._failure_projection(
+                        SubagentFailure(principal, parent_execution_id, invocation_id, result.execution_id),
+                    )
+                except Exception as projection_error:
+                    _logger.warning(
+                        "subagent failure projection unavailable: exception_type=%s",
+                        type(projection_error).__name__,
+                    )
+                    supplement = None
+                if supplement:
+                    raise ToolCallFailed(SubagentCapability.format_failure(
+                        error, subagent_id=agent_id, supplement=supplement,
+                    )) from error
+            raise error
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "subagent_result", "reason": "unexpected_child_execution_status"},

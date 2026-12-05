@@ -4,6 +4,7 @@
 
 import json
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from pydantic import JsonValue as PydanticJsonValue
@@ -11,11 +12,11 @@ from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
-from ..core import JsonValue, validate_user_prompt
+from ..core import JsonValue, Principal, validate_user_prompt
 from ..errors import AIError, ErrorCode
 from ..spec import SubagentRef
 from ._context import AgentContext
-from ._tool_signal import ToolCallFailed, ToolCallRetry
+from ._tool_signal import ToolCallFailed, ToolCallRetry, _MAX_MESSAGE_LENGTH
 from ._tool_metadata import _registered_preview, tool_metadata
 
 SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
@@ -34,6 +35,24 @@ class SubagentDelegate(Protocol):
         files: tuple[str, ...],
         invocation_id: str,
     ) -> "dict[str, JsonValue]": ...
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentFailure:
+    """The exact authorized invocation whose child has failed."""
+
+    principal: Principal
+    parent_execution_id: str
+    invocation_id: str
+    child_execution_id: str
+
+
+class SubagentFailureProjection(Protocol):
+    """Read confirmed facts of this invocation; never perform effects or return secrets."""
+
+    async def __call__(self, failure: SubagentFailure, /) -> str | None:
+        """Return a short model-safe summary or None when no confirmed facts are available."""
+        ...
 
 
 class SubagentCapability(AbstractCapability[AgentContext[object]]):
@@ -274,7 +293,9 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
 
 
     @classmethod
-    def format_failure(cls, error: AIError, *, subagent_id: str | None) -> str:
+    def format_failure(
+        cls, error: AIError, *, subagent_id: str | None, supplement: str | None = None,
+    ) -> str:
         def diagnostic_value(value: object) -> str | None:
             if not isinstance(value, str) or not value:
                 return None
@@ -312,8 +333,14 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         message = f"{subject} {description} and produced no result."
         if projected:
             message += " Details: " + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + "."
-        return (message + " Do not infer findings or claim completion from this missing result. "
-                "If the task depends on this work, resolve or report the failure.")
+        message += (" Do not infer findings or claim completion from this missing result. "
+                    "If the task depends on this work, resolve or report the failure.")
+        if not cancelled and supplement and supplement.isprintable() and "://" not in supplement:
+            confirmed = f" Confirmed before failure: {supplement}"
+            if len(message) + len(confirmed) <= _MAX_MESSAGE_LENGTH:
+                return message + confirmed
+        return message
 
 
-__all__ = ["SUBAGENT_CAPABILITY_ID", "SubagentCapability", "SubagentDelegate"]
+__all__ = ["SUBAGENT_CAPABILITY_ID", "SubagentCapability", "SubagentDelegate",
+           "SubagentFailure", "SubagentFailureProjection"]

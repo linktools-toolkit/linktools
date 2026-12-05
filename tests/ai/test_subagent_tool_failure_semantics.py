@@ -525,3 +525,15 @@ async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
     assert requests == 3
     delegate.assert_awaited_once()
     assert delegate.await_args.kwargs["files"] == ("notes.txt",)
+
+
+@pytest.mark.parametrize("supplement", (
+    "Read https://private.invalid/?signature=not-for-the-model",
+    "record ID\nprivate stack",
+    "x" * 2049,
+))
+async def test_failed_delegation_keeps_base_feedback_when_supplement_is_unusable(supplement):
+    failure = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details={"status": "FAILED"})
+    assert SubagentCapability.format_failure(
+        failure, subagent_id="child", supplement=supplement,
+    ) == SubagentCapability.format_failure(failure, subagent_id="child")

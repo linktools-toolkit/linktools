@@ -27,7 +27,7 @@ async def _wait(dispatcher: SubagentDispatcher) -> dict:
     return await dispatcher._wait_child(
         "child", parent_execution_id="parent",
         principal=Principal("principal", "tenant", "service"),
-        ref=SubagentRef("agent", "child"),
+        ref=SubagentRef("agent", "child"), invocation_id="call",
     )
 
 
