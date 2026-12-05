@@ -256,6 +256,64 @@ async def test_runtime_cancelled_close_keeps_storage_open_until_metric_sink_sett
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("slow_cleanup", (False, True))
+async def test_owned_metric_close_interrupts_slow_write_but_waits_for_real_exit(
+    monkeypatch: pytest.MonkeyPatch, slow_cleanup: bool,
+) -> None:
+    import asyncio
+
+    from linktools.ai.observe import service as metrics_service
+    from linktools.ai.observe._memory import InMemoryMetricStore
+
+    entered, stopped, release, storage_closed = (asyncio.Event() for _ in range(4))
+
+    class BlockingStore(InMemoryMetricStore):
+        async def put_observations(self, namespace, observations):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+                if slow_cleanup:
+                    await release.wait()
+
+    monkeypatch.setattr(metrics_service, "_CLOSE_GRACE_SECONDS", 0.02)
+    original_close = Persistence._run_close_actions
+
+    async def close_storage(owner) -> None:
+        assert stopped.is_set()
+        if slow_cleanup:
+            assert release.is_set()
+        storage_closed.set()
+        await original_close(owner)
+
+    monkeypatch.setattr(Persistence, "_run_close_actions", close_storage)
+    async with Runtime.open(
+        "scheduled-close-owner", storage=PersistenceStorage.in_memory(),
+        metrics=Metrics.from_store(BlockingStore()), features=RuntimeFeatures("scheduled-close"),
+    ) as runtime:
+        runtime._metric_control.schedule(Observation(
+            version=1, observation_id="close-inflight", kind="test.metric",
+            occurred_at=datetime.now(timezone.utc), source_namespace="scheduled-close-owner",
+            tenant_id="default", status="SUCCEEDED", error_code=None,
+            correlation={}, dimensions={}, measurements=(),
+        ))
+        await asyncio.wait_for(entered.wait(), 1)
+        close = asyncio.create_task(runtime.close())
+        try:
+            await asyncio.wait_for(stopped.wait(), 1)
+            if slow_cleanup:
+                assert not close.done()
+                assert not storage_closed.is_set()
+        finally:
+            release.set()
+            await asyncio.wait_for(asyncio.shield(close), 1)
+    assert storage_closed.is_set()
+    assert runtime.metrics.status().pending == 0
+    assert runtime.metrics.status().unconfirmed == 1
+
+
+@pytest.mark.asyncio
 async def test_metrics_resources_do_not_enter_captured_agent_binding_identity() -> None:
     from linktools.ai.agent import AgentCompiler
 

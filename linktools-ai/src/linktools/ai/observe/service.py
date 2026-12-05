@@ -14,6 +14,7 @@ from time import monotonic, monotonic_ns
 from linktools.core import environ
 
 from ..core import CorrelationData, UsageMetrics, normalize_correlation
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..observe import (
     MetricFlushResult,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 _logger = environ.get_logger("ai.observe.metrics")
 _WARNING_INTERVAL_SECONDS = 30.0
 _MAX_SCHEDULED_WRITES = 128
+_CLOSE_GRACE_SECONDS = DEFAULTS["stream"]["close_timeout_seconds"]
 _FRAMEWORK_CORRELATION_KEYS = frozenset(
     {
         "execution_id",
@@ -195,7 +197,14 @@ class MetricsService:
     async def close(self) -> None:
         self._accepting_scheduled = False
         if self._scheduled:
-            await asyncio.wait(tuple(self._scheduled))
+            _, pending = await asyncio.wait(tuple(self._scheduled), timeout=_CLOSE_GRACE_SECONDS)
+            if pending:
+                self._fail("METRIC_CLOSE_GRACE_EXCEEDED")
+                for task in pending:
+                    if not task.cancelling():
+                        task.cancel()
+                # A cancellation request is not proof that the sink stopped using its store.
+                await asyncio.wait(pending)
         try:
             await self._recorder.close()
         finally:

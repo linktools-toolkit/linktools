@@ -684,3 +684,81 @@ async def test_terminal_control_returns_with_metrics_blocked(path: str) -> None:
         await asyncio.gather(producer, return_exceptions=True)
         await service.drain_metric_projector()
         await storage.close()
+
+
+async def test_scheduled_projection_coalesces_and_bounds_distinct_graphs(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(task_metrics, "_MAX_ACTIVE_PROJECTIONS", 2)
+    started: list[str] = []
+    both_started, release = asyncio.Event(), asyncio.Event()
+
+    class BlockedRepository(_Repository):
+        async def latest_event(self, graph_id, *, tenant_id):
+            started.append(graph_id)
+            if len(started) == 2:
+                both_started.set()
+            await release.wait()
+            return None
+
+    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    try:
+        for graph_id in ("one", "one", "two", "two", "three", "four"):
+            projector.schedule(graph_id, tenant_id="tenant")
+        await asyncio.wait_for(both_started.wait(), 1)
+        assert started == ["one", "two"]
+        assert projector._capacity_rejected == 2
+        assert sum("projection saturated" in entry.message for entry in caplog.records) == 1
+        release.set()
+        assert await projector.drain(timeout_seconds=1)
+        # Rejection did not mark the graph as delivered; a later observation can retry it.
+        projector.schedule("three", tenant_id="tenant")
+        assert await projector.drain(timeout_seconds=1)
+        assert started == ["one", "two", "three"]
+    finally:
+        release.set()
+        await projector.close()
+
+
+@pytest.mark.parametrize("slow_unwind,source_times_out_first", ((False, False), (True, False), (True, True)))
+async def test_projector_close_cancels_after_grace_but_proves_source_quiescent(
+    monkeypatch, slow_unwind, source_times_out_first,
+) -> None:
+    monkeypatch.setattr(task_metrics, "_CLOSE_GRACE_SECONDS", 0.02)
+    entered, unwinding, close_grace_elapsed, release, exited = (asyncio.Event() for _ in range(5))
+    if source_times_out_first:
+        monkeypatch.setattr(task_metrics, "_PROJECTION_TIMEOUT_SECONDS", 0.01)
+
+    class BlockedRepository(_Repository):
+        async def latest_event(self, graph_id, *, tenant_id):
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                unwinding.set()
+                if slow_unwind:
+                    await release.wait()
+                exited.set()
+
+    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    projector.schedule("slow", tenant_id="tenant")
+    await asyncio.wait_for(entered.wait(), 1)
+    original_drain = projector.drain
+
+    async def drain(*, timeout_seconds=None):
+        result = await original_drain(timeout_seconds=timeout_seconds)
+        if timeout_seconds is not None:
+            close_grace_elapsed.set()
+        return result
+
+    monkeypatch.setattr(projector, "drain", drain)
+    closing = asyncio.create_task(projector.close())
+    try:
+        await asyncio.wait_for(unwinding.wait(), 1)
+        if slow_unwind:
+            await asyncio.wait_for(close_grace_elapsed.wait(), 1)
+            assert not exited.is_set()
+            assert not closing.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.shield(closing), 1)
+    assert exited.is_set()
+    assert not projector._active
