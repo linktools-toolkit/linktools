@@ -448,7 +448,7 @@ async def compose_runtime_components(
             if authorization is None else authorization
         )
 
-        async def project_subagent_failure(failure: SubagentFailure) -> str | None:
+        async def project_subagent_failure(failure: SubagentFailure) -> str | dict[str, JsonValue] | None:
             projector = None if source is None else source.declaration.subagent_failure_projection
             return None if projector is None else await projector(failure)
 

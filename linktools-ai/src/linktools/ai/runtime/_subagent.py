@@ -169,7 +169,7 @@ class SubagentDispatcher:
         self, *, key: SessionTurnKey, original: ToolOperationRecord, args: Mapping[str, JsonValue],
         principal: Principal, binding: AgentBindingContract, mode: ExecutionMode, timeout_seconds: float,
         reserved: NativeSubagentAdmission | None = None,
-    ) -> tuple[ExecutionRecord, dict[str, JsonValue] | str]:
+    ) -> tuple[ExecutionRecord, dict[str, JsonValue] | ToolCallFailed]:
         """Project a previously established terminal child into its original tool result."""
         # Only stored calls can predate the model-facing id field.
         agent_id = args.get("id", args.get("subagent_id"))
@@ -216,11 +216,11 @@ class SubagentDispatcher:
                 invocation_id=invocation_id,
             )
         except ToolCallFailed as error:
-            return child, error.message
+            return child, error
         except AIError as error:
             if error.code is not ErrorCode.TOOL_EXECUTION_FAILED:
                 raise
-            return child, SubagentCapability.format_failure(error, subagent_id=agent_id)
+            return child, ToolCallFailed(SubagentCapability.format_failure(error, subagent_id=agent_id))
 
     def claimed_native_leaf(
         self, *, turns: SqlSessionTurns, key: SessionTurnKey, generation: int,
@@ -522,16 +522,24 @@ class SubagentDispatcher:
                     supplement = await self._failure_projection(
                         SubagentFailure(principal, parent_execution_id, invocation_id, result.execution_id),
                     )
+                    if supplement:
+                        projected = ToolCallFailed(
+                            SubagentCapability.format_failure(
+                                error, subagent_id=agent_id,
+                                supplement=supplement if isinstance(supplement, str) else None,
+                            ),
+                            details=supplement if isinstance(supplement, dict) else None,
+                        )
+                    else:
+                        projected = None
                 except Exception as projection_error:
                     _logger.warning(
                         "subagent failure projection unavailable: exception_type=%s",
                         type(projection_error).__name__,
                     )
-                    supplement = None
-                if supplement:
-                    raise ToolCallFailed(SubagentCapability.format_failure(
-                        error, subagent_id=agent_id, supplement=supplement,
-                    )) from error
+                else:
+                    if projected is not None:
+                        raise projected from error
             raise error
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,

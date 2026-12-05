@@ -12,7 +12,7 @@ import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
 from linktools.ai.capability import FileSystemCapability, SessionCapability, SubagentFailure
-from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
+from linktools.ai.core import JsonValue, ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe import turn_diagnostics
 from linktools.ai.persistence import Persistence, PersistenceStorage
@@ -30,6 +30,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.parametrize(("outcome", "inherit"), (
     ("recovered", False), ("unknown-start-no-dispatch", False), ("unknown-settlement-no-handoff", False),
     ("reservation-missing", False), ("recovered", True), ("recovered-failure", False), ("recovered-failure", True), ("recovered-projector-error", False),
+    ("recovered-structured-failure", False),
 ))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
@@ -37,13 +38,15 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
 
-    project_failure = outcome in {"recovered-failure", "recovered-projector-error"}
+    project_failure = outcome in {"recovered-failure", "recovered-projector-error", "recovered-structured-failure"}
     project_calls = []
 
-    async def project_failed_child(failure: SubagentFailure) -> str:
+    async def project_failed_child(failure: SubagentFailure) -> str | dict[str, JsonValue]:
         project_calls.append(failure)
         if outcome == "recovered-projector-error":
             raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
+        if outcome == "recovered-structured-failure":
+            return {"saved": [{"ref": "NOTE-example", "sections": [1, 2]}]}
         return "Synthetic committed item: NOTE-example"
 
     project = tmp_path / "project"
@@ -74,9 +77,14 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             [result] = results
             if project_failure:
                 assert result.outcome == "failed"
-                assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in result.content
-                        ) == (outcome != "recovered-projector-error")
-                assert "produced no result" in result.content and "PRIVATE_PROJECTION_DETAILS" not in result.content
+                if outcome == "recovered-structured-failure":
+                    assert result.content["saved"] == [{"ref": "NOTE-example", "sections": [1, 2]}]
+                    message = result.content["error"]
+                else:
+                    message = result.content
+                    assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in message
+                            ) == (outcome != "recovered-projector-error")
+                assert "produced no result" in message and "PRIVATE_PROJECTION_DETAILS" not in message
                 returned_children.append(project_calls[-1].child_execution_id)
             else:
                 assert result.content["status"] == "SUCCEEDED"
