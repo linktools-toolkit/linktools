@@ -903,7 +903,10 @@ class LocalExecutionBackend:
         if capture_metric is not None:
             capture_metric(deliver)
         else:
-            await deliver()
+            await record_metric_observation(
+                recorder, observation,
+                defer=committed.execution.status is ExecutionStatus.CANCELLED,
+            )
 
     async def _commit_terminal_checkpoint_owned(
         self,

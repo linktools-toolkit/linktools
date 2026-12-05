@@ -775,6 +775,7 @@ async def _build_local_components(
             history_reader=history_reader,
             history_service=history_service,
             release_terminal=release_execution_handoff,
+            schedule_metric_delivery=None if metric_buffer is None else metric_buffer.schedule_delivery,
             retained_turn_confirmed=state.retention.terminal_publication_confirmed,
             retained_publication=state.retention.terminal_publication,
             instruction_resolver=instruction_resolver,

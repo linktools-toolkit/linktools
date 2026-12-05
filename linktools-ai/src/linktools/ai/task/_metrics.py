@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from time import monotonic
 from typing import Protocol, cast
 
 from linktools.core import environ
 
 from ..core import Page, CorrelationData, TaskStatus, canonical_sha256
+from ..core.defaults import DEFAULTS
 from ..observe import MetricMeasurement, MetricRecorder, Observation
 from ._event import TaskEvent, TaskEventType
 
@@ -21,6 +23,9 @@ _EVENT_PAGE_SIZE = 1000
 _MAX_PROJECTION_EVENTS = 100_000
 _PROJECTION_TIMEOUT_SECONDS = 5.0
 _PROJECTED_CACHE_SIZE = 4096
+_MAX_ACTIVE_PROJECTIONS = 128
+_PRESSURE_WARNING_INTERVAL_SECONDS = 30.0
+_CLOSE_GRACE_SECONDS = DEFAULTS["stream"]["close_timeout_seconds"]
 _TERMINAL = frozenset(
     {
         TaskStatus.SUCCEEDED,
@@ -80,6 +85,12 @@ class _Projection:
     correlation: CorrelationData
 
 
+@dataclass(slots=True)
+class _ProjectionRun:
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[None] | None = None  # strong reference for scheduled delivery
+
+
 class _TaskMetricProjector:
     def __init__(
         self,
@@ -93,46 +104,104 @@ class _TaskMetricProjector:
         self._recorder = recorder
         self._admissions = admissions
         self._source_namespace = source_namespace
-        self._active: dict[tuple[str, str], asyncio.Event] = {}
+        self._active: dict[tuple[str, str], _ProjectionRun] = {}
         self._projected: dict[tuple[str, str], None] = {}
         self._accepting = True
+        self._capacity_rejected = 0
+        self._last_pressure_warning = float("-inf")
 
     async def trigger(self, graph_id: str, *, tenant_id: str) -> None:
         key = (tenant_id, graph_id)
         while self._accepting and key not in self._projected:
             active = self._active.get(key)
             if active is not None:
-                await active.wait()
+                await active.done.wait()
                 continue
-            completed = asyncio.Event()
-            self._active[key] = completed
+            if not self._has_capacity():
+                return
+            active = self._active[key] = _ProjectionRun()
             try:
-                if await self._project(graph_id, tenant_id=tenant_id):
-                    self._projected[key] = None
-                    while len(self._projected) > _PROJECTED_CACHE_SIZE:
-                        self._projected.pop(next(iter(self._projected)))
-            except Exception as error:
-                _logger.warning(
-                    "task metric projection skipped: graph=%s error=%s",
-                    graph_id,
-                    type(error).__name__,
-                )
+                await self._run_projection(key)
             finally:
-                self._active.pop(key)
-                completed.set()
+                self._projection_done(key, active)
             return
+
+    def schedule(self, graph_id: str, *, tenant_id: str) -> None:
+        """Start terminal metric delivery without holding up graph control."""
+        key = (tenant_id, graph_id)
+        if not self._accepting or key in self._projected or key in self._active:
+            return
+        if not self._has_capacity():
+            return
+        active = self._active[key] = _ProjectionRun()
+        active.task = asyncio.create_task(self._run_projection(key))
+        active.task.add_done_callback(lambda _: self._projection_done(key, active))
+
+    def _has_capacity(self) -> bool:
+        if len(self._active) < _MAX_ACTIVE_PROJECTIONS:
+            return True
+        self._capacity_rejected += 1
+        now = monotonic()
+        if now - self._last_pressure_warning >= _PRESSURE_WARNING_INTERVAL_SECONDS:
+            self._last_pressure_warning = now
+            _logger.warning(
+                "task metric projection saturated: active=%s rejected_total=%s",
+                len(self._active), self._capacity_rejected,
+            )
+        return False
+
+    async def _run_projection(self, key: tuple[str, str]) -> None:
+        tenant_id, graph_id = key
+        try:
+            if await self._project(graph_id, tenant_id=tenant_id):
+                self._projected[key] = None
+                while len(self._projected) > _PROJECTED_CACHE_SIZE:
+                    self._projected.pop(next(iter(self._projected)))
+        except Exception as error:
+            _logger.warning(
+                "task metric projection skipped: graph=%s error=%s",
+                graph_id,
+                type(error).__name__,
+            )
+
+    def _projection_done(self, key: tuple[str, str], active: _ProjectionRun) -> None:
+        self._active.pop(key)
+        active.done.set()
 
     async def close(self) -> None:
         self._accepting = False
-        for completed in tuple(self._active.values()):
-            await completed.wait()
+        if await self.drain(timeout_seconds=_CLOSE_GRACE_SECONDS):
+            return
+        stopped = 0
+        for active in tuple(self._active.values()):
+            if active.task is not None and not active.task.done() and not active.task.cancelling():
+                active.task.cancel()
+                stopped += 1
+        if stopped:
+            _logger.warning("task metric projection close grace exceeded: cancellation_requested=%s", stopped)
+        # A projection can still own a Workspace read or be settling a store write.
+        await self.drain()
+
+    async def drain(self, *, timeout_seconds: float | None = None) -> bool:
+        active = tuple(self._active.values())
+        if not active:
+            return True
+
+        async def wait() -> None:
+            for projection in active:
+                await projection.done.wait()
+
+        try:
+            await asyncio.wait_for(wait(), timeout_seconds)
+        except asyncio.TimeoutError:
+            return False
+        return True
 
     async def _project(self, graph_id: str, *, tenant_id: str) -> bool:
         try:
-            projection = await asyncio.wait_for(
-                self._collect(graph_id, tenant_id=tenant_id),
-                _PROJECTION_TIMEOUT_SECONDS,
-            )
+            # Keep Workspace collection in the owned task, including its cancellation cleanup.
+            async with asyncio.timeout(_PROJECTION_TIMEOUT_SECONDS):
+                projection = await self._collect(graph_id, tenant_id=tenant_id)
         except asyncio.TimeoutError:
             _logger.warning(
                 "task metric fact collection timed out: graph=%s",

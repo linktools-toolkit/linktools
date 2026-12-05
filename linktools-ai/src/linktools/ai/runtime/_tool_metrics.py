@@ -30,6 +30,7 @@ from ..capability import AgentContext, ToolCallFailed, ToolCallRetry
 from ..errors import AIError, ErrorCode
 from ..observe import MetricMeasurement, MetricRecorder, Observation
 from ..observe.identity import tool_observation_id
+from ..observe.service import record_metric_observation
 
 _logger = environ.get_logger("ai.runtime.tool_metrics")
 TOOL_METRICS_MANAGED_METADATA_KEY = "linktools.tool_metrics_managed"
@@ -189,10 +190,7 @@ class ToolMetricContext:
             _logger.exception("tool metric observation rejected")
 
     async def record(self, observation: Observation) -> None:
-        try:
-            await self.recorder.try_record(observation)
-        except Exception:
-            _logger.exception("tool metric observation rejected")
+        await record_metric_observation(self.recorder, observation, defer=True)
 
 
 class ToolMetricsCapability(
