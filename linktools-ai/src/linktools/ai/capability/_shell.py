@@ -20,7 +20,9 @@ _ResultT = TypeVar("_ResultT")
 _TOOL_NAMES = ("check_command", "run_command", "start_command", "stop_command")
 _REJECTED_MESSAGES = {
     ErrorCode.REQUEST_FIELD_INVALID: "The command or command id is invalid. Use a valid command and retry.",
-    ErrorCode.STORAGE_NOT_FOUND: "The command id is unknown or no longer active. Use a command id from this workspace.",
+    ErrorCode.STORAGE_NOT_FOUND: (
+        "command_id: The command id is unknown in this workspace. Copy an ID returned by start_command there."
+    ),
     ErrorCode.AUTHORIZATION_DENIED: "The requested command is not allowed. Choose an allowed command and retry.",
     ErrorCode.TOOL_ARGUMENTS_TOO_LARGE: "The command arguments are too large. Use a smaller request and retry.",
     ErrorCode.TOO_MANY_PENDING_OPERATIONS: "Too many commands are pending. Check or stop an existing command first.",
@@ -41,14 +43,18 @@ class _ShellTools:
     ) -> _ResultT:
         try:
             return await operation
-        except WorkspaceOperationRejected as error:
-            if error.code not in rejected_codes:
-                raise
-            raise ToolCallRetry(_REJECTED_MESSAGES[error.code]) from error
         except AIError as error:
-            if name != "check_command" or error.code not in rejected_codes:
+            if error.code not in rejected_codes or (
+                name != "check_command" and not isinstance(error, WorkspaceOperationRejected)
+            ):
                 raise
-            raise ToolCallRetry(_REJECTED_MESSAGES[error.code]) from error
+            message = _REJECTED_MESSAGES[error.code]
+            if error.code == ErrorCode.REQUEST_FIELD_INVALID and name in ("check_command", "stop_command"):
+                message = (
+                    "command_id: The command id is invalid or unknown in this workspace. "
+                    "Copy an ID returned by start_command there."
+                )
+            raise ToolCallRetry(message) from error
 
     async def run_command(
         self,

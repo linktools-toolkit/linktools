@@ -278,3 +278,53 @@ async def test_real_runtime_corrects_guarded_workspace_write(tmp_path: Path, can
         execution = await runtime.agents.get().run(prompt, timeout_seconds=10)
         assert str(execution.result.status) == "SUCCEEDED", execution.result
         assert calls == (5 if can_read else 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["check_command", "stop_command"])
+async def test_real_runtime_corrects_unknown_command_id(tmp_path: Path, operation: str) -> None:
+    from pydantic_ai.messages import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import Runtime
+    from ._runtime_test_helpers import _Models
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    calls = 0
+    accepted_id = None
+
+    async def model(messages, info):
+        nonlocal calls, accepted_id
+        calls += 1
+        if calls == 1:
+            schema = next(tool.parameters_json_schema for tool in info.function_tools if tool.name == operation)
+            assert schema["required"] == ["command_id"]
+            assert "start_command" in schema["properties"]["command_id"]["description"]
+            name, args = "start_command", {"command": "printf ready"}
+        else:
+            receipt = next(part.content for message in reversed(messages) for part in reversed(message.parts)
+                           if isinstance(part, ToolReturnPart))
+            if calls == 2:
+                accepted_id = receipt.splitlines()[0].removeprefix("command_id: ")
+                assert accepted_id and "command_id:" not in accepted_id
+                name, args = operation, {"command_id": "SYNTHETIC_SECRET"}
+            elif calls == 3:
+                assert receipt.startswith("command_id:")
+                assert "unknown" in receipt and "start_command" in receipt
+                assert "SYNTHETIC_SECRET" not in receipt
+                name, args = operation, {"command_id": accepted_id}
+            else:
+                assert f"command_id: {accepted_id}" in receipt
+                yield "checked"
+                return
+        yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id=f"shell-{calls}")}
+
+    features = workspace_features("shell-command-id", workspace=Workspace.load(root))
+    features.model("default", _Models(FunctionModel(stream_function=model)))
+    features.agent("default", allow_tools=("start_command", operation), allow_skills=(), allow_subagents=())
+    async with Runtime.open("shell-command-id", features=features,
+                            storage=PersistenceStorage.from_root(tmp_path / "state")) as runtime:
+        execution = await runtime.agents.get().run("Check a local command.", timeout_seconds=10)
+        assert str(execution.result.status) == "SUCCEEDED", execution.result
+        assert calls == 4
