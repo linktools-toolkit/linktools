@@ -289,6 +289,8 @@ def test_mcp_broken_local_schema_reference_is_not_argument_feedback(reference: s
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("row", "location", "reason", "correction"), [
     ({"value": "private-instance-value"}, "requests[1].value", "type", "integer"),
+    ({"value": 1, "samples": []}, "requests[1].samples", "minItems", "at least 1 item"),
+    ({"value": 1, "samples": [1, 2, 3]}, "requests[1].samples", "maxItems", "at most 2 items"),
     ({}, "requests[1].value", "required", "Provide"),
     ({"value": 1, "labels": {"private-dynamic-key": "private-instance-value"}},
      "requests[1].labels", "type", "integer"),
@@ -315,6 +317,7 @@ async def test_registered_mcp_feedback_locates_nested_arguments_without_disclosi
         "type": "object", "properties": {"requests": {
             "type": "array", "items": {"type": "object", "properties": {
                 "value": {"type": "integer"},
+                "samples": {"type": "array", "minItems": 1, "maxItems": 2},
                 "labels": {"type": "object", "additionalProperties": {"type": "integer"}},
                 "patterns": {"type": "object", "patternProperties": {"^private-": {"type": "integer"}}},
                 "names": {"type": "object", "propertyNames": {"pattern": "^ok_"}},

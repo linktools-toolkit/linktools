@@ -278,3 +278,58 @@ async def test_real_runtime_search_and_listing_identify_invalid_filter(
         execution = await runtime.agents.get().run("Find the requested source.", timeout_seconds=10)
         assert str(execution.result.status) == "SUCCEEDED", execution.result
         assert calls == 4
+
+
+@pytest.mark.asyncio
+async def test_real_runtime_reads_next_page_after_cursor_offset_error(tmp_path: Path) -> None:
+    import json
+    from pydantic_ai.messages import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from linktools.ai.capability import FileSystemCapability
+    from linktools.ai.persistence import PersistenceStorage
+    from linktools.ai.runtime import Runtime, RuntimeFeatures
+    from linktools.ai.workspace import Workspace
+    from ._runtime_test_helpers import _Models
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "source.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    calls, cursor = 0, None
+
+    async def model(messages, info):
+        nonlocal calls, cursor
+        calls += 1
+        args = {"path": "source.txt", "limit": 1}
+        if calls == 1:
+            schema = next(tool.parameters_json_schema for tool in info.function_tools if tool.name == "read_file")
+            assert "next_cursor" in schema["properties"]["cursor"]["description"]
+        else:
+            receipt = next(part.content for message in reversed(messages) for part in reversed(message.parts)
+                           if isinstance(part, ToolReturnPart) and part.tool_name == "read_file")
+            if calls == 2:
+                page = receipt["texts"][0]
+                assert page["content"].strip() == "one"
+                cursor = page["next_cursor"]
+                assert cursor
+                args.update(cursor=cursor, offset=0)
+            elif calls == 3:
+                assert receipt.startswith("offset:")
+                assert "Omit offset" in receipt
+                assert cursor not in receipt
+                args["cursor"] = cursor
+            else:
+                page = receipt["texts"][0]
+                assert page["content"].strip() == "two"
+                assert page["offset"] == 1
+                yield "checked"
+                return
+        yield {0: DeltaToolCall(name="read_file", json_args=json.dumps(args), tool_call_id=f"page-{calls}")}
+
+    features = RuntimeFeatures("file-pages", defaults={"execution": {"retain_history": True}})
+    features.capability(FileSystemCapability(Workspace.load(root)))
+    features.model("default", _Models(FunctionModel(stream_function=model)))
+    features.agent("default", allow_tools=("read_file",), allow_skills=(), allow_subagents=())
+    async with Runtime.open("file-pages", features=features, storage=PersistenceStorage.from_root(tmp_path / "state")) as runtime:
+        execution = await runtime.agents.get().run("Read the next line.", timeout_seconds=10)
+        assert str(execution.result.status) == "SUCCEEDED", execution.result
+        assert calls == 4

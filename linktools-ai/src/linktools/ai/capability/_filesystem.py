@@ -292,10 +292,12 @@ class _FileSystemToolSurface:
                               safe_details={"reason": "file_item_invalid", "input_index": index if batch else None})
         ranged = offset is not None or limit is not None or cursor is not None or full_metadata
         if (type(as_file) is not bool or type(full_metadata) is not bool
-                or ranged and (len(paths) != 1 or as_file)
-                or cursor is not None and offset is not None):
+                or ranged and (len(paths) != 1 or as_file)):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
                           safe_details={"reason": "text_range_invalid"})
+        if cursor is not None and offset is not None:
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
+                          safe_details={"reason": "cursor_offset_conflict"})
         backend = self._require_backend()
         facts = []
         probe_bytes = 0
@@ -682,14 +684,15 @@ _FILE_REASON_MESSAGES = {
     'file_batch_invalid': 'Supply one path or a nonempty path array within the batch item limit; split larger batches.',
     'file_batch_bytes_limit': 'The file batch exceeds its byte budget. Split the batch or use smaller supported files.',
     'file_batch_output_limit': 'The file batch cannot fit its output budget. Use fewer files or a smaller text range.',
-    'text_range_invalid': 'offset, limit, cursor and full_metadata require exactly one text preview; cursor cannot be combined with offset.',
+    'text_range_invalid': 'offset, limit, cursor and full_metadata require exactly one text preview.',
+    'cursor_offset_conflict': 'offset: Cannot be combined with cursor. Omit offset and reuse next_cursor to continue.',
     'file_byte_limit': 'The file exceeds the remaining byte budget. Use a smaller file or split the batch.',
-    'stale_cursor': 'The source changed after this cursor was issued. Read the current file again to obtain a new cursor.',
+    'stale_cursor': 'cursor: The source changed after this cursor was issued. Read the current file again to obtain a new cursor.',
     'file_changed': 'The source changed during the operation. Read the current file again before retrying.',
-    'invalid_cursor': 'The cursor is malformed. Use the next_cursor returned by a successful read of this file.',
-    'cursor_path_mismatch': 'This cursor belongs to another path. Continue the original path or start a fresh read.',
-    'invalid_cursor_position': 'The cursor position is outside this file. Start a fresh read.',
-    'invalid_cursor_boundary': 'The cursor does not start at a complete text character boundary. Use a returned cursor or start a fresh read.',
+    'invalid_cursor': 'cursor: The cursor is malformed. Use the next_cursor returned by a successful read of this file.',
+    'cursor_path_mismatch': 'cursor: This cursor belongs to another path. Continue the original path or start a fresh read.',
+    'invalid_cursor_position': 'cursor: The cursor position is outside this file. Start a fresh read.',
+    'invalid_cursor_boundary': 'cursor: The cursor does not start at a complete text character boundary. Use a returned cursor or start a fresh read.',
     'offset_out_of_range': 'The requested line offset is past the file. Start at an earlier offset.',
     'metadata_byte_limit': 'Full metadata exceeds the scan budget. Use a bounded preview without full_metadata or an authorized external hash operation.',
     'scan_byte_limit': 'Finding the requested range exceeds the scan budget. Continue from an existing cursor or choose an earlier offset.',

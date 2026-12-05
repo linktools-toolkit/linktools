@@ -192,6 +192,10 @@ def _argument_feedback(error: JsonSchemaValidationError) -> str:
             correction = f"Provide the required fields {json.dumps(missing)}."
     elif error.validator == "type":
         correction = f"Use type {json.dumps(error.validator_value)}."
+    elif error.validator in {"minItems", "maxItems"}:
+        bound = "at least" if error.validator == "minItems" else "at most"
+        count = error.validator_value
+        correction = f"Provide {bound} {count} {'item' if count == 1 else 'items'}."
     elif error.validator == "enum":
         correction = "Choose one of the values listed in the tool schema."
     elif error.validator in {"additionalProperties", "unevaluatedProperties"}:
