@@ -11,7 +11,7 @@ import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturn, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo
 from pydantic_ai_harness.step_persistence import StepPersistence
-from sqlalchemy import event
+from sqlalchemy import event, literal, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.agent import AgentRecordRule
@@ -27,6 +27,24 @@ from linktools.ai.spec import AgentRecordRef
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel
 from .test_execution_recorded_data import _configured
+
+
+def _count_sql(counts: Counter[str], statement: str) -> None:
+    verb = statement.split(maxsplit=1)[0].upper()
+    # This fixture's CTE statements are reads; their first token is not SELECT.
+    if verb == "WITH":
+        verb = "SELECT"
+    if verb in {"SELECT", "INSERT", "UPDATE", "DELETE"}:
+        counts[verb] += 1
+        if verb == "SELECT" and "WITH content_owners AS" in statement:
+            counts["content_prefetch"] += 1
+
+
+def test_recording_sql_counter_includes_cte_reads() -> None:
+    owners = select(literal(1).label("id")).cte("content_owners")
+    counts: Counter[str] = Counter()
+    _count_sql(counts, str(select(owners.c.id)))
+    assert counts == {"SELECT": 1, "content_prefetch": 1}
 
 
 async def _run_recording(
@@ -45,11 +63,7 @@ async def _run_recording(
 
     def executed(_connection, _cursor, statement, _parameters, _context, _many):
         if phase is not None:
-            verb = statement.split(maxsplit=1)[0].upper()
-            if verb in {"SELECT", "INSERT", "UPDATE", "DELETE"}:
-                sql[phase][verb] += 1
-                if verb == "SELECT" and "WITH content_owners AS" in statement:
-                    sql[phase]["content_prefetch"] += 1
+            _count_sql(sql[phase], statement)
 
     async def save(ctx: AgentContext[None], name: str) -> dict[str, str] | ToolReturn:
         save_execution_ids.add(ctx.execution_id)
@@ -259,11 +273,8 @@ async def test_recording_sql_does_not_scale_with_slot_count(
     assert all(counts for run in results.values() for counts in run.values())
     assert results["unconfigured"]["tools"] == results["unmatched"]["tools"]
     assert results["single"] == results["success"]
-    assert results["single"]["tools"]["content_prefetch"] == 0
-    if effect_policy == "non_replay_safe":
-        # Both paths already settle durable effects. Recording adds an execution
-        # CAS to that boundary but must not query the known owner or a second clock.
-        assert results["single"]["tools"]["SELECT"] == results["unconfigured"]["tools"]["SELECT"]
+    # Recording reuses the confirmed in-memory owner in the tool phase.
+    assert results["single"]["tools"]["SELECT"] == 0
     assert results["filtered"]["tools"] == results["single"]["tools"]
     assert results["filtered"]["handoff"] == results["unconfigured"]["handoff"]
 
