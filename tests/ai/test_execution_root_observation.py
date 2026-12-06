@@ -95,6 +95,24 @@ def _handle():
 
 
 @pytest.mark.asyncio
+async def test_progress_capture_can_resume_default_watch_without_repeating_cutoffs():
+    handle, reader, events, broker, active = _handle()
+    reader.root = replace(reader.root, event_seq=2)
+    reader.child = replace(reader.child, event_seq=0)
+    captured = await handle.capture_progress()
+    assert [(view.execution_id, view.event_seq) for view in captured.nodes] == [
+        ("execution", 2), ("child", 0),
+    ]
+    assert not events.opened and not broker.subscriptions and not active
+    observed = [item async for item in handle.watch(cursor=captured.cursor)]
+    assert {(item.execution_id, item.event.durable_seq) for item in observed
+            if item.event.durable_seq is not None} == {
+        ("execution", 3), ("execution", 4),
+        ("child", 1), ("child", 2), ("child", 3), ("child", 4),
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("models", [False, True])
 async def test_root_watch_keeps_events_preview_models_and_resume_without_child_work(models: bool) -> None:
     handle, reader, events, broker, active = _handle()

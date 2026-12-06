@@ -3,7 +3,7 @@
 """Durable commands for execution recovery and tool-effect resolution."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -528,6 +528,7 @@ class RuntimeRecoveryCommands:
         result_payload: StoredPayload | None = None,
         error_code: str | None = None,
         error_payload: StoredPayload | None = None,
+        record_update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]] | None = None,
     ) -> ToolOperationRecord:
         if (
             operation.resource_kind is not ResourceKind.TOOL_OPERATION
@@ -551,8 +552,9 @@ class RuntimeRecoveryCommands:
         else:
             raise ValueError("unsupported tool effect resolution target")
 
+        recording_stores = () if record_update is None else (self._execution.state_store,)
         stores = _dedupe_stores(
-            (self._operations.state_store, self._tools.state_store)
+            (self._operations.state_store, self._tools.state_store, *recording_stores)
         )
         if any(store.storage_group is not stores[0].storage_group for store in stores):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -600,7 +602,7 @@ class RuntimeRecoveryCommands:
                     )
                     return admitted
 
-                return await self._tools.resolve_effect_in_transaction(
+                resolved = await self._tools.resolve_effect_in_transaction(
                     tool_tx, operation.resource_id,
                     execution_id=operation.execution_id,
                     expected_fence=expected_fence,
@@ -610,6 +612,13 @@ class RuntimeRecoveryCommands:
                     error_payload=error_payload,
                     admit_operation=admit_operation,
                 )
+                if record_update is not None and resolved.producer_generation is not None:
+                    await self._execution.update_recorded_data_in_transaction(
+                        group.transaction(self._execution.state_store), resolved.execution_id,
+                        tenant_id=operation.tenant_id, producer_generation=resolved.producer_generation,
+                        update=record_update, recovering=True,
+                    )
+                return resolved
 
             return await stores[0].storage_group.mutate(stores, mutate)
 

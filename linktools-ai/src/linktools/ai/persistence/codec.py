@@ -1106,7 +1106,8 @@ def _encode_v1_execution_record(
         name: binding if name == "binding" and binding is not None else
         _encode_domain(getattr(value, name), codec, persisted=persisted)
         for name in _dataclass_fields(ExecutionRecord)
-        if not (persisted and (name == "repository_instructions" and value.input_context is not None
+        if not (name == "recorded_data" and value.recorded_data is None)
+        and not (persisted and (name == "repository_instructions" and value.input_context is not None
                               or name in {"memory_scope", "tool_response_ref"} and getattr(value, name) is None))
     }
     recovery = value.recovery
@@ -1302,6 +1303,17 @@ def _encode_v1_model_interaction(
     }
 
 
+def _encode_v1_task_dependency_state(
+    value: object, codec: "_VersionCodec", persisted: bool,
+) -> Mapping[str, JsonValue]:
+    assert isinstance(value, TaskDependencyState)
+    return {
+        name: _encode_domain(getattr(value, name), codec, persisted=persisted)
+        for name in _dataclass_fields(TaskDependencyState)
+        if name != "execution_id" or value.execution_id is not None
+    }
+
+
 _V1_DATACLASS_ENCODERS: Mapping[str, DataclassEncoder] = MappingProxyType(
     {
         "error_diagnostics": _encode_v1_error_diagnostics,
@@ -1311,6 +1323,7 @@ _V1_DATACLASS_ENCODERS: Mapping[str, DataclassEncoder] = MappingProxyType(
         "stored_payload": _encode_v1_stored_payload,
         "stored_user_input": _encode_v1_stored_user_input,
         "task_graph_view": _encode_v1_task_graph_view,
+        "task_dependency_state": _encode_v1_task_dependency_state,
         _TASK_NODE_WIRE_ID: _encode_v1_task_node,
         _TASK_NODE_VIEW_WIRE_ID: _encode_v1_task_node_view,
         "execution_record": _encode_v1_execution_record,

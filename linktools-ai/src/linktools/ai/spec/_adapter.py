@@ -381,6 +381,7 @@ def _decode_agent_mapping(raw: Mapping[str, object]) -> AgentSpec:
         "allow_subagents": raw.get("allow_subagents", ["*"]),
         "output_schema": raw.get("output_schema"),
         "output_retries": raw.get("output_retries"),
+        "record": raw.get("record", {}),
     }
     if "description" in raw:
         payload["description"] = raw["description"]

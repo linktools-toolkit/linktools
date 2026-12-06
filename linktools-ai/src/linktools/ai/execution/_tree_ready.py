@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Call-local readiness handoff between the built-in tree and model observer."""
+"""Call-local readiness handoff for built-in execution tree observations."""
 
 import asyncio
+from dataclasses import dataclass
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
@@ -17,3 +18,19 @@ class ExecutionTreeReady(asyncio.Event):
         self.positions = positions
         self.sampled = asyncio.Event()
         self.snapshot: tuple[tuple["ExecutionView", int, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionDiscovered:
+    """An authorized descendant became visible in this observation."""
+
+    execution_id: str
+    parent_execution_id: str
+    agent_id: str | None
+    parent_invocation_id: str
+    depth: int
+    cursor: str | None = None
+
+
+class ExecutionTopologyReady(asyncio.Event):
+    """Opt into non-durable topology notices on this tree observation."""

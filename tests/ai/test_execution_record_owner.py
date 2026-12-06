@@ -3,15 +3,22 @@
 """Execution lifecycle and exact request receipts share a physical owner."""
 
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import create_async_engine
 
+from linktools.ai.core import ExecutionStatus
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.migrate import provision_database
+from linktools.ai.persistence import Persistence, PersistenceStorage
+from linktools.ai.persistence.contracts import ExecutionCancelRequestCommit
 from linktools.ai.persistence._record_owner import record_owner_table
 from linktools.ai.persistence.state import RecordQuery, RecordReplacement, record_key
 
+from .test_execution_recorded_data import _configured
 from .test_state_group_record_batch import _database, _record
 
 
@@ -96,3 +103,54 @@ async def test_execution_owner_rejects_a_record_whose_kind_disagrees_with_its_ad
             await store.mutate(lambda tx: tx.replace_records((RecordReplacement(changed, 0),)))
         assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
         assert await store.read(lambda tx: tx.list_records(RecordQuery(kind=address_kind))) == (valid,)
+
+
+@pytest.mark.asyncio
+async def test_record_cas_preserves_fresh_data_and_honors_cancel_on_stale_owner(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'record-cas.db'}")
+    try:
+        await provision_database(engine)
+        async with Persistence.open("record-cas", storage=PersistenceStorage.sql(engine), tenant_id="tenant") as state:
+            repository = state.execution.executions
+            initial = replace(_configured(), recorded_data={"refs": [], "count": 0})
+            await repository.create_execution(initial)
+            stale = await repository.get_observed("execution", tenant_id="tenant")
+            assert stale is not None
+            finished_at = stale.value.updated_at + timedelta(seconds=1)
+            reads = []
+
+            def capture(_connection, _cursor, statement, _parameters, _context, _many) -> None:
+                if statement.lstrip().upper().startswith("SELECT"):
+                    reads.append(statement)
+
+            async def update(owner, fn):
+                return await repository.state_store.mutate(
+                    lambda tx: repository.update_recorded_data_in_transaction(
+                        tx, "execution", tenant_id="tenant", producer_generation=1,
+                        update=fn, observed=owner, updated_at=finished_at,
+                    )
+                )
+
+            event.listen(engine.sync_engine, "before_cursor_execute", capture)
+            try:
+                first = await update(stale, lambda _: {"refs": ["first"], "count": 1})
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", capture)
+            assert first is not None and first.value.recorded_data == {"refs": ["first"], "count": 1}
+            assert not reads
+            assert first.value.updated_at == finished_at
+
+            # The function is a no-op on the supplied snapshot, but not on the committed state.
+            second = await update(stale, lambda data: (
+                {"refs": ["first", "second"], "count": 2} if data["refs"] else data
+            ))
+            assert second is not None and second.value.recorded_data == {"refs": ["first", "second"], "count": 2}
+            await repository.request_cancel(ExecutionCancelRequestCommit(
+                "execution", second.value.revision, second.value.event_seq, "cancel", second.value.updated_at,
+            ))
+            assert await update(second, lambda _: {"refs": ["must-not-append"], "count": 3}) is None
+            final = await repository.get("execution", tenant_id="tenant")
+            assert final is not None and final.status is ExecutionStatus.CANCELLING
+            assert final.recorded_data == second.value.recorded_data
+    finally:
+        await engine.dispose()

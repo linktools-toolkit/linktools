@@ -11,15 +11,15 @@ from pydantic_ai import RunContext
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
-from linktools.ai.capability import SessionCapability, SubagentFailure, SubagentResult, SubagentResultDetails
-from linktools.ai.core import ExecutionStatus, JsonValue, ToolOperationStatus
+from linktools.ai.agent import AgentRecordRule
+from linktools.ai.capability import SessionCapability
+from linktools.ai.core import ExecutionStatus, ToolOperationStatus
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.model.messages import tool_delivery_summary
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
-from linktools.ai.spec import AgentUsageLimits
+from linktools.ai.spec import AgentRecordRef, AgentUsageLimits
 from linktools.ai.web import create_app
 
 from ._runtime_test_helpers import _wait_for_committed, configure_execution
@@ -29,7 +29,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("submit_output", "lost_failure_receipt"), [
     (True, False), (False, False), (False, True),
-], ids=["confirmed-output", "no-opt-in", "recover-failed-partial"])
+], ids=["confirmed-output", "no-opt-in", "recover-failed-recording"])
 async def test_native_child_can_submit_confirmed_output_before_request_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, submit_output: bool, lost_failure_receipt: bool,
 ) -> None:
@@ -51,15 +51,6 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
                 await ctx.submit_output(tool, {"confirmed": result})
             return result
 
-    async def project(result: SubagentResult) -> SubagentResultDetails:
-        assert result.output == output
-        return {"business_status": {"code": "notes.pending_review"},
-                "delivery": {"requested": 2, "delivered": 1}}
-
-    async def project_failure(failure: SubagentFailure) -> dict[str, JsonValue]:
-        assert failure.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
-        return {"saved": [saved.read_text()], "delivery": {"requested": 2, "delivered": 1}}
-
     async def parent(messages, _info):
         results = [part for message in messages for part in message.parts
                    if isinstance(part, ToolReturnPart) and part.tool_call_id == invocation]
@@ -70,14 +61,15 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
             if submit_output:
                 assert part.content["output"] == output
                 assert part.content["status"] == "SUCCEEDED"
-                assert tool_delivery_summary(part) == "1/2"
+                assert "data" not in part.content
+                assert "delivery" not in part.content
             else:
                 assert part.outcome == "failed"
                 assert part.content["status"] == "FAILED"
                 assert "output" not in part.content
                 if lost_failure_receipt:
-                    assert part.content["delivery_status"] == "PARTIAL_SUCCESS"
-                    assert part.content["details"]["saved"] == [output["confirmed"]]
+                    assert part.content["data"] == {"saved": [output["confirmed"]]}
+                    assert {"delivery", "delivery_status", "business_status"}.isdisjoint(part.content)
                     assert part.content["error_code"] == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
             return ModelResponse(parts=[TextPart("done")])
         calls.append("parent dispatch")
@@ -97,13 +89,16 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
     features.tool(save_note, effect_policy="non_replay_safe")
     if submit_output:
         features.capability(FinishConfirmedNote(), id="finish_confirmed_note")
-    features.subagent_result_projection = project
     if lost_failure_receipt:
-        features.subagent_failure_projection = project_failure
+        features.record(AgentRecordRule(
+            id="saved_notes", schema={"type": "array", "items": {"type": "string"}}, initial=[],
+            on_committed={"save_note": lambda _old, receipt: [receipt]},
+        ))
     features.agent("default", model="parent", allow_subagents=("child",), allow_tools=(), allow_skills=())
     features.agent(
         "child", model="child", allow_subagents=(), allow_tools=("save_note",), allow_skills=(),
         usage_limits=AgentUsageLimits(model_requests=1),
+        record={"saved": AgentRecordRef("saved_notes", return_on=("failed",))} if lost_failure_receipt else None,
         output_schema={"type": "object", "required": ["confirmed"], "additionalProperties": False,
                        "properties": {"confirmed": {"type": "string"}}},
     )

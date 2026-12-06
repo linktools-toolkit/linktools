@@ -2618,6 +2618,8 @@ class LocalTaskGraphLauncher:
                 state.result_digest,
                 state.error_code,
                 state.error_digest,
+                execution_id=(state.execution_id if state.status in {TaskStatus.FAILED, TaskStatus.CANCELLED}
+                              else None),
             )
         if (
             node.dependency_status(

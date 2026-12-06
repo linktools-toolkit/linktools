@@ -383,7 +383,8 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         prior_call = bridge is not None and descriptor.effect_owner == "none" and bool(
             await bridge.existing_call_ids((call_id,))
         )
-        if split_approved is not None or descriptor.effect_owner != "none" or prior_call:
+        recorded = isinstance(bridge, RuntimeToolOperationBridge) and bridge.records_tool(descriptor.capability_ref)
+        if split_approved is not None or descriptor.effect_owner != "none" or prior_call or recorded:
             if bridge is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             decision = await bridge.begin(
@@ -512,7 +513,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 if not replay_safe:
                     await unknown_after_leaf(error)
                 error.result = bind_tool_reference_origins(ctx, error.result)
-                cancelled = await bridge.complete(decision, error.result)
+                cancelled = await bridge.complete(replace(decision, record_result=False), error.result)
                 if cancelled:
                     raise asyncio.CancelledError
                 raise

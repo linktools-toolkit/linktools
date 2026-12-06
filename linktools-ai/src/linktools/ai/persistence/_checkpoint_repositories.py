@@ -1162,6 +1162,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         error_source: NativeToolErrorReference | None = None,
         transaction: StateTransaction | None = None,
         observed: Observed[ToolOperationRecord] | None = None,
+        after_complete: Callable[[StateTransaction, datetime], Awaitable[None]] | None = None,
     ) -> Observed[ToolOperationRecord]:
         if tenant_id != self._tenant_id:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -1209,6 +1210,8 @@ class ToolRepositoryImpl(_RepositoryBase):
             _require_tool_claim(current, owner=owner, fence=fence, allow_unknown=True)
             next_value = value(current, now)
             await self._replace_tool_in_transaction(transaction, record, next_value, error_source=error_source)
+            if after_complete is not None:
+                await after_complete(transaction, next_value.updated_at)
             return Observed(next_value, record.storage_revision + 1)
 
         if transaction is not None:
@@ -1225,6 +1228,7 @@ class ToolRepositoryImpl(_RepositoryBase):
         fence: int,
         result_payload: StoredPayload,
         observed: Observed[ToolOperationRecord] | None = None,
+        after_complete: Callable[[StateTransaction, datetime], Awaitable[None]] | None = None,
     ) -> Observed[ToolOperationRecord]:
         return await self._finish_tool(
             tool_operation_id,
@@ -1242,6 +1246,7 @@ class ToolRepositoryImpl(_RepositoryBase):
             ),
             transaction=transaction,
             observed=observed,
+            after_complete=after_complete,
         )
 
     async def fail_in_transaction(

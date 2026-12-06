@@ -11,6 +11,8 @@ from ..agent import (
     AgentBindingContract,
     AgentCatalog,
     AgentCompiler,
+    AgentRecordRule,
+    bind_recording,
     OutputBinding,
 )
 from ..model import ModelBinding
@@ -22,6 +24,10 @@ if TYPE_CHECKING:
     from ..persistence.contracts import ToolOperationRecord
 
 
+_RecordingRules = Mapping[tuple[str, int], AgentRecordRule]
+_BindingSource = tuple[AgentCompiler, _RecordingRules]
+
+
 class _AgentBindingResolver:
     """Use one current declaration observation for an admission or restore."""
 
@@ -31,6 +37,7 @@ class _AgentBindingResolver:
         compiler: AgentCompiler,
         *,
         current_compiler: Callable[[], Awaitable[AgentCompiler]] | None = None,
+        current_source: Callable[[], Awaitable[_BindingSource]] | None = None,
     ) -> None:
         if not isinstance(catalog, AgentCatalog):
             raise TypeError("catalog must be AgentCatalog")
@@ -40,13 +47,18 @@ class _AgentBindingResolver:
         self._compiler = compiler
         if current_compiler is not None and not callable(current_compiler):
             raise TypeError("current_compiler must be callable or None")
+        if current_source is not None and current_compiler is not None:
+            raise TypeError("supply one current Agent binding source")
         self._current_compiler = current_compiler
+        self._current_source = current_source
 
     @property
     def root_ids(self) -> tuple[str, ...]:
         return self._catalog.root_ids
 
-    async def _compiler_for_resolution(self) -> AgentCompiler:
+    async def _source_for_resolution(self) -> _BindingSource:
+        if self._current_source is not None:
+            return await self._current_source()
         compiler = (
             self._compiler
             if self._current_compiler is None
@@ -54,7 +66,7 @@ class _AgentBindingResolver:
         )
         if not isinstance(compiler, AgentCompiler):
             raise TypeError("current_compiler must return AgentCompiler")
-        return compiler
+        return compiler, {}
 
     async def resolve_agent(
         self,
@@ -63,37 +75,40 @@ class _AgentBindingResolver:
         output: "type[BaseModel] | OutputBinding | None" = None,
     ) -> AgentBinding:
         """Resolve one new admission from a single current source observation."""
-        compiler = await self._compiler_for_resolution()
+        compiler, rules = await self._source_for_resolution()
         compiled = compiler.compile_registered(agent_id, derivations)
         binding = compiler.bind(compiled, output=output)
-        return await self._resolve_binding(binding, compiler)
+        return await self._resolve_binding(binding, compiler, rules)
 
     async def resolve(self, binding: AgentBinding) -> AgentBinding:
         """Resolve dependencies without reinterpreting an existing declaration."""
         if not isinstance(binding, AgentBinding):
             raise TypeError("binding must be AgentBinding")
-        compiler = await self._compiler_for_resolution()
-        return await self._resolve_binding(binding, compiler)
+        compiler, rules = await self._source_for_resolution()
+        return await self._resolve_binding(binding, compiler, rules)
 
     async def _resolve_binding(
-        self, binding: AgentBinding, compiler: AgentCompiler,
+        self, binding: AgentBinding, compiler: AgentCompiler, rules: _RecordingRules,
     ) -> AgentBinding:
         contract = await self._resolve_contract(
             binding.binding_contract, compiler,
         )
         # Resolution adds dependency facts; it does not replace admitted metadata
         # or Python output validation with a decoded copy of its durable schema.
-        return binding if contract == binding.binding_contract else replace(
-            binding, binding_contract=contract,
+        recording = binding.recording
+        if recording is None:
+            recording = bind_recording(contract.agent_spec.record, rules)
+        return binding if contract == binding.binding_contract and recording is binding.recording else replace(
+            binding, binding_contract=contract, recording=recording,
         )
 
     async def restore(
         self, contract: AgentBindingContract, *, model: ModelBinding | None = None,
     ) -> AgentBinding:
         """Keep admitted Agent facts and hooks while resolving the current directory."""
-        compiler = await self._compiler_for_resolution()
+        compiler, rules = await self._source_for_resolution()
         binding = compiler.restore(contract, model=model)
-        return await self._resolve_binding(binding, compiler)
+        return await self._resolve_binding(binding, compiler, rules)
 
     async def _restore_split_wait_binding(
         self, contract: AgentBindingContract, original: "ToolOperationRecord",
@@ -129,7 +144,7 @@ class _AgentBindingResolver:
         binding_contract: AgentBindingContract,
     ) -> AgentBindingContract:
         """Resolve declared dependencies while retaining admitted contract facts."""
-        compiler = await self._compiler_for_resolution()
+        compiler, _ = await self._source_for_resolution()
         return await self._resolve_contract(binding_contract, compiler)
 
     async def _resolve_contract(

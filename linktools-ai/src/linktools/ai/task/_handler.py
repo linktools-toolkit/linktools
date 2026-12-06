@@ -114,16 +114,28 @@ class TaskDependency:
 
 @dataclass(frozen=True, slots=True)
 class TaskDependencyState:
-    """Stable terminal semantics exposed for one Task dependency."""
+    """Terminal dependency semantics, with optional failed-attempt provenance.
+
+    The execution ID identifies the exact unsuccessful attempt seen at
+    admission. It grants no access to its execution or recorded data.
+    Successful dependencies retain their separate result reference.
+    """
 
     status: TaskStatus
     result_digest: "str | None" = None
     error_code: "str | None" = None
     error_digest: "str | None" = None
+    execution_id: "str | None" = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.status not in TERMINAL_TASK_STATUSES:
             raise ValueError("task dependency state must be terminal")
+        if self.execution_id is not None and (
+            self.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}
+            or not isinstance(self.execution_id, str)
+            or not self.execution_id.strip()
+        ):
+            raise ValueError("dependency execution identity requires an unsuccessful execution")
         if self.status is TaskStatus.SUCCEEDED:
             if (
                 not isinstance(self.result_digest, str)

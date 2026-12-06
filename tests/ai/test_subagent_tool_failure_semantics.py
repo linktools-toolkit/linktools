@@ -45,12 +45,10 @@ async def test_terminal_child_becomes_typed_tool_failure(
         replay_subagent=AsyncMock(return_value=ExecutionHandle(result.execution_id)),
         wait=AsyncMock(return_value=result),
     )
-    failure_projection = AsyncMock(return_value=None)
     dispatcher = SubagentDispatcher(
         None,  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         execution,  # type: ignore[arg-type]
-        failure_projection=failure_projection,
     )
 
     with pytest.raises(ToolCallFailed) as raised:
@@ -75,11 +73,7 @@ async def test_terminal_child_becomes_typed_tool_failure(
     }
     assert '"phase":"agent_execution"' in failure.message
     assert ("was cancelled" in failure.message) == (status is ExecutionStatus.CANCELLED)
-    if status is ExecutionStatus.CANCELLED:
-        failure_projection.assert_not_awaited()
-        assert "output" not in failure.content
-    else:
-        failure_projection.assert_awaited_once()
+    assert {"output", "data", "delivery", "delivery_status", "business_status"}.isdisjoint(failure.content)
 
     bridge = RuntimeToolOperationBridge(
         None, InMemoryObjectStore(), namespace="failure-contract", tenant_id="tenant",
@@ -550,18 +544,6 @@ async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
     assert delegate.await_args.kwargs["files"] == ("notes.txt",)
 
 
-@pytest.mark.parametrize("supplement", (
-    "Read https://private.invalid/?signature=not-for-the-model",
-    "record ID\nprivate stack",
-    "x" * 2049,
-))
-async def test_failed_delegation_keeps_base_feedback_when_supplement_is_unusable(supplement):
-    failure = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details={"status": "FAILED"})
-    assert SubagentCapability.format_failure(
-        failure, subagent_id="child", supplement=supplement,
-    ) == SubagentCapability.format_failure(failure, subagent_id="child")
-
-
 @pytest.mark.parametrize("stored_id_field", ("id", "subagent_id"))
 async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(stored_id_field: str) -> None:
     from linktools.ai.core import ExecutionLineageKind
@@ -600,3 +582,54 @@ async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(st
     assert receipt["output"] == {"ok": True}
     execution._load_native_child.assert_awaited_once()
     assert execution._wait_native_child_result.await_args.args[0] is child
+
+
+@pytest.mark.parametrize(("status", "recorded"), [
+    (ExecutionStatus.SUCCEEDED, {"data": {"refs": ["EV-1"], "counts": None}}),
+    (ExecutionStatus.SUCCEEDED, {}),
+    (ExecutionStatus.FAILED, {"data": {"refs": ["EV-1"]}}),
+    (ExecutionStatus.FAILED, {}),
+    (ExecutionStatus.CANCELLED, {"data": None}),
+])
+async def test_configured_child_recording_uses_the_actual_outcome(status, recorded) -> None:
+    principal = Principal("principal", "tenant", "service")
+    succeeded = status is ExecutionStatus.SUCCEEDED
+    code = None if succeeded else (
+        ErrorCode.EXECUTION_CANCELLED if status is ExecutionStatus.CANCELLED else ErrorCode.MODEL_TIMEOUT
+    )
+    result = ExecutionResult(
+        "child-execution", status, {"ok": True} if succeeded else None, UsageMetrics(),
+        None if code is None else code.value,
+    )
+    execution = SimpleNamespace(
+        replay_subagent=AsyncMock(return_value=ExecutionHandle(result.execution_id)),
+        wait=AsyncMock(return_value=result),
+    )
+    read_recorded_data = AsyncMock(return_value=recorded)
+    dispatcher = SubagentDispatcher(
+        None, None, execution,  # type: ignore[arg-type]
+        read_recorded_data=read_recorded_data,
+    )
+    dispatch = dispatcher.dispatch(
+        parent_execution_id="parent", parent_producer_generation=1, root_execution_id="root",
+        memory_scope=None, principal=principal, ref=SubagentRef("agent", "child"),
+        mode="run", user_prompt="do work", invocation_id="call",
+    )
+    if succeeded:
+        value = await dispatch
+        assert value["output"] == {"ok": True}
+    else:
+        with pytest.raises(ToolCallFailed) as caught:
+            await dispatch
+        value = caught.value.content
+        assert isinstance(value, dict) and "output" not in value
+        if "data" in recorded:
+            assert "produced no result" not in value["error"]
+    assert value["status"] == status.value
+    assert {key: value[key] for key in ("data",) if key in value} == recorded
+    read_recorded_data.assert_awaited_once_with(
+        principal=principal, parent_execution_id="parent", invocation_id="call",
+        execution_id="child-execution", execution_status=status,
+        root_execution_id="root", binding=None, child_record=None,
+    )
+    assert {"delivery", "delivery_status", "business_status"}.isdisjoint(value)

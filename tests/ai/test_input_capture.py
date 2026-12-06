@@ -24,8 +24,8 @@ from linktools.ai.inputs import AgentTaskInputContext, CaptureInputRequest, Capt
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence.captures import capture_record, capture_record_value, input_capture_key, read_capture_record
-from linktools.ai.persistence.codec import decode_record
-from linktools.ai.task import Task, TaskGraph, TaskNode, TaskNodeContext, TaskNodeResultRef
+from linktools.ai.persistence.codec import decode_domain, decode_record, encode_domain
+from linktools.ai.task import Task, TaskDependencyState, TaskGraph, TaskNode, TaskNodeContext, TaskNodeResultRef
 from .test_task_mixed_node_reliability import _TaskTestModels
 
 
@@ -169,15 +169,33 @@ async def test_graph_capture_keeps_frozen_results_across_restart(tmp_path: Path)
         assert await replay.result("read") == "frozen value"
 
 
+def test_legacy_failed_dependency_without_execution_keeps_its_wire_identity() -> None:
+    previous = {
+        "$dataclass": "task_dependency_state",
+        "fields": {
+            "status": {"$enum": "task_status", "value": "FAILED"},
+            "result_digest": None,
+            "error_code": "MODEL_UNAVAILABLE",
+            "error_digest": None,
+        },
+    }
+    restored = decode_domain(previous, TaskDependencyState)
+    assert restored.execution_id is None
+    assert encode_domain(restored) == previous
+
+
 @pytest.mark.asyncio
 async def test_capture_preserves_failed_dependency_states(tmp_path: Path) -> None:
     async def fail(context: TaskNodeContext[None]) -> JsonValue:
         raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 
+    seen: list[tuple[str | None, str | None]] = []
+
     async def collect(context: TaskNodeContext[None]) -> JsonValue:
         with pytest.raises(AIError) as raised:
             await context.read_dependency("failed")
         assert raised.value.code is ErrorCode.TASK_DEPENDENCY_FAILED
+        seen.append((context.dependency_states["failed"].execution_id, context.dependency_states["blocked"].execution_id))
         return {name: value.status.value for name, value in context.dependency_states.items()}
 
     failure = Task("capture.failure", fail, effect_policy="none")
@@ -191,13 +209,24 @@ async def test_capture_preserves_failed_dependency_states(tmp_path: Path) -> Non
             TaskNode("collect", ("failed", "blocked"), task=collector, dependency_policy="all_terminal"),
         )), principal=principal, idempotency_key="capture-failure-0001")
         await source.wait()
+        failed = await source.execution("failed")
         execution = await source.execution("collect")
+        assert seen == [(failed.execution_id, None)]
         reference = await runtime_engine.inputs.capture_input(execution.execution_id,
             CaptureInputRequest(principal, "failed-input-0001", "clean"))
+        prepared = await runtime_engine.inputs.task_input(reference, principal=principal)
+        retained = await runtime_engine.inputs.read_task(prepared, principal=principal)
+        failed_source = next(item for item in retained.dependencies if item.name == "failed")
+        assert failed_source.state.execution_id == failed.execution_id
+        assert failed_source.source_ref is failed_source.body_digest is None
+        with pytest.raises(AIError) as denied:
+            await runtime.executions.inspect(failed_source.state.execution_id, principal=Principal("other", principal.tenant_id))
+        assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
         replay = await engine.start(TaskGraph("failed-replay", (TaskNode("collect", task=collector, input_capture=reference),)),
             principal=principal, idempotency_key="failed-replay-0001")
         assert ((await replay.wait()).result).status is TaskStatus.SUCCEEDED
         assert await replay.result("collect") == {"failed": "FAILED", "blocked": "BLOCKED"}
+        assert seen == [(failed.execution_id, None), (failed.execution_id, None)]
 
 
 @pytest.mark.asyncio
