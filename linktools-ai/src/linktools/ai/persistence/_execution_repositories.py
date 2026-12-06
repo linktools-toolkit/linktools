@@ -717,54 +717,60 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
         observed: Observed[ExecutionRecord] | None = None,
         recovering: bool = False,
+        updated_at: datetime | None = None,
     ) -> Observed[ExecutionRecord] | None:
         """Apply one matching tool's effects without reopening a closed producer fence."""
         _require_repository_tenant(tenant_id, self._tenant_id)
         key = self.execution_record_key(execution_id)
-        current = stored = None
-        if observed is not None and observed.value.execution_id == execution_id:
-            projection = self._execution_content.projection(observed.value)
-            if projection is not None and (projection.key, projection.kind) == (key, "execution"):
-                # Tool admission can advance only the physical revision. The
-                # current row must still match the entire retained projection.
-                fresh = await transaction.get_record(key)
-                if fresh is None:
-                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-                if (fresh.storage_revision == observed.storage_revision
-                        and replace(projection, storage_revision=fresh.storage_revision) == fresh):
-                    current, stored = observed.value, fresh
-        exact_owner = current is not None
-        if current is None:
-            stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
-            if stored is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            current = await self._decode(stored, ExecutionRecord)
-        assert stored is not None
         expected = ExecutionStatus.RECOVERY_REQUIRED if recovering else ExecutionStatus.STARTED
-        if (current.status is not expected
-                or current.recovery_state is ExecutionRecoveryState.HANDOFF
-                or producer_generation < 1 or current.producer_generation != producer_generation):
+
+        def eligible(current: ExecutionRecord) -> bool:
+            return (current.status is expected and current.recovery_state is not ExecutionRecoveryState.HANDOFF
+                    and producer_generation >= 1 and current.producer_generation == producer_generation)
+
+        if not recovering and observed is not None and observed.value.execution_id == execution_id and eligible(observed.value):
+            current = observed.value
+            stored = self._execution_content.projection(current)
+            if (stored is not None and (stored.key, stored.kind, stored.storage_revision)
+                    == (key, "execution", observed.storage_revision)):
+                data = update(current.recorded_data)
+                if data == current.recorded_data:
+                    revision = await transaction.guard_record_revision(key, expected_storage_revision=stored.storage_revision)
+                    if revision == stored.storage_revision + 1:
+                        confirmed = replace(current)
+                        self._execution_content.remember_projection(confirmed, replace(stored, storage_revision=revision))
+                        return Observed(confirmed, revision)
+                else:
+                    completed_at = updated_at if updated_at is not None else await transaction.now()
+                    next_value = replace(current, recorded_data=data, revision=current.revision + 1,
+                                         updated_at=max(current.updated_at, completed_at))
+                    envelope = decode_envelope(stored.data)
+                    payload = envelope.value["payload"]
+                    encoded = encode_envelope({**envelope.value, "payload": {**payload, "fields": {
+                        **payload["fields"], "recorded_data": encode_domain(next_value.recorded_data),
+                        "revision": next_value.revision, "updated_at": encode_domain(next_value.updated_at),
+                    }}})
+                    candidate = replace(stored, data=encoded, storage_revision=stored.storage_revision + 1)
+                    if await transaction.replace_record(candidate, expected_storage_revision=stored.storage_revision):
+                        self._execution_content.remember_projection(next_value, candidate)
+                        return Observed(next_value, candidate.storage_revision)
+
+        # A missing projection or failed conditional write is not live authority.
+        stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
+        if stored is None:
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        current = await self._decode(stored, ExecutionRecord)
+        if not eligible(current):
             return None
         data = update(current.recorded_data)
         if data == current.recorded_data:
             return Observed(current, stored.storage_revision)
-        next_value = replace(
-            current, recorded_data=data, revision=current.revision + 1,
-            updated_at=await transaction.now(),
-        )
-        if exact_owner:
-            envelope = decode_envelope(stored.data)
-            payload = envelope.value["payload"]
-            data = encode_envelope({**envelope.value, "payload": {**payload, "fields": {
-                **payload["fields"], "recorded_data": encode_domain(next_value.recorded_data),
-                "revision": next_value.revision, "updated_at": encode_domain(next_value.updated_at),
-            }}})
-            candidate = replace(stored, data=data, storage_revision=stored.storage_revision + 1)
-        else:
-            candidate = await self._projected_content(stored, next_value, verified_native_previous=current)
+        completed_at = updated_at if updated_at is not None else await transaction.now()
+        next_value = replace(current, recorded_data=data, revision=current.revision + 1,
+                             updated_at=max(current.updated_at, completed_at))
+        candidate = await self._projected_content(stored, next_value, verified_native_previous=current)
         await _replace_checked(transaction, candidate, stored.storage_revision)
-        if exact_owner:
-            self._execution_content.remember_projection(next_value, candidate)
+        self._execution_content.remember_projection(next_value, candidate)
         return Observed(next_value, candidate.storage_revision)
 
     async def list_recoverable_page(
@@ -869,6 +875,14 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                         ))
             if revision is None or revision != observed.storage_revision + 1:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
+            projection = (None if isinstance(current.binding, TaskBindingContract) or not current.binding.agent_spec.record
+                          else self._execution_content.projection(current))
+            if (projection is not None and (projection.key, projection.kind, projection.storage_revision)
+                    == (key, "execution", observed.storage_revision)):
+                # This guard changed only the physical revision. Preserve the
+                # exact owner image without rebasing other observations.
+                current = replace(current)
+                self._execution_content.remember_projection(current, replace(projection, storage_revision=revision))
             return Observed(current, revision)
         if turn_fence is not None:
             await turn_fence.guard(current.execution_id)
@@ -876,6 +890,9 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                                          state=next_record.status.value, previous_value=current),
                             storage_revision=observed.storage_revision + 1)
         await _replace_checked(transaction, candidate, observed.storage_revision)
+        if not isinstance(next_record.binding, TaskBindingContract) and next_record.binding.agent_spec.record:
+            next_record = replace(next_record)
+            self._execution_content.remember_projection(next_record, candidate)
         return Observed(next_record, candidate.storage_revision)
 
     async def get_many(

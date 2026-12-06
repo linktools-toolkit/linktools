@@ -3600,7 +3600,9 @@ class StateCommands:
         retry_observed: Observed[ToolOperationRecord] | None = None
         cancelled = False
 
-        async def settle(transaction: StateTransaction, completion: Callable[[StateTransaction], Awaitable[None]] | None) -> Observed[ToolOperationRecord]:
+        async def settle(
+            transaction: StateTransaction, completion: Callable[[StateTransaction, datetime], Awaitable[None]] | None,
+        ) -> Observed[ToolOperationRecord]:
             if result_payload is not None:
                 return await tools.complete_in_transaction(
                     transaction, tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
@@ -3623,20 +3625,20 @@ class StateCommands:
                         raise
                 recorded = None
 
-                async def complete_recording(transaction: StateTransaction) -> None:
+                async def complete_recording(transaction: StateTransaction, completed_at: datetime) -> None:
                     nonlocal recorded
-                    assert record_update is not None
-                    recorded = await self._execution.update_recorded_data_in_transaction(
-                        group.transaction(self._execution.state_store), execution.value.execution_id,
-                        tenant_id=tenant_id, producer_generation=execution.value.producer_generation,
-                        update=record_update, observed=execution,
-                    )
+                    if record_update is not None:
+                        recorded = await self._execution.update_recorded_data_in_transaction(
+                            group.transaction(self._execution.state_store), execution.value.execution_id,
+                            tenant_id=tenant_id, producer_generation=execution.value.producer_generation,
+                            update=record_update, observed=execution, updated_at=completed_at,
+                        )
                     if after_complete is not None:
                         await after_complete(transaction)
 
                 effect = await settle(
                     group.transaction(tools.state_store),
-                    after_complete if record_update is None else complete_recording,
+                    complete_recording if record_update is not None or after_complete is not None else None,
                 )
                 if effect.value.execution_id != execution.value.execution_id:
                     raise AIError(

@@ -260,6 +260,10 @@ async def test_recording_sql_does_not_scale_with_slot_count(
     assert results["unconfigured"]["tools"] == results["unmatched"]["tools"]
     assert results["single"] == results["success"]
     assert results["single"]["tools"]["content_prefetch"] == 0
+    if effect_policy == "non_replay_safe":
+        # Both paths already settle durable effects. Recording adds an execution
+        # CAS to that boundary but must not query the known owner or a second clock.
+        assert results["single"]["tools"]["SELECT"] == results["unconfigured"]["tools"]["SELECT"]
     assert results["filtered"]["tools"] == results["single"]["tools"]
     assert results["filtered"]["handoff"] == results["unconfigured"]["handoff"]
 

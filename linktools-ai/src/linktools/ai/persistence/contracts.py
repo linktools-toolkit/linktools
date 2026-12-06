@@ -1607,6 +1607,7 @@ class ExecutionRepository(RuntimeRepository, Protocol):
         update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
         observed: Observed[ExecutionRecord] | None = None,
         recovering: bool = False,
+        updated_at: datetime | None = None,
     ) -> Observed[ExecutionRecord] | None: ...
     async def list_recoverable_page(
         self, *, tenant_id: str, cursor: str | None, limit: int,
