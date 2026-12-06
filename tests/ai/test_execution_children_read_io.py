@@ -10,8 +10,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event
 
-from linktools.ai.core import ExecutionLineageKind, TenantAuthorizationPolicy
+from linktools.ai.core import AuthorizationAction, ExecutionLineageKind, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.execution import Execution
+from linktools.ai.execution.handle import ExecutionBinding
+from linktools.ai.execution.tree import ExecutionTreeBroker, ExecutionTreeStreamer
 from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
 
 from .test_execution_result_read_io import _PRINCIPAL, _seed, _service
@@ -168,3 +171,43 @@ async def test_children_read_works_with_read_only_storage(tmp_path: Path, backen
         assert await _service(reader).list_children("execution", principal=_PRINCIPAL) == ()
     finally:
         await reader.close()
+
+
+@pytest.mark.parametrize("backend", ("memory", "sqlite"))
+async def test_progress_capture_does_not_return_a_child_denied_by_execution_policy(
+    tmp_path: Path, backend: str,
+) -> None:
+    state = Persistence(_storage(backend, tmp_path))
+    await state.initialize(namespace="children-read", tenant_id="tenant")
+    try:
+        parent = await _seed(state)
+        child = replace(
+            parent, execution_id="child", parent_execution_id=parent.execution_id,
+            parent_invocation_id="invocation", lineage_kind=ExecutionLineageKind.SUBAGENT,
+        )
+        await state.execution.executions.create_execution(child)
+        denied = set()
+
+        class Authorization(TenantAuthorizationPolicy):
+            async def authorize(self, principal, action, resource):
+                if action is AuthorizationAction.EXECUTION_READ and resource.id in denied:
+                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+                await super().authorize(principal, action, resource)
+
+        service = _service(state, authorization=Authorization())
+        active = set()
+        tree = ExecutionTreeStreamer(service, service, ExecutionTreeBroker())
+        binding = ExecutionBinding("children-read", service, lambda: None, active.add, active.discard,
+                                   tree.capture, tree.replay)
+        execution = Execution(binding, parent.execution_id, _PRINCIPAL, tree.stream)
+        assert [view.execution_id for view in (await execution.capture_progress()).nodes] == [
+            parent.execution_id, child.execution_id,
+        ]
+        denied.add(child.execution_id)
+        assert (await execution.inspect()).execution_id == parent.execution_id
+        with pytest.raises(AIError) as caught:
+            await execution.capture_progress()
+        assert caught.value.code is ErrorCode.AUTHORIZATION_DENIED
+        assert not active
+    finally:
+        await state.close()

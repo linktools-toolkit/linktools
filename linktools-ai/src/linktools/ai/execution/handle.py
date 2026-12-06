@@ -72,6 +72,14 @@ class ExecutionBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class ExecutionProgressCapture:
+    """Content-free execution tree and starting cursor for the default watch."""
+
+    nodes: tuple[ExecutionView, ...]
+    cursor: str
+
+
+@dataclass(frozen=True, slots=True)
 class Execution(Generic[AppT]):
     _binding: ExecutionBinding
     execution_id: str
@@ -92,6 +100,20 @@ class Execution(Generic[AppT]):
         """Read the current state without waiting for execution to finish."""
         self._binding.ensure_open()
         return await self._binding.service.inspect(self.execution_id, principal=self._principal)
+
+    async def capture_progress(self) -> ExecutionProgressCapture:
+        """Read current lifecycle views and resume watch after their durable cutoffs.
+
+        This is not an activity history or a globally atomic tree snapshot.
+        """
+        self._binding.ensure_open()
+        captured = await self._binding.capture_tree(self.execution_id, principal=self._principal)
+        cursor = encode_execution_watch_cursor(
+            self._binding.namespace, self._principal.tenant_id, self.execution_id,
+            include_content=False,
+            event_seqs={view.execution_id: cutoff for view, _, cutoff in captured},
+        )
+        return ExecutionProgressCapture(tuple(view for view, _, _ in captured), cursor)
 
     async def result(self) -> ExecutionResult:
         """Read the result now; use wait() to wait for completion."""
@@ -548,4 +570,4 @@ class Execution(Generic[AppT]):
 
 
 
-__all__ = ["Execution", "ExecutionBinding", "ExecutionTreeWatcher"]
+__all__ = ["Execution", "ExecutionBinding", "ExecutionProgressCapture", "ExecutionTreeWatcher"]

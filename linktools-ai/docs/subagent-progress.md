@@ -27,7 +27,7 @@ delegate_task(task="Check the supplied records and report verified findings",
 ### 2. Observation: execution facts plus optional host milestones
 
 ```python
-snapshot = await execution.progress_snapshot()  # authorized tree + opaque resume cursor
+snapshot = await execution.capture_progress()  # authorized tree + opaque resume cursor
 render(snapshot.nodes)
 async for update in execution.watch(cursor=snapshot.cursor, include_progress=True):
     upsert_by_execution_id(update)
