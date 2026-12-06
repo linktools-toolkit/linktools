@@ -135,7 +135,7 @@ from ..inputs import CanonicalUserInput
 from ..observe.journal import ModelRequestJournal
 from pydantic_ai_harness.memory import MemoryStore
 from ._metric_capability import ModelObservationCapability
-from ._output_limit import ModelOutputRetryPolicy, OutputLimitCorrection, model_output_limit_error
+from ._output_limit import MODEL_OUTPUT_LIMIT_REASON, ModelOutputRetryPolicy, OutputLimitCorrection
 from ..capability.planning import PlanningStore
 from ._harness import (
     BindReferencedInputOrigins, ReinjectRuntimeSystemPrompt, SummaryProviderModel,
@@ -603,7 +603,7 @@ class AgentExecutor:
             # The SDK checks the entire projected tool batch before executing it.
             requests = _ORDINARY_TOOL_TURN_LIMIT if requests is None else min(requests, _ORDINARY_TOOL_TURN_LIMIT)
             tool_calls = _ORDINARY_TOOL_TURN_LIMIT if tool_calls is None else min(tool_calls, _ORDINARY_TOOL_TURN_LIMIT)
-        usage_limits = _AgentUsageLimits(
+        usage_limits = UsageLimits(
             cost_limit=None,
             request_limit=requests,
             tool_calls_limit=tool_calls,
@@ -2046,21 +2046,6 @@ def _failed_fallback_error(
     return error
 
 
-class _ModelRequestLimitExceeded(UsageLimitExceeded):
-    pass
-
-
-class _AgentUsageLimits(UsageLimits):
-    def check_before_request(self, usage: RunUsage) -> None:
-        try:
-            super().check_before_request(usage)
-        except UsageLimitExceeded as error:
-            # Pydantic AI evaluates the model-request count before token limits.
-            if self.request_limit is not None and usage.requests >= self.request_limit:
-                raise _ModelRequestLimitExceeded(str(error)) from error
-            raise
-
-
 def _execution_error(
     error: Exception,
     *,
@@ -2068,7 +2053,12 @@ def _execution_error(
     run_usage: RunUsage,
 ) -> AIError:
     if isinstance(error, OutputTokenLimitExceeded):
-        return model_output_limit_error(error)
+        return AIError(
+            ErrorCode.MODEL_RESPONSE_INVALID,
+            retryable=False,
+            safe_details={"phase": "model_response", "reason": MODEL_OUTPUT_LIMIT_REASON},
+            diagnostics=ErrorDiagnostics.from_exception(error),
+        )
     output_error = output_validation_error(
         error,
         code=(
@@ -2089,13 +2079,13 @@ def _execution_error(
         if output_error is not None else ErrorDiagnostics.from_exception(error)
     )
     if isinstance(error, UsageLimitExceeded):
-        details: dict[str, JsonValue] = {"limits": _limit_details(usage_limits), "usage": _usage_details(run_usage)}
-        if isinstance(error, _ModelRequestLimitExceeded):
-            details.update(dimension="model_requests", reason="limit_exceeded")
         return AIError(
             ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED,
             retryable=False,
-            safe_details=details,
+            safe_details={
+                "limits": _limit_details(usage_limits),
+                "usage": _usage_details(run_usage),
+            },
             diagnostics=diagnostics,
         )
     if isinstance(error, RunCancelled):
@@ -2156,7 +2146,7 @@ def _usage_metrics(value: RunUsage) -> UsageMetrics:
     )
 
 
-def _limit_details(value: UsageLimits) -> dict[str, JsonValue]:
+def _limit_details(value: UsageLimits) -> dict[str, int | None]:
     return {
         "model_requests": value.request_limit,
         "tool_calls": value.tool_calls_limit,
@@ -2166,7 +2156,7 @@ def _limit_details(value: UsageLimits) -> dict[str, JsonValue]:
     }
 
 
-def _usage_details(value: RunUsage) -> dict[str, JsonValue]:
+def _usage_details(value: RunUsage) -> dict[str, int]:
     metrics = _usage_metrics(value)
     return {
         "model_requests": metrics.model_requests,

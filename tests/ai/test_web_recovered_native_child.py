@@ -63,7 +63,6 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
         if failed_partial or failed_unconfirmed:
             assert failure.error_code == ErrorCode.TOOL_EXECUTION_FAILED.value
-            assert failure.stop_reason == "item_unavailable"
             if failed_partial:
                 return {
                     "saved": [{"ref": "NOTE-example"}],
@@ -107,7 +106,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                     if failed_partial:
                         assert result.content["saved"] == [{"ref": "NOTE-example"}]
                         assert result.content["error_code"] == ErrorCode.TOOL_EXECUTION_FAILED.value
-                        assert result.content["stop_reason"] == "item_unavailable"
+                        assert "stop_reason" not in result.content
+                        assert "item_unavailable" in message
                         assert result.content["delivery_status"] == "PARTIAL_SUCCESS"
                         assert delegate_result_summary(result) == {
                             "delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 1},

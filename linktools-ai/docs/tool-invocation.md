@@ -96,8 +96,8 @@ receipt is replayed without rerunning the projection. An unavailable projection
 leaves the original successful result unchanged. Neither field changes
 execution lifecycle, authorization, or retries. Failed child receipt
 enrichment uses the existing `RuntimeFeatures.subagent_failure_projection`.
-It receives the child error code and any available machine-readable stop
-reason. Neither value gates partial delivery. If the host supplies a frozen
+It receives the original child error code for diagnostics, not as a gate
+for partial delivery. If the host supplies a frozen
 requested count and confirms `0 < delivered < requested`, the SDK adds
 `delivery_status: "PARTIAL_SUCCESS"` to the failure receipt alongside the
 original error code and confirmed facts. Child and tool lifecycle remain

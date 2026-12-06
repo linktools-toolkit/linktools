@@ -42,15 +42,13 @@ class SubagentDelegate(Protocol):
 class SubagentFailure:
     """The exact authorized invocation whose child has failed.
 
-    The error code and optional stop reason explain why the child stopped.
-    Neither establishes whether its work was delivered.
+    The original error code does not establish whether work was delivered.
     """
 
     principal: Principal
     parent_execution_id: str
     invocation_id: str
     child_execution_id: str
-    stop_reason: str | None = None
     error_code: str | None = None
 
 

@@ -536,16 +536,10 @@ class SubagentDispatcher:
                 details["error_code"] = result.error_code
             error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details=details)
             if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
-                cause = result.safe_error_details.get("stop_reason", result.safe_error_details.get("reason"))
-                reason = cause if isinstance(cause, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,95}", cause) else None
-                if (result.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
-                        and result.safe_error_details.get("dimension") == "model_requests"
-                        and reason == "limit_exceeded"):
-                    reason = "model_request_limit"
                 try:
                     supplement = await self._failure_projection(SubagentFailure(
                         principal, parent_execution_id, invocation_id, result.execution_id,
-                        stop_reason=reason, error_code=result.error_code,
+                        error_code=result.error_code,
                     ))
                     partial_delivery = False
                     if isinstance(supplement, dict):
@@ -556,10 +550,6 @@ class SubagentDispatcher:
                         if partial_delivery:
                             supplement["delivery_status"] = PARTIAL_SUCCESS
                             supplement["error_code"] = result.error_code or error.code.value
-                            if reason is not None:
-                                supplement["stop_reason"] = reason
-                            else:
-                                supplement.pop("stop_reason", None)
                     if supplement:
                         projected = ToolCallFailed(
                             SubagentCapability.format_failure(

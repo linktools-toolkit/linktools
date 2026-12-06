@@ -488,10 +488,11 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 failed_child = await runtime.executions.result(child_id, principal=runtime.default_principal)
                 assert failed_child.status is ExecutionStatus.FAILED and failed_child.output is None
                 [failed_invocation] = project_calls
-                assert failed_invocation.stop_reason == (
-                    {"model-request-limit": "model_request_limit",
-                     "duplicate-dispatch": "duplicate_dispatch"}.get(project_failure)
-                )
+                assert failed_invocation.error_code == failed_child.error_code
+                if project_failure in {"model-request-limit", "duplicate-dispatch"}:
+                    assert failed_invocation.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
+                if project_failure == "duplicate-dispatch":
+                    assert failed_child.safe_error_details["reason"] == "duplicate_dispatch"
         if trace:
             child_trace = await runtime.history.trace(child_id, principal=runtime.default_principal)
             assert child_trace.items and all(item.execution_id == child_id for item in child_trace.items)
