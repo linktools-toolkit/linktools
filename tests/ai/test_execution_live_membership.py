@@ -3,13 +3,15 @@
 """Model metadata uses the live tree's authorized discovery without a duplicate scan."""
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from linktools.ai.core import Principal
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.execution import ExecutionStreamEvent, ExecutionTreeEvent, TaskModelProjection
+from linktools.ai.execution import ExecutionStreamEvent, ExecutionTreeEvent, ExecutionView, TaskModelProjection
 from linktools.ai.execution import tree as tree_module
 
 from .test_execution_root_observation import _History, _handle
@@ -176,5 +178,59 @@ async def test_capture_checks_cursors_at_read_start_not_after_a_concurrent_event
         projected = (await asyncio.wait_for(anext(watch), 1)).event
         assert isinstance(projected, TaskModelProjection) and projected.item.model_request_seq == 2
     finally:
+        await watch.aclose()
+    assert not active and not broker._subscriptions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("discovery", ["broker", "durable_index"])
+async def test_child_admitted_after_capture_keeps_its_first_event(
+    monkeypatch: pytest.MonkeyPatch, discovery: str,
+) -> None:
+    handle, reader, events, broker, active = _handle()
+    reader.root = replace(reader.root, event_seq=0)
+    reader.child = replace(reader.child, event_seq=0)
+    admitted = False
+    root_opened = asyncio.Event()
+    child_opened = asyncio.Event()
+    first_child_event = asyncio.Event()
+
+    async def children(execution_id: str, *, principal: Principal) -> tuple[ExecutionView, ...]:
+        return (reader.child,) if execution_id == "execution" and admitted else ()
+
+    async def parked(
+        execution_id: str, *, principal: Principal, after_event_seq: int = 0,
+    ) -> AsyncIterator[ExecutionStreamEvent]:
+        await reader.inspect(execution_id, principal=principal)
+        if execution_id == "execution":
+            root_opened.set()
+        else:
+            child_opened.set()
+            await first_child_event.wait()
+            if after_event_seq < 1:
+                yield ExecutionStreamEvent(execution_id, 1, "MODEL_REQUEST_STARTED", {})
+        await asyncio.Event().wait()
+
+    reader.list_children = children
+    events.stream = parked
+    monkeypatch.setattr(tree_module, "_DISCOVERY_BACKOFF_INITIAL", 0.01 if discovery == "durable_index" else 30)
+    captured = await handle.capture_progress()
+    assert [node.execution_id for node in captured.nodes] == ["execution"]
+    watch = handle.watch(cursor=captured.cursor)
+    pending = asyncio.create_task(anext(watch))
+    try:
+        await asyncio.wait_for(root_opened.wait(), 1)
+        admitted = True
+        if discovery == "broker":
+            broker.publish("execution", "child")
+        await asyncio.wait_for(child_opened.wait(), 1)
+        assert not pending.done()
+        first_child_event.set()
+        event = await asyncio.wait_for(pending, 1)
+        assert (event.execution_id, event.depth, event.event.durable_seq) == ("child", 1, 1)
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         await watch.aclose()
     assert not active and not broker._subscriptions
