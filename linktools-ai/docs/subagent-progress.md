@@ -11,27 +11,71 @@ A parent awaiting a delegation, a live UI and a recovery operator need to answer
 - **Business milestones** are optional facts reported by a host or trusted integration bound to the active child. The SDK handles the generic envelope and ordering, not business labels, transitions, percentages or completion. Terminal results have their own model-facing contract below. Progress cannot validate output, establish a partial result, or override cancellation.
 - No SDK import of a host domain package, hardcoded workflow, business mapping, or host storage dependency. No new model-facing delegation argument, no synthetic model call, and no default copying of tool arguments, prompts, logs or large business objects into the progress stream.
 
-## Redesign the delegation contract from the consumer's questions
+## Delegation contract: assignment, observation and result
 
-A parent needs to know: **what was assigned, what is happening, what can I use, and what still needs action?** Do not preserve a field merely because the previous implementation used it.
+A parent needs to know what was assigned, what is happening, what it can use now, and what may need action. Keep these concerns separate. The API spellings in this section are pseudocode; the ownership and behavior are the contract.
 
-1. **Assignment.** A delegation is a task, an optional target, and optional workspace files, not a progress channel. The default candidate remains `delegate_task(task, id?, files?)` because each field answers a distinct model decision. A missing ID uses the current agent configuration; the host binds identity, capabilities, policies and output contract. Progress subscriptions, cursors and host extensions never become model arguments.
-2. **Progress.** Use the authoritative execution tree for lifecycle and the existing observation path for activity. Host milestones are evidence of activity only, not business rules recognized by the SDK. No percent-complete field is required; parallel work does not have a single reliable percentage.
-3. **Result.** Give the parent the execution identity and a terminal disposition. A successful response provides one `output` validated against the child's output schema. A failed or cancelled response provides its safe error code and explanation, plus optional `partial_result` containing only confirmed, usable work. This is not a second success output and does not pretend to pass the child's final output schema. When the host knows what remains, it can express the next action or missing work in its typed business payload. An unknown external result is not an empty result, failed item, or safe retry.
-4. **Naming and ownership.** Remove `delivery`, `delivery_status` and duplicate status labels from the redesigned **Subagent** receipt. A generic Subagent need not have countable items. The SDK owns terminal status, output and safe errors; the host may supply a typed partial-result projection without overriding those fields. No count ratio or business-specific states in the SDK. An independently processed batch tool has a different contract; redesigning those tools is not required to redesign Subagent. Public names below remain proposed until tested against two distinct hosts.
+### 1. Assignment: ask the model only for a task, target and files
 
-```text
-Success: {execution_id, status, output}
-Failure/cancel: {execution_id, status, error: {code, message}, partial_result?}
+```python
+delegate_task(task="Check the supplied records and report verified findings",
+              id="reviewer", files=["inputs/records.json"])
 ```
 
-Examples: a file-processing host returns confirmed artifact references and the remaining files; a research host returns a verified finding and the unresolved question, with no artificial count or percentage. A cancelled run without confirmed work omits `partial_result`. A failed run with an uncertain write never presents that write as completed or advises blindly retrying it.
+`task` is required. A known Subagent ID can be passed directly; discovery is needed only when unknown. Omit `id` to inherit the current agent configuration. `files` are optional workspace-relative file paths, not evidence references. The SDK binds the authorized child, parent invocation and stable execution identity; the host owns the registered schemas. The model never passes credentials, state, progress or cursors.
 
-### Result migration and acceptance
+### 2. Observation: execution facts plus optional host milestones
 
-- Change the model-visible receipt at its producer, not through a downstream renaming wrapper. Enumerate active consumers (parent prompts, examples, SDK Trace/history projections, host integrations), migrate them together and remove the retired Subagent fields from new calls. Existing stored records are not rewritten. Where prior released records must be read, keep interpretation at the historical read boundary, not in the new model contract.
-- Keep confirmed work through host restart and parent receipt recovery without rerunning the child or duplicating an effect. Verify success, failure with/without usable work, cancellation, budget exhaustion, unknown external outcome, and an invalid extension output. Check actual registered-tool receipts from the parent model's perspective, not just DTO serialization.
-- Prove that each host can describe useful partial work without requiring SDK changes, that progress cannot promote a failure to success, and that ordinary no-extension calls remain clear.
+```python
+snapshot = await execution.progress_snapshot()  # authorized tree + opaque resume cursor
+render(snapshot.nodes)
+async for update in execution.watch(cursor=snapshot.cursor, include_progress=True):
+    upsert_by_execution_id(update)
+
+# Optional trusted host path, bound to the current child. Not a model tool.
+await child_context.report_progress("records.checked", {"done": 2, "total": 3})
+```
+
+Use the existing execution observation transport and cursor. A newly admitted child is a topology update even at event position zero; its first real event remains deliverable. Existing watch and wait consumers keep their original event type. The SDK owns lifecycle, lineage, ordering and cursor authorization. Hosts may instead join their own status by execution ID and publish nothing to the SDK. An optional milestone is namespaced, bounded and never sets execution or result status. Milestone replay is offered only if backed by the existing durable observation owner; no second progress store. Reporting and slow UI subscribers must not block completion, cancellation, or the parent receipt. Progress is not injected into the parent model context by default.
+
+### 3. Terminal receipt: execution, formal output, and host data
+
+```python
+# Host registration; at most one optional projection for a resolved child binding.
+bind_result_data(
+    agent="reviewer",
+    schema=ReviewData,                 # host-owned, describes every model-visible field
+    project=read_verified_review_data, # read-only, keyed to committed child facts
+)
+
+# Example receipt, orthogonal execution and business outcomes.
+{
+    "execution_id": "child-1",
+    "execution_status": "succeeded",
+    "output": {"report_ref": "RPT-123"},
+    "data": {"status": "needs_review", "evidence_refs": ["EV-123"]}
+}
+
+# Failed/cancelled execution can still provide confirmed, usable host data.
+{
+    "execution_id": "child-2",
+    "execution_status": "failed",
+    "error": {"code": "<runtime error code>", "message": "<safe reason>"},
+    "data": {"saved_refs": ["EV-456"], "next_action": "Check the unresolved source"}
+}
+```
+
+- `execution_id`, `execution_status` and safe `error` belong to the SDK. Failure and cancellation stay on the existing tool error channel. A rejected invocation without an admitted child does not invent an execution identity.
+- `output` is only the successful child output validated by `output_schema`. `data` is a separate optional, schema-described business object on any terminal disposition. The host owns its shape, states and semantics; the SDK does not require a status field, interpret values or use them to trigger retries. Validate against the resolved host schema and payload budget, not a global business enum. A host with no extension pays no projection cost and gets no `data` field. Never duplicate `output`, dump progress logs or attach secrets/raw payloads.
+- Surface the resolved child schema/field descriptions through registration-facing documentation and the normal Subagent discovery path; the core tool arguments stay unchanged. Known IDs remain directly callable. For inherited configuration use that binding's schema, not whichever definition happens to be current when a run recovers.
+- Reuse the existing terminal read-only projection and canonical result receipt; freeze the extension binding at admission. The projection consumes committed facts scoped to the child/invocation and a stable terminal snapshot/version, never today's mutable business status. Persist the projected result as part of the existing parent tool receipt. Replay an established receipt as-is; if receipt settlement was interrupted, recover from the same child and same committed facts without rerunning effects. If the optional projection is invalid or cannot be established, keep the true lifecycle/output/error, expose the unavailable extension through a bounded diagnostic (do not pretend empty data or resend the child), and do not expose unsafe details.
+- Remove `delivery`, `delivery_status`, and `partial_result` from the proposed new Subagent receipt. Update producer, actual model receipt, prompts/examples, trace/history and consumers together; only historical readers interpret old records when needed. Do not rewrite stored history. Unrelated batch-tool receipt contracts are out of scope.
+
+### Acceptance
+
+- Two unrelated host adapters: a review with custom `needs_review` state and a batch producer with verified artifact references, no business status field. The same SDK path handles both without SDK changes; a plain unextended call works unchanged in behavior.
+- At the actual delegate tool entry point: verify success with schema-validated output, failed/cancelled with and without data, budget exhaustion, invalid or unavailable extension data, and uncertain side effects. Verify same recovered receipt and no duplicate actions. Trace consumes bounded SDK facts, not arbitrary host data.
+- Verify snapshot-to-watch, zero-event child, nested children, cursor authorization and replay, slow or detached subscribers, and capability isolation. Measure the no-extension path and validate that optional reporting cannot delay settlement.
 
 ## Proposed consumers and extension
 
@@ -53,4 +97,4 @@ Examples: an IDE consumes content-free descendant watch for the execution tree a
 - First prove the current admission → event → wait/receipt → recovery path. Cover both normal and native delegation and reconcile durable links after restart; review compatibility with existing observers.
 - Then implement snapshot/follow/replay against existing execution observation, with lightweight summaries by default. Cover nested siblings, reconnect between snapshot and follow, duplicated/out-of-order delivery, cancellation, failed/timed-out admission, terminal child before parent receipt settles, reopen, and access denied. Include host-free tests.
 - Add the smallest generic host-reporting surface only after the native path is clear. Prove two unrelated host adapters work without SDK modifications, including rejected oversized/stale writes and producer authority. Check that consumer disconnect, slow observers and optional reporting failure do not delay settlement. Verify default no-opt-in work adds no per-tool DB writes, and record read fan-out with many children.
-- Verify an actual downstream can read, subscribe and attach custom milestones using public SDK APIs only. Keep any downstream implementation in its own repository. Verify the redesigned model receipt preserves final output validation, safe errors and confirmed partial work through idempotent recovery.
+- Verify an actual downstream can read, subscribe and attach custom milestones using public SDK APIs only. Keep any downstream implementation in its own repository. Verify the redesigned model receipt preserves final output validation, safe errors and confirmed host data through idempotent recovery.
