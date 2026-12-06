@@ -196,6 +196,10 @@ class _NativeSessionTurn(Generic[AppT, ResultT]):
                 event_type = (ExecutionEventType.TOOL_CALL_STARTED if status == "RUNNING"
                               else ExecutionEventType.TOOL_CALL_FINISHED)
                 payload = {"tool_name": name, "status": status, "tool_call_id": key.removeprefix("tool:")}
+                if status == "SUCCEEDED" and isinstance(delivery := item.get("tool_delivery"), str):
+                    payload["tool_delivery"] = delivery
+                if (delegate_result := item.get("delegate_result")) is not None:
+                    payload["delegate_result"] = delegate_result
             elif kind == "terminal":
                 status = frame.get("state")
                 event_type = {

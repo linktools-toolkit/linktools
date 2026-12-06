@@ -30,6 +30,9 @@ async def test_terminal_child_becomes_typed_tool_failure(
     status: ExecutionStatus,
     error_code: str,
 ) -> None:
+    from linktools.ai.runtime._tool import RuntimeToolOperationBridge
+    from linktools.ai.storage import InMemoryObjectStore
+
     result = ExecutionResult(
         "child-execution",
         status,
@@ -42,13 +45,15 @@ async def test_terminal_child_becomes_typed_tool_failure(
         replay_subagent=AsyncMock(return_value=ExecutionHandle(result.execution_id)),
         wait=AsyncMock(return_value=result),
     )
+    failure_projection = AsyncMock(return_value=None)
     dispatcher = SubagentDispatcher(
         None,  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         execution,  # type: ignore[arg-type]
+        failure_projection=failure_projection,
     )
 
-    with pytest.raises(AIError) as raised:
+    with pytest.raises(ToolCallFailed) as raised:
         await dispatcher.dispatch(
             parent_execution_id="parent",
             parent_producer_generation=1,
@@ -61,15 +66,29 @@ async def test_terminal_child_becomes_typed_tool_failure(
             invocation_id="call",
         )
 
-    assert raised.value.code is ErrorCode.TOOL_EXECUTION_FAILED
-    assert raised.value.safe_details == {
-        "phase": "subagent_execution",
-        "subagent_id": "child",
-        "execution_id": "child-execution",
+    failure = raised.value
+    assert failure.content == {
+        "execution_id": result.execution_id,
         "status": status.value,
-        "safe_error_details": {"phase": "agent_execution"},
         "error_code": error_code,
+        "error": failure.message,
     }
+    assert '"phase":"agent_execution"' in failure.message
+    assert ("was cancelled" in failure.message) == (status is ExecutionStatus.CANCELLED)
+    if status is ExecutionStatus.CANCELLED:
+        failure_projection.assert_not_awaited()
+        assert "output" not in failure.content
+    else:
+        failure_projection.assert_awaited_once()
+
+    bridge = RuntimeToolOperationBridge(
+        None, InMemoryObjectStore(), namespace="failure-contract", tenant_id="tenant",
+        execution_id="parent", agent_run_id="run", binding_digest="a" * 64,
+        owner="worker", background_tasks=set(),
+    )
+    code, payload = await bridge._error_payload(failure)
+    restored = await bridge._decode_error(SimpleNamespace(error_code=code, error_payload=payload))
+    assert isinstance(restored, ToolCallFailed) and restored.content == failure.content
 
 
 async def test_existing_child_replay_does_not_require_current_definition() -> None:
@@ -305,11 +324,15 @@ async def test_model_input_failure_reaches_parent_and_receipt_without_losing_saf
     assert calls == ["delegate"]
     assert len(signals) == 1 and isinstance(signals[0], ToolCallFailed)
     message = signals[0].message
-    assert returns == [message]
+    if phase == "terminal":
+        assert returns == [{"execution_id": "child-execution", "status": "FAILED",
+                            "error_code": "REQUEST_FIELD_INVALID", "error": message}]
+    else:
+        assert returns == [message]
     for value in ("REQUEST_FIELD_INVALID", "model_input_not_supported", "image/png", "binary",
                   "openai:example-model", '"provider":"openai"', '"api":"openai"'):
         assert value in message
-    assert ("child-execution" in message) == (phase == "terminal")
+    assert "child-execution" not in message
     assert "produced no result" in message and "Do not infer findings" in message
     assert result.safe_error_details == original.safe_details
 
@@ -320,7 +343,7 @@ async def test_model_input_failure_reaches_parent_and_receipt_without_losing_saf
     )
     code, payload = await bridge._error_payload(signals[0])
     restored = await bridge._decode_error(SimpleNamespace(error_code=code, error_payload=payload))
-    assert isinstance(restored, ToolCallFailed) and restored.message == message
+    assert isinstance(restored, ToolCallFailed) and restored.content == returns[0]
 
 
 @pytest.mark.parametrize("status,code", (("FAILED", "REQUEST_FIELD_INVALID"),

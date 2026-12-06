@@ -41,6 +41,7 @@ from ..capability import (
     CapabilityContribution,
     CapabilityLoadContext,
     SubagentFailureProjection,
+    SubagentResultProjection,
     ToolEffectPolicy,
     TraceCapability,
     is_tool_effect_policy,
@@ -182,6 +183,7 @@ class RuntimeFeatures(Generic[AppT]):
             raise TypeError("limits must be PromptLimits")
         self._filter = filter
         self._subagent_failure_projection: SubagentFailureProjection | None = None
+        self.subagent_result_projection: SubagentResultProjection | None = None
         self._id = group_id
         self._workspace_factory = workspace_factory
         self._contributions: list[CapabilityContribution[AppT]] = []
