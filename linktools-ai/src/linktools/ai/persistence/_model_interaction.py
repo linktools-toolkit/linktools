@@ -157,6 +157,8 @@ class StagedModelInteraction:
     attachments: tuple[Mapping[str, JsonValue], ...] = ()
     client_requests: tuple[ModelClientRequest, ...] | None = None
     stream_attempts: tuple[StagedStreamAttemptRecord, ...] | None = None
+    reported_cache_read_tokens: int | None = None
+    reported_cache_write_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if (

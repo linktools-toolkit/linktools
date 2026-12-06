@@ -1299,7 +1299,8 @@ def _encode_v1_model_interaction(
     return {
         field.name: _encode_domain(getattr(value, field.name), codec, persisted=persisted)
         for field in fields(value)
-        if field.name != "stream_attempts" or value.stream_attempts is not None
+        if field.name not in {"stream_attempts", "reported_cache_read_tokens", "reported_cache_write_tokens"}
+        or getattr(value, field.name) is not None
     }
 
 

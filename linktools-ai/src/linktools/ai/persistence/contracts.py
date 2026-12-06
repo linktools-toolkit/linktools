@@ -742,6 +742,8 @@ class ModelInteractionRecord:
     attachments: tuple[Mapping[str, JsonValue], ...] = ()
     client_requests: tuple[ModelClientRequestRef, ...] | None = None
     stream_attempts: tuple[StreamAttemptRecord, ...] | None = None
+    reported_cache_read_tokens: int | None = None
+    reported_cache_write_tokens: int | None = None
 
     def __post_init__(self) -> None:
         try:

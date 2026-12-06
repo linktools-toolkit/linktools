@@ -267,6 +267,9 @@ class ModelInteractionCapture:
                 )
         if self._staging_store.trace_discarded:
             return
+        cache_read, cache_write = _reported_cache_tokens(
+            response if status == "SUCCEEDED" else None, client_requests, stream_attempts,
+        )
         self._staging_store.stage_model_interaction(
             StagedModelInteraction(
                 agent_run_id=self._agent_run_id,
@@ -286,6 +289,8 @@ class ModelInteractionCapture:
                 started_at=fact.started_at,
                 finished_at=fact.finished_at,
                 client_requests=client_requests,
+                reported_cache_read_tokens=cache_read,
+                reported_cache_write_tokens=cache_write,
                 stream_attempts=None if stream_attempts is None else tuple(
                     self._stream_attempt(value) for value in stream_attempts
                 ),
@@ -316,6 +321,24 @@ class ModelInteractionCapture:
                 f"{type(error).__module__}.{type(error).__qualname__}"),
             retry_scheduled=attempt.retry_scheduled,
         )
+
+
+def _reported_cache_tokens(
+    response: ModelResponse | None,
+    client_requests: tuple[ModelClientRequest, ...] | None,
+    stream_attempts: tuple[ModelStreamAttempt, ...] | None,
+) -> tuple[int | None, int | None]:
+    # Aggregated usage may fill missing fields with zero and merge incomplete attempts.
+    if (
+        response is None or response.provider_name != "anthropic"
+        or response.failed_attempts or len(client_requests or ()) > 1 or len(stream_attempts or ()) > 1
+    ):
+        return None, None
+    usage = response.usage
+    return (
+        usage.cache_read_tokens if "cache_read_input_tokens" in usage.details else None,
+        usage.cache_write_tokens if "cache_creation_input_tokens" in usage.details else None,
+    )
 
 
 def _usage_metrics(value: object | None) -> UsageMetrics | None:

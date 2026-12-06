@@ -296,6 +296,8 @@ class ModelInteractionItem:
     SDK response bodies, including failed stream partials, but not metadata.
     A failed observed stream may retain an interrupted aggregate in response
     as trace evidence. Status, not the presence of response, determines success.
+    Reported cache counts distinguish an observed zero from missing or incomplete
+    provider measurements; `usage` remains the SDK's accounting totals.
     """
 
     execution_id: str
@@ -318,6 +320,8 @@ class ModelInteractionItem:
     client_requests: tuple[ModelClientRequest, ...] | None = None
     client_requests_included: bool = False
     stream_attempts: tuple[ModelStreamAttemptItem, ...] | None = None
+    reported_cache_read_tokens: int | None = None
+    reported_cache_write_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if (

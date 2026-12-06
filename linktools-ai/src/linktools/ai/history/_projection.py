@@ -1619,6 +1619,8 @@ class StepExecutionHistoryReader:
             started_at=interaction.started_at,
             finished_at=interaction.finished_at,
             stream_attempts=stream_attempts,
+            reported_cache_read_tokens=interaction.reported_cache_read_tokens,
+            reported_cache_write_tokens=interaction.reported_cache_write_tokens,
         )
 
     def _tool_call_metadata(
