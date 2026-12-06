@@ -18,12 +18,13 @@ Register each rule through the existing `RuntimeFeatures` declaration source. A 
 record:
   artifact_refs:
     id: saved_artifact_refs
+    report: [failed]
   counts:
     id: completed_item_counts
     revision: 2
 ```
 
-The `record` map keys are directly the top-level `data` fields. Each distinct key has exactly one writer and schema; do not flatten, deep-merge or apply override priority. Reject duplicate keys when reading configuration, before a parser could overwrite one. A rule can subscribe to several tools and the same committed tool result can update several independently owned fields. Single and multiple rules use the same map shape. Omit `revision` for revision `1`, never “latest.” Omit `record` to disable recording; no handler or recording I/O when absent, nor for an unmatched tool. A missing configured rule fails admission rather than silently disabling it. Each new execution binds exact revisions and field descriptions; recovery must use that binding. A recorded field's top-level null is reserved for unavailable; valid empty values are declared by its schema (for example, a list can start at `[]`). Nullable properties inside a value are unaffected.
+The `record` map keys are directly the top-level `data` fields. Each distinct key has exactly one writer and schema; do not flatten, deep-merge or apply override priority. Reject duplicate keys when reading configuration, before a parser could overwrite one. A rule can subscribe to several tools and the same committed tool result can update several independently owned fields. Single and multiple rules use the same map shape. Omit `revision` for revision `1`, never “latest.” Set `report` to the terminal outcomes that should receive this field (`succeeded`, `failed`, `cancelled`); omission includes all three. This filters the handoff only, never the storage writes. Omit `record` to disable recording; no handler or recording I/O when absent, nor for an unmatched tool. A missing configured rule fails admission rather than silently disabling it. Each new execution binds exact revisions and field descriptions; recovery must use that binding. A recorded field's top-level null is reserved for unavailable; valid empty values are declared by its schema (for example, a list can start at `[]`). Nullable properties inside a value are unaffected.
 
 The model still calls `delegate_task(task, id?, files?)`. A known Subagent ID can be used directly, an omitted ID inherits the current Agent configuration, and files are actual Workspace-relative paths. Do not expose write-record controls, business schema selectors or execution IDs as model arguments. No new root Runtime registry or model-facing tool. Python names in examples are illustrative. The existing inline `output_schema` remains independent; shared output-schema registration can reuse named declaration conventions without becoming a prerequisite for this feature.
 
@@ -44,7 +45,7 @@ The terminal handoff freezes the eligible recording version for the exact execut
 | --- | --- |
 | `execution_id`, `execution_status`, safe `error` | SDK-owned facts; failure/cancellation stays on the existing error channel. No fabricated execution for a rejected call. |
 | `output` | Successful formal output validated by the existing `output_schema`. Its validation and retries do not consume or manufacture recorded data. |
-| no `data` member | Recording was not configured. |
+| no `data` member | Recording was not configured, or no configured field is selected for this terminal outcome. |
 | `data` object | Per-key confirmed and authorized values; a proven empty collection is valid. A null field is configured but unavailable. |
 | `data: null` | The configured recording as a whole could not be established; not permission to retry. |
 

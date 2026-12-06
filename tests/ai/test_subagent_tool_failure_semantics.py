@@ -600,3 +600,56 @@ async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(st
     assert receipt["output"] == {"ok": True}
     execution._load_native_child.assert_awaited_once()
     assert execution._wait_native_child_result.await_args.args[0] is child
+
+
+@pytest.mark.parametrize(("status", "recorded"), [
+    (ExecutionStatus.SUCCEEDED, {"data": {"refs": ["EV-1"], "counts": None}}),
+    (ExecutionStatus.SUCCEEDED, {}),
+    (ExecutionStatus.FAILED, {"data": {"refs": ["EV-1"]}}),
+    (ExecutionStatus.FAILED, {}),
+    (ExecutionStatus.CANCELLED, {"data": None}),
+])
+async def test_configured_child_recording_uses_the_actual_outcome(status, recorded) -> None:
+    principal = Principal("principal", "tenant", "service")
+    succeeded = status is ExecutionStatus.SUCCEEDED
+    code = None if succeeded else (
+        ErrorCode.EXECUTION_CANCELLED if status is ExecutionStatus.CANCELLED else ErrorCode.MODEL_TIMEOUT
+    )
+    result = ExecutionResult(
+        "child-execution", status, {"ok": True} if succeeded else None, UsageMetrics(),
+        None if code is None else code.value,
+    )
+    execution = SimpleNamespace(
+        replay_subagent=AsyncMock(return_value=ExecutionHandle(result.execution_id)),
+        wait=AsyncMock(return_value=result),
+    )
+    read_recorded_data = AsyncMock(return_value=recorded)
+    result_projection, failure_projection = AsyncMock(), AsyncMock()
+    dispatcher = SubagentDispatcher(
+        None, None, execution,  # type: ignore[arg-type]
+        read_recorded_data=read_recorded_data,
+        result_projection=result_projection, failure_projection=failure_projection,
+    )
+    dispatch = dispatcher.dispatch(
+        parent_execution_id="parent", parent_producer_generation=1, root_execution_id="root",
+        memory_scope=None, principal=principal, ref=SubagentRef("agent", "child"),
+        mode="run", user_prompt="do work", invocation_id="call",
+    )
+    if succeeded:
+        value = await dispatch
+        assert value["output"] == {"ok": True}
+    else:
+        with pytest.raises(ToolCallFailed) as caught:
+            await dispatch
+        value = caught.value.content
+        assert isinstance(value, dict) and "output" not in value
+        if "data" in recorded:
+            assert "produced no result" not in value["error"]
+    assert value["status"] == status.value
+    assert {key: value[key] for key in ("data",) if key in value} == recorded
+    read_recorded_data.assert_awaited_once_with(
+        principal=principal, parent_execution_id="parent", invocation_id="call",
+        execution_id="child-execution", execution_status=status,
+    )
+    result_projection.assert_not_awaited()
+    failure_projection.assert_not_awaited()

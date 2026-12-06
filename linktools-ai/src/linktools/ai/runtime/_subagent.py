@@ -56,6 +56,13 @@ class _ChildExecutionObserver(Protocol):
     def publish(self, parent_execution_id: str, child_execution_id: str) -> None: ...
 
 
+class _ReadRecordedData(Protocol):
+    async def __call__(
+        self, *, principal: Principal, parent_execution_id: str, invocation_id: str,
+        execution_id: str, execution_status: ExecutionStatus,
+    ) -> dict[str, JsonValue] | None: ...
+
+
 class SubagentDispatcher:
     """Compile and run one-level child executions for a root execution."""
 
@@ -69,6 +76,7 @@ class SubagentDispatcher:
         *,
         failure_projection: SubagentFailureProjection | None = None,
         result_projection: SubagentResultProjection | None = None,
+        read_recorded_data: _ReadRecordedData | None = None,
     ) -> None:
         self._catalog = catalog
         self._compiler = compiler
@@ -77,6 +85,7 @@ class SubagentDispatcher:
         self._child_observer = child_observer
         self._failure_projection = failure_projection
         self._result_projection = result_projection
+        self._read_recorded_data = read_recorded_data
         self._detached_tasks: set[asyncio.Task[object]] = set()
         self._background_failures: dict[str, AIError] = {}
 
@@ -509,10 +518,18 @@ class SubagentDispatcher:
             "status": result.status.value,
             "error_code": result.error_code,
         }
+        recorded = None
+        if result.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} and self._read_recorded_data is not None:
+            recorded = await self._read_recorded_data(
+                principal=principal, parent_execution_id=parent_execution_id, invocation_id=invocation_id,
+                execution_id=result.execution_id, execution_status=result.status,
+            )
+            if recorded is not None and "data" in recorded:
+                payload["data"] = recorded["data"]
         if result.status is ExecutionStatus.SUCCEEDED:
             payload["output"] = result.output
             payload["safe_error_details"] = dict(result.safe_error_details)
-            if self._result_projection is not None:
+            if recorded is None and self._result_projection is not None:
                 try:
                     projection = await self._result_projection(SubagentResult(
                         principal, parent_execution_id, invocation_id, result.execution_id, agent_id, result.output,
@@ -530,7 +547,7 @@ class SubagentDispatcher:
                 "status": result.status.value, "error_code": result.error_code, "subagent_id": agent_id,
                 "safe_error_details": dict(result.safe_error_details),
             })
-            if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
+            if recorded is None and result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
                 try:
                     supplement = await self._failure_projection(SubagentFailure(
                         principal, parent_execution_id, invocation_id, result.execution_id,
@@ -563,7 +580,7 @@ class SubagentDispatcher:
                     if failure is not None:
                         raise failure from error
             raise ToolCallFailed(
-                SubagentCapability.format_failure(error, subagent_id=agent_id),
+                SubagentCapability.format_failure(error, subagent_id=agent_id, recorded_data="data" in payload),
                 details=payload,
             ) from error
         raise AIError(

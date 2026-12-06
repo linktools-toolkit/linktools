@@ -228,6 +228,33 @@ class AgentUsageLimits:
             raise ValueError("usage limits must be positive integers")
 
 
+_RECORD_TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRecordRef:
+    """Reference to one named recording rule registered by the host."""
+
+    id: str
+    revision: int = field(default=1, kw_only=True)
+    report: "tuple[str, ...]" = field(default=_RECORD_TERMINAL_STATUSES, kw_only=True)
+
+    def __post_init__(self) -> None:
+        validate_logical_id(self.id)
+        _validate_revision(self.revision)
+        values = self.report
+        if (
+            not isinstance(values, (tuple, list))
+            or not values
+            or any(value not in _RECORD_TERMINAL_STATUSES for value in values)
+            or len(values) != len(set(values))
+        ):
+            raise ValueError("record report must list distinct terminal statuses")
+        object.__setattr__(
+            self, "report", tuple(status for status in _RECORD_TERMINAL_STATUSES if status in values)
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class AgentSpec:
     """Durable, runtime-independent declaration of one Agent."""
@@ -249,6 +276,7 @@ class AgentSpec:
     description: "str | None" = None
     metadata: "Mapping[str, JsonValue]" = field(default_factory=dict)
     output_schema: "Mapping[str, JsonValue] | None" = None
+    record: "Mapping[str, AgentRecordRef]" = field(default_factory=dict, kw_only=True)
     revision: int = field(default=1, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -273,6 +301,14 @@ class AgentSpec:
             object.__setattr__(
                 self, "output_schema", ImmutableJsonMapping(self.output_schema, allow_empty_keys=True)
             )
+        if not isinstance(self.record, Mapping):
+            raise TypeError("agent record must map field names to recording rules")
+        for name, rule in self.record.items():
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("agent record field names must be non-empty strings")
+            if not isinstance(rule, AgentRecordRef):
+                raise TypeError("agent record rules must be AgentRecordRef values")
+        object.__setattr__(self, "record", MappingProxyType(dict(self.record)))
         for name, value in (
             ("tool_retries", self.tool_retries),
             ("output_retries", self.output_retries),
@@ -510,6 +546,7 @@ def _validated_string_mapping(value: object, field_name: str) -> Mapping[str, st
 
 __all__ = [
     "DEFAULT_AGENT_RETRIES",
+    "AgentRecordRef",
     "AgentSpec",
     "AgentUsageLimits",
     "MCPServerSpec",

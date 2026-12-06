@@ -350,7 +350,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     @classmethod
     def format_failure(
         cls, error: AIError, *, subagent_id: str | None, supplement: str | None = None,
-        partial_delivery: bool = False,
+        partial_delivery: bool = False, recorded_data: bool = False,
     ) -> str:
         def diagnostic_value(value: object) -> str | None:
             if not isinstance(value, str) or not value:
@@ -386,11 +386,14 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2 ** 63:
                 projected[key] = value
         description = "was cancelled" if cancelled else f"failed with {code}"
-        message = (f"{subject} {description} after delivering part of the requested work."
+        message = (f"{subject} {description}." if recorded_data else
+                   f"{subject} {description} after delivering part of the requested work."
                    if partial_delivery else f"{subject} {description} and produced no result.")
         if projected:
             message += " Details: " + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + "."
-        message += (" Use only the confirmed results. Do not claim the remaining work was completed."
+        message += (" Use only confirmed values in data. Null means unavailable, not empty. Do not claim completion."
+                    if recorded_data else
+                    " Use only the confirmed results. Do not claim the remaining work was completed."
                     if partial_delivery else
                     " Do not infer findings or claim completion from this missing result. "
                     "If the task depends on this work, resolve or report the failure.")

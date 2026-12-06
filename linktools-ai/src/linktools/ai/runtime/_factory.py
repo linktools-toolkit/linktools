@@ -19,7 +19,7 @@ from pydantic_ai.workspaces import WorkspaceBackend
 from ..asset import AssetStoreReader
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, CompiledAgent
+from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
     SubagentFailure,
@@ -327,10 +327,10 @@ async def compose_runtime_components(
                                   safe_details={"reason": "runtime_resource_replacement"})
             return current
 
-        async def current_compiler() -> AgentCompiler:
+        async def current_binding_source() -> tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]:
             current = await current_resolution()
             await prepare_runtime_policy(_runtime_feature_policy(runtime_candidates(current)))
-            return build_compiler(current)
+            return build_compiler(current), {} if current is None else current.record_rules
 
         async def current_policy():
             current = await current_resolution()
@@ -483,7 +483,7 @@ async def compose_runtime_components(
             memory_store_factory=memory_store_factory,
             skill_sources=skill_sources,
             current_agent=current_agent,
-            current_compiler=current_compiler,
+            current_binding_source=current_binding_source,
             prepare_runtime_capabilities=prepare_runtime_capabilities,
             prepare_session_step=prepare_session_step,
             current_policy=current_policy,
@@ -662,7 +662,7 @@ async def _build_local_components(
     memory_store_factory: "Callable[[str, str, str, ObjectStore, bool], MemoryStore] | None",
     skill_sources: SkillSourceRegistry,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]],
-    current_compiler: Callable[[], Awaitable[AgentCompiler]],
+    current_binding_source: Callable[[], Awaitable[tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]]],
     prepare_runtime_capabilities: Callable[[CompiledAgent], Awaitable[Sequence[AbstractCapability[AgentContext[AppT]]]]],
     prepare_session_step: Callable[[], Awaitable[StepPersistence]],
     current_policy: Callable[[], Awaitable[_RuntimeFeaturePolicy]],
@@ -761,7 +761,7 @@ async def _build_local_components(
         binding_resolver = _AgentBindingResolver(
             catalog,
             compiler,
-            current_compiler=current_compiler,
+            current_source=current_binding_source,
         )
         async def native_step_source(binding: AgentBinding) -> NativeStepSource | None:
             await prepare_runtime_capabilities(binding.compiled_agent)

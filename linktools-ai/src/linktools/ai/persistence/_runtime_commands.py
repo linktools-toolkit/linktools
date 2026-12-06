@@ -3557,6 +3557,7 @@ class StateCommands:
         write: Callable[[StateGroupTransaction], Awaitable[None]] | None = None,
         readback_write: Callable[[], Awaitable[bool]] | None = None,
         stores: Sequence[StateStore] = (),
+        after_complete: Callable[[StateTransaction], Awaitable[None]] | None = None,
     ) -> ToolBoundaryReceipt:
         """Settle a permitted certain effect independently of the live producer."""
         tools = self._tools
@@ -3596,6 +3597,7 @@ class StateCommands:
                 return await tools.complete_in_transaction(
                     transaction, tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
                     observed=observed, result_payload=result_payload,
+                    **({} if after_complete is None else {"after_complete": after_complete}),
                 )
             return await tools.fail_in_transaction(
                 transaction, tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
