@@ -348,6 +348,11 @@ class _TaskAdmissionPersistence(Protocol):
     ) -> Page[TaskGraphLaunch]: ...
 
 
+@runtime_checkable
+class _ResultEventSequenceSource(Protocol):
+    async def result_event_sequence(self, graph_id: str, *, tenant_id: str) -> int | None: ...
+
+
 class TaskPersistence(Protocol):
     tasks: _TaskRepository
     operations: _OperationRepository
@@ -1840,6 +1845,26 @@ class DefaultTaskGraphService(TaskGraphService):
                 safe_details={"phase": "task_result_header", "reason": "result_header_identity_mismatch"},
             )
         return result_header
+
+    async def result_event_sequence(
+        self,
+        graph_id: str,
+        *,
+        principal: Principal,
+    ) -> int:
+        """Reauthorize before reading the final graph fence."""
+        repository = self._persistence.tasks
+        if not isinstance(repository, _ResultEventSequenceSource):
+            return (await self.result_header(graph_id, principal=principal))[1]
+
+        await self._authorize_graph(graph_id, AuthorizationAction.TASK_READ, principal=principal)
+        sequence = await repository.result_event_sequence(graph_id, tenant_id=principal.tenant_id)
+        if sequence is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_result_header", "reason": "result_header_identity_mismatch"},
+            )
+        return sequence
 
     async def result_node_states(
         self,

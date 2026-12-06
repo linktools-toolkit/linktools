@@ -1286,14 +1286,7 @@ class TaskRepositoryImpl(RepositoryBase):
             graph_record = await transaction.get_record(self._graph_key(graph_id))
             if graph_record is None:
                 return None
-            self._validate_graph_record(graph_record, graph_id)
-            graph_header = await self._decode(graph_record, TaskGraphView)
-            if graph_header.graph_id != graph_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "graph_readback_header_identity_mismatch"},
-                )
-            _require_canonical_graph_status(graph_header.status)
+            await self._validate_result_graph_header(graph_record, graph_id)
             definition_records = await transaction.list_records(
                 RecordQuery(
                     parent_key=self._definition_parent(graph_id),
@@ -1314,6 +1307,30 @@ class TaskRepositoryImpl(RepositoryBase):
             return graph, _task_event_head(graph_record)
 
         return await self.state_store.read(read)
+
+    async def result_event_sequence(
+        self,
+        graph_id: str,
+        *,
+        tenant_id: str,
+    ) -> int | None:
+        if tenant_id != self._tenant_id:
+            return None
+        graph_record = await self._record(self._graph_key(graph_id))
+        if graph_record is None:
+            return None
+        await self._validate_result_graph_header(graph_record, graph_id)
+        return _task_event_head(graph_record)
+
+    async def _validate_result_graph_header(self, record: StoredRecord, graph_id: str) -> None:
+        self._validate_graph_record(record, graph_id)
+        header = await self._decode(record, TaskGraphView)
+        if header.graph_id != graph_id:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "task_state_store", "reason": "graph_readback_header_identity_mismatch"},
+            )
+        _require_canonical_graph_status(header.status)
 
     async def get_node_states(
         self,

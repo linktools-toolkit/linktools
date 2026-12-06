@@ -18,6 +18,7 @@ from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, Ta
 from ...errors import AIError, ErrorCode, ObservationError
 from ...task import (
     CancelGraphRequest,
+    DefaultTaskGraphService,
     TaskEvent,
     TaskEventType,
     TaskGraphInfo,
@@ -504,11 +505,12 @@ class TaskGraphRun(Generic[AppT]):
                 )
             )
 
-        final_header = await self._graph.result_header(
-            self.graph_id,
-            principal=self._principal,
-        )
-        if final_header[1] != graph_event_seq:
+        # Graph expansion advances the event head in the same transaction as its definitions.
+        if type(self._graph) is DefaultTaskGraphService:
+            final_event_seq = await self._graph.result_event_sequence(self.graph_id, principal=self._principal)
+        else:
+            _, final_event_seq = await self._graph.result_header(self.graph_id, principal=self._principal)
+        if final_event_seq != graph_event_seq:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         next_cursor = None
         if has_more and page_ids:

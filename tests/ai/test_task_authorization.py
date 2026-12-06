@@ -40,6 +40,8 @@ _ENTRY_POINTS = [
                  AuthorizationAction.TASK_READ, id="state"),
     pytest.param(lambda s, p: s.result_header(_GRAPH_ID, principal=p),
                  AuthorizationAction.TASK_READ, id="result_header"),
+    pytest.param(lambda s, p: s.result_event_sequence(_GRAPH_ID, principal=p),
+                 AuthorizationAction.TASK_READ, id="result_event_sequence"),
     pytest.param(lambda s, p: s.result_node_states(_GRAPH_ID, ("node",), principal=p),
                  AuthorizationAction.TASK_READ, id="result_node_states"),
     pytest.param(lambda s, p: s.list_events(_GRAPH_ID, principal=p),
@@ -233,4 +235,24 @@ async def test_inspect_state_projects_metadata_without_returning_inputs() -> Non
         ("header", _GRAPH_ID, "tenant"),
         ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),
         ("state", _GRAPH_ID, "tenant"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_custom_task_persistence_without_fence_preserves_authorized_full_read() -> None:
+    from linktools.ai.task import TaskGraph
+
+    events: list[object] = []
+
+    class Graphs(_Headers):
+        async def result_header(self, graph_id: str, *, tenant_id: str) -> tuple[TaskGraph, int]:
+            events.append(("read", graph_id, tenant_id))
+            return TaskGraph(graph_id, ()), 4
+
+    service = DefaultTaskGraphService(SimpleNamespace(tasks=Graphs(_HEADER, events)), _Authorization(events, None))
+    assert await service.result_event_sequence(_GRAPH_ID, principal=_PRINCIPAL) == 4
+    assert events == [
+        ("header", _GRAPH_ID, "tenant"),
+        ("authorize", _PRINCIPAL, AuthorizationAction.TASK_READ, _HEADER),
+        ("read", _GRAPH_ID, "tenant"),
     ]
