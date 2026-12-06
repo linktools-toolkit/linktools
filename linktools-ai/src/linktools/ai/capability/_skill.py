@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
-from pydantic_ai.messages import ToolReturn, ModelMessage, ModelRequest, ModelResponse, InstructionPart
+from pydantic_ai.messages import (
+    CapabilityInstructionSource, InstructionId, InstructionPart, ModelMessage, ModelRequest, ModelResponse, ToolReturn,
+)
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
@@ -218,7 +220,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         directory = "\n".join(lines)
         if not self._preload_skills:
             return directory
-        return (directory, *(InstructionPart(content=definition.model_content, name=f"preload-skill-{hashlib.sha256(definition.id.encode()).hexdigest()}")
+        return (directory, *(InstructionPart(content=definition.model_content, name=_preload_part_name(definition.id))
                              for definition in self._preload_skills.values()))
 
     def get_ordering(self) -> CapabilityOrdering | None:
@@ -233,7 +235,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         self, messages: Sequence[ModelMessage], parameters: ModelRequestParameters,
     ) -> None:
         current = messages[-1] if messages else None
-        if isinstance(current, ModelResponse) and current.state == "suspended":
+        resumed = isinstance(current, ModelResponse) and current.state == "suspended"
+        if resumed:
             current = messages[-2] if len(messages) > 1 else None
         if not isinstance(current, ModelRequest):
             raise AIError(
@@ -241,13 +244,23 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 safe_details={"phase": "skill_restore", "reason": "skill_request_message_not_request"},
             )
         parts = parameters.instruction_parts
-        # Native continuation can restore a joined, unnamed prefix. Unset
-        # parts use the request's rendering; an empty list removes it.
-        instructions = current.instructions if parts is None else InstructionPart.join(parts)
+        # A native continuation may flatten the already-sent instructions.
+        # Only accept that unnamed part when it is the exact original text.
+        flattened = (
+            resumed and parts is not None and len(parts) == 1 and parts[0].name is None
+            and parts[0].content == current.instructions
+        )
         receipts = []
         for definition in self._preload_skills.values():
-            expected = InstructionPart.join([InstructionPart(content=definition.model_content)]) or ""
-            if expected not in (instructions or ""):
+            expected = definition.model_content.strip()
+            if parts is None or flattened:
+                original = (current.instructions or "").strip()
+                delivered = f"\n\n{expected}\n\n" in f"\n\n{original}\n\n"
+            else:
+                identity = InstructionId(CapabilityInstructionSource(self.id), name=_preload_part_name(definition.id))
+                matches = [part.content.strip() for part in parts if part.id == identity]
+                delivered = matches == [expected]
+            if not delivered:
                 raise AIError(ErrorCode.BINDING_CONFLICT,
                               safe_details={"reason": "preload_skill_instructions_removed", "id": definition.id})
             receipts.append(self._root_receipt(definition).to_payload())
@@ -396,6 +409,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if view.resources:
             result["usage_hint"] = _usage_hint(view)
         return result
+
+
+def _preload_part_name(skill_id: str) -> str:
+    return f"preload-skill-{hashlib.sha256(skill_id.encode()).hexdigest()}"
 
 
 def _skill_description(specification: SkillSpec) -> str:

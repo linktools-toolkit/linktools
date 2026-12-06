@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai import Agent, RetryModelRequest
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
+from pydantic_ai.messages import InstructionPart, ModelRequest, ModelResponse, TextPart
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
 from linktools.ai.capability import (
@@ -39,10 +39,13 @@ class _ChangePreload(AbstractCapability):
             part for part in parameters.instruction_parts
             if not (part.name or "").startswith("preload-skill-")
         ]
+        if self.phase == "lookalike":
+            removed, = [part for part in parameters.instruction_parts if (part.name or "").startswith("preload-skill-")]
+            parts.append(InstructionPart(content=f"Quoted example, not active rules:\n{removed.content}", name="unrelated"))
         return replace(request_context, model_request_parameters=replace(parameters, instruction_parts=parts))
 
     async def before_model_request(self, ctx, request_context):
-        return self.change(request_context) if self.phase == "before" else request_context
+        return self.change(request_context) if self.phase in {"before", "lookalike"} else request_context
 
     async def prepare_model_request(self, ctx, request_context):
         self.attempts.append(request_context.attempt)
@@ -52,7 +55,7 @@ class _ChangePreload(AbstractCapability):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ("before", "prepare", "retry"))
+@pytest.mark.parametrize("phase", ("before", "prepare", "retry", "lookalike"))
 async def test_preload_removed_by_request_hooks_fails_without_delivery_receipt(tmp_path: Path, phase: str):
     backend = InMemoryAssetBackend()
     store = AssetStore(StorageOverlay(backend, writer=backend))
