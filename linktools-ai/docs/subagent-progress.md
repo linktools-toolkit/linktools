@@ -138,6 +138,32 @@ The graph binding supplies the authorized exact attempt and execution; consumers
 - Subagent canonical receipt stores the first settled projection and replays it. A graph consumer freezes the particular handoff it used at admission using its existing input/checkpoint path, including the exact attempt/reference; later graph observation is not allowed to refresh already admitted model inputs. No global shadow receipt store. If the optional data cannot be resolved, keep the true failure and distinguish unavailable from known-empty; do not retry effects. An external operation that might still commit cannot become a confirmed result because the Agent or node is terminal.
 - A declared noncritical dependency may be handed to its consumer with failed status and confirmed data. Mandatory dependency failure, authorization failure, and unsettled persistence are not converted into business success by the presence of useful data.
 
+### Concrete freezing and admission rule
+
+**Use the existing owners for both cuts.** The producer seals a *selection of confirmed facts*; the consumer separately seals *what it is allowed to use*. The cuts are not interchangeable. Do not implement either by scanning the latest rows for an execution at recovery time.
+
+```python
+# Production: a host may point at an existing committed, immutable checkpoint
+# or explicit committed receipt references; the SDK does not store host facts.
+terminal = await authority.read_settled_attempt(bound_attempt, principal)
+selection = await host.read_sealed_selection(terminal.binding)
+# selection is either an immutable reference set, proven empty, or unavailable.
+# The binding identifies the invocation/node attempt and exact execution.
+
+# Consumption: existing owner checks access and fixes this consumer's inputs.
+if selection.is_confirmed and consumer_policy.allows(terminal):
+    admitted = await host.admit_confirmed_refs(selection.refs, consumer.fixed_scope)
+else:
+    admitted = no_new_inputs()  # retain the safe original failure/gap separately
+await consumer.freeze_existing_handoff(terminal.binding, admitted, safe_gap)
+```
+
+1. **Producer cut.** Record which already-committed facts the terminal handoff is allowed to use, by immutable receipt IDs or by an existing versioned checkpoint whose contents can be reread exactly. A live event cursor, timestamp, execution ID alone, or ordering of business IDs is not proof. Resolve the selection only through the existing authorized host owner. If the host has no durable cut that it can establish before handoff, run with no extension data and mark it unavailable. Do not add a universal checkpoint table for this feature, and do not make availability of optional data a condition of execution settlement.
+2. **Consumer cut.** Use the existing model invocation/dependency admission path to verify each reference against the target consumer's declared scope, the authorized lineage, and the exact attempt. Forward only admitted references and a safe indication of unavailable or rejected material; do not include rejected identifiers in the model context. A failed dependency can contribute admitted facts only where the existing dependency policy permits continuation. For a durable handoff, record the accepted attempt and references in the existing parent receipt or admitted graph input. Recovery reuses the winning handoff; if concurrent builders race, both use the handoff committed by the existing owner. No extra storage write in ordinary reads or progress.
+3. **No silent reclassification.** Not configured, confirmed empty, and unavailable are different. A transport timeout or an unsettled external effect does not imply an empty result. Preserve the execution error or success and record a bounded safe diagnostic for unavailable configured data. If later reconciliation finds new facts, those may be surfaced by a deliberately new handoff, never backfilled into a previously admitted model input or committed receipt.
+
+Test by injecting a stop after a durable save but before parent receipt / graph consumer input settlement, then introduce a late record and a newer attempt. The recovered handoff must match the original sealed selection; the late record must not silently appear. Also test an exact same-attempt record outside the consumer's scope (no reference admitted), a read failure (unavailable, not empty), and a no-extension run (no added fact queries or writes). Review the actual model requests and receipts as well as trace output.
+
 ### Checks that distinguish the design from a workaround
 
 - Compare three ordinary paths at the real entry points: Agent node without extension, Agent node with a typed host projection, and delegated child with the same projection. One projection implementation, two thin callers; no graph engine import of delegation or business modules. The default graph result bulk read does not query data.
