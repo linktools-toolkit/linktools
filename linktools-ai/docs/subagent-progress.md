@@ -1,208 +1,71 @@
-# Native Subagent execution progress
+# Native Agent progress and recorded tool data
 
-**Priority:** P0. **Status:** design draft, not a public API freeze.
+Status: design for #387. Lifecycle capture and source-behavior regressions exist. Named recording rules, settlement, model receipts and downstream integration described below are not implemented.
 
-## Problem and boundaries
+## Ownership
 
-A parent awaiting a delegation, a live UI and a recovery operator need to answer different questions: which child was actually admitted, what it is doing, and what it delivered. A final receipt cannot answer the first two while the child runs. The current receipt also conflates the parent model's next decision with an SDK delivery abstraction. Existing delegation already binds a persisted child to its root, immediate parent and invocation. The wait/recovery paths project its final receipt; observation already has a cursor and authorization. Use those facts directly rather than inferring progress from trace formatting, model text or tool output.
+- **Agent execution** owns identity, lifecycle, model and tool activity, and optional recorded data. It is the same execution abstraction for a delegated child and a graph-owned Agent.
+- **Tools** own their business effects and committed receipts. They do not know which Agent records which fields. Existing tool signatures and their ordinary model-visible results stay unchanged.
+- **The host** authors recording rules and decides what is safe to expose to the intended consumer. The SDK validates and persists values without interpreting business categories.
+- **Delegation and TaskGraph** own their separate admissions, cancellation, retries and handoffs. A graph scheduling dependency is not model input unless its versioned input contract explicitly admits that result.
+- SDK execution status, formal model output and host data are independent. Do not derive SDK status from host data or rerun a tool because optional data is unavailable.
 
-- **Execution lifecycle** is owned by the SDK. It describes the actual child, using the existing execution state (no second state machine, inferred success or fictitious phases). A child becomes visible after the binding commits; a terminal lifecycle is shown only from settled execution truth. Pre-admission rejection is a parent invocation error, not a failed child. Child terminal and parent receipt settlement can be observed separately.
-- **Activity** is derived from existing structured execution events, where available (e.g. model request, tool operation and nested delegation). Concurrent activities can overlap; do not manufacture a single current step or completion percentage. Drop neither authoritative links nor terminal facts to make a display quieter.
-- **Business milestones** are optional facts reported by a host or trusted integration bound to the active child. The SDK handles the generic envelope and ordering, not business labels, transitions, percentages or completion. Terminal results have their own model-facing contract below. Progress cannot validate output, establish a partial result, or override cancellation.
-- No SDK import of a host domain package, hardcoded workflow, business mapping, or host storage dependency. No new model-facing delegation argument, no synthetic model call, and no default copying of tool arguments, prompts, logs or large business objects into the progress stream.
+## 1. Configure named recording rules
 
-## Delegation contract: assignment, observation and result
+Register each rule through the existing `RuntimeFeatures` declaration source. A rule has a named `id + revision`, a schema for one JSON value, a schema-valid initial value, and pure updates keyed by registered tool identity. Each update takes the previous value and a confirmed tool receipt and returns the next value. The receipt can identify a committed artifact, for example; it is not a model-authored assertion. Handlers perform no business writes or network calls and cannot mutate other fields. Rules should record small useful values and references, not artifact bodies, raw inputs or credentials.
 
-A parent needs to know what was assigned, what is happening, what it can use now, and what may need action. Keep these concerns separate. The API spellings in this section are pseudocode; the ownership and behavior are the contract.
-
-### 1. Assignment: ask the model only for a task, target and files
-
-```python
-delegate_task(task="Check the supplied records and report verified findings",
-              id="reviewer", files=["inputs/records.json"])
+```yaml
+record:
+  artifact_refs:
+    id: saved_artifact_refs
+  counts:
+    id: completed_item_counts
+    revision: 2
 ```
 
-`task` is required. A known Subagent ID can be passed directly; discovery is needed only when unknown. Omit `id` to inherit the current agent configuration. `files` are optional workspace-relative file paths, not evidence references. The SDK binds the authorized child, parent invocation and stable execution identity; the host owns the registered schemas. The model never passes credentials, state, progress or cursors.
+The `record` map keys are directly the top-level `data` fields. Each distinct key has exactly one writer and schema; do not flatten, deep-merge or apply override priority. Reject duplicate keys when reading configuration, before a parser could overwrite one. A rule can subscribe to several tools and the same committed tool result can update several independently owned fields. Single and multiple rules use the same map shape. Omit `revision` for revision `1`, never “latest.” Omit `record` to disable recording; no handler or recording I/O when absent, nor for an unmatched tool. A missing configured rule fails admission rather than silently disabling it. Each new execution binds exact revisions and field descriptions; recovery must use that binding. A recorded field's top-level null is reserved for unavailable; valid empty values are declared by its schema (for example, a list can start at `[]`). Nullable properties inside a value are unaffected.
 
-### 2. Observation: execution facts plus optional host milestones
+The model still calls `delegate_task(task, id?, files?)`. A known Subagent ID can be used directly, an omitted ID inherits the current Agent configuration, and files are actual Workspace-relative paths. Do not expose write-record controls, business schema selectors or execution IDs as model arguments. No new root Runtime registry or model-facing tool. Python names in examples are illustrative. The existing inline `output_schema` remains independent; shared output-schema registration can reuse named declaration conventions without becoming a prerequisite for this feature.
 
-```python
-snapshot = await execution.capture_progress()  # authorized tree + opaque resume cursor
-render(snapshot.nodes)
-async for update in execution.watch(cursor=snapshot.cursor, include_progress=True):
-    upsert_by_execution_id(update)
+## 2. Apply updates at each tool's durable settlement
 
-# Optional trusted host path, bound to the current child. Not a model tool.
-await child_context.report_progress("records.checked", {"done": 2, "total": 3})
-```
+1. Run the tool using the normal execution-bound identity and existing effect policy. Only an authoritative committed receipt may contribute recorded data. An exception, provisional output, timeout or a start event is not a commit.
+2. Resolve matching rules from the admitted Agent binding. For each matching field, calculate and validate the next value. Persist all confirmed changes from that operation at the existing tool receipt/checkpoint settlement boundary; use its stable operation identity to apply the result at most once. Store the current values or reusable references to them with the existing owner, not in both a new journal and a state table. A successful tool return does not wait for a second best-effort recording call. There is no per-frame write and no work on the unmatched path.
+3. For concurrent completions, use the existing settlement order and optimistic revision check. On a write conflict, read the winning state and recompute only the pure updates; never rerun the effect. Updates in the same call are independent; one unresolvable field remains unavailable without discarding other confirmed fields or changing the business tool outcome. No parallel callback can mutate a sealed handoff.
+4. If the business effect commits in another store, use the existing tool operation and an immutable authoritative receipt for that operation to reconcile before settling the SDK side. If the effect is already committed, reuse it; when the effect is unknown, consult the authoritative store, not a mutable “latest” scan, and do not resend merely to fill a field. If no trustworthy outcome is available within the existing settlement budget, record/show the affected field as unavailable. Do not add a distributed transaction or claim a second store is atomic. Finalization never waits unboundedly for optional recording.
 
-Use the existing execution observation transport and cursor. A newly admitted child is a topology update even at event position zero; its first real event remains deliverable. Existing watch and wait consumers keep their original event type. The SDK owns lifecycle, lineage, ordering and cursor authorization. Hosts may instead join their own status by execution ID and publish nothing to the SDK. An optional milestone is namespaced, bounded and never sets execution or result status. Milestone replay is offered only if backed by the existing durable observation owner; no second progress store. Reporting and slow UI subscribers must not block completion, cancellation, or the parent receipt. Progress is not injected into the parent model context by default.
+The same rule is applied after every matched, confirmed result while the execution is running, not reconstructed from transcript or progress events when it ends. Restore reuses persisted values and reconciles only interrupted operations using their existing receipts. Explicit tool idempotency and business uniqueness remain the tool owner's responsibility; deduplication by tool operation identity does not equate distinct tool calls.
 
-### 3. Terminal receipt: execution, formal output, and host data
+## 3. Seal and deliver the result
 
-```python
-# Host registration; at most one optional projection for a resolved child binding.
-bind_result_data(
-    agent="reviewer",
-    schema=ReviewData,                 # host-owned, describes every model-visible field
-    project=read_verified_review_data, # read-only, keyed to committed child facts
-)
+The terminal handoff freezes the eligible recording version for the exact execution/attempt. Already settled receipts are replayed as committed; later writes, later attempts, and late reconciliation after sealing cannot revise that handoff. Unknown outcomes remain unavailable, not empty. Independently verify that the caller can consume the selected references before committing the existing parent tool receipt or graph input checkpoint. No double recording or shadow handoff table. Do not surface rejected references or treat denied data as positive/empty evidence.
 
-# Example receipt, orthogonal execution and business outcomes.
-{
-    "execution_id": "child-1",
-    "execution_status": "succeeded",
-    "output": {"report_ref": "RPT-123"},
-    "data": {"status": "needs_review", "evidence_refs": ["EV-123"]}
-}
-
-# Failed/cancelled execution can still provide confirmed, usable host data.
-{
-    "execution_id": "child-2",
-    "execution_status": "failed",
-    "error": {"code": "<runtime error code>", "message": "<safe reason>"},
-    "data": {"saved_refs": ["EV-456"], "next_action": "Check the unresolved source"}
-}
-```
-
-- `execution_id`, `execution_status` and safe `error` belong to the SDK. Failure and cancellation stay on the existing tool error channel. A rejected invocation without an admitted child does not invent an execution identity.
-- `output` is only the successful child output validated by `output_schema`. `data` is a separate optional, schema-described business object on any terminal disposition. The host owns its shape, states and semantics; the SDK does not require a status field, interpret values or use them to trigger retries. Validate against the resolved host schema and payload budget, not a global business enum. A host with no extension pays no projection cost and gets no `data` field. Configured but unavailable is explicitly represented as `data: null`, not silently omitted. Never duplicate `output`, dump progress logs or attach secrets/raw payloads.
-- Surface the resolved child schema/field descriptions through registration-facing documentation and the normal Subagent discovery path; the core tool arguments stay unchanged. Known IDs remain directly callable. For inherited configuration use that binding's schema, not whichever definition happens to be current when a run recovers.
-- Reuse the existing terminal read-only projection and canonical result receipt; freeze the extension binding at admission. The projection consumes committed facts scoped to the child/invocation and a stable terminal snapshot/version, never today's mutable business status. Persist the projected result as part of the existing parent tool receipt. Replay an established receipt as-is; if receipt settlement was interrupted, recover from the same child and same committed facts without rerunning effects. If the optional projection is invalid or cannot be established, keep the true lifecycle/output/error, expose the unavailable extension through a bounded diagnostic (do not pretend empty data or resend the child), and do not expose unsafe details.
-- Remove `delivery`, `delivery_status`, and `partial_result` from the proposed new Subagent receipt. Update producer, actual model receipt, prompts/examples, trace/history and consumers together; only historical readers interpret old records when needed. Do not rewrite stored history. Unrelated batch-tool receipt contracts are out of scope.
-
-### Acceptance
-
-- Two unrelated host adapters: a review with custom `needs_review` state and a batch producer with verified artifact references, no business status field. The same SDK path handles both without SDK changes; a plain unextended call works unchanged in behavior.
-- At the actual delegate tool entry point: verify success with schema-validated output, failed/cancelled with and without data, budget exhaustion, invalid or unavailable extension data, and uncertain side effects. Verify same recovered receipt and no duplicate actions. Trace consumes bounded SDK facts, not arbitrary host data.
-- Verify snapshot-to-watch, zero-event child, nested children, cursor authorization and replay, slow or detached subscribers, and capability isolation. Measure the no-extension path and validate that optional reporting cannot delay settlement.
-
-## Proposed consumers and extension
-
-1. **Read now.** A host reads the authorized child tree and current execution states by root or parent, or a single child by execution ID. Return stable root/parent/child/invocation links and sibling ordering. Child relationships come from persisted admission, not an in-process notification. Scope descendants using the existing authorization model; progress grants no new access.
-2. **Follow and reconnect.** Extend the existing authorized execution observation path, with an optional descendant scope; provide a snapshot with an opaque resume position from the same per-execution views. Live UI/SSE and offline Trace replay share facts; they are adapters, not new SDK transports. Use stable event identity for dedupe, preserve per-child order and use the established explicit reset/reload behavior for unusable cursors. Do not invent cross-child ordering from timestamps. Slow or disconnected viewers never hold up child execution or settlement.
-3. **Connect a host milestone.** Expose one execution-bound reporting surface to host code, not a model tool or a public raw event write. A host may publish a small namespaced milestone with a stable key and optional bounded, safe metadata. The SDK attaches identity and ordering, validates envelope/size and rejects stale or post-terminal writes; it never interprets custom values or accepts a caller-supplied identity override. The host can map events to UI copy or combine its own authoritative state on read. If a milestone must survive disconnect or restart, use the existing durable observation path with replay-safe identity; do not add a new ledger or duplicate domain rows. If that path cannot uphold the required guarantees, document the gap before adding any persistence. Optional progress reporting must not mask an original error, block cancellation, or delay a terminal receipt.
-
-Examples: an IDE consumes content-free descendant watch for the execution tree and tool/model activity. A batch dashboard joins item counts from its own store to the SDK lifecycle by child execution ID. Neither example needs SDK writes or business logic. Only hosts that need their own milestones in the same SDK stream/replay need opt-in reporting; the existing settled result projection is not a live progress hook. Nested and parallel children use the same lifecycle contract. No public method names or wire fields are finalized in this draft.
-
-## Reuse confirmed in the current SDK
-
-- `SubagentDispatcher.dispatch` and native admission already persist root/parent/invocation lineage before the launch proceeds. Recovery reuses that same child. Reuse the execution tree's durable discovery, not a separate parent-child table. The local broker hint arrives after dispatch returns and is not guaranteed after an interrupted admission; it is a wake-up optimization, never the source of truth.
-- `Execution.watch(include_descendants=True)` already exposes descendant events and reconciling with durable records. Use this for UI subscribers; `wait(on_event=...)` has different observer-failure semantics. Keep root/tenant/content cursor binding and authorization on each newly discovered or replayed execution; verify the existing child metadata read and event read do not expose different access scopes.
-- `ExecutionTreeStreamer.capture()` already has authorized execution views and per-execution event cutoffs. The first implementation slice should expose a lifecycle-only read plus handoff to the existing watch cursor. This is a per-execution vector, not a globally atomic snapshot. A child discovered after capture starts at its existing initial event position. Bootstrapping activities already in flight requires replay/projection; a lifecycle cursor alone must not silently claim to include them.
-- Plain tree watch follows newly discovered children but emits an outward frame only for a child source event. The existing model-interaction projection can discover a child earlier, but it is not a lifecycle/topology contract. Keep plain watch and wait compatible; expose any topology frames only through an opt-in progress projection. A newly visible child has position zero and its first real event remains observable. Check child read authorization before exposing its identity, including when the parent is readable but the child is not. Do not invent a source sequence number or a fake model/tool event.
-
-## Reuse for graph-owned Agent nodes
-
-An Agent execution and the orchestration that started it are different things. A delegated child belongs to a parent tool invocation. A graph-owned Agent belongs to a graph node attempt. Neither owns the other's scheduling or result publication.
-
-### Shared execution layer; two adapters
-
-| Concern | Shared by Agent executions | Owned by the caller |
-| --- | --- | --- |
-| Live progress | Authorized execution tree, actual activity, optional host progress | Task graph shows node/attempt state; delegation shows invocation state |
-| Terminal outcome | Actual execution identity/status and safe failure; optional typed host `data` | `delegate_task` tool receipt, or a graph consumer's dependency handoff |
-| Formal output | Validate with the registered output schema | Graph publishes its existing successful node result; delegation returns its successful child `output` |
-| Policy | No business interpretation of `data` | The graph/host decides which failed or cancelled dependencies a specific consumer can accept |
-
-Move only the typed terminal-data projection out of the delegation-specific path and bind it to the resolved Agent execution configuration. Both callers can use it on demand. It is not a second execution result writer, a graph result status, or a replacement for a caller's policies. Do not run it automatically for every graph list/replay or write its payload to the graph result table. No extension means no hook call or extra I/O. Existing graph result listing and success-only result reads retain their contracts and budgets.
-
-### Runtime flow (illustrative)
-
-```python
-# UI: use the graph to select an actual attempt, not to infer its model/tool details.
-attempt = await graph.authorized_attempt(node_id, attempt_id)
-if attempt.execution_id:
-    render_progress(await execution_progress(attempt.execution_id))
-
-# Graph business consumer: invoked only for a declared dependency.
-attempt = await dependency.bound_terminal_attempt()
-decision = dependency_policy(attempt.node_status, attempt.error_code)
-if not decision.may_continue:
-    return blocked_by(attempt)
-
-output = await dependency.validated_output() if attempt.node_succeeded else ABSENT
-data = (
-    await resolve_agent_data(attempt.execution_id, attempt.committed_fact_ref)
-    if decision.needs_host_data and attempt.execution_id else ABSENT
-)
-return dependency_handoff(status=attempt.node_status, output=output, data=data)
-```
-
-The graph binding supplies the authorized exact attempt and execution; consumers cannot substitute an execution ID or follow a mutable "latest attempt" pointer. A node blocked before Agent admission has no execution to query. A graph cancellation or node failure can differ from the Agent's terminal disposition; show the graph and execution states in their own contexts rather than rewriting either.
-
-### Committed results, retries and recovery
-
-- The host supplies only facts committed to the exact execution, via a stable committed reference or a fixed read scope that resolves the same version on retry. A child-written scratch file, an unconfirmed tool response or a mutable latest record is not evidence. If no stable reference exists, report unavailable rather than invent a version or duplicate large content in SDK storage. Do not require a distributed transaction across business stores.
-- Verify both the graph/delegation binding and execution read authority before exposing identity or host data. Bind credentials on the host. A previous attempt's facts may still be auditable in that attempt, but are not automatically included in the winning attempt's input. If the bound attempt changes before the downstream handoff is fixed, reconcile/resolve it again; never mix versions.
-- Subagent canonical receipt stores the first settled projection and replays it. A graph consumer freezes the particular handoff it used at admission using its existing input/checkpoint path, including the exact attempt/reference; later graph observation is not allowed to refresh already admitted model inputs. No global shadow receipt store. If the optional data cannot be resolved, keep the true failure and distinguish unavailable from known-empty; do not retry effects. An external operation that might still commit cannot become a confirmed result because the Agent or node is terminal.
-- A declared noncritical dependency may be handed to its consumer with failed status and confirmed data. Mandatory dependency failure, authorization failure, and unsettled persistence are not converted into business success by the presence of useful data.
-
-### Concrete freezing and admission rule
-
-**Use the existing owners for both cuts.** The producer seals a *selection of confirmed facts*; the consumer separately seals *what it is allowed to use*. The cuts are not interchangeable. Do not implement either by scanning the latest rows for an execution at recovery time.
-
-```python
-# Production: a host may point at an existing committed, immutable checkpoint
-# or explicit committed receipt references; the SDK does not store host facts.
-terminal = await authority.read_settled_attempt(bound_attempt, principal)
-selection = await host.read_sealed_selection(terminal.binding)
-# selection is either an immutable reference set, proven empty, or unavailable.
-# The binding identifies the invocation/node attempt and exact execution.
-
-# Consumption: existing owner checks access and fixes this consumer's inputs.
-if selection.is_confirmed and consumer_policy.allows(terminal):
-    admitted = await host.admit_confirmed_refs(selection.refs, consumer.fixed_scope)
-else:
-    admitted = no_new_inputs()  # retain the safe original failure/gap separately
-await consumer.freeze_existing_handoff(terminal.binding, admitted, safe_gap)
-```
-
-1. **Producer cut.** Record which already-committed facts the terminal handoff is allowed to use, by immutable receipt IDs or by an existing versioned checkpoint whose contents can be reread exactly. A live event cursor, timestamp, execution ID alone, or ordering of business IDs is not proof. Resolve the selection only through the existing authorized host owner. If the host has no durable cut that it can establish before handoff, run with no extension data and mark it unavailable. Do not add a universal checkpoint table for this feature, and do not make availability of optional data a condition of execution settlement.
-2. **Consumer cut.** Use the existing model invocation/dependency admission path to verify each reference against the target consumer's declared scope, the authorized lineage, and the exact attempt. Forward only admitted references and a safe indication of unavailable or rejected material; do not include rejected identifiers in the model context. A failed dependency can contribute admitted facts only where the existing dependency policy permits continuation. For a durable handoff, record the accepted attempt and references in the existing parent receipt or admitted graph input. Recovery reuses the winning handoff; if concurrent builders race, both use the handoff committed by the existing owner. No extra storage write in ordinary reads or progress.
-3. **No silent reclassification.** Not configured, confirmed empty, and unavailable are different. A transport timeout or an unsettled external effect does not imply an empty result. Preserve the execution error or success and record a bounded safe diagnostic for unavailable configured data. If later reconciliation finds new facts, those may be surfaced by a deliberately new handoff, never backfilled into a previously admitted model input or committed receipt.
-
-Test by injecting a stop after a durable save but before parent receipt / graph consumer input settlement, then introduce a late record and a newer attempt. The recovered handoff must match the original sealed selection; the late record must not silently appear. Also test an exact same-attempt record outside the consumer's scope (no reference admitted), a read failure (unavailable, not empty), and a no-extension run (no added fact queries or writes). Review the actual model requests and receipts as well as trace output.
-
-### Checks that distinguish the design from a workaround
-
-- Compare three ordinary paths at the real entry points: Agent node without extension, Agent node with a typed host projection, and delegated child with the same projection. One projection implementation, two thin callers; no graph engine import of delegation or business modules. The default graph result bulk read does not query data.
-- Simulate an Agent committing one fact then failing before the consumer receipt/input is sealed. Resume without rerunning tools, deliver that exact fact only, and leave the graph node failed. Repeat with cancellation before admission, an unconfirmed external write, denial of a child execution read, and a newer attempt while an older snapshot is being assembled. Assert no fabricated output, data leakage or mixed attempts.
-- Confirm regular success uses its existing validated output and no duplicate data. Exercise a dependency explicitly allowed to proceed and one which must stay blocked. In Trace, the same renderer opens both kinds of Agent execution while the graph still owns its dependency status.
-
-Alternatives rejected: turn graph Agents into delegated children (loses graph ownership); put data on every graph result row or in every bulk result read (duplicates state or adds avoidable I/O); map business values into lifecycle statuses (breaks dependency and recovery semantics).
-
-## Precise behavior for model receipts, reconnect and recovery
-
-### The actual receipt is self-explanatory
-
-Keep one optional `data` field. Its absence, presence as a JSON object, or explicit null carry distinct meanings:
-
-| Receipt | Meaning |
+| Model-visible field | Meaning |
 | --- | --- |
-| No `data` member | No result-data extension was configured for this child. |
-| `data: { ... }` | Host schema validated the confirmed result, regardless of execution disposition. An empty object is confirmed empty only if the host schema defines it that way; otherwise use the host's ordinary empty-result representation. |
-| `data: null` | The extension was configured, but no trustworthy result data could be established. This is not an empty result and does not authorize repeating the action. |
+| `execution_id`, `execution_status`, safe `error` | SDK-owned facts; failure/cancellation stays on the existing error channel. No fabricated execution for a rejected call. |
+| `output` | Successful formal output validated by the existing `output_schema`. Its validation and retries do not consume or manufacture recorded data. |
+| no `data` member | Recording was not configured. |
+| `data` object | Per-key confirmed and authorized values; a proven empty collection is valid. A null field is configured but unavailable. |
+| `data: null` | The configured recording as a whole could not be established; not permission to retry. |
 
-No new delivery-state enum. For a configured child, render a bounded host-authored explanation next to the model-visible data when its fields or values need interpretation (for example, "needs_review means send to a person, not retry"). Bind it to the same selected schema as the projection. An optional receipt note is a presentation aid, not a second machine-readable state. Validate the `data` object before rendering and only expose the relevant child's explanation. Teach the three presence rules in the static `delegate_task` description. Verify both direct known ID and inherited default binding receive the explanation at the actual tool boundary, without calling discovery or injecting all registered schemas. Safe error channel still carries the same execution error; notes do not mask it or include server diagnostics.
+Example: a failed execution can return `{"execution_status":"failed","error":{"code":"<safe code>"},"data":{"artifact_refs":["<committed reference>"],"counts":null}}` with no `output`. A bounded explanation from the admitted rule describes only the fields in that receipt, so a parent can understand them when using a known ID or an inherited definition without discovery. Record rules and their explanations are not injected wholesale into the prompt. Do not transfer progress logs, raw payloads or arbitrary host diagnostics. Remove superseded new receipt concepts (delivery/partial result); keep only required historical reading behavior. Existing generic batch-tool contracts are out of scope.
 
-### Reconnect reconstructs a view, not a history dump
+## 4. Reuse for graph-owned Agents
 
-1. Capture authorized lifecycle rows with their per-execution source positions. Reconstruct active operations only for live executions, up to those fixed positions. Reuse the model request projection keyed by execution/run/request. For tools, pair starts and ends using the authoritative execution and tool-operation identity (or exact call provenance already recorded), never display name, timestamp, or an unverified guessed match. When existing indexed readers cannot answer, do a bounded cold replay for that execution, not a scan on each frame.
-2. Apply that baseline as a replacement on cold open or cursor reset, then use the existing cursor to apply only updates after it. A client that retains a valid baseline can resume incrementally without a new scan. Keep the node topology and activity deltas separate: a newly authorized child can appear at position zero without advancing an activity sequence. Never advance a real event position for a synthetic display update.
-3. Only publish the safe identity/status/timing projection. Even content-free raw tool events can carry previews; do not copy their payload wholesale. If retention, missing provenance, or a replay budget prevents an authoritative active set, mark that member's historical activity unavailable rather than returning a misleading empty active set. Continue handling live events. A terminal execution never displays a replayed unmatched start as still running. No additional writes, polling pass or replay work for ordinary watch consumers.
+Bind recording on the resolved Agent execution, not in the delegation adapter. TaskGraph keeps its DAG, attempt, retry and failure policy. Graph UI opens progress from the authorized execution attached to the selected node attempt; there is no execution to open before launch. For business input, only read the recording of the exact authorized attempt a declared consumer needs. Keep ordinary bulk result and success-only output reads unchanged. A failed attempt can contribute confirmed data only if existing dependency policy permits continuing. Freeze the accepted refs/version in the existing graph input checkpoint, not at UI read time. No reclassification of the node as successful, no mixing attempts, and no use of mutable latest pointers. The graph's status and Agent execution status may differ and remain separately visible.
 
-**The event position is not a tool-activity cut.** A real Runtime run with a blocked tool demonstrates that the live observer sees its start with no durable execution sequence. The authorized history reader already reports the corresponding tool call as started while the execution event reader still has no start. When the tool completes, the durable event tail after the captured position can deliver both its start and finish. Reuse the existing history/Step authority for active tool facts and reconcile the stream by exact tool identity; the same start seen again is an update to that activity, not a second call. Do not introduce a synchronous event flush or a second write for progress. The history and execution positions are independent: a progress implementation must prove a safe handoff between them, or report unavailable instead of claiming a complete active set. The capture test validates the source behavior, not an implemented activity projection.
+## 5. Live progress and reconnect
 
-Topology needs the same ordering discipline at both normal discovery and the final discovery before the watch closes: reauthorize the child, emit its opt-in notice before forwarding that child's first source event, and leave its durable position at zero until there is a real event.
+Keep current `watch()` and `wait()` behavior. `Execution.capture_progress()` already exposes authorized execution views and a content-free resume cursor over per-execution positions, not a global snapshot or an activity list. Build an opt-in presentation path over existing observation. Durable parent/child/invocation lineage is authoritative; broker notifications only wake discovery. A newly admitted child can appear before its first source event: reauthorize it, deliver the topology notice ahead of its first event including during final discovery, and do not increment the child's position to create the notice. Do not add a topology/event table or change existing default event shapes.
 
-### Timeout and replay rules
+For initial load or invalid cursor, replace the client baseline with authorized lifecycle and active operations, then follow incrementally. Reuse the model request projection (execution/run/request; provider attempt separate), and the authorized history/Step source for active tools. The blocked-tool test proves the live start may have no durable execution-event sequence even when history reports it as started; the later event tail can deliver both start and finish. Reconcile by exact tool-operation identity or recorded provenance, not name or time. Do not mistake a provider retry for a new logical model request, duplicate a tool, keep an unmatched start running after terminal state, or silently report empty when retention, ambiguity or a bounded read prevents a reliable baseline. Do not add a synchronous tool-event flush. A client with a valid retained baseline resumes without making a cold scan; a slow/disconnected viewer cannot delay cancel or settlement. Safe progress uses identity, status and timing, not raw content or tool previews. Preserve root, tenant and per-child authorization on capture and resume.
 
-Run an opted-in terminal data projection with a bounded read budget against the sealed selection. It is outside execution settlement. A late projection callback cannot update a committed handoff. Concurrent builders may read the same immutable selection, but only the existing receipt or input owner seals the outcome; losers return that outcome. If the read cannot complete, seal the explicit unavailable representation (where a handoff is allowed) without suppressing original output/error or rerunning any effect. When a committed handoff is replayed, keep its data and explanation; recovery does not re-evaluate current host configuration. The same producer seal and per-consumer reference admission apply to Subagent and graph Agent handoffs.
+Host business progress can read or subscribe to authorized recorded summaries; it is not a model input and does not rewrite the parent receipt. Where host-defined milestones need shared live/replay delivery, use an opt-in host-bound path backed by the existing observation owner and monotonic identity. Do not add a generic model progress-writing tool or extra ledger. UI/SSE and offline Trace are adapters over the same execution facts. Keep milestone support separate from settlement and prove two different host consumers before exposing new public write APIs.
 
-## Implementation and acceptance
+## 6. Implementation and acceptance
 
-- First prove the current admission → event → wait/receipt → recovery path. Cover both normal and native delegation and reconcile durable links after restart; review compatibility with existing observers.
-- Then implement snapshot/follow/replay against existing execution observation, with lightweight summaries by default. Cover nested siblings, reconnect between snapshot and follow, duplicated/out-of-order delivery, cancellation, failed/timed-out admission, terminal child before parent receipt settles, reopen, and access denied. Include host-free tests.
-- Add the smallest generic host-reporting surface only after the native path is clear. Prove two unrelated host adapters work without SDK modifications, including rejected oversized/stale writes and producer authority. Check that consumer disconnect, slow observers and optional reporting failure do not delay settlement. Verify default no-opt-in work adds no per-tool DB writes, and record read fan-out with many children.
-- Verify an actual downstream can read, subscribe and attach custom milestones using public SDK APIs only. Keep any downstream implementation in its own repository. Verify the redesigned model receipt preserves final output validation, safe errors and confirmed host data through idempotent recovery.
+1. **Record declaration and runtime.** Three Agents share one real registered tool: no record, one rule, and two independent rules (including two fields fed by the same tool). Verify emitted tool schemas/arguments are unchanged, missing or duplicate bindings fail admission, revision omission binds 1, recovery retains the original revision, and unconfigured/unmatched paths add no recording reads or writes.
+2. **Settlement and recovery.** In real Memory/SQLite paths exercise concurrent different calls, duplicate replay, durable effect then interruption before SDK settlement, outcome unknown, failed field independent of other fields, and successful/cancelled/failed Agents including turn and retry exhaustion. Confirm no duplicate business effect, no lost committed update, and the same parent receipt after restart. Cross-store behavior requires a proven authoritative receipt contract; if there is none, demonstrate unavailable rather than claim recovery.
+3. **Downstream integration.** At the actual delegated tool boundary and real graph dependency admission, admit only the allowed exact attempt's refs. Insert a late same-attempt record, an unauthorized same-attempt reference, and a newer attempt at the interrupted handoff; none may alter an already selected/committed handoff. Test required dependency remains blocked and noncritical allowed dependency can contribute confirmed data. Prove three data shapes (omitted, confirmed including empty, unavailable) in actual parent-model receipts, with known and inherited IDs and without rediscovery.
+4. **Progress.** Verify no-event nested admission, authorization revocation and final discovery, resume on a mid-tool disconnect without duplicate start/finish, expired cursor with incomplete history, bounded read fan-out and no settlement delay from a slow viewer. Default watch remains unchanged. Prove public SDK-only downstream subscription and replay.
+5. **Closure.** Review all above with exact head, focused regression and required CI before Ready/merge decisions. Downstream then pins the official SDK and verifies its own durable save/handoff and UI in the assigned environment; local probes do not establish deployed acceptance.
