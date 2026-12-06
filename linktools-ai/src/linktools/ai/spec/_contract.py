@@ -5,7 +5,7 @@
 import math
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Literal
@@ -255,6 +255,24 @@ class AgentRecordRef:
         )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _AgentRecordRefs(Mapping[str, AgentRecordRef]):
+    _values: Mapping[str, AgentRecordRef]
+
+    def __getitem__(self, key: str) -> AgentRecordRef:
+        return self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __deepcopy__(self, memo: dict[int, object]) -> "_AgentRecordRefs":
+        # Values are immutable rule references, safe to share with a copied binding.
+        return self
+
+
 @dataclass(frozen=True, slots=True)
 class AgentSpec:
     """Durable, runtime-independent declaration of one Agent."""
@@ -308,7 +326,7 @@ class AgentSpec:
                 raise ValueError("agent record field names must be non-empty strings")
             if not isinstance(rule, AgentRecordRef):
                 raise TypeError("agent record rules must be AgentRecordRef values")
-        object.__setattr__(self, "record", MappingProxyType(dict(self.record)))
+        object.__setattr__(self, "record", _AgentRecordRefs(MappingProxyType(dict(self.record))))
         for name, value in (
             ("tool_retries", self.tool_retries),
             ("output_retries", self.output_retries),
