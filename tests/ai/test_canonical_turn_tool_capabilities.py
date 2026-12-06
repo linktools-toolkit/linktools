@@ -50,11 +50,16 @@ async def test_native_session_loads_a_skill_and_persists_only_preload_reference(
                 assert schema["required"] == ["id"]
                 assert set(schema["properties"]) == {"id", "path"}
                 assert "`id` from `list_skills`" in schema["properties"]["id"]["description"]
-                assert "Omit for instructions" in schema["properties"]["path"]["description"]
+                path_description = schema["properties"]["path"]["description"]
+                assert "Optional" in path_description and "resource list" in path_description
                 assert "PINNED_RULE" in str((messages, info))
                 await assets.put(key, rule.replace(b"PINNED_RULE", b"CHANGED_RULE"))
                 return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "skill")])
-            assert returns[-1].content["instructions"].endswith("PINNED_RULE")
+            assert returns[-1].content["id"] == "guide"
+            assert returns[-1].content["preloaded"] is True
+            assert "instructions" not in returns[-1].content
+            assert "PINNED_RULE" in info.instructions
+            assert "CHANGED_RULE" not in str((messages, info))
             return ModelResponse(parts=[TextPart("done")])
 
         features = RuntimeFeatures("canonical-skills", workspace_factory=None)

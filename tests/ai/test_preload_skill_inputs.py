@@ -3,6 +3,7 @@
 """Preloaded rules are fixed execution inputs; actual Skill reads retain provenance."""
 
 import asyncio
+import hashlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -442,3 +443,59 @@ async def test_preload_scope_includes_its_live_resources_but_no_unlisted_skill(t
             execution = await agent.start("Read the guide", idempotency_key="scope")
             result = (await execution.wait(timeout_seconds=20)).result
             assert result.status is ExecutionStatus.SUCCEEDED, result
+
+
+@pytest.mark.asyncio
+async def test_model_uses_qualified_skill_ids_instead_of_shared_authoring_name(tmp_path):
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    left = _declaration("guide", "Use the left-hand procedure.")
+    right = _declaration("guide", "Use the right-hand procedure.").replace(
+        b"---\nUse the right-hand procedure.", b"id: author-label\ncompatibility: standard tools\n---\nUse the right-hand procedure.",
+    )
+    delivered_right = "---\ncompatibility: standard tools\n---\nUse the right-hand procedure."
+    await store.put(AssetKey("skill", "left/guide/SKILL.md"), left)
+    await store.put(AssetKey("skill", "right/guide/SKILL.md"), right)
+
+    async def provider(messages, info):
+        assert "Skill ID: `left/guide`\n\nUse the left-hand procedure." in info.instructions
+        assert "name: guide" not in info.instructions
+        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart("list_skills", {}, "listed")])
+        latest = returns[-1]
+        if latest.tool_call_id == "listed":
+            assert [(item["id"], item["preloaded"]) for item in latest.content] == [
+                ("left/guide", True), ("right/guide", False),
+            ]
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "bare")])
+        if latest.tool_call_id == "bare":
+            assert latest.outcome == "retried"
+            assert "id: not available" in str(latest.content) and "list_skills" in str(latest.content)
+            choice = next(part.content[1]["id"] for part in returns if part.tool_call_id == "listed")
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": choice}, "qualified")])
+        assert latest.content["id"] == "right/guide"
+        assert latest.content["instructions"] == delivered_right
+        return ModelResponse(parts=[TextPart("done")])
+
+    try:
+        features = _features(store, provider, preload=("left/guide",), allowed=("right/guide",))
+        async with Persistence.open("qualified-skills", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as state:
+            async with Runtime.open(persistence=state, features=features) as runtime:
+                execution = await runtime.agents.get().start("Follow the requested procedures")
+                result = (await execution.wait(timeout_seconds=20)).result
+                assert result.status is ExecutionStatus.SUCCEEDED, result
+                interactions = await runtime.history.read_model_interactions(
+                    execution.execution_id, principal=runtime.default_principal, identities=((1, 1),), include_content=True,
+                )
+                first, = interactions
+                preload, = first.request["preload_skill_reads"]
+                assert SkillReadReceipt.from_payload(preload).skill.id == "left/guide"
+                page = await runtime.history.history(execution.execution_id, principal=runtime.default_principal,
+                                                     tool_call_id="qualified", include_content=True)
+                item, = (item for item in page.items if item.item_kind == "tool_result")
+                assert item.skill_read.skill.id == "right/guide"
+                assert item.skill_read.content_digest == hashlib.sha256(delivered_right.encode()).hexdigest()
+    finally:
+        await store.close()

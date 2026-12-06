@@ -154,7 +154,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             """Load skill instructions or a resource. Show available resources without repeating preloaded instructions.
 
             Args:
-                id: Skill ID, not its display name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
+                id: Skill ID, not its display name or the local SKILL.md name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
                 path: Optional, defaults to omitted (show the resource list and any instructions not already preloaded).
                     To read a resource, copy its exact skill-relative path from the resources list.
                     Do not paste the location or prefix the path with it.
@@ -163,7 +163,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 if path is None and (definition := self._preload_skills.get(id)) is not None:
                     resources = await self._load_root(definition, include_instructions=False)
                     return ToolReturn(return_value={**resources, "preloaded": True})
-                result, receipt = await self._read_skill(id, path)
+                result, receipt = await self._read_skill(id, path, for_model=True)
                 return ToolReturn(return_value=result, metadata={SKILL_READ_METADATA_KEY: receipt.to_payload()})
             except AIError as error:
                 if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
@@ -325,7 +325,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         return result
 
     async def _read_skill(
-        self, skill_id: str, path: str | None,
+        self, skill_id: str, path: str | None, *, for_model: bool = False,
     ) -> tuple[dict[str, str | list[str]], SkillReadReceipt]:
         definition = self._preload_skills.get(skill_id) if path is None else None
         if definition is None:
@@ -337,6 +337,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             )
         if path is None:
             result = await self._load_root(definition)
+            if for_model:
+                instructions = SkillSpecCodec().instruction_text(definition.spec)
+                result["instructions"] = instructions
+                return result, self._root_receipt(definition, content=instructions)
             return result, self._root_receipt(definition)
         if path.startswith(("asset:", "virtual:", "/")):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "skill_location_used_as_path"})
@@ -429,7 +433,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
 
 
 def _preload_model_text(definition: SkillDefinition) -> str:
-    return f"Skill ID: `{definition.id}`\n\n{definition.model_content}".strip()
+    return f"Skill ID: `{definition.id}`\n\n{SkillSpecCodec().instruction_text(definition.spec)}".strip()
 
 
 def _preload_part_name(skill_id: str) -> str:

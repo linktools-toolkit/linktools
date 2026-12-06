@@ -844,7 +844,10 @@ their existing case-sensitive matching.
 `AGENT.md` and `SKILL.md` may include a `metadata` map. Skill metadata is
 not shown to the model. The optional `metadata.linktools-revision` value may
 be a positive integer or its decimal string representation and maps only to
-the named Skill revision. Other Agent Skills fields, including
+the named Skill revision. The `name` in `SKILL.md` is the package-local
+authoring name; the model uses the full Skill ID from `list_skills` or the
+preload heading. Model-facing root instructions do not repeat the local
+name, a frontmatter `id`, or the catalog description. Other Agent Skills fields, including
 `allowed-tools`, remain author content and do not grant Runtime permissions.
 
 Shared MCP configuration uses the common `mcpServers` JSON shape through
