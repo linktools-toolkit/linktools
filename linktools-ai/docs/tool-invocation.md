@@ -71,46 +71,13 @@ and the currently supported single level of subagent delegation. They do not
 claim recursive subagent delegation, a different recovery actor, remote model
 provider behavior, or downstream application authorization acceptance.
 
-## Subagent result details
+## Subagent result data
 
-A host can register `RuntimeFeatures.subagent_result_projection` to attach
-model-safe coverage and a business status to a successful `delegate_task`
-result. The async projection receives a `SubagentResult` from
-`linktools.ai.capability`, with the authorized principal, parent execution,
-invocation and child execution IDs, and the child's confirmed terminal output.
-It returns optional fields in a `SubagentResultDetails`:
-
-- `business_status`: a dot-namespaced `code` (up to 96 characters, lowercase
-  snake_case segments) and optional short `reason` (up to 240 printable
-  characters). Supply sanitized text only, without underlying records, secrets
-  or signed links. The SDK does not interpret status codes.
-- `delivery`: JavaScript-safe integer `requested` and `delivered` counts,
-  with `0 <= delivered <= requested`. Omit this if the scope is unknown.
-  Only confirmed mixed delivery generates the existing partial-delivery
-  annotation.
-
-Project from the frozen deliverables and confirmed output, not live mutable
-state, and never perform an effect. Native recovery can rebuild a missing
-parent receipt from the same terminal child; an already committed parent
-receipt is replayed without rerunning the projection. An unavailable projection
-leaves the original successful result unchanged. Neither field changes
-execution lifecycle, authorization, or retries. Failed child receipt
-enrichment uses the existing `RuntimeFeatures.subagent_failure_projection`.
-It receives the original child error code for diagnostics, not as a gate
-for partial delivery. If the host supplies a frozen
-requested count and confirms `0 < delivered < requested`, the SDK adds
-`delivery_status: "PARTIAL_SUCCESS"` to the failure receipt alongside the
-original error code and the host's confirmed facts in `details`. Once an
-authorized child is terminal, both return channels carry `execution_id`,
-`status`, and `error_code`. Successful returns contain the schema-validated
-`output`; failed and cancelled children have a safe `error` message and do
-not include `output`. An optional `delivery` or `business_status` describes
-work independently of lifecycle. Free-form host notes and structured
-references or gaps appear only under `details`. Failure and cancellation
-retain the child's actual state and the existing tool failure channel, and
-no effect is retried. Cancellation, uncertain writes, and results without confirmed mixed
-coverage do not get a partial-success code. The SDK normalizes the standard
-`delivery` and `business_status` fields before writing the receipt; invalid
-standard fields are omitted without discarding separate confirmed facts.
-Content-free observers project counts and the business code from that receipt,
-not free-form status reasons.
+New delegation receipts contain the child's true execution status and error,
+its schema-validated output on success, and optional `data` from the child's
+[recorded tool results](subagent-progress.md). Use `record` and `report` to choose
+the fields and terminal outcomes. Failure or cancellation does not transform
+confirmed data into a successful output or authorize replaying an effect.
+The ordinary batch-tool coverage annotation remains independent. Existing
+historical delegation receipts can still be read without reformatting or
+rewriting their stored content.

@@ -6,7 +6,6 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -22,11 +21,6 @@ from ..core.defaults import DEFAULTS
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
-    SubagentFailure,
-    SubagentFailureProjection,
-    SubagentResult,
-    SubagentResultDetails,
-    SubagentResultProjection,
     AgentContext,
     AssetCapability,
     AssetSkillSource,
@@ -456,14 +450,6 @@ async def compose_runtime_components(
             if authorization is None else authorization
         )
 
-        async def project_subagent_failure(failure: SubagentFailure) -> str | dict[str, JsonValue] | None:
-            projector = None if source is None else source.declaration.subagent_failure_projection
-            return None if projector is None else await projector(failure)
-
-        async def project_subagent_result(result: SubagentResult) -> SubagentResultDetails | None:
-            projector = None if source is None else source.declaration.subagent_result_projection
-            return None if projector is None else await projector(replace(result, output=deepcopy(result.output)))
-
         components = await _build_local_components(
             state=selected_state,
             lifecycle=lifecycle,
@@ -504,8 +490,6 @@ async def compose_runtime_components(
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
-            failure_projection=project_subagent_failure if source is not None else None,
-            result_projection=project_subagent_result if source is not None else None,
             wake_graph=wake_graph,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
@@ -683,8 +667,6 @@ async def _build_local_components(
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
-    failure_projection: SubagentFailureProjection | None,
-    result_projection: SubagentResultProjection | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
 ) -> _RuntimeComponents:
     metric_buffer: MetricsService | None = None
@@ -850,8 +832,6 @@ async def _build_local_components(
             execution,
             child_observer=execution_tree_broker,
             restore_binding=binding_resolver.restore,
-            failure_projection=failure_projection,
-            result_projection=result_projection,
             read_recorded_data=read_recorded_data,
         )
         turn_state = state.conversation.histories.state_store
