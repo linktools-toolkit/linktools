@@ -37,6 +37,9 @@ def _last_request(messages: Sequence[ModelMessage]) -> ModelRequest | None:
 class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
     """Continue a native, checkpointed run without re-running any tool."""
 
+    def __init__(self, *, enabled: bool) -> None:
+        self._enabled = enabled
+
     async def before_model_request(
         self, ctx: RunContext[AgentContext[object]], request_context: ModelRequestContext,
     ) -> ModelRequestContext:
@@ -83,7 +86,7 @@ class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
         self, ctx: RunContext[AgentContext[object]], *,
         node: AgentNode[AgentContext[object]], error: Exception,
     ) -> NodeResult[AgentContext[object]]:
-        if not isinstance(error, OutputTokenLimitExceeded) or not isinstance(node, CallToolsNode):
+        if not self._enabled or not isinstance(error, OutputTokenLimitExceeded) or not isinstance(node, CallToolsNode):
             raise error
         response = node.model_response
         if (response.finish_reason != "length" or response.state != "complete"

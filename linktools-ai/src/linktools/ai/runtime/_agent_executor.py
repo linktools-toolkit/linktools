@@ -108,6 +108,7 @@ from ..core import (
     canonical_sha256,
     normalize_json_value,
 )
+from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
@@ -301,6 +302,7 @@ class AgentExecutor:
         tool_responses: ToolResponseFixture | None = None,
         canonical_memory_store: Callable[[str, str, str], MemoryStore] | None = None,
         output_preview_field: str | None = None,
+        model_output_recovery: bool = DEFAULTS["execution"]["model_output_recovery"],
     ) -> None:
         if not isinstance(skill_sources, SkillSourceRegistry):
             raise TypeError("skill_sources must be SkillSourceRegistry")
@@ -314,6 +316,7 @@ class AgentExecutor:
         self._tool_responses = tool_responses
         self._canonical_memory_store = canonical_memory_store
         self._output_preview_field = output_preview_field
+        self._model_output_recovery = model_output_recovery
 
     async def capture_preload_skills(self, binding: AgentBinding) -> tuple[Mapping[str, JsonValue], ...]:
         """Capture preload roots inside the admitted Agent's configured scope.
@@ -976,6 +979,7 @@ class AgentExecutor:
                         callbacks=callbacks,
                         model_journal=model_journal,
                         output_preview_field=self._output_preview_field,
+                        model_output_recovery=self._model_output_recovery,
                     )
                     if scope.thinking is not None:
                         capabilities = (*capabilities, _thinking_capability(scope.thinking))
@@ -1292,6 +1296,7 @@ async def _materialize_agent(
     callbacks: RunCallbacks,
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[object]]],
     model_journal: ModelRequestJournal,
+    model_output_recovery: bool,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]] | None = None,
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
     collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
@@ -1662,7 +1667,8 @@ async def _materialize_agent(
     )
     if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
            for capability in platform for leaf in runtime_feature_leaves(capability)):
-        capabilities.append(OutputLimitCorrection())
+        # Resumed checkpoints still need dispatch and tool safeguards when disabled.
+        capabilities.append(OutputLimitCorrection(enabled=model_output_recovery))
 
     existing_ids: set[str] = set()
 

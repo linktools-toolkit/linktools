@@ -235,6 +235,11 @@ async def compose_runtime_components(
     execution_checkpoints = execution_defaults.get("checkpoints", DEFAULTS["execution"]["checkpoints"])
     if not isinstance(execution_checkpoints, bool):
         raise TypeError("execution.checkpoints must be bool")
+    model_output_recovery = execution_defaults.get(
+        "model_output_recovery", DEFAULTS["execution"]["model_output_recovery"],
+    )
+    if not isinstance(model_output_recovery, bool):
+        raise TypeError("execution.model_output_recovery must be bool")
     step_contribution = None
     if execution_checkpoints:
         declaration = _StepPersistenceCapability()
@@ -488,6 +493,7 @@ async def compose_runtime_components(
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
+            model_output_recovery=model_output_recovery,
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
@@ -665,6 +671,7 @@ async def _build_local_components(
     session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
+    model_output_recovery: bool,
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
@@ -823,6 +830,7 @@ async def _build_local_components(
             tool_responses=tool_responses,
             canonical_memory_store=canonical_memory_store,
             output_preview_field=output_preview_field,
+            model_output_recovery=model_output_recovery,
         )
     except BaseException:
         raise

@@ -41,21 +41,23 @@ class _FinalizeAnswer(AbstractCapability):
 
 
 @asynccontextmanager
-async def _http_runtime(db, binding, tool, policy, *, custom_finalization):
+async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
+                        model_output_recovery=None, output_retries=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
     async with engine.connect() as connection:
         mode = (await connection.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one()
         assert mode == "wal"
     await provision_database(engine)
-    group = RuntimeFeatures(
-        "graph-cutoff", defaults={"execution": {"retain_history": True, "checkpoints": True}},
-    )
+    execution_defaults = {"retain_history": True, "checkpoints": True}
+    if model_output_recovery is not None:
+        execution_defaults["model_output_recovery"] = model_output_recovery
+    group = RuntimeFeatures("graph-cutoff", defaults={"execution": execution_defaults})
     group.capability(TraceCapability(), scope="runtime")
     if custom_finalization:
         group.capability(_FinalizeAnswer(), id="finalize", scope="runtime")
     group.tool(tool, effect_policy="non_replay_safe")
     group.model("default", binding)
-    group.agent("default", model="default", allow_tools=(tool.__name__,))
+    group.agent("default", model="default", allow_tools=(tool.__name__,), output_retries=output_retries)
     try:
         async with Persistence.open("graph-cutoff", storage=PersistenceStorage.sql(engine)) as persistence:
             async with Runtime.open(persistence=persistence, authorization=policy, features=group) as runtime:
@@ -147,7 +149,10 @@ async def _worker(channel, db, boundary, owner, count):
                                     api_key="fake", max_retries=0)
 
     policy = _RecoverySessionPolicy()
-    async with _http_runtime(db, binding(), work, policy, custom_finalization=custom_finalization) as (runtime, state):
+    # Disable new corrections after restart; an already dispatched request must still be fenced.
+    enabled = False if not owner and boundary == "accepted" else None
+    async with _http_runtime(db, binding(), work, policy, custom_finalization=custom_finalization,
+                             model_output_recovery=enabled) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())

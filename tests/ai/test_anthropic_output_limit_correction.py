@@ -36,8 +36,14 @@ def _response(*, block, delta, stop, sequence, output_tokens=3):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("second_limit", [False, True])
-async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(monkeypatch, tmp_path, second_limit):
+@pytest.mark.parametrize(("second_limit", "model_output_recovery", "output_retries"), [
+    pytest.param(False, None, 0, id="default-enabled-independent-of-validation"),
+    pytest.param(True, True, None, id="one-correction-only"),
+    pytest.param(False, False, None, id="disabled"),
+])
+async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
+    monkeypatch, tmp_path, second_limit, model_output_recovery, output_retries,
+):
     requests = []
     effects = []
 
@@ -70,7 +76,8 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(monkeypa
     )
     policy = _RecoverySessionPolicy()
     async with _http_runtime(tmp_path / "run.sqlite", binding, work, policy,
-                             custom_finalization=False) as (runtime, state):
+                             custom_finalization=False, model_output_recovery=model_output_recovery,
+                             output_retries=output_retries) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())
@@ -78,9 +85,16 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(monkeypa
                 TaskNode("audit", task=task, input=AgentTaskInput("use work and answer"), output_type=Answer),
             )), idempotency_key="one", principal=principal)
             await run.wait(timeout_seconds=15)
-            assert len(requests) == 3
             assert effects == ["work"]
             assert requests[1]["max_tokens"] == 32768
+            execution_id = (await run.execution("audit")).execution_id
+            receipts = await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id)
+            assert len(receipts) == 1
+            if model_output_recovery is False:
+                assert len(requests) == 2
+                assert (await run.state()).node_states[0].error_code == "MODEL_RESPONSE_INVALID"
+                return
+            assert len(requests) == 3
             assert [tool["name"] for tool in requests[2]["tools"]] == ["final_result"]
             results = [block for message in requests[2]["messages"] for block in message["content"]
                        if isinstance(block, dict) and block["type"] == "tool_result"]
@@ -92,6 +106,3 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(monkeypa
             else:
                 output = await run.results(include_content=True)
                 assert output.items[0].output == {"value": 7}
-            execution_id = (await run.execution("audit")).execution_id
-            receipts = await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id)
-            assert len(receipts) == 1

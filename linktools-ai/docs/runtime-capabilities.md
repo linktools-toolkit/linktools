@@ -294,7 +294,7 @@ preserve atomic recovery and historical reads. Local SQLite initializes its own
 schema; server SQL schemas require explicit provisioning. Unselected modules do
 not write new business archives or start observation workers.
 
-### Retry defaults
+### Retry and model output recovery defaults
 
 `AgentSpec.tool_retries` and `AgentSpec.output_retries` default to `None`, as do
 omitted fields in declaration payloads. `RuntimeFeatures` supplies defaults of
@@ -303,13 +303,19 @@ omitted fields in declaration payloads. `RuntimeFeatures` supplies defaults of
 ```python
 features = RuntimeFeatures("application", defaults={
     "agent": {"tool_retries": 5, "output_retries": 2},
-    "execution": {"auto_recover": False},
+    "execution": {"auto_recover": False, "model_output_recovery": True},
     "stream": {"output_preview_field": "message"},
     "custom.search": {"timeout": 10},
 })
 ```
 
-The `execution` namespace configures Execution, not Session or its history.
+`execution.model_output_recovery` defaults to `True`. It permits at most one
+corrective model request per execution with native checkpoints, and only for a
+confirmed output-limit cutoff on a text or thinking response. It does not replay
+tools, retry an uncertain dispatch, or change `agent.output_retries` (normal
+output validation). Set it to `False` to stop creating new corrections; already
+checkpointed corrections retain their original dispatch and tool safeguards.
+The option does not enable checkpoint storage by itself.
 An optional `stream.output_preview_field` selects a top-level string from structured
 output for live display; it does not change output validation or the stored
 Agent binding. Omit it to disable structured previews.
