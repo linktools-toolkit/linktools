@@ -12,8 +12,7 @@ from linktools.core import environ
 
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
 from ..capability import (
-    SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection,
-    SubagentResult, SubagentResultProjection, ToolCallFailed,
+    SubagentCapability, SubagentDelegate, ToolCallFailed,
 )
 from ..core import (
     ExecutionLineageKind,
@@ -26,7 +25,6 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..inputs import stored_user_input_view
 from ..model import normalize_input_files
-from ..model.messages import PARTIAL_SUCCESS, delegate_result_summary, delivery_counts
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.turns import SessionTurnKey, SqlSessionTurns
 from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
@@ -56,6 +54,15 @@ class _ChildExecutionObserver(Protocol):
     def publish(self, parent_execution_id: str, child_execution_id: str) -> None: ...
 
 
+class _ReadRecordedData(Protocol):
+    async def __call__(
+        self, *, principal: Principal, parent_execution_id: str, invocation_id: str,
+        execution_id: str, execution_status: ExecutionStatus,
+        root_execution_id: str | None, binding: AgentBindingContract | None,
+        child_record: ExecutionRecord | None,
+    ) -> dict[str, JsonValue] | None: ...
+
+
 class SubagentDispatcher:
     """Compile and run one-level child executions for a root execution."""
 
@@ -67,16 +74,14 @@ class SubagentDispatcher:
         child_observer: _ChildExecutionObserver | None = None,
         restore_binding: Callable[[AgentBindingContract], Awaitable[AgentBinding]] | None = None,
         *,
-        failure_projection: SubagentFailureProjection | None = None,
-        result_projection: SubagentResultProjection | None = None,
+        read_recorded_data: _ReadRecordedData | None = None,
     ) -> None:
         self._catalog = catalog
         self._compiler = compiler
         self._restore_binding = restore_binding
         self._execution = execution
         self._child_observer = child_observer
-        self._failure_projection = failure_projection
-        self._result_projection = result_projection
+        self._read_recorded_data = read_recorded_data
         self._detached_tasks: set[asyncio.Task[object]] = set()
         self._background_failures: dict[str, AIError] = {}
 
@@ -217,7 +222,8 @@ class SubagentDispatcher:
         try:
             return child, await self._format_child_result(
                 result, agent_id, principal=principal, parent_execution_id=key.turn_id,
-                invocation_id=invocation_id,
+                invocation_id=invocation_id, root_execution_id=key.turn_id,
+                binding=frozen, child_record=child,
             )
         except ToolCallFailed as error:
             return child, error
@@ -298,6 +304,12 @@ class SubagentDispatcher:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         child_mode: ExecutionMode = "plan" if mode == "plan" else "run"
         idempotency_key = _child_request_key(parent_execution_id, invocation_id)
+        admitted_binding: AgentBindingContract | None = None
+
+        def capture_binding(value: AgentBindingContract) -> None:
+            nonlocal admitted_binding
+            admitted_binding = value
+
         child = await self._dispatch(
             parent_execution_id=parent_execution_id,
             parent_producer_generation=parent_producer_generation,
@@ -313,6 +325,7 @@ class SubagentDispatcher:
             idempotency_key=idempotency_key,
             invocation_id=invocation_id,
             _native_parent=_native_parent,
+            capture_binding=capture_binding if self._read_recorded_data is not None else None,
         )
         if self._child_observer is not None:
             self._child_observer.publish(parent_execution_id, child.execution_id)
@@ -323,6 +336,7 @@ class SubagentDispatcher:
             ref=ref,
             invocation_id=invocation_id,
             native=_native_parent is not None,
+            root_execution_id=root_execution_id, binding=admitted_binding,
         )
 
     async def _dispatch(
@@ -342,6 +356,7 @@ class SubagentDispatcher:
         idempotency_key: str,
         invocation_id: str,
         _native_parent: NativeSubagentAdmission | None = None,
+        capture_binding: Callable[[AgentBindingContract], None] | None = None,
     ):
         if _native_parent is None:
             child = await self._execution.replay_subagent(
@@ -355,7 +370,7 @@ class SubagentDispatcher:
                 parent_execution_id=parent_execution_id,
                 parent_producer_generation=parent_producer_generation,
                 root_execution_id=root_execution_id,
-                parent_invocation_id=invocation_id,
+                parent_invocation_id=invocation_id, capture_binding=capture_binding,
             )
             if child is not None:
                 return child
@@ -388,7 +403,7 @@ class SubagentDispatcher:
             files=files,
         )
         try:
-            return await self._execution.start_subagent(
+            child = await self._execution.start_subagent(
                 child_binding.binding_digest,
                 request,
                 parent_execution_id=parent_execution_id,
@@ -399,6 +414,9 @@ class SubagentDispatcher:
                 resolved_binding=child_binding,
                 _native_parent=_native_parent,
             )
+            if capture_binding is not None:
+                capture_binding(child_binding.binding_contract)
+            return child
         except AIError as error:
             if _native_parent is not None or error.code is not ErrorCode.IDEMPOTENCY_CONFLICT:
                 raise
@@ -413,7 +431,7 @@ class SubagentDispatcher:
             parent_execution_id=parent_execution_id,
             parent_producer_generation=parent_producer_generation,
             root_execution_id=root_execution_id,
-            parent_invocation_id=invocation_id,
+            parent_invocation_id=invocation_id, capture_binding=capture_binding,
         )
         if replay is None:
             raise AIError(
@@ -431,6 +449,8 @@ class SubagentDispatcher:
         ref: SubagentRef,
         invocation_id: str,
         native: bool = False,
+        root_execution_id: str | None = None,
+        binding: AgentBindingContract | None = None,
     ) -> "dict[str, JsonValue]":
         scope = execution_handoff_scope.get()
         waiter = asyncio.current_task()
@@ -497,73 +517,40 @@ class SubagentDispatcher:
         self._background_failures.pop(execution_id, None)
         return await self._format_child_result(
             result, ref.id, principal=principal, parent_execution_id=parent_execution_id,
-            invocation_id=invocation_id,
+            invocation_id=invocation_id, root_execution_id=root_execution_id, binding=binding,
         )
 
     async def _format_child_result(
         self, result: ExecutionResult, agent_id: str, *, principal: Principal,
         parent_execution_id: str, invocation_id: str,
+        root_execution_id: str | None = None, binding: AgentBindingContract | None = None,
+        child_record: ExecutionRecord | None = None,
     ) -> dict[str, JsonValue]:
         payload: dict[str, JsonValue] = {
             "execution_id": result.execution_id,
             "status": result.status.value,
             "error_code": result.error_code,
         }
+        recorded = None
+        if result.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} and self._read_recorded_data is not None:
+            recorded = await self._read_recorded_data(
+                principal=principal, parent_execution_id=parent_execution_id, invocation_id=invocation_id,
+                execution_id=result.execution_id, execution_status=result.status,
+                root_execution_id=root_execution_id, binding=binding, child_record=child_record,
+            )
+            if recorded is not None and "data" in recorded:
+                payload["data"] = recorded["data"]
         if result.status is ExecutionStatus.SUCCEEDED:
             payload["output"] = result.output
             payload["safe_error_details"] = dict(result.safe_error_details)
-            if self._result_projection is not None:
-                try:
-                    projection = await self._result_projection(SubagentResult(
-                        principal, parent_execution_id, invocation_id, result.execution_id, agent_id, result.output,
-                    ))
-                    if projection is not None:
-                        payload.update(_subagent_result_details(projection))
-                except Exception as projection_error:
-                    _logger.warning(
-                        "subagent result projection unavailable: exception_type=%s",
-                        type(projection_error).__name__,
-                    )
             return payload
         if result.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
             error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details={
                 "status": result.status.value, "error_code": result.error_code, "subagent_id": agent_id,
                 "safe_error_details": dict(result.safe_error_details),
             })
-            if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
-                try:
-                    supplement = await self._failure_projection(SubagentFailure(
-                        principal, parent_execution_id, invocation_id, result.execution_id,
-                        error_code=result.error_code,
-                    ))
-                    projected: dict[str, JsonValue] = {}
-                    if isinstance(supplement, dict):
-                        projected.update(_subagent_result_details(supplement))
-                        facts = {key: value for key, value in supplement.items()
-                                 if key not in {"delivery", "business_status", "delivery_status", "error_code"}}
-                        if facts:
-                            projected["details"] = facts
-                    elif (isinstance(supplement, str) and supplement.isprintable()
-                          and len(supplement) <= 2048 and "://" not in supplement):
-                        projected["details"] = {"note": supplement}
-                    partial = delivery_counts(projected.get("delivery"), partial_only=True) is not None
-                    if partial:
-                        projected["delivery_status"] = PARTIAL_SUCCESS
-                    if projected:
-                        failure = ToolCallFailed(
-                            SubagentCapability.format_failure(error, subagent_id=agent_id, partial_delivery=partial),
-                            details={**payload, **projected},
-                        )
-                    else:
-                        failure = None
-                except Exception as projection_error:
-                    _logger.warning("subagent failure projection unavailable: exception_type=%s",
-                                    type(projection_error).__name__)
-                else:
-                    if failure is not None:
-                        raise failure from error
             raise ToolCallFailed(
-                SubagentCapability.format_failure(error, subagent_id=agent_id),
+                SubagentCapability.format_failure(error, subagent_id=agent_id, recorded_data="data" in payload),
                 details=payload,
             ) from error
         raise AIError(
@@ -806,15 +793,5 @@ def _child_request_key(parent_execution_id: str, invocation_id: str) -> str:
     })
 
 
-def _subagent_result_details(projection: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
-    details = delegate_result_summary({
-        "delivery": projection.get("delivery"), "business_status": projection.get("business_status"),
-    }) or {}
-    if (isinstance(status := details.get("business_status"), dict)
-            and isinstance(supplied := projection.get("business_status"), Mapping)):
-        reason = supplied.get("reason")
-        if isinstance(reason, str) and reason.isprintable() and len(reason) <= 240 and "://" not in reason:
-            status["reason"] = reason
-    return details
 
 __all__ = ["SubagentDispatcher"]

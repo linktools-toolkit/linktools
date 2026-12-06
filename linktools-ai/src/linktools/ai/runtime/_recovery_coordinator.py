@@ -17,7 +17,7 @@ from pydantic_ai.tools import (
     ToolDenied,
 )
 
-from ..agent import AgentBinding
+from ..agent import AgentBinding, AgentBindingContract
 from ..capability import PydanticToolControlCapability
 from ..core import (
     deterministic_id,
@@ -48,6 +48,7 @@ from ._repository_instructions import (
     _repository_instructions_contain,
     _validate_repository_instruction_overlay,
 )
+from ._tool import RecordUpdate
 from ..execution import (
     ExecutionRecoveryEffect,
     ResolveToolEffectRequest,
@@ -146,6 +147,8 @@ class _RecoveryCoordinatorPort(Protocol):
         execution: ExecutionRecord,
         operation_id: str,
         result: object,
+        *,
+        timestamp: datetime,
     ) -> StoredPayload: ...
 
     async def _tool_resolution_error_payload(
@@ -163,6 +166,7 @@ class _RecoveryCoordinatorPort(Protocol):
         result_payload: StoredPayload | None,
         error_code: str | None,
         error_payload: StoredPayload | None,
+        record_update: RecordUpdate | None = None,
     ) -> ToolOperationRecord: ...
 
     async def _persist_cancel_intent(
@@ -650,14 +654,25 @@ class _RecoveryCoordinator:
         result_payload: StoredPayload | None = None
         error_code: str | None = None
         error_payload: StoredPayload | None = None
+        record_update: RecordUpdate | None = None
         if isinstance(request.resolution, ToolEffectApplied):
             resolution_kind = "applied"
             target_status = ToolOperationStatus.COMPLETED
+            fact = request.resolution.result
             result_payload = await self._port._tool_result_payload(
                 current,
                 request.operation_id,
-                request.resolution.result,
+                fact,
+                timestamp=tool.created_at,
             )
+            if (isinstance(current.binding, AgentBindingContract) and current.binding.agent_spec.record
+                    and tool.status is ToolOperationStatus.EFFECT_UNKNOWN
+                    and tool.capability_ref is not None):
+                binding = await self._port.validate_binding(current)
+                recording = binding.recording
+                tool_id = tool.capability_ref.id
+                if recording is not None and recording.matches(tool_id):
+                    record_update = recording.prepare_update(tool_id, fact)
         elif isinstance(request.resolution, ToolEffectNotApplied):
             resolution_kind = "not_applied"
             target_status = ToolOperationStatus.PENDING
@@ -727,6 +742,7 @@ class _RecoveryCoordinator:
             result_payload=result_payload,
             error_code=error_code,
             error_payload=error_payload,
+            record_update=record_update,
         )
         return ToolEffectResolutionResult(
             operation_id=resolved.tool_operation_id,

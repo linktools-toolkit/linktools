@@ -17,12 +17,14 @@ from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, Wra
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.workspaces import WorkspaceBackend
 
+from ..agent import AgentRecording, AgentRecordRule, bind_recording
 from ..asset import AssetStoreReader
 from ..core import CommitPolicy, ImmutableJsonMapping, JsonValue, PromptLimits
 from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..model import ModelBinding
 from ..spec import (
+    AgentRecordRef,
     AgentSpec,
     AgentUsageLimits,
     CapabilityRef,
@@ -40,13 +42,12 @@ from ..capability import (
     AssetCapability,
     CapabilityContribution,
     CapabilityLoadContext,
-    SubagentFailureProjection,
-    SubagentResultProjection,
     ToolEffectPolicy,
     TraceCapability,
     is_tool_effect_policy,
     tool_metadata,
 )
+
 
 AppT = TypeVar("AppT")
 _logger = environ.get_logger("ai.runtime.features")
@@ -75,6 +76,7 @@ class RuntimeFeaturesResolution(Generic[AppT]):
         default=None, repr=False, compare=False,
     )
     execution_commit: CommitPolicy = field(default_factory=CommitPolicy.sync)
+    record_rules: Mapping[tuple[str, int], AgentRecordRule] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.group_id, str) or not self.group_id.strip():
@@ -83,6 +85,7 @@ class RuntimeFeaturesResolution(Generic[AppT]):
             raise TypeError("limits must be PromptLimits")
         _validate_filter(self.filter)
         object.__setattr__(self, "models", MappingProxyType(dict(self.models)))
+        object.__setattr__(self, "record_rules", MappingProxyType(dict(self.record_rules)))
         object.__setattr__(self, "defaults", _freeze_defaults(self.defaults))
         contributions = tuple(self.contributions)
         if any(
@@ -182,12 +185,11 @@ class RuntimeFeatures(Generic[AppT]):
         if not isinstance(self._limits, PromptLimits):
             raise TypeError("limits must be PromptLimits")
         self._filter = filter
-        self._subagent_failure_projection: SubagentFailureProjection | None = None
-        self.subagent_result_projection: SubagentResultProjection | None = None
         self._id = group_id
         self._workspace_factory = workspace_factory
         self._contributions: list[CapabilityContribution[AppT]] = []
         self._models: dict[str, ModelBinding | Callable[[], ModelBinding]] = {}
+        self._record_rules: dict[tuple[str, int], AgentRecordRule] = {}
 
     @property
     def id(self) -> str:
@@ -204,6 +206,7 @@ class RuntimeFeatures(Generic[AppT]):
         features._defaults = _freeze_defaults(defaults)
         features._contributions = list(self._contributions)
         features._models = dict(self._models)
+        features._record_rules = dict(self._record_rules)
         return features
 
     @property
@@ -214,18 +217,6 @@ class RuntimeFeatures(Generic[AppT]):
     def filter(self, value: Callable[[AgentSpec, CapabilityContribution[object]], bool] | None) -> None:
         _validate_filter(value)
         self._filter = value
-
-    @property
-    def subagent_failure_projection(self) -> SubagentFailureProjection | None:
-        """Optional host projection for confirmed failed subagent tool receipts."""
-        return self._subagent_failure_projection
-
-    @subagent_failure_projection.setter
-    def subagent_failure_projection(self, projector: SubagentFailureProjection | None) -> None:
-        """Register a host read of committed facts; existing receipts never call it again."""
-        if projector is not None and not callable(projector):
-            raise TypeError("subagent failure projection must be callable or None")
-        self._subagent_failure_projection = projector
 
     @property
     def assets(self) -> "AssetCapability[AppT] | None":
@@ -338,6 +329,7 @@ class RuntimeFeatures(Generic[AppT]):
         tool_retries: int | None = None,
         output_retries: int | None = None,
         output_schema: "Mapping[str, JsonValue] | None" = None,
+        record: Mapping[str, AgentRecordRef] | None = None,
         description: "str | None" = None,
         metadata: "Mapping[str, JsonValue] | None" = None,
     ) -> AgentSpec:
@@ -360,12 +352,25 @@ class RuntimeFeatures(Generic[AppT]):
             tool_retries=tool_retries,
             output_retries=output_retries,
             output_schema=output_schema,
+            record={} if record is None else record,
             description=description,
             metadata={} if metadata is None else metadata,
             revision=revision,
         )
         self._register(CapabilityContribution.from_declaration(spec))
         return spec
+
+    def record(self, rule: AgentRecordRule) -> AgentRecordRule:
+        """Register one revisioned recording rule for subsequent Agent resolutions."""
+        key = (rule.id, rule.revision)
+        if key in self._record_rules:
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, "record rule revision is already registered")
+        self._record_rules[key] = rule
+        return rule
+
+    def bind_recording(self, references: Mapping[str, AgentRecordRef]) -> AgentRecording | None:
+        """Resolve the named rules pinned by an admitted Agent."""
+        return bind_recording(references, self._record_rules)
 
     def mcp(self, server: MCPServerSpec) -> MCPServerSpec:
         """Register an MCP declaration, binding resources in each resolution."""
@@ -383,6 +388,7 @@ class RuntimeFeatures(Generic[AppT]):
         limits = self._limits
         models = MappingProxyType(dict(self._models))
         capability_filter = self._filter
+        record_rules = MappingProxyType(dict(self._record_rules))
         contributions = list(registered)
         instruction_documents: list[RepositoryInstructionDocument] = []
         context: CapabilityLoadContext | None = None
@@ -412,6 +418,7 @@ class RuntimeFeatures(Generic[AppT]):
             defaults=self._defaults,
             execution_commit=self._execution_commit,
             filter=capability_filter,
+            record_rules=record_rules,
         )
         _logger.info(
             "capability group resolved: group=%s contributions=%d instructions=%d "

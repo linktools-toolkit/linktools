@@ -16,6 +16,7 @@ from linktools.ai.core import (
     Principal,
 )
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.observe.cursors import decode_execution_watch_cursor, encode_execution_watch_cursor
 from linktools.ai.runtime._execution import DefaultExecutionService
 from linktools.ai.execution.tree import (
     ExecutionTreeBroker,
@@ -882,6 +883,37 @@ class _RecursiveExecutionReader:
             view for key, view in self.views.items()
             if key in self.visible and view.parent_execution_id == execution_id
         )
+
+
+@pytest.mark.asyncio
+async def test_tree_capture_positions_resume_existing_and_new_descendants() -> None:
+    principal = Principal("owner", "tenant")
+    reader = _RecursiveExecutionReader()
+    reader.visible = {"root", "child"}
+    reader.views["root"] = replace(reader.views["root"], event_seq=4)
+    reader.views["child"] = replace(reader.views["child"], status=ExecutionStatus.PENDING_START)
+    tree = ExecutionTreeStreamer(reader, _EventStreamer(), ExecutionTreeBroker())
+
+    captured = await tree.capture("root", principal=principal)
+    cutoffs = {view.execution_id: cutoff for view, _, cutoff in captured}
+    assert cutoffs == {"root": 4, "child": 0}
+    cursor = encode_execution_watch_cursor(
+        "progress-tests", principal.tenant_id, "root",
+        include_content=False, event_seqs=cutoffs,
+    )
+    positions = decode_execution_watch_cursor(
+        "progress-tests", principal.tenant_id, "root", cursor, include_content=False,
+    )
+    reader.visible.add("grandchild")
+    reader.views["child"] = replace(reader.views["child"], status=ExecutionStatus.SUCCEEDED)
+
+    events = [
+        (item.execution_id, item.event.durable_seq, item.parent_execution_id)
+        async for item in tree.stream("root", principal=principal, after_event_seqs=positions)
+    ]
+    assert sorted(events) == [
+        ("child", 1, "root"), ("grandchild", 1, "child"), ("root", 5, None),
+    ]
 
 
 @pytest.mark.asyncio

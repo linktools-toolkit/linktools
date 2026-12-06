@@ -17,6 +17,7 @@ from ..spec import (
     binding_digest_payload,
 )
 from ._output import OutputBinding, OutputMode
+from ._record import AgentRecording
 
 if TYPE_CHECKING:
     from ._compiled import CompiledAgent
@@ -275,6 +276,7 @@ class AgentBinding:
     binding_contract: AgentBindingContract
     # Current declaration rules travel only with this operation, not its durable contract.
     repository_instructions: RepositoryInstructions | None = field(default=None, compare=False, repr=False)
+    recording: AgentRecording | None = field(default=None, compare=False, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         from ._compiled import CompiledAgent
@@ -293,6 +295,16 @@ class AgentBinding:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "agent_binding", "reason": "compiled_agent_or_output_mismatch"},
+            )
+
+        if self.recording is not None and (
+            not isinstance(self.recording, AgentRecording)
+            or {field: ref for field, (ref, _) in self.recording.slots.items()}
+            != self.binding_contract.agent_spec.record
+        ):
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "agent_binding", "reason": "recording_binding_mismatch"},
             )
 
     @property

@@ -12,7 +12,7 @@ from typing import Protocol
 from ..core import ExecutionLineageKind, JsonValue, Page, Principal
 from ..errors import AIError, ErrorCode
 from .events import project_event_payload
-from ._tree_ready import ExecutionTreeReady
+from ._tree_ready import ExecutionDiscovered, ExecutionTopologyReady, ExecutionTreeReady
 from .stream import (
     OBSERVATION_TIMEOUT, is_fresh_observation_coverage, shared_stream_observation, shared_stream_positions,
 )
@@ -39,7 +39,9 @@ class _ExecutionTreeReader(Protocol):
         execution_id: str,
         *,
         principal: Principal,
-    ) -> tuple[ExecutionView, ...]: ...
+    ) -> tuple[ExecutionView, ...]:
+        """Authorize the named execution before returning its immediate children."""
+        ...
 
 
 class _ExecutionEventStreamer(Protocol):
@@ -354,6 +356,9 @@ class ExecutionTreeStreamer:
         remote_coverage: dict[str, tuple[str, float]] = {}
         remote_baselines: set[str] = set()
         remote_children: dict[tuple[str, str], str] = {}
+        include_topology = isinstance(ready, ExecutionTopologyReady)
+        notices: deque[ExecutionDiscovered] = deque()
+        awaiting_authorization: set[str] = set()
         remote_changed = asyncio.Event()
         remote_wait: asyncio.Task[bool] | None = None
 
@@ -414,7 +419,19 @@ class ExecutionTreeStreamer:
                 name=f"execution-tree-children-{parent_id}",
             )
 
-        def add_view(view: ExecutionView, depth: int) -> bool:
+        def activate_view(view: ExecutionView) -> None:
+            depth = depths[view.execution_id]
+            if include_topology and depth and view.execution_id not in after_event_seqs:
+                assert view.parent_execution_id is not None and view.parent_invocation_id is not None
+                notices.append(ExecutionDiscovered(
+                    view.execution_id, view.parent_execution_id, view.agent_id,
+                    view.parent_invocation_id, depth,
+                ))
+            if observing:
+                start(view)
+                wait_for_children(view.execution_id)
+
+        def add_view(view: ExecutionView, depth: int, *, authorize_on_scan: bool = False) -> bool:
             nonlocal preparation_failure
             existing = views.get(view.execution_id)
             if existing is not None:
@@ -444,14 +461,15 @@ class ExecutionTreeStreamer:
                 subscriptions[view.execution_id] = subscription
             views[view.execution_id] = view
             depths[view.execution_id] = depth
-            if observing:
-                start(view)
-                wait_for_children(view.execution_id)
+            if authorize_on_scan:
+                awaiting_authorization.add(view.execution_id)
+            else:
+                activate_view(view)
             return True
 
-        def add_child(parent_id: str, child: ExecutionView) -> bool:
+        def add_child(parent_id: str, child: ExecutionView, *, authorize_on_scan: bool = False) -> bool:
             _validate_child(views[parent_id], child)
-            return add_view(child, depths[parent_id] + 1)
+            return add_view(child, depths[parent_id] + 1, authorize_on_scan=authorize_on_scan)
 
         async def discover_persisted_children(parent_ids: tuple[str, ...]) -> bool:
             if not include_descendants:
@@ -464,10 +482,16 @@ class ExecutionTreeStreamer:
                 if parent_id in scanned:
                     continue
                 scanned.add(parent_id)
-                for child in await self._executions.list_children(
-                    parent_id, principal=principal,
-                ):
-                    if add_child(parent_id, child):
+                children = await self._executions.list_children(parent_id, principal=principal)
+                if parent_id in awaiting_authorization:
+                    awaiting_authorization.remove(parent_id)
+                    activate_view(views[parent_id])
+                for child in children:
+                    # The parent's index proves membership, not read permission for a child.
+                    # Its already-required scan authorizes the child without another read.
+                    if add_child(parent_id, child, authorize_on_scan=(
+                        include_topology and child.execution_id not in after_event_seqs
+                    )):
                         added = True
                         remaining.append(child.execution_id)
             return added
@@ -655,13 +679,15 @@ class ExecutionTreeStreamer:
                 )
             final_discovery = False
             while True:
+                while notices:
+                    yield notices.popleft()
                 if not pending:
                     if discovery is not None:
                         # Cleanup owns cancellation of this read, including adapters
                         # that discard the cancellation message while unwinding.
                         await asyncio.shield(discovery)
                         discovery = None
-                        if pending:
+                        if pending or notices:
                             continue
                     if final_discovery:
                         return
@@ -680,8 +706,7 @@ class ExecutionTreeStreamer:
                         for child_id in child_ids:
                             await discover_child(parent_id, child_id)
                     await discover_persisted_children(tuple(views))
-                    if not pending:
-                        return
+                    continue
 
                 wait_tasks = tuple(pending.values())
                 if discovery is not None:
@@ -720,6 +745,8 @@ class ExecutionTreeStreamer:
                     (key, task) for key, task in pending.items() if task in done
                 )
                 for key, task in completed:
+                    while notices:
+                        yield notices.popleft()
                     pending.pop(key, None)
                     try:
                         event = task.result()

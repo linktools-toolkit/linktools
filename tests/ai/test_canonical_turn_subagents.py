@@ -4,8 +4,7 @@
 
 import asyncio
 import json
-import sqlite3
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 from traceback import extract_tb
 
@@ -14,9 +13,8 @@ import pytest
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import AgentContext, SessionCapability, SubagentFailure, SubagentResult, SubagentResultDetails, TraceCapability
+from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
 from linktools.ai.core import (
-    JsonValue,
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
 )
 from linktools.ai.errors import AIError, ErrorCode
@@ -90,7 +88,7 @@ def _model(role, fn):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit,project_failure",
+    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit,child_failure",
     ((False, False, False, False, False, False, False, False), (True, False, False, False, False, False, False, False),
      (True, False, False, True, False, False, False, False), (False, True, False, False, False, False, False, False),
      (False, True, True, False, False, False, False, False), (True, False, False, True, True, False, False, False),
@@ -98,59 +96,23 @@ def _model(role, fn):
      (False, False, False, False, False, False, True, False),
      (False, False, False, False, False, False, False, True),
      (False, True, True, False, False, False, True, True),
-     (True, False, False, False, False, False, False, True),
-     (False, False, False, False, False, False, False, "unavailable"),
-     (False, True, True, False, False, False, False, "structured"),
      (False, True, True, False, False, False, False, "model-request-limit"),
      (False, True, True, False, False, False, False, "duplicate-dispatch"),
      (False, True, True, False, False, False, False, "format-exhausted")),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
          "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit",
-         "project-failure", "project-failure-replay", "project-cancel", "project-unavailable", "project-structured-replay",
-         "project-model-request-limit-replay", "project-duplicate-dispatch-replay",
-         "project-format-exhausted-replay"),
+         "child-failure", "child-failure-replay",
+         "model-request-limit-replay", "duplicate-dispatch-replay",
+         "format-exhausted-replay"),
 )
 async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, trace: bool, recover: bool, wrapped_cancel: bool,
-    ordinary: bool, bare_cancel: bool, inherit: bool, project_failure: bool | str,
+    ordinary: bool, bare_cancel: bool, inherit: bool, child_failure: bool | str,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
 
-    project_calls = []
-    format_exhausted = project_failure == "format-exhausted"
-    structured_failure = project_failure in {
-        "structured", "model-request-limit", "duplicate-dispatch", "format-exhausted",
-    }
-    project_partial = trace and not cancel and not recover and not ordinary and not inherit and not project_failure
-
-    async def project_result(result: SubagentResult) -> SubagentResultDetails:
-        assert isinstance(result.output, dict)
-        assert result.output == {"text": _CHILD_OUTPUT}
-        result.output["text"] = "projection-only annotation"
-        return {"business_status": {"code": "research.pending_review"},
-                "delivery": {"requested": 3, "delivered": 2}}
-    artifact_path = tmp_path / "artifacts.sqlite3"
-    if project_failure:
-        with closing(sqlite3.connect(artifact_path)) as conn, conn:
-            conn.execute("CREATE TABLE artifact (tenant TEXT, principal TEXT, child TEXT, note TEXT, current INTEGER)")
-
-    async def project(failure: SubagentFailure) -> str | dict[str, JsonValue] | None:
-        project_calls.append(failure)
-        if project_failure == "unavailable":
-            raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
-        with closing(sqlite3.connect(artifact_path)) as conn:
-            row = conn.execute(
-                "SELECT note FROM artifact WHERE tenant=? AND principal=? AND child=? AND current=1",
-                (failure.principal.tenant_id, failure.principal.principal_id, failure.child_execution_id),
-            ).fetchone()
-        if row and structured_failure:
-            details: dict[str, JsonValue] = {"saved": [{"ref": "NOTE-example", "summary": row[0]}]}
-            if format_exhausted:
-                details["delivery"] = {"requested": 2, "delivered": 1}
-            return details
-        return row[0] if row else None
-
+    format_exhausted = child_failure == "format-exhausted"
 
     if wrapped_cancel:
         from linktools.ai.runtime._tool import RuntimeToolOperationBridge
@@ -200,16 +162,6 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         except asyncio.CancelledError:
             tool_cancelled.set()
             raise
-        if project_failure:
-            tenant, principal, child = context.principal.tenant_id, context.principal.principal_id, context.execution_id
-            with closing(sqlite3.connect(artifact_path)) as conn, conn:
-                conn.executemany("INSERT INTO artifact VALUES (?, ?, ?, ?, ?)", (
-                    (tenant, principal, child, "Synthetic committed item: NOTE-example", 1),
-                    (tenant, principal, child, "Superseded note", 0),
-                    (tenant, principal, "sibling-child", "Sibling note", 1),
-                    ("other-tenant", principal, child, "Other tenant note", 1),
-                    (tenant, "other-principal", child, "Other principal note", 1),
-                ))
         return _CHILD_OUTPUT
 
     async def ordinary_effect(_context: AgentContext[None]) -> str:
@@ -236,11 +188,11 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             ])
         if results:
             assert [(part.tool_call_id, part.content) for part in results] == [("lookup-A", _CHILD_OUTPUT)]
-            if project_failure == "duplicate-dispatch":
+            if child_failure == "duplicate-dispatch":
                 raise AIError(ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED, safe_details={
                     "dimension": "model_requests", "reason": "duplicate_dispatch",
                 })
-            if project_failure:
+            if child_failure:
                 raise AIError(ErrorCode.TOOL_EXECUTION_FAILED)
             return ModelResponse(parts=[TextPart(_CHILD_OUTPUT)])
         assert "lookup" in {tool.name for tool in info.function_tools}
@@ -257,36 +209,21 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         if results:
             [result] = results
             assert result.tool_call_id == _DELEGATE_CALL
-            if project_failure:
+            if child_failure:
                 assert result.outcome == "failed"
                 assert result.content["status"] == "FAILED"
                 assert "output" not in result.content
-                if structured_failure:
-                    assert result.content["details"]["saved"] == [{"ref": "NOTE-example",
-                        "summary": "Synthetic committed item: NOTE-example"}]
-                    message = result.content["error"]
-                else:
-                    message = result.content["error"]
-                    assert result.content.get("details") == (
-                        {"note": "Synthetic committed item: NOTE-example"} if project_failure != "unavailable" else None
-                    )
-                assert ("produced no result" in message) != format_exhausted
-                assert "PRIVATE_PROJECTION_DETAILS" not in message
+                assert "produced no result" in result.content["error"]
+                assert {"details", "delivery", "delivery_status", "business_status"}.isdisjoint(result.content)
                 if format_exhausted:
-                    assert result.content["delivery_status"] == "PARTIAL_SUCCESS"
                     assert result.content["error_code"] == ErrorCode.MODEL_RESPONSE_INVALID.value
-                assert all(note not in repr(result.content) for note in (
-                    "Superseded note", "Sibling note", "Other tenant note", "Other principal note",
-                ))
                 assert result.content["execution_id"] == child_ids[0]
                 returned_ids.append(result.content["execution_id"])
             else:
                 assert result.outcome == "success"
                 assert result.content["status"] == "SUCCEEDED"
                 assert result.content["output"] == {"text": _CHILD_OUTPUT}
-                if project_partial:
-                    assert result.content["business_status"] == {"code": "research.pending_review"}
-                    assert result.content["delivery"] == {"requested": 3, "delivered": 2}
+                assert {"delivery", "delivery_status", "business_status"}.isdisjoint(result.content)
                 returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
         tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
@@ -319,7 +256,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                    allow_tools=("ordinary_effect",) if ordinary else ("lookup",) if inherit else (),
                    allow_skills=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
     features.agent("reviewer", model="child", allow_subagents=(), allow_tools=("lookup",), allow_skills=(),
-                   usage_limits=AgentUsageLimits(model_requests=1) if project_failure == "model-request-limit" else None,
+                   usage_limits=AgentUsageLimits(model_requests=1) if child_failure == "model-request-limit" else None,
                    tool_retries=1 if format_exhausted else None,
                    output_retries=1 if format_exhausted else None,
                    output_schema={
@@ -333,7 +270,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     payload = {"prompt": "Use the reviewer to inspect fixture A", "request_id": "turn-once"}
     expected_calls = ["parent model", "child model", "child tool"]
     if not cancel:
-        if project_failure != "model-request-limit":
+        if child_failure != "model-request-limit":
             expected_calls += ["child model"]
         if format_exhausted:
             expected_calls += ["child model"]
@@ -383,10 +320,6 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     turn_id = await request(http)
                     stage = "enter tool"
                     await entered.wait()
-                    if project_failure:
-                        features.subagent_failure_projection = project
-                    if project_partial:
-                        features.subagent_result_projection = project_result
                     assert await request(http) == turn_id
                     if cancel:
                         stage = "Stop request"
@@ -406,17 +339,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                             continue
                         if frame["type"] == "tool" and frame["item"]["key"] == f"tool:{_DELEGATE_CALL}":
                             tool_statuses.append(frame["item"]["status"])
-                            if project_partial and frame["item"]["status"] == "SUCCEEDED":
-                                assert frame["item"]["delegate_result"] == {
-                                    "business_status": {"code": "research.pending_review"},
-                                    "delivery": {"requested": 3, "delivered": 2},
-                                }
-                            elif format_exhausted and frame["item"]["status"] == "FAILED":
-                                assert frame["item"]["delegate_result"] == {
-                                    "delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 1},
-                                }
-                            else:
-                                assert "delegate_result" not in frame["item"]
+                            assert "delegate_result" not in frame["item"]
                         if ordinary and frame["type"] == "gap" and frame.get("phase") == "producer_stopped":
                             break
                         if frame["type"] == "gap" and recover:
@@ -431,7 +354,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     if cancel and not ordinary:
                         assert tool_statuses and tool_statuses[0] == "RUNNING" and "SUCCEEDED" not in tool_statuses
                     elif not ordinary:
-                        assert tool_statuses == ["RUNNING", "FAILED" if project_failure else "SUCCEEDED"]
+                        assert tool_statuses == ["RUNNING", "FAILED" if child_failure else "SUCCEEDED"]
             except TimeoutError:
                 pytest.fail(f"native delegation timed out at {stage}", pytrace=False)
             finally:
@@ -469,15 +392,6 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             parent_tools = {item.payload.get("tool_call_id") for item in parent_trace.items
                             if item.payload["kind"] == "TOOL_RESULT"}
             assert parent_tools == {_DELEGATE_CALL}
-            if project_partial:
-                [tool_result] = [item for item in parent_trace.items if item.payload["kind"] == "TOOL_RESULT"]
-                assert tool_result.payload["tool_delivery"] == "2/3"
-                assert tool_result.payload["delegate_result"] == {
-                    "business_status": {"code": "research.pending_review"},
-                    "delivery": {"requested": 3, "delivered": 2},
-                }
-
-    features.subagent_failure_projection = None
     async with open_host() as (state, runtime, _, http):
         if recover:
             key = SessionTurnKey(_SESSION, turn_id)
@@ -509,34 +423,17 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         assert published["status"] == ("CANCELLED" if cancel else "SUCCEEDED") and published["conversation_committed"]
         if not cancel:
             assert_answer(published)
-        if project_partial:
-            [recorded] = [item for item in published["process"] if item["key"] == f"tool:{_DELEGATE_CALL}"]
-            assert recorded["delegate_result"] == {
-                "business_status": {"code": "research.pending_review"},
-                "delivery": {"requested": 3, "delivered": 2},
-            }
-        if format_exhausted:
-            [recorded] = [item for item in published["process"] if item["key"] == f"tool:{_DELEGATE_CALL}"]
-            assert recorded["status"] == "FAILED"
-            assert recorded["delegate_result"] == {
-                "delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 1},
-            }
         assert calls == expected_calls and child_ids == [child_id]
         assert returned_ids == ([] if cancel else [child_id])
-        if project_failure:
-            assert [(value.parent_execution_id, value.invocation_id, value.child_execution_id)
-                    for value in project_calls] == ([] if cancel else [(turn_id, _DELEGATE_CALL, child_id)])
-            if not cancel:
-                failed_child = await runtime.executions.result(child_id, principal=runtime.default_principal)
-                assert failed_child.status is ExecutionStatus.FAILED and failed_child.output is None
-                [failed_invocation] = project_calls
-                assert failed_invocation.error_code == failed_child.error_code
-                if project_failure in {"model-request-limit", "duplicate-dispatch"}:
-                    assert failed_invocation.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
-                if project_failure == "duplicate-dispatch":
-                    assert failed_child.safe_error_details["reason"] == "duplicate_dispatch"
-                if format_exhausted:
-                    assert failed_child.error_code == ErrorCode.MODEL_RESPONSE_INVALID.value
+        if child_failure and not cancel:
+            failed_child = await runtime.executions.result(child_id, principal=runtime.default_principal)
+            assert failed_child.status is ExecutionStatus.FAILED and failed_child.output is None
+            if child_failure in {"model-request-limit", "duplicate-dispatch"}:
+                assert failed_child.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
+            if child_failure == "duplicate-dispatch":
+                assert failed_child.safe_error_details["reason"] == "duplicate_dispatch"
+            if format_exhausted:
+                assert failed_child.error_code == ErrorCode.MODEL_RESPONSE_INVALID.value
         if trace:
             child_trace = await runtime.history.trace(child_id, principal=runtime.default_principal)
             assert child_trace.items and all(item.execution_id == child_id for item in child_trace.items)

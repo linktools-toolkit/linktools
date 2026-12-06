@@ -1117,6 +1117,7 @@ class DefaultExecutionService(TaskExecutionService):
         parent_producer_generation: int,
         root_execution_id: str,
         parent_invocation_id: str,
+        capture_binding: Callable[[AgentBindingContract], None] | None = None,
     ) -> "ExecutionHandle | None":
         """Replay an already-established child using its own durable binding."""
         idempotency_key = validate_execution_request_key(idempotency_key)
@@ -1173,6 +1174,8 @@ class DefaultExecutionService(TaskExecutionService):
         )
         if self._runtime_bridge.resume_subagent is not None:
             await self._runtime_bridge.resume_subagent(execution, parent_producer_generation)
+        if capture_binding is not None:
+            capture_binding(binding.binding_contract)
         return handle
 
     async def list_children(

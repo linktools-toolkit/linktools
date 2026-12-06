@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from ..agent import AgentBindingContract
 from ..asset import AssetVersionRef
 from ..core import (PersistenceDomain, RunBudget, ExecutionEventType, ExecutionLineageKind,
-    ExecutionMode, ExecutionStatus, IdempotencyStatus, JsonValue, OperationStatus,
+    ExecutionMode, ExecutionStatus, IdempotencyStatus, ImmutableJsonMapping, JsonValue, OperationStatus,
     ResourceKind, StopReason, ThinkingValue, UsageMetrics, validate_idempotency_key, validate_resource_id,
     validate_execution_id, validate_execution_request_key,
     normalize_correlation, normalize_execution_mode, normalize_thinking, normalize_tool_effects, ToolEffects)
@@ -94,6 +94,7 @@ class ExecutionRecord:
     recovery: ExecutionRecoveryDetail | None = None
     history_seal_digest: str | None = None
     completed_at: datetime | None = None
+    recorded_data: Mapping[str, JsonValue] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         validate_execution_id(self.execution_id)
@@ -143,6 +144,13 @@ class ExecutionRecord:
         task_binding = isinstance(self.binding, TaskBindingContract)
         if agent_binding == task_binding:
             raise TypeError("execution binding contract is invalid")
+        if self.recorded_data is not None:
+            if not isinstance(self.binding, AgentBindingContract) or not self.binding.agent_spec.record:
+                raise ValueError("recorded data requires a configured Agent")
+            if not isinstance(self.recorded_data, Mapping) or self.recorded_data.keys() != self.binding.agent_spec.record.keys():
+                raise ValueError("recorded data fields must match the admitted Agent")
+            if not isinstance(self.recorded_data, ImmutableJsonMapping):
+                object.__setattr__(self, "recorded_data", ImmutableJsonMapping(self.recorded_data, allow_empty_keys=True))
         if agent_binding:
             if self.status is ExecutionStatus.WAITING_DEFERRED and (self.recovery is None or self.recovery.pending_tools is None):
                 raise ValueError("waiting agent execution requires deferred continuation")

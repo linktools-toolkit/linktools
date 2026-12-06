@@ -159,6 +159,18 @@ def binding_digest_payload(
             "schema": canonicalize_json_schema(output_schema),
         },
     }
+    if "record" in agent_spec:
+        from ._codec import _decode_agent_record, _encode_agent_record
+
+        try:
+            record = _decode_agent_record(agent_spec["record"])
+        except AIError as error:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "contribution_identity", "reason": "agent_record_invalid"},
+            ) from error
+        if record:
+            result["record"] = _encode_agent_record(record)
     children = payload.get("subagent_bindings")
     if children is not None:
         if not isinstance(children, list):

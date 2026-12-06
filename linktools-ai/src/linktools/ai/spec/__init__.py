@@ -10,6 +10,7 @@ from ._adapter import AgentSpecAdapter, MCPServerSpecAdapter, RuleInstructionAda
 from ._codec import AgentSpecCodec, MCPServerSpecCodec, SkillSpecCodec, SpecCodec
 from ._contract import (
     DEFAULT_AGENT_RETRIES,
+    AgentRecordRef,
     AgentSpec,
     AgentUsageLimits,
     MCPServerSpec,
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 __all__ = [
     "DEFAULT_AGENT_RETRIES",
     "CapabilityRef",
+    "AgentRecordRef",
     "AgentSpec",
     "AgentSpecCodec",
     "AgentSpecAdapter",

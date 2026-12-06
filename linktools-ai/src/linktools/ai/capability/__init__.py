@@ -63,9 +63,7 @@ if TYPE_CHECKING:
         SkillSourceRef,
         SkillSourceRegistry,
     )
-    from ._subagent import (SubagentBusinessStatus, SubagentCapability, SubagentDelegate, SubagentDelivery,
-                            SubagentFailure, SubagentFailureProjection, SubagentResult, SubagentResultDetails,
-                            SubagentResultProjection)
+    from ._subagent import SUBAGENT_CAPABILITY_ID, SubagentCapability, SubagentDelegate
     from ._pydantic_tool_control import PydanticToolControlCapability
     from ._shell import ShellCapability
     from ._filesystem import (
@@ -125,13 +123,6 @@ __all__ = [
     "SkillSourceRef",
     "SkillSourceRegistry",
     "SubagentDelegate",
-    "SubagentFailure",
-    "SubagentFailureProjection",
-    "SubagentBusinessStatus",
-    "SubagentDelivery",
-    "SubagentResult",
-    "SubagentResultDetails",
-    "SubagentResultProjection",
     "ToolCallFailed",
     "ToolCallRetry",
     "PydanticToolControlCapability",
@@ -192,13 +183,6 @@ _EXPORT_MODULES = {
     "SkillSourceRegistry": "._skill_source",
     "SubagentCapability": "._subagent",
     "SubagentDelegate": "._subagent",
-    "SubagentFailure": "._subagent",
-    "SubagentFailureProjection": "._subagent",
-    "SubagentBusinessStatus": "._subagent",
-    "SubagentDelivery": "._subagent",
-    "SubagentResult": "._subagent",
-    "SubagentResultDetails": "._subagent",
-    "SubagentResultProjection": "._subagent",
     "PydanticToolControlCapability": "._pydantic_tool_control",
     "ShellCapability": "._shell",
     "FileSystemCapability": "._filesystem",
