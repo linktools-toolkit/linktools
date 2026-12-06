@@ -234,3 +234,41 @@ async def test_child_admitted_after_capture_keeps_its_first_event(
             await asyncio.gather(pending, return_exceptions=True)
         await watch.aclose()
     assert not active and not broker._subscriptions
+
+
+@pytest.mark.asyncio
+async def test_watch_authorizes_a_child_discovered_as_parent_stream_ends() -> None:
+    handle, reader, events, broker, active = _handle()
+    reader.root = replace(reader.root, event_seq=0)
+    reader.child = replace(reader.child, event_seq=0)
+    admitted = False
+    denied_child = False
+
+    async def children(execution_id: str, *, principal: Principal) -> tuple[ExecutionView, ...]:
+        nonlocal denied_child
+        if execution_id == "child":
+            denied_child = True
+            raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        return (reader.child,) if admitted else ()
+
+    async def stream(
+        execution_id: str, *, principal: Principal, after_event_seq: int = 0,
+    ) -> AsyncIterator[ExecutionStreamEvent]:
+        nonlocal admitted
+        if execution_id == "execution":
+            admitted = True
+            return
+        yield ExecutionStreamEvent("child", 1, "MODEL_REQUEST_STARTED", {})
+
+    reader.list_children = children
+    events.stream = stream
+    captured = await handle.capture_progress()
+    assert [node.execution_id for node in captured.nodes] == ["execution"]
+    observed = []
+    with pytest.raises(AIError) as caught:
+        async for event in handle.watch(cursor=captured.cursor):
+            observed.append(event)
+    assert caught.value.code is ErrorCode.AUTHORIZATION_DENIED
+    assert denied_child
+    assert not observed
+    assert not active and not broker._subscriptions
