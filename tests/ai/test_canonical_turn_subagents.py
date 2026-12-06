@@ -114,7 +114,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     project_partial = trace and not cancel and not recover and not ordinary and not inherit and not project_failure
 
     async def project_result(result: SubagentResult) -> SubagentResultDetails:
+        assert isinstance(result.output, dict)
         assert result.output == {"text": _CHILD_OUTPUT}
+        result.output["text"] = "projection-only annotation"
         return {"business_status": {"code": "research.pending_review"},
                 "delivery": {"requested": 3, "delivered": 2}}
     artifact_path = tmp_path / "artifacts.sqlite3"

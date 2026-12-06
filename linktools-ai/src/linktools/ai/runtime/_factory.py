@@ -6,6 +6,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -459,7 +460,7 @@ async def compose_runtime_components(
 
         async def project_subagent_result(result: SubagentResult) -> SubagentResultDetails | None:
             projector = None if source is None else source.declaration.subagent_result_projection
-            return None if projector is None else await projector(result)
+            return None if projector is None else await projector(replace(result, output=deepcopy(result.output)))
 
         components = await _build_local_components(
             state=selected_state,
