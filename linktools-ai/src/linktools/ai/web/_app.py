@@ -121,6 +121,8 @@ def _wire(value: object) -> object:
                 result.pop("error_message")
             if value.argument_preview is None:
                 result.pop("argument_preview")
+            if value.tool_delivery is None:
+                result.pop("tool_delivery")
         return result
     if isinstance(value, Enum):
         return value.value
@@ -309,7 +311,8 @@ def _native_turn_event_wire(
                     return None
                 fields = ("kind", "key", "status", "started_at", "duration_ms")
             else:
-                fields = ("kind", "key", "tool_name", "status", "argument_preview", "started_at", "duration_ms", "error_code")
+                fields = ("kind", "key", "tool_name", "status", "argument_preview", "started_at",
+                          "duration_ms", "error_code", "tool_delivery")
                 if local_tool_feedback:
                     fields += ("error_message",)
             frame["item"] = {key: item[key] for key in fields if item.get(key) is not None}

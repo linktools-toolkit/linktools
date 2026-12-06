@@ -56,3 +56,70 @@ async def test_registered_session_tool_delivery_agrees_with_cold_history(tmp_pat
     ) == ("tool:exact-call", "SUCCEEDED", "1/2")
     assert "not-for-observers" not in repr((live_tool, recorded_tool))
     assert len(calls) == 2 and effects == ["once"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("delivered", "summary"), ((1, "1/2"), (2, None)))
+async def test_registered_session_tool_delivery_agrees_on_web_stream_and_reopen(
+    tmp_path: Path, delivered: int, summary: str | None,
+) -> None:
+    import asyncio
+
+    pytest.importorskip("starlette")
+    import httpx
+
+    from linktools.ai.web import create_app
+
+    from .test_canonical_turn_subagents import _HEADERS, _SESSION, _events
+
+    calls, effects = [], []
+
+    async def checked(_context: AgentContext[None]) -> ToolReturn:
+        effects.append("once")
+        return ToolReturn({"delivered": delivered}, metadata={
+            TOOL_DELIVERY_METADATA_KEY: {"delivered": delivered, "requested": 2},
+            "internal_fixture": "not-for-observers",
+        })
+
+    database = tmp_path / "session.db"
+    model = _model_with_tool(calls)
+    params = {"session_id": _SESSION}
+    origin = "http://127.0.0.1:8765"
+
+    async with _runtime(database, model, checked, authorization=_SessionAuthorization()) as (runtime, _, _):
+        app = create_app(runtime=runtime, local_workspace=True)
+        async with (
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as http,
+            asyncio.timeout(10),
+        ):
+            created = await http.post("/api/sessions", headers=_HEADERS, json={
+                "session_id": _SESSION, "request_id": "create",
+            })
+            assert created.status_code == 201, created.text
+            async with _events(app) as frames:
+                assert (await frames.get())["type"] == "snapshot"
+                accepted = await http.post("/api/session/messages", headers=_HEADERS, params=params, json={
+                    "prompt": "Read two items", "request_id": "send",
+                })
+                assert accepted.status_code == 202, accepted.text
+                turn_id = accepted.json()["turn_id"]
+                observed = []
+                while (frame := await frames.get())["type"] != "terminal":
+                    if (frame["type"] == "tool" and frame["turn_id"] == turn_id
+                            and frame["item"]["status"] == "SUCCEEDED"):
+                        observed.append(frame["item"])
+                [live_tool] = observed
+
+    async with _runtime(database, model, checked, authorization=_SessionAuthorization()) as (fresh, _, _):
+        app = create_app(runtime=fresh, local_workspace=True)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=origin) as http:
+            result = await http.get("/api/session", params={**params, "turn_id": turn_id})
+            assert result.status_code == 200, result.text
+            [recorded_tool] = result.json()["process"]
+
+    for item in (live_tool, recorded_tool):
+        assert (item["key"], item["status"], item.get("tool_delivery")) == (
+            "tool:exact-call", "SUCCEEDED", summary,
+        )
+        assert "not-for-observers" not in repr(item)
+    assert len(calls) == 2 and effects == ["once"]
