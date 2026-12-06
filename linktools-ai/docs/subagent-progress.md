@@ -66,7 +66,7 @@ bind_result_data(
 ```
 
 - `execution_id`, `execution_status` and safe `error` belong to the SDK. Failure and cancellation stay on the existing tool error channel. A rejected invocation without an admitted child does not invent an execution identity.
-- `output` is only the successful child output validated by `output_schema`. `data` is a separate optional, schema-described business object on any terminal disposition. The host owns its shape, states and semantics; the SDK does not require a status field, interpret values or use them to trigger retries. Validate against the resolved host schema and payload budget, not a global business enum. A host with no extension pays no projection cost and gets no `data` field. Never duplicate `output`, dump progress logs or attach secrets/raw payloads.
+- `output` is only the successful child output validated by `output_schema`. `data` is a separate optional, schema-described business object on any terminal disposition. The host owns its shape, states and semantics; the SDK does not require a status field, interpret values or use them to trigger retries. Validate against the resolved host schema and payload budget, not a global business enum. A host with no extension pays no projection cost and gets no `data` field. Configured but unavailable is explicitly represented as `data: null`, not silently omitted. Never duplicate `output`, dump progress logs or attach secrets/raw payloads.
 - Surface the resolved child schema/field descriptions through registration-facing documentation and the normal Subagent discovery path; the core tool arguments stay unchanged. Known IDs remain directly callable. For inherited configuration use that binding's schema, not whichever definition happens to be current when a run recovers.
 - Reuse the existing terminal read-only projection and canonical result receipt; freeze the extension binding at admission. The projection consumes committed facts scoped to the child/invocation and a stable terminal snapshot/version, never today's mutable business status. Persist the projected result as part of the existing parent tool receipt. Replay an established receipt as-is; if receipt settlement was interrupted, recover from the same child and same committed facts without rerunning effects. If the optional projection is invalid or cannot be established, keep the true lifecycle/output/error, expose the unavailable extension through a bounded diagnostic (do not pretend empty data or resend the child), and do not expose unsafe details.
 - Remove `delivery`, `delivery_status`, and `partial_result` from the proposed new Subagent receipt. Update producer, actual model receipt, prompts/examples, trace/history and consumers together; only historical readers interpret old records when needed. Do not rewrite stored history. Unrelated batch-tool receipt contracts are out of scope.
@@ -171,6 +171,30 @@ Test by injecting a stop after a durable save but before parent receipt / graph 
 - Confirm regular success uses its existing validated output and no duplicate data. Exercise a dependency explicitly allowed to proceed and one which must stay blocked. In Trace, the same renderer opens both kinds of Agent execution while the graph still owns its dependency status.
 
 Alternatives rejected: turn graph Agents into delegated children (loses graph ownership); put data on every graph result row or in every bulk result read (duplicates state or adds avoidable I/O); map business values into lifecycle statuses (breaks dependency and recovery semantics).
+
+## Precise behavior for model receipts, reconnect and recovery
+
+### The actual receipt is self-explanatory
+
+Keep one optional `data` field. Its absence, presence as a JSON object, or explicit null carry distinct meanings:
+
+| Receipt | Meaning |
+| --- | --- |
+| No `data` member | No result-data extension was configured for this child. |
+| `data: { ... }` | Host schema validated the confirmed result, regardless of execution disposition. An empty object is confirmed empty only if the host schema defines it that way; otherwise use the host's ordinary empty-result representation. |
+| `data: null` | The extension was configured, but no trustworthy result data could be established. This is not an empty result and does not authorize repeating the action. |
+
+No new delivery-state enum. For a configured child, render a bounded host-authored explanation next to the model-visible data when its fields or values need interpretation (for example, "needs_review means send to a person, not retry"). Bind it to the same selected schema as the projection. An optional receipt note is a presentation aid, not a second machine-readable state. Validate the `data` object before rendering and only expose the relevant child's explanation. Teach the three presence rules in the static `delegate_task` description. Verify both direct known ID and inherited default binding receive the explanation at the actual tool boundary, without calling discovery or injecting all registered schemas. Safe error channel still carries the same execution error; notes do not mask it or include server diagnostics.
+
+### Reconnect reconstructs a view, not a history dump
+
+1. Capture authorized lifecycle rows with their per-execution source positions. Reconstruct active operations only for live executions, up to those fixed positions. Reuse the model request projection keyed by execution/run/request. For tools, pair starts and ends using the authoritative execution and tool-operation identity (or exact call provenance already recorded), never display name, timestamp, or an unverified guessed match. When existing indexed readers cannot answer, do a bounded cold replay for that execution, not a scan on each frame.
+2. Apply that baseline as a replacement on cold open or cursor reset, then use the existing cursor to apply only updates after it. A client that retains a valid baseline can resume incrementally without a new scan. Keep the node topology and activity deltas separate: a newly authorized child can appear at position zero without advancing an activity sequence. Never advance a real event position for a synthetic display update.
+3. Only publish the safe identity/status/timing projection. Even content-free raw tool events can carry previews; do not copy their payload wholesale. If retention, missing provenance, or a replay budget prevents an authoritative active set, mark that member's historical activity unavailable rather than returning a misleading empty active set. Continue handling live events. A terminal execution never displays a replayed unmatched start as still running. No additional writes, polling pass or replay work for ordinary watch consumers.
+
+### Timeout and replay rules
+
+Run an opted-in terminal data projection with a bounded read budget against the sealed selection. It is outside execution settlement. A late projection callback cannot update a committed handoff. Concurrent builders may read the same immutable selection, but only the existing receipt or input owner seals the outcome; losers return that outcome. If the read cannot complete, seal the explicit unavailable representation (where a handoff is allowed) without suppressing original output/error or rerunning any effect. When a committed handoff is replayed, keep its data and explanation; recovery does not re-evaluate current host configuration. The same producer seal and per-consumer reference admission apply to Subagent and graph Agent handoffs.
 
 ## Implementation and acceptance
 
