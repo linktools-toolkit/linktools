@@ -51,6 +51,29 @@ publication: the SDK does not know the validated final output until it executes
 the following CallToolsNode. The implementation must not silently weaken that
 recovery point to meet a transaction budget.
 
+## Output-limit correction
+
+A Runtime-bound native run with frontier checkpoints can ask for a concise
+answer once when the SDK reports an output-token limit on a complete
+text/thinking response. The corrective request uses the admitted context and
+completed tool returns. It exposes no business or provider-native tools; a
+model attempting another function call cannot run it. Incomplete tool calls,
+approval, cancellation, other model errors, and provider retries keep their
+existing behavior.
+
+The existing Step request checkpoint records the correction's dispatch intent
+before transport. A restored pending correction can make its one request; a
+confirmed intent without a known response does not send it again. This policy
+does not bypass request budgets or prove that an uncertain provider call
+completed.
+
+An accepted native response is not a committed Execution result. The existing
+Execution terminal write takes place after model, Workspace and tool cleanup;
+Agent success metrics do not delay it. A Task can reuse the committed result
+after its producer disappears without rerunning tools or the model. A process
+exit before that terminal write cannot establish successful cleanup or result
+publication from a native Step event alone.
+
 ## One existing SQL transaction
 
 For ordinary tool-enabled sessions, keep Conversation, native Step and

@@ -6,6 +6,7 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -23,6 +24,9 @@ from ..steps import NativeStepSource
 from ..capability import (
     SubagentFailure,
     SubagentFailureProjection,
+    SubagentResult,
+    SubagentResultDetails,
+    SubagentResultProjection,
     AgentContext,
     AssetCapability,
     AssetSkillSource,
@@ -69,6 +73,7 @@ from ..workspace import (
     WorkspaceAccess,
 )
 from ._agent_executor import AgentExecutor
+from ._output_limit import ModelOutputRetryPolicy
 from ._approval import DefaultApprovalService
 from ._agent_binding_resolver import _AgentBindingResolver
 from ..history import DefaultArtifactService
@@ -234,6 +239,7 @@ async def compose_runtime_components(
     execution_checkpoints = execution_defaults.get("checkpoints", DEFAULTS["execution"]["checkpoints"])
     if not isinstance(execution_checkpoints, bool):
         raise TypeError("execution.checkpoints must be bool")
+    model_output_retry = ModelOutputRetryPolicy.from_defaults(execution_defaults)
     step_contribution = None
     if execution_checkpoints:
         declaration = _StepPersistenceCapability()
@@ -454,6 +460,10 @@ async def compose_runtime_components(
             projector = None if source is None else source.declaration.subagent_failure_projection
             return None if projector is None else await projector(failure)
 
+        async def project_subagent_result(result: SubagentResult) -> SubagentResultDetails | None:
+            projector = None if source is None else source.declaration.subagent_result_projection
+            return None if projector is None else await projector(replace(result, output=deepcopy(result.output)))
+
         components = await _build_local_components(
             state=selected_state,
             lifecycle=lifecycle,
@@ -490,10 +500,12 @@ async def compose_runtime_components(
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
+            model_output_retry=model_output_retry,
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
             failure_projection=project_subagent_failure if source is not None else None,
+            result_projection=project_subagent_result if source is not None else None,
             wake_graph=wake_graph,
             metric_dimensions=metric_dimensions,
         )
@@ -668,10 +680,12 @@ async def _build_local_components(
     session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
+    model_output_retry: ModelOutputRetryPolicy,
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
     failure_projection: SubagentFailureProjection | None,
+    result_projection: SubagentResultProjection | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
     metric_dimensions: Mapping[str, str] | None,
 ) -> _RuntimeComponents:
@@ -806,6 +820,7 @@ async def _build_local_components(
             child_observer=execution_tree_broker,
             restore_binding=binding_resolver.restore,
             failure_projection=failure_projection,
+            result_projection=result_projection,
         )
         turn_state = state.conversation.histories.state_store
         conversation_group = turn_state.storage_group
@@ -829,6 +844,7 @@ async def _build_local_components(
             tool_responses=tool_responses,
             canonical_memory_store=canonical_memory_store,
             output_preview_field=output_preview_field,
+            model_output_retry=model_output_retry,
         )
     except BaseException:
         raise

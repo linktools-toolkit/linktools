@@ -33,7 +33,7 @@ from ..core import (
     validate_resource_id,
     validate_tenant_id,
 )
-from ..capability import PydanticToolControlCapability, ToolCallFailed, ToolCallRetry
+from ..capability import PydanticToolControlCapability, SubagentCapability, ToolCallFailed, ToolCallRetry
 from ..errors import AIError, ErrorCode
 from ..storage import (
     ObjectStore,
@@ -1449,7 +1449,10 @@ class RuntimeToolOperationBridge:
                 safe_details={"phase": "subagent_tool_result", "reason": "child_completion_timestamp_missing"},
             )
         message = ModelRequest(parts=[
-            ToolReturnPart("runtime", result, tool_call_id=original.tool_operation_id, timestamp=child.completed_at),
+            ToolReturnPart(
+                "runtime", SubagentCapability.project_tool_return(result),
+                tool_call_id=original.tool_operation_id, timestamp=child.completed_at,
+            ),
         ], timestamp=child.completed_at)
         return await self._payload(encode_model_messages((message,))), None, None
 

@@ -5,15 +5,16 @@
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NotRequired, Protocol, TypedDict
 
 from pydantic import JsonValue as PydanticJsonValue
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.tools import RunContext as PydanticRunContext
+from pydantic_ai.tools import RunContext as PydanticRunContext, ToolReturn
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..core import JsonValue, Principal, validate_user_prompt
 from ..errors import AIError, ErrorCode
+from ..model.messages import TOOL_DELIVERY_METADATA_KEY, delivery_counts
 from ..spec import SubagentRef
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry, _MAX_MESSAGE_LENGTH
@@ -39,12 +40,16 @@ class SubagentDelegate(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SubagentFailure:
-    """The exact authorized invocation whose child has failed."""
+    """The exact authorized invocation whose child has failed.
+
+    The original error code does not establish whether work was delivered.
+    """
 
     principal: Principal
     parent_execution_id: str
     invocation_id: str
     child_execution_id: str
+    error_code: str | None = None
 
 
 class SubagentFailureProjection(Protocol):
@@ -53,10 +58,47 @@ class SubagentFailureProjection(Protocol):
     async def __call__(self, failure: SubagentFailure, /) -> str | dict[str, JsonValue] | None:
         """Return short text, confirmed JSON object fields, or None.
 
-        JSON fields are added to the failed receipt alongside the reserved
-        `error` field. Provide only model-safe facts, no credentials, signed URLs
-        or raw diagnostics. Structured details are limited to 64 KiB of JSON.
+        Include `delivery` with the frozen requested count and confirmed
+        delivered count, and an optional `business_status`. Other business
+        facts are nested in `details`, not merged into the SDK envelope.
+        Return only model-safe facts; no credentials, signed URLs or raw
+        diagnostics. The structured failure receipt is limited to 64 KiB.
         """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentResult:
+    """Authorized terminal child output for a read-only host projection."""
+
+    principal: Principal
+    parent_execution_id: str
+    invocation_id: str
+    child_execution_id: str
+    subagent_id: str
+    output: JsonValue
+
+
+class SubagentBusinessStatus(TypedDict):
+    code: str
+    reason: NotRequired[str]
+
+
+class SubagentDelivery(TypedDict):
+    requested: int
+    delivered: int
+
+
+class SubagentResultDetails(TypedDict, total=False):
+    business_status: SubagentBusinessStatus
+    delivery: SubagentDelivery
+
+
+class SubagentResultProjection(Protocol):
+    """Project confirmed facts deterministically from the admitted invocation."""
+
+    async def __call__(self, result: SubagentResult, /) -> SubagentResultDetails | None:
+        """Return model-safe status or coverage. Do not perform effects."""
         ...
 
 
@@ -112,7 +154,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             task: str,
             id: str | None = None,
             files: tuple[str, ...] = (),
-        ) -> dict[str, PydanticJsonValue]:
+        ) -> dict[str, PydanticJsonValue] | ToolReturn:
             """Delegate one task and an explicit file subset to a subagent.
 
             Args:
@@ -134,7 +176,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                 id: str,
                 task: str,
                 files: tuple[str, ...] = (),
-            ) -> dict[str, PydanticJsonValue]:
+            ) -> dict[str, PydanticJsonValue] | ToolReturn:
                 return await delegate_task(ctx, task, id, files)
 
             delegate_named_task.__doc__ = (delegate_task.__doc__ or "").replace(
@@ -154,15 +196,16 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     async def invoke_delegate_tool(
         self, subagent_id: str | None, task: str, *, files: Sequence[str],
         invocation_id: str, delegate: SubagentDelegate | None = None,
-    ) -> dict[str, PydanticJsonValue]:
+    ) -> dict[str, PydanticJsonValue] | ToolReturn:
         try:
-            return await self.delegate_task(
+            result = await self.delegate_task(
                 subagent_id,
                 task,
                 files=files,
                 invocation_id=invocation_id,
                 _delegate=delegate,
             )
+            return self.project_tool_return(result)
         except _DelegatedTaskPromptError as error:
             raise ToolCallRetry(
                 "The delegated task exceeds the allowed prompt size. Shorten the "
@@ -199,6 +242,13 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
                     raise ToolCallFailed(self.format_failure(error, subagent_id=subagent_id)) from error
                 raise ToolCallRetry(message) from error
             raise
+
+    @staticmethod
+    def project_tool_return(result: dict[str, JsonValue]) -> dict[str, PydanticJsonValue] | ToolReturn:
+        """Build one tool return shape for live execution and durable reconstruction."""
+        if (delivery := delivery_counts(result.get("delivery"), partial_only=True)) is not None:
+            return ToolReturn(return_value=result, metadata={TOOL_DELIVERY_METADATA_KEY: delivery})
+        return result
 
     @classmethod
     def get_serialization_name(cls) -> str | None:
@@ -300,6 +350,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     @classmethod
     def format_failure(
         cls, error: AIError, *, subagent_id: str | None, supplement: str | None = None,
+        partial_delivery: bool = False,
     ) -> str:
         def diagnostic_value(value: object) -> str | None:
             if not isinstance(value, str) or not value:
@@ -335,10 +386,13 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2 ** 63:
                 projected[key] = value
         description = "was cancelled" if cancelled else f"failed with {code}"
-        message = f"{subject} {description} and produced no result."
+        message = (f"{subject} {description} after delivering part of the requested work."
+                   if partial_delivery else f"{subject} {description} and produced no result.")
         if projected:
             message += " Details: " + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + "."
-        message += (" Do not infer findings or claim completion from this missing result. "
+        message += (" Use only the confirmed results. Do not claim the remaining work was completed."
+                    if partial_delivery else
+                    " Do not infer findings or claim completion from this missing result. "
                     "If the task depends on this work, resolve or report the failure.")
         if not cancelled and supplement and supplement.isprintable() and "://" not in supplement:
             confirmed = f" Confirmed before failure: {supplement}"
@@ -348,4 +402,5 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
 
 
 __all__ = ["SUBAGENT_CAPABILITY_ID", "SubagentCapability", "SubagentDelegate",
-           "SubagentFailure", "SubagentFailureProjection"]
+           "SubagentFailure", "SubagentFailureProjection", "SubagentResult", "SubagentResultDetails",
+           "SubagentResultProjection", "SubagentBusinessStatus", "SubagentDelivery"]

@@ -23,6 +23,7 @@ from linktools.ai.core import (
     UsageMetrics,
 )
 from linktools.ai.agent._model_resolver import _ModelResolver
+from linktools.ai.capability import ToolCallFailed
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ExecutionManager
 
@@ -38,7 +39,7 @@ from linktools.ai.runtime._execution import (
     _ExecutionRuntimeBridge,
 )
 from linktools.ai.task.engine._runner import _execution_failure
-from linktools.ai.runtime._subagent import _subagent_result
+from linktools.ai.runtime._subagent import SubagentDispatcher
 from linktools.ai.storage import StoragePath
 from linktools.ai.task import (
     DefaultTaskGraphService,
@@ -150,10 +151,24 @@ def test_local_task_child_error_contract_is_preserved() -> None:
     assert failure.safe_details == {"status_code": 429}
 
 
-def test_subagent_result_preserves_child_error_contract() -> None:
-    payload = _subagent_result(_failed_result(details={"status_code": 429}))
+@pytest.mark.asyncio
+async def test_subagent_result_preserves_child_error_contract() -> None:
+    result = _failed_result(details={"status_code": 429, "reason": "rate_limited", "body": "private response body"})
+    dispatcher = SubagentDispatcher(None, None, None)
+    with pytest.raises(ToolCallFailed) as raised:
+        await dispatcher._format_child_result(
+            result, "reviewer", principal=Principal("operator", "tenant"), parent_execution_id="parent",
+            invocation_id="delegate",
+        )
+
+    payload = raised.value.content
+    assert isinstance(payload, dict)
+    assert set(payload) == {"execution_id", "status", "error_code", "error"}
+    assert payload["execution_id"] == result.execution_id
+    assert payload["status"] == "FAILED"
     assert payload["error_code"] == ErrorCode.MODEL_RATE_LIMITED.value
-    assert payload["safe_error_details"] == {"status_code": 429}
+    assert isinstance(message := payload["error"], str)
+    assert "rate_limited" in message and "private response body" not in message
 
 
 def test_invalid_storage_path_has_stable_code() -> None:

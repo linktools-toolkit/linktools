@@ -5,6 +5,7 @@
 import binascii
 import json
 import math
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta, timezone
@@ -58,6 +59,68 @@ def message_part_timing(message: ModelMessage, key: str) -> tuple[str | None, in
     start = starts.get(key) if isinstance(starts, Mapping) else None
     duration = durations.get(key) if isinstance(durations, Mapping) else None
     return start if isinstance(start, str) else None, duration if type(duration) is int and duration >= 0 else None
+
+OUTPUT_LIMIT_CORRECTION_METADATA_KEY = "linktools.ai.output_limit_correction"
+
+TOOL_DELIVERY_METADATA_KEY = "linktools.ai.tool_delivery"
+
+
+def delivery_counts(value: object, *, partial_only: bool = False) -> dict[str, JsonValue] | None:
+    """Normalize explicitly confirmed coverage; partial means some but not all."""
+    if not isinstance(value, Mapping):
+        return None
+    requested, delivered = value.get("requested"), value.get("delivered")
+    if type(requested) is not int or type(delivered) is not int or not 0 <= delivered <= requested <= 9_007_199_254_740_991:
+        return None
+    if partial_only and (delivered == 0 or delivered == requested):
+        return None
+    return {"requested": requested, "delivered": delivered}
+
+
+def tool_delivery_summary(part: object) -> str | None:
+    """Project only producer-declared partial delivery counts from a successful tool return."""
+    if not isinstance(part, ToolReturnPart) or part.outcome != "success" or not isinstance(part.metadata, Mapping):
+        return None
+    counts = delivery_counts(part.metadata.get(TOOL_DELIVERY_METADATA_KEY), partial_only=True)
+    return None if counts is None else f'{counts["delivered"]}/{counts["requested"]}'
+
+
+DELEGATE_RESULT_METADATA_KEY = "linktools.ai.delegate_result"
+PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
+
+
+def delegate_result_summary(value: object) -> dict[str, JsonValue] | None:
+    """Project only confirmed delivery counts and a public status code from a delegate receipt."""
+    failed = False
+    if isinstance(value, ToolReturnPart):
+        if value.tool_name != "delegate_task" or value.outcome not in ("success", "failed"):
+            return None
+        failed = value.outcome == "failed"
+        value = value.content
+        if (not isinstance(value, Mapping)
+                or value.get("status") != ("FAILED" if failed else "SUCCEEDED")
+                or not isinstance(value.get("execution_id"), str) or not value["execution_id"]):
+            return None
+    elif isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return None
+    if not isinstance(value, Mapping):
+        return None
+    result: dict[str, JsonValue] = {}
+    if (delivery := delivery_counts(value.get("delivery"))) is not None:
+        result["delivery"] = delivery
+        if value.get("delivery_status") == PARTIAL_SUCCESS and delivery_counts(delivery, partial_only=True) is not None:
+            result["delivery_status"] = PARTIAL_SUCCESS
+    if failed and "delivery_status" not in result:
+        return None
+    if isinstance(status := value.get("business_status"), Mapping):
+        code = status.get("code")
+        if isinstance(code, str) and len(code) <= 96 and re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", code):
+            result["business_status"] = {"code": code}
+    return result or None
+
 
 CANONICAL_OUTPUT_TOOL_NAME = "linktools_final_output"
 _PYDANTIC_OUTPUT_ACCEPTED = "Final result processed."
@@ -1094,7 +1157,7 @@ def substitute_turn_input(
     ])
 
 
-__all__ = ['restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'THINKING_STARTED_AT_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'TOOL_STARTED_AT_METADATA_KEY', 'message_part_timing', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
+__all__ = ['OUTPUT_LIMIT_CORRECTION_METADATA_KEY', 'restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'TOOL_DELIVERY_METADATA_KEY', 'delivery_counts', 'tool_delivery_summary', 'DELEGATE_RESULT_METADATA_KEY', 'PARTIAL_SUCCESS', 'delegate_result_summary', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'THINKING_STARTED_AT_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'TOOL_STARTED_AT_METADATA_KEY', 'message_part_timing', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
 
 from ._attachment import (binary_attachment_text, bind_tool_return_attachments, file_tool_result_metadata, has_binary_attachment_metadata, input_attachment_views, is_binary_attachment_text, request_attachment_facts)
 

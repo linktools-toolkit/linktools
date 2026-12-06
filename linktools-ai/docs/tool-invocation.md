@@ -32,6 +32,23 @@ after that evidence has been captured. A flush does not synthesize later hooks:
 for example, an outer hook running before Trace's tool-start hook cannot flush a
 `TOOL_CALL_STARTED` event that has not happened yet.
 
+## Partial delivery
+
+A tool that processes independently completable items can return confirmed
+results and actionable item failures in its ordinary result. When some but not
+all requested items are confirmed delivered, the producer can also set
+`ToolReturn.metadata[TOOL_DELIVERY_METADATA_KEY]` (import the key from
+`linktools.ai.model.messages`) to `{"delivered": 1, "requested": 2}`. Counts
+are JavaScript-safe integers with `0 < delivered < requested`; do not annotate whole-batch
+rejection, unknown effects or complete delivery.
+
+Tool execution remains `SUCCEEDED`. Live execution and Session observations,
+Trace and History expose the optional `tool_delivery` summary (for example,
+`"1/2"`) on the matching tool result. An absent summary makes no claim about
+per-item completion. This annotation neither changes the model-facing result
+nor authorizes retrying any item. Other return metadata is not projected by
+this feature.
+
 ## Runtime boundary regression coverage
 
 The upstream integration tests exercise these contracts with SQLite and both
@@ -53,3 +70,47 @@ These tests use a deterministic model, the same authorized actor after restart,
 and the currently supported single level of subagent delegation. They do not
 claim recursive subagent delegation, a different recovery actor, remote model
 provider behavior, or downstream application authorization acceptance.
+
+## Subagent result details
+
+A host can register `RuntimeFeatures.subagent_result_projection` to attach
+model-safe coverage and a business status to a successful `delegate_task`
+result. The async projection receives a `SubagentResult` from
+`linktools.ai.capability`, with the authorized principal, parent execution,
+invocation and child execution IDs, and the child's confirmed terminal output.
+It returns optional fields in a `SubagentResultDetails`:
+
+- `business_status`: a dot-namespaced `code` (up to 96 characters, lowercase
+  snake_case segments) and optional short `reason` (up to 240 printable
+  characters). Supply sanitized text only, without underlying records, secrets
+  or signed links. The SDK does not interpret status codes.
+- `delivery`: JavaScript-safe integer `requested` and `delivered` counts,
+  with `0 <= delivered <= requested`. Omit this if the scope is unknown.
+  Only confirmed mixed delivery generates the existing partial-delivery
+  annotation.
+
+Project from the frozen deliverables and confirmed output, not live mutable
+state, and never perform an effect. Native recovery can rebuild a missing
+parent receipt from the same terminal child; an already committed parent
+receipt is replayed without rerunning the projection. An unavailable projection
+leaves the original successful result unchanged. Neither field changes
+execution lifecycle, authorization, or retries. Failed child receipt
+enrichment uses the existing `RuntimeFeatures.subagent_failure_projection`.
+It receives the original child error code for diagnostics, not as a gate
+for partial delivery. If the host supplies a frozen
+requested count and confirms `0 < delivered < requested`, the SDK adds
+`delivery_status: "PARTIAL_SUCCESS"` to the failure receipt alongside the
+original error code and the host's confirmed facts in `details`. Once an
+authorized child is terminal, both return channels carry `execution_id`,
+`status`, and `error_code`. Successful returns contain the schema-validated
+`output`; failed and cancelled children have a safe `error` message and do
+not include `output`. An optional `delivery` or `business_status` describes
+work independently of lifecycle. Free-form host notes and structured
+references or gaps appear only under `details`. Failure and cancellation
+retain the child's actual state and the existing tool failure channel, and
+no effect is retried. Cancellation, uncertain writes, and results without confirmed mixed
+coverage do not get a partial-success code. The SDK normalizes the standard
+`delivery` and `business_status` fields before writing the receipt; invalid
+standard fields are omitted without discarding separate confirmed facts.
+Content-free observers project counts and the business code from that receipt,
+not free-form status reasons.

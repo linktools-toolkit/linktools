@@ -36,6 +36,7 @@ from pydantic_ai.capabilities import (
 from pydantic_ai.exceptions import (
     ConcurrencyLimitExceeded,
     ContentFilterError,
+    OutputTokenLimitExceeded,
     RunCancelled,
     UnexpectedModelBehavior,
     UserError,
@@ -111,7 +112,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
-from ..observe.service import record_metric_observation
+from ..observe.service import MetricsService, record_metric_observation
 from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
@@ -134,6 +135,7 @@ from ..inputs import CanonicalUserInput
 from ..observe.journal import ModelRequestJournal
 from pydantic_ai_harness.memory import MemoryStore
 from ._metric_capability import ModelObservationCapability
+from ._output_limit import MODEL_OUTPUT_LIMIT_REASON, ModelOutputRetryPolicy, OutputLimitCorrection
 from ..capability.planning import PlanningStore
 from ._harness import (
     BindReferencedInputOrigins, ReinjectRuntimeSystemPrompt, SummaryProviderModel,
@@ -157,7 +159,7 @@ from ._output_preview import OutputPreview
 from ._tool_metrics import (
     ToolMetricsCapability,
 )
-from ..model.messages import CANONICAL_OUTPUT_TOOL_NAME, rehydrate_deferred_tool_results, tool_error_message, tool_return_content_digest
+from ..model.messages import CANONICAL_OUTPUT_TOOL_NAME, delegate_result_summary, rehydrate_deferred_tool_results, tool_delivery_summary, tool_error_message, tool_return_content_digest
 from ..persistence.contracts import LoadedContextMessage, LoadedModelContext
 from ..persistence.runs import AgentRunCheckpoint, AgentRunStore
 
@@ -257,6 +259,7 @@ class _AgentRunScope:
     event_sink: EventSink | None = None
     streamed_output_bytes: int | None = None
     usage_sink: UsageSink | None = None
+    completed_metric_sink: Callable[[Observation], None] | None = None
     tool_operations: ToolOperationBridge | None = None
     tool_response_ref: AssetVersionRef | None = None
     tool_effects: ToolEffects = "live"
@@ -300,6 +303,7 @@ class AgentExecutor:
         tool_responses: ToolResponseFixture | None = None,
         canonical_memory_store: Callable[[str, str, str], MemoryStore] | None = None,
         output_preview_field: str | None = None,
+        model_output_retry: ModelOutputRetryPolicy = ModelOutputRetryPolicy(),
     ) -> None:
         if not isinstance(skill_sources, SkillSourceRegistry):
             raise TypeError("skill_sources must be SkillSourceRegistry")
@@ -313,6 +317,7 @@ class AgentExecutor:
         self._tool_responses = tool_responses
         self._canonical_memory_store = canonical_memory_store
         self._output_preview_field = output_preview_field
+        self._model_output_retry = model_output_retry
 
     async def capture_preload_skills(self, binding: AgentBinding) -> tuple[Mapping[str, JsonValue], ...]:
         """Capture preload roots inside the admitted Agent's configured scope.
@@ -676,7 +681,16 @@ class AgentExecutor:
                             exc_info=False,
                         )
             finally:
-                await self._record_agent_run(observation)
+                if (observation is not None and isinstance(result, AgentExecutionResult)
+                        and scope.completed_metric_sink is not None):
+                    # Capture correlation while this run still owns its metric
+                    # context; let the Execution producer publish the result first.
+                    if isinstance(self._metrics, MetricsService):
+                        observation = self._metrics.capture(observation)
+                    if observation is not None:
+                        scope.completed_metric_sink(observation)
+                else:
+                    await self._record_agent_run(observation)
 
     def _capture_agent_run(
         self,
@@ -969,6 +983,7 @@ class AgentExecutor:
                         callbacks=callbacks,
                         model_journal=model_journal,
                         output_preview_field=self._output_preview_field,
+                        model_output_retry=self._model_output_retry,
                     )
                     if scope.thinking is not None:
                         capabilities = (*capabilities, _thinking_capability(scope.thinking))
@@ -1285,6 +1300,7 @@ async def _materialize_agent(
     callbacks: RunCallbacks,
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[object]]],
     model_journal: ModelRequestJournal,
+    model_output_retry: ModelOutputRetryPolicy,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]] | None = None,
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
     collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
@@ -1654,6 +1670,11 @@ async def _materialize_agent(
         stage_session_trace=scope.stage_session_trace,
         budget=scope.budget,
     )
+    if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
+           for capability in platform for leaf in runtime_feature_leaves(capability)):
+        # Resumed checkpoints still need dispatch and tool safeguards when disabled.
+        capabilities.append(OutputLimitCorrection(model_output_retry))
+
     existing_ids: set[str] = set()
 
     def register_capability_id(capability: AbstractCapability[object]) -> None:
@@ -1957,6 +1978,8 @@ def _map_event(event: object) -> "AgentEmission | None":
             )
         if isinstance(part, ToolReturnPart):
             success = part.outcome == "success"
+            delivery = tool_delivery_summary(part)
+            delegate_result = delegate_result_summary(part)
             return DurableBoundary(
                 ExecutionEventType.TOOL_CALL_FINISHED,
                 {
@@ -1966,6 +1989,8 @@ def _map_event(event: object) -> "AgentEmission | None":
                         tool_return_content_digest(part.content) if success else None
                     ),
                     "status": "SUCCEEDED" if success else "FAILED",
+                    **({"tool_delivery": delivery} if delivery is not None else {}),
+                    **({"delegate_result": delegate_result} if delegate_result is not None else {}),
                     **({"error_code": ErrorCode.AUTHORIZATION_DENIED.value} if part.outcome == "denied" else {}),
                 },
                 live_error_message=tool_error_message(part),
@@ -2032,6 +2057,13 @@ def _execution_error(
     usage_limits: UsageLimits,
     run_usage: RunUsage,
 ) -> AIError:
+    if isinstance(error, OutputTokenLimitExceeded):
+        return AIError(
+            ErrorCode.MODEL_RESPONSE_INVALID,
+            retryable=False,
+            safe_details={"phase": "model_response", "reason": MODEL_OUTPUT_LIMIT_REASON},
+            diagnostics=ErrorDiagnostics.from_exception(error),
+        )
     output_error = output_validation_error(
         error,
         code=(
