@@ -650,6 +650,7 @@ async def test_configured_child_recording_uses_the_actual_outcome(status, record
     read_recorded_data.assert_awaited_once_with(
         principal=principal, parent_execution_id="parent", invocation_id="call",
         execution_id="child-execution", execution_status=status,
+        root_execution_id="root", binding=None, child_record=None,
     )
     result_projection.assert_not_awaited()
     failure_projection.assert_not_awaited()

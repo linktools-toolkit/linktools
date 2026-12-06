@@ -1,6 +1,6 @@
 # Native Agent progress and recorded tool data
 
-Status: design for #387. Lifecycle capture and source-behavior regressions exist. Named recording rules, settlement, model receipts and downstream integration described below are not implemented.
+Status: #387 draft. Lifecycle capture and first shared-store recording path exist, including native delegation. Cross-store effect recovery, graph-consumer admission, and opt-in live progress are remaining design scope, not shipping claims.
 
 ## Ownership
 
@@ -70,3 +70,8 @@ Host business progress can read or subscribe to authorized recorded summaries; i
 3. **Downstream integration.** At the actual delegated tool boundary and real graph dependency admission, admit only the allowed exact attempt's refs. Insert a late same-attempt record, an unauthorized same-attempt reference, and a newer attempt at the interrupted handoff; none may alter an already selected/committed handoff. Test required dependency remains blocked and noncritical allowed dependency can contribute confirmed data. Prove three data shapes (omitted, confirmed including empty, unavailable) in actual parent-model receipts, with known and inherited IDs and without rediscovery.
 4. **Progress.** Verify no-event nested admission, authorization revocation and final discovery, resume on a mid-tool disconnect without duplicate start/finish, expired cursor with incomplete history, bounded read fan-out and no settlement delay from a slow viewer. Default watch remains unchanged. Prove public SDK-only downstream subscription and replay.
 5. **Closure.** Review all above with exact head, focused regression and required CI before Ready/merge decisions. Downstream then pins the official SDK and verifies its own durable save/handoff and UI in the assigned environment; local probes do not establish deployed acceptance.
+
+
+## Recording I/O
+
+With the same storage backend, tool and verified result count, compare a baseline without recording, an unconfigured Agent on the new runtime, a configured but unmatched tool, and a matched tool with one or several fields. Track SELECTs, writes and transaction commits separately for tool completion and terminal handoff. Matching adds persistence I/O: all fields from a tool receipt share one aggregate mutation, not per-field SQL, and the same commit as that receipt. The default and unmatched tool paths add no recording reads/writes. A handoff with no field selected by `report` does not read recorded data; an authorized, eligible handoff may. Distinguish warm and cold paths, retries and logical bytes from SQL counts. Verify locally with SQLite; use the actual downstream DAL before making production latency claims.

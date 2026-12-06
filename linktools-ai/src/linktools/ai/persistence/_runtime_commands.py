@@ -4,7 +4,7 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol, cast
@@ -3548,6 +3548,12 @@ class StateCommands:
                 raise result.error
             raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_admission_commit"})
 
+    def can_record_tool_results(self) -> bool:
+        """Recording and the tool receipt need one shared mutation group."""
+        return self._tools is not None and _same_group(
+            (self._tools.state_store, self._execution.state_store),
+        )
+
     async def commit_tool_terminal_boundary(
         self, tool_operation_id: str, *, tenant_id: str, owner: str, fence: int,
         execution: Observed[ExecutionRecord], observed: Observed[ToolOperationRecord] | None = None,
@@ -3558,6 +3564,7 @@ class StateCommands:
         readback_write: Callable[[], Awaitable[bool]] | None = None,
         stores: Sequence[StateStore] = (),
         after_complete: Callable[[StateTransaction], Awaitable[None]] | None = None,
+        record_update: "Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]] | None" = None,
     ) -> ToolBoundaryReceipt:
         """Settle a permitted certain effect independently of the live producer."""
         tools = self._tools
@@ -3585,19 +3592,20 @@ class StateCommands:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "runtime_commit", "reason": "observed_tool_receipt_owned_by_different_execution"},
             )
-        participants = _dedupe_stores((tools.state_store, *stores))
+        recording_stores = () if record_update is None else (self._execution.state_store,)
+        participants = _dedupe_stores((tools.state_store, *stores, *recording_stores))
         if not _same_group(participants):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         write_error: BaseException | None = None
         retry_observed: Observed[ToolOperationRecord] | None = None
         cancelled = False
 
-        async def settle(transaction: StateTransaction) -> Observed[ToolOperationRecord]:
+        async def settle(transaction: StateTransaction, completion: Callable[[StateTransaction], Awaitable[None]] | None) -> Observed[ToolOperationRecord]:
             if result_payload is not None:
                 return await tools.complete_in_transaction(
                     transaction, tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
                     observed=observed, result_payload=result_payload,
-                    **({} if after_complete is None else {"after_complete": after_complete}),
+                    **({} if completion is None else {"after_complete": completion}),
                 )
             return await tools.fail_in_transaction(
                 transaction, tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
@@ -3613,7 +3621,23 @@ class StateCommands:
                     except BaseException as error:
                         write_error = error
                         raise
-                effect = await settle(group.transaction(tools.state_store))
+                recorded = None
+
+                async def complete_recording(transaction: StateTransaction) -> None:
+                    nonlocal recorded
+                    assert record_update is not None
+                    recorded = await self._execution.update_recorded_data_in_transaction(
+                        group.transaction(self._execution.state_store), execution.value.execution_id,
+                        tenant_id=tenant_id, producer_generation=execution.value.producer_generation,
+                        update=record_update,
+                    )
+                    if after_complete is not None:
+                        await after_complete(transaction)
+
+                effect = await settle(
+                    group.transaction(tools.state_store),
+                    after_complete if record_update is None else complete_recording,
+                )
                 if effect.value.execution_id != execution.value.execution_id:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -3625,7 +3649,7 @@ class StateCommands:
                     except BaseException as error:
                         write_error = error
                         raise
-                return ToolBoundaryReceipt(execution, effect)
+                return ToolBoundaryReceipt(execution if recorded is None else recorded, effect)
             return await participants[0].storage_group.mutate(participants, mutate)
 
         async def readback() -> CommitObservation[ToolBoundaryReceipt]:
@@ -3646,7 +3670,14 @@ class StateCommands:
                 if write is not None and (readback_write is None or not await readback_write()):
                     return CommitObservation(DurableCommitState.UNRESOLVED,
                                              error=AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "tool_boundary_readback"}))
-                return CommitObservation(DurableCommitState.COMMITTED, value=ToolBoundaryReceipt(execution, effect))
+                confirmed_execution = execution
+                if record_update is not None:
+                    confirmed_execution = await self._execution.get_observed(
+                        execution.value.execution_id, tenant_id=tenant_id,
+                    )
+                    if confirmed_execution is None:
+                        return CommitObservation(DurableCommitState.UNRESOLVED)
+                return CommitObservation(DurableCommitState.COMMITTED, value=ToolBoundaryReceipt(confirmed_execution, effect))
             if value.status in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}:
                 retry_observed = effect
                 return CommitObservation(DurableCommitState.NOT_COMMITTED)
@@ -3663,10 +3694,16 @@ class StateCommands:
             if write_error is not None:
                 # Failure to publish an SDK event cannot erase a permitted external outcome.
                 # This is a new short transaction after the failed group has rolled back.
-                await self.commit_tool_terminal(
-                    tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
-                    observed=None, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
-                )
+                if record_update is None:
+                    await self.commit_tool_terminal(
+                        tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
+                        observed=None, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
+                    )
+                else:
+                    await self.commit_tool_terminal_boundary(
+                        tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
+                        execution=execution, result_payload=result_payload, record_update=record_update,
+                    )
                 raise write_error
             if (result.state is DurableCommitState.NOT_COMMITTED
                     and isinstance(result.error, AIError) and result.error.code is ErrorCode.STORAGE_CONFLICT

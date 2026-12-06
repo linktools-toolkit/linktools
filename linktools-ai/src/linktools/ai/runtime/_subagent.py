@@ -60,6 +60,8 @@ class _ReadRecordedData(Protocol):
     async def __call__(
         self, *, principal: Principal, parent_execution_id: str, invocation_id: str,
         execution_id: str, execution_status: ExecutionStatus,
+        root_execution_id: str | None, binding: AgentBindingContract | None,
+        child_record: ExecutionRecord | None,
     ) -> dict[str, JsonValue] | None: ...
 
 
@@ -226,7 +228,8 @@ class SubagentDispatcher:
         try:
             return child, await self._format_child_result(
                 result, agent_id, principal=principal, parent_execution_id=key.turn_id,
-                invocation_id=invocation_id,
+                invocation_id=invocation_id, root_execution_id=key.turn_id,
+                binding=frozen, child_record=child,
             )
         except ToolCallFailed as error:
             return child, error
@@ -307,6 +310,12 @@ class SubagentDispatcher:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         child_mode: ExecutionMode = "plan" if mode == "plan" else "run"
         idempotency_key = _child_request_key(parent_execution_id, invocation_id)
+        admitted_binding: AgentBindingContract | None = None
+
+        def capture_binding(value: AgentBindingContract) -> None:
+            nonlocal admitted_binding
+            admitted_binding = value
+
         child = await self._dispatch(
             parent_execution_id=parent_execution_id,
             parent_producer_generation=parent_producer_generation,
@@ -322,6 +331,7 @@ class SubagentDispatcher:
             idempotency_key=idempotency_key,
             invocation_id=invocation_id,
             _native_parent=_native_parent,
+            capture_binding=capture_binding if self._read_recorded_data is not None else None,
         )
         if self._child_observer is not None:
             self._child_observer.publish(parent_execution_id, child.execution_id)
@@ -332,6 +342,7 @@ class SubagentDispatcher:
             ref=ref,
             invocation_id=invocation_id,
             native=_native_parent is not None,
+            root_execution_id=root_execution_id, binding=admitted_binding,
         )
 
     async def _dispatch(
@@ -351,6 +362,7 @@ class SubagentDispatcher:
         idempotency_key: str,
         invocation_id: str,
         _native_parent: NativeSubagentAdmission | None = None,
+        capture_binding: Callable[[AgentBindingContract], None] | None = None,
     ):
         if _native_parent is None:
             child = await self._execution.replay_subagent(
@@ -364,7 +376,7 @@ class SubagentDispatcher:
                 parent_execution_id=parent_execution_id,
                 parent_producer_generation=parent_producer_generation,
                 root_execution_id=root_execution_id,
-                parent_invocation_id=invocation_id,
+                parent_invocation_id=invocation_id, capture_binding=capture_binding,
             )
             if child is not None:
                 return child
@@ -397,7 +409,7 @@ class SubagentDispatcher:
             files=files,
         )
         try:
-            return await self._execution.start_subagent(
+            child = await self._execution.start_subagent(
                 child_binding.binding_digest,
                 request,
                 parent_execution_id=parent_execution_id,
@@ -408,6 +420,9 @@ class SubagentDispatcher:
                 resolved_binding=child_binding,
                 _native_parent=_native_parent,
             )
+            if capture_binding is not None:
+                capture_binding(child_binding.binding_contract)
+            return child
         except AIError as error:
             if _native_parent is not None or error.code is not ErrorCode.IDEMPOTENCY_CONFLICT:
                 raise
@@ -422,7 +437,7 @@ class SubagentDispatcher:
             parent_execution_id=parent_execution_id,
             parent_producer_generation=parent_producer_generation,
             root_execution_id=root_execution_id,
-            parent_invocation_id=invocation_id,
+            parent_invocation_id=invocation_id, capture_binding=capture_binding,
         )
         if replay is None:
             raise AIError(
@@ -440,6 +455,8 @@ class SubagentDispatcher:
         ref: SubagentRef,
         invocation_id: str,
         native: bool = False,
+        root_execution_id: str | None = None,
+        binding: AgentBindingContract | None = None,
     ) -> "dict[str, JsonValue]":
         scope = execution_handoff_scope.get()
         waiter = asyncio.current_task()
@@ -506,12 +523,14 @@ class SubagentDispatcher:
         self._background_failures.pop(execution_id, None)
         return await self._format_child_result(
             result, ref.id, principal=principal, parent_execution_id=parent_execution_id,
-            invocation_id=invocation_id,
+            invocation_id=invocation_id, root_execution_id=root_execution_id, binding=binding,
         )
 
     async def _format_child_result(
         self, result: ExecutionResult, agent_id: str, *, principal: Principal,
         parent_execution_id: str, invocation_id: str,
+        root_execution_id: str | None = None, binding: AgentBindingContract | None = None,
+        child_record: ExecutionRecord | None = None,
     ) -> dict[str, JsonValue]:
         payload: dict[str, JsonValue] = {
             "execution_id": result.execution_id,
@@ -523,6 +542,7 @@ class SubagentDispatcher:
             recorded = await self._read_recorded_data(
                 principal=principal, parent_execution_id=parent_execution_id, invocation_id=invocation_id,
                 execution_id=result.execution_id, execution_status=result.status,
+                root_execution_id=root_execution_id, binding=binding, child_record=child_record,
             )
             if recorded is not None and "data" in recorded:
                 payload["data"] = recorded["data"]

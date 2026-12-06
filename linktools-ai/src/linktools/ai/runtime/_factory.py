@@ -46,6 +46,8 @@ from ._features import (
 from ..core import (
     CommitPolicy,
     ExecutionStatus,
+    ExecutionLineageKind,
+    canonical_json_bytes,
     AuthorizationAction,
     AuthorizationPolicy,
     HmacCursorSigner,
@@ -807,6 +809,41 @@ async def _build_local_components(
         )
         lifecycle.execution = execution
         execution_tree_broker = ExecutionTreeBroker()
+        async def read_recorded_data(
+            *, principal: Principal, parent_execution_id: str, invocation_id: str,
+            execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
+            binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
+        ) -> dict[str, JsonValue] | None:
+            if binding is None or not binding.agent_spec.record:
+                return None
+            configured = binding.agent_spec.record
+            fields = [name for name, rule in configured.items() if execution_status.value.lower() in rule.report]
+            if not fields:
+                return {}
+            try:
+                child = child_record
+                if child is None:
+                    child = await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
+                if (
+                    child.execution_id != execution_id or child.status is not execution_status
+                    or child.lineage_kind is not ExecutionLineageKind.SUBAGENT
+                    or child.parent_execution_id != parent_execution_id or child.parent_invocation_id != invocation_id
+                    or child.root_execution_id != root_execution_id
+                    or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
+                    or child.binding_digest != binding.binding_digest
+                ):
+                    return {"data": None}
+                values = child.recorded_data
+                if values is None:
+                    restored = await binding_resolver.restore(binding)
+                    if restored.recording is None:
+                        return {"data": None}
+                    values = restored.recording.initial()
+                data = {name: values[name] for name in fields}
+                return {"data": data if len(canonical_json_bytes(data)) <= 16_384 else None}
+            except AIError:
+                return {"data": None}
+
         dispatcher = SubagentDispatcher(
             catalog,
             compiler,
@@ -815,6 +852,7 @@ async def _build_local_components(
             restore_binding=binding_resolver.restore,
             failure_projection=failure_projection,
             result_projection=result_projection,
+            read_recorded_data=read_recorded_data,
         )
         turn_state = state.conversation.histories.state_store
         conversation_group = turn_state.storage_group

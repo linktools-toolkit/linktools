@@ -1601,6 +1601,11 @@ class ExecutionRepository(RuntimeRepository, Protocol):
     async def get_observed_in_transaction(
         self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
     ) -> Observed[ExecutionRecord] | None: ...
+    async def update_recorded_data_in_transaction(
+        self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
+        producer_generation: int,
+        update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
+    ) -> Observed[ExecutionRecord] | None: ...
     async def list_recoverable_page(
         self, *, tenant_id: str, cursor: str | None, limit: int,
     ) -> Page[ExecutionRecord]: ...

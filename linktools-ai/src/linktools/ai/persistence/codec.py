@@ -1106,7 +1106,8 @@ def _encode_v1_execution_record(
         name: binding if name == "binding" and binding is not None else
         _encode_domain(getattr(value, name), codec, persisted=persisted)
         for name in _dataclass_fields(ExecutionRecord)
-        if not (persisted and (name == "repository_instructions" and value.input_context is not None
+        if not (name == "recorded_data" and value.recorded_data is None)
+        and not (persisted and (name == "repository_instructions" and value.input_context is not None
                               or name in {"memory_scope", "tool_response_ref"} and getattr(value, name) is None))
     }
     recovery = value.recovery

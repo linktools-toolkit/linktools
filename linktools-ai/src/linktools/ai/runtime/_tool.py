@@ -55,6 +55,7 @@ from ..persistence.contracts import (
 from ..execution import tool_operation_id, TOOL_OPERATION_ID_METADATA_KEY
 
 if TYPE_CHECKING:
+    from ..agent import AgentRecording
     from ..execution import ExecutionRecord, PendingDeferredCall
     from ..persistence.state import StateStore, StateTransaction
     from ..persistence.turns import SessionTurnKey
@@ -170,6 +171,7 @@ class ToolOperationDecision:
     budget_admitted: bool = False
     staged: bool = False
     capability_ref: CapabilityRef | None = None
+    record_result: bool = True
 
 
 class PendingToolOperations(Protocol):
@@ -351,12 +353,16 @@ class ToolAdmissionBoundary(Protocol):
     ) -> Observed[ToolOperationRecord]: ...
 
 
+RecordUpdate = Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]]
+
+
 class ToolTerminalBoundary(Protocol):
     async def __call__(
         self, tool_operation_id: str, *, tenant_id: str, owner: str, fence: int,
         observed: Observed[ToolOperationRecord] | None, event: StepEvent,
         result_payload: StoredPayload | None = None,
         error_code: str | None = None, error_payload: StoredPayload | None = None,
+        record_update: RecordUpdate | None = None,
     ) -> tuple[Observed[ToolOperationRecord], bool]: ...
 
 
@@ -392,8 +398,12 @@ class RuntimeToolOperationBridge:
         budget_scope_id: str | None = None,
         pending_tools: PendingToolOperations | None = None,
         operation_ids: Mapping[str, str] | None = None,
+        recording: "AgentRecording | None" = None,
+        read_execution: "Callable[[], Awaitable[Observed[ExecutionRecord] | None]] | None" = None,
     ) -> None:
         self._repository = repository
+        self._recording = recording
+        self._read_execution = read_execution
         self._checkpoint_objects = checkpoint_objects
         self._object_keys = ObjectKeyFactory(namespace)
         self._tenant_id = validate_tenant_id(tenant_id)
@@ -438,6 +448,9 @@ class RuntimeToolOperationBridge:
         self._missing_interruptions: dict[str, str] = {}
         self._decisions: dict[tuple[str, str], ToolOperationDecision] = {}
         self._decision_fingerprints: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def records_tool(self, ref: CapabilityRef | None) -> bool:
+        return ref is not None and self._recording is not None and self._recording.matches(ref.id)
 
     @property
     def boundary_bound(self) -> bool:
@@ -711,8 +724,20 @@ class RuntimeToolOperationBridge:
         observed: Observed[ToolOperationRecord] | None, event: StepEvent,
         result_payload: StoredPayload | None = None,
         error_code: str | None = None, error_payload: StoredPayload | None = None,
+        record_update: RecordUpdate | None = None,
     ) -> tuple[Observed[ToolOperationRecord], bool]:
-        if self._terminal_commands is not None:
+        if record_update is not None:
+            assert self._read_execution is not None and self._terminal_commands is not None
+            execution = await self._read_execution()
+            if execution is None:
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            settled = await self._terminal_commands.commit_tool_terminal_boundary(
+                tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence, observed=observed,
+                execution=execution, result_payload=result_payload,
+                record_update=record_update if execution.value.producer_generation == self._producer_generation else None,
+            )
+            receipt, cancelled = settled.operation, False
+        elif self._terminal_commands is not None:
             receipt, cancelled = await self._terminal_commands.commit_tool_terminal(
                 tool_operation_id, tenant_id=tenant_id, owner=owner, fence=fence, observed=observed,
                 result_payload=result_payload, error_code=error_code, error_payload=error_payload,
@@ -871,7 +896,13 @@ class RuntimeToolOperationBridge:
         if (not isinstance(replay_safe, bool)
                 or capability_ref is not None and not isinstance(capability_ref, CapabilityRef)):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if self._before_effect is not None and self._pending_tools is None:
+        record_result = self.records_tool(capability_ref)
+        if record_result and (
+            self._terminal_commands is None or self._read_execution is None
+            or not self._terminal_commands.can_record_tool_results()
+        ):
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "Agent recording requires a shared tool settlement store")
+        if self._before_effect is not None and (self._pending_tools is None or record_result):
             await self._before_effect()
         key = (self._run_id(ctx), call.tool_call_id)
         portable_args = _portable_arguments(args)
@@ -953,7 +984,7 @@ class RuntimeToolOperationBridge:
         known_new = (operation_id not in self._admission_attempts
                      and observed is None and prior is None and self._recovery_agent_run_id is None)
         self._admission_attempts.add(operation_id)
-        if self._pending_tools is not None:
+        if self._pending_tools is not None and not record_result:
             if self._native_step_store is not None:
                 await self._pending_tools.materialize_tool_operations()
             staged = await self._pending_tools.stage_tool_operation(admission)
@@ -1509,6 +1540,25 @@ class RuntimeToolOperationBridge:
                 )):
             return False
 
+        record_update: RecordUpdate | None = None
+        if decision.record_result and self.records_tool(decision.capability_ref):
+            assert self._recording is not None and decision.capability_ref is not None
+            recording, tool_id = self._recording, decision.capability_ref.id
+            try:
+                fact = normalize_json_value(result)
+            except (TypeError, ValueError):
+                def mark_unavailable(current: Mapping[str, JsonValue] | None) -> Mapping[str, JsonValue]:
+                    values = recording.initial() if current is None else dict(current)
+                    for name, (_, rule) in recording.slots.items():
+                        if tool_id in rule.on_committed:
+                            values[name] = None
+                    return values
+                record_update = mark_unavailable
+            else:
+                def apply_recording(current: Mapping[str, JsonValue] | None) -> Mapping[str, JsonValue]:
+                    return recording.apply(tool_id, recording.initial() if current is None else current, fact)
+                record_update = apply_recording
+
         async def finish() -> Observed[ToolOperationRecord]:
             if self._terminal_boundary is not None:
                 record, cancellation_requested = await self._terminal_boundary(
@@ -1516,9 +1566,21 @@ class RuntimeToolOperationBridge:
                     observed=next((receipt for receipt in self._effect_receipts.values()
                                    if receipt.value.tool_operation_id == decision.operation_id), None),
                     event=self._terminal_event(decision), result_payload=payload,
+                    **({} if record_update is None else {"record_update": record_update}),
                 )
                 self._cancellation_requested |= cancellation_requested
                 return record
+            if record_update is not None:
+                assert self._read_execution is not None and self._terminal_commands is not None
+                execution = await self._read_execution()
+                if execution is None:
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                receipt = await self._terminal_commands.commit_tool_terminal_boundary(
+                    decision.operation_id, tenant_id=self._tenant_id, owner=self._owner, fence=decision.fence,
+                    execution=execution, result_payload=payload,
+                    record_update=record_update if execution.value.producer_generation == self._producer_generation else None,
+                )
+                return receipt.operation
             if self._terminal_commands is not None:
                 record, cancellation_requested = await self._terminal_commands.commit_tool_terminal(
                     decision.operation_id,

@@ -695,14 +695,46 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
     async def get_observed_in_transaction(
         self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
     ) -> Observed[ExecutionRecord] | None:
+        stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
+        return None if stored is None else Observed(
+            await self._decode(stored, ExecutionRecord), stored.storage_revision,
+        )
+
+    async def _execution_owner_in_transaction(
+        self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
+    ) -> StoredRecord | None:
         _require_repository_tenant(tenant_id, self._tenant_id)
         key = self._key("execution", (execution_id,))
         await self._execution_content.prefetch_projection_owners(
             (key,), bindings=True, input_body=True, result=True,
             result_body=True,
         )
-        record = await transaction.get_record(key)
-        return None if record is None else Observed(await self._decode(record, ExecutionRecord), record.storage_revision)
+        return await transaction.get_record(key)
+
+    async def update_recorded_data_in_transaction(
+        self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
+        producer_generation: int,
+        update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
+    ) -> Observed[ExecutionRecord] | None:
+        """Apply one matching tool's effects without reopening a closed producer fence."""
+        stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
+        if stored is None:
+            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+        current = await self._decode(stored, ExecutionRecord)
+        if (current.status is not ExecutionStatus.STARTED
+                or current.recovery_state is ExecutionRecoveryState.HANDOFF
+                or producer_generation < 1 or current.producer_generation != producer_generation):
+            return None
+        data = update(current.recorded_data)
+        if data == current.recorded_data:
+            return Observed(current, stored.storage_revision)
+        next_value = replace(
+            current, recorded_data=data, revision=current.revision + 1,
+            updated_at=await transaction.now(),
+        )
+        candidate = await self._projected_content(stored, next_value, verified_native_previous=current)
+        await _replace_checked(transaction, candidate, stored.storage_revision)
+        return Observed(next_value, candidate.storage_revision)
 
     async def list_recoverable_page(
         self, *, tenant_id: str, cursor: str | None, limit: int,
@@ -2331,6 +2363,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 commit.execution,
                 revision=stored_value.revision + len(pending_events) + 1,
                 event_seq=stored_value.event_seq + len(pending_events) + 1,
+                recorded_data=stored_value.recorded_data,
                 result=commit.result,
             ).finalize_terminal(commit.result)
             if result_source is not None:

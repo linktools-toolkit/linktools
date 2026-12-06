@@ -6016,6 +6016,10 @@ class LocalExecutionBackend:
                     before_effect=lambda: self.promote_pending_execution(execution_id),
                     require_active=lambda: self.require_tool_authority(execution_id, agent_run_id),
                     require_fresh_control=lambda: self.require_tool_authority(execution_id, agent_run_id, authoritative=True),
+                    recording=binding.recording,
+                    read_execution=(None if binding.recording is None else lambda: self._execution.executions.get_observed(
+                        execution_id, tenant_id=self._tenant_id,
+                    )),
                 )
                 if tool_repository is not None
                 else None
@@ -7330,8 +7334,23 @@ class LocalExecutionBackend:
                 owner.observed = receipt.execution
                 return receipt.operation
 
+        turn_owner = owner
+
         async def settle_tool(operation_id, *, tenant_id, owner: str, fence, observed, event,
-                              result_payload=None, error_code=None, error_payload=None):
+                              result_payload=None, error_code=None, error_payload=None, record_update=None):
+            if record_update is not None:
+                async with turn_owner.boundary:
+                    if turn_owner.observed is None:
+                        raise AIError(ErrorCode.STORAGE_CONFLICT)
+                    committed = await self._runtime_commands.commit_tool_terminal_boundary(
+                        operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
+                        execution=turn_owner.observed, observed=observed, result_payload=result_payload,
+                        record_update=record_update,
+                    )
+                    turn_owner.observed = committed.execution
+                    session = None if turn_owner.attempt is None else turn_owner.attempt.session
+                    turn_owner.attempt = _InitialAttemptCapture(committed.execution.value, session)
+                    return committed.operation, False
             # The exact effect receipt, not the live producer, owns a certain
             # result. Trace publishes from the original run; do not add a Step event.
             return await self._runtime_commands.commit_tool_terminal(
@@ -7618,7 +7637,7 @@ class LocalExecutionBackend:
                 return receipt.operation
 
         async def settle_tool(operation_id, *, tenant_id, owner: str, fence, observed, event,
-                              result_payload=None, error_code=None, error_payload=None):
+                              result_payload=None, error_code=None, error_payload=None, record_update=None):
             write, readback = await event_writer(event)
             source = native.backup_source
             async with turn_owner.boundary:
@@ -7630,8 +7649,12 @@ class LocalExecutionBackend:
                     result_payload=result_payload, error_code=error_code, error_payload=error_payload,
                     error_source=(None if error_payload is None or source is None else NativeToolErrorReference(
                         source.group_id, source.store_key, event.run_id, event.idempotency_key)),
-                    write=write, readback_write=readback, stores=(state,),
+                    write=write, readback_write=readback, stores=(state,), record_update=record_update,
                 )
+                if record_update is not None and receipt.execution is not turn_owner.observed:
+                    turn_owner.observed = receipt.execution
+                    session = captured_session if turn_owner.attempt is None else turn_owner.attempt.session
+                    turn_owner.attempt = _InitialAttemptCapture(receipt.execution.value, session)
                 return receipt.operation, False
 
         async def unknown_tool(operation_id, *, tenant_id, owner: str, fence, error_code, event):

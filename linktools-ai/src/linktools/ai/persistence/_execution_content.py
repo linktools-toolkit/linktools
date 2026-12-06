@@ -1020,6 +1020,8 @@ class ExecutionContent:
         # candidate values as proof of the previous semantic projection.
         previous_fields = decode_envelope(current.data).value["payload"]["fields"]
         candidate_fields = decode_envelope(candidate.data).value["payload"]["fields"]
+        if previous_fields.get("recorded_data") != candidate_fields.get("recorded_data"):
+            return False
         terminal_fields = (
             "execution_id", "session_id", "parent_execution_id", "principal_id", "principal_kind",
             "status", "stored_user_input", "result", "created_at", "completed_at", "error_code",
