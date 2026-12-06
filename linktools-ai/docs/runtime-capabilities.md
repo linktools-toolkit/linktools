@@ -303,19 +303,27 @@ omitted fields in declaration payloads. `RuntimeFeatures` supplies defaults of
 ```python
 features = RuntimeFeatures("application", defaults={
     "agent": {"tool_retries": 5, "output_retries": 2},
-    "execution": {"auto_recover": False, "model_output_recovery": True},
+    "execution": {"auto_recover": False, "model_output_retries": 1},
     "stream": {"output_preview_field": "message"},
     "custom.search": {"timeout": 10},
 })
 ```
 
-`execution.model_output_recovery` defaults to `True`. It permits at most one
-corrective model request per execution with native checkpoints, and only for a
-confirmed output-limit cutoff on a text or thinking response. It does not replay
-tools, retry an uncertain dispatch, or change `agent.output_retries` (normal
-output validation). Set it to `False` to stop creating new corrections; already
-checkpointed corrections retain their original dispatch and tool safeguards.
-The option does not enable checkpoint storage by itself.
+`execution.model_output_retries` is a non-negative integer (default `1`,
+`0` disables new corrections). The budget counts additional model requests
+per execution and is counted from existing checkpoint request records after
+restart. The built-in reason is a confirmed output-limit cutoff. Corrections
+require native checkpoints and never replay tools or resend a request with
+unknown delivery. This option neither enables checkpoints nor changes
+`agent.output_retries` (normal output validation).
+
+An application can add reason codes via `execution.model_output_retry_reasons`
+(a list of strings). An output capability must explicitly raise
+`AIError(ErrorCode.MODEL_RESPONSE_INVALID, safe_details={"phase": "model_response", "reason": ...})`
+while handling a completed text/thinking response. The SDK records the reason
+on the corrective request, shares the same retry budget, and never uses the
+error body as a prompt. Transport errors, refusals, and responses containing
+tool calls are not eligible.
 An optional `stream.output_preview_field` selects a top-level string from structured
 output for live display; it does not change output validation or the stored
 Agent binding. Omit it to disable structured previews.

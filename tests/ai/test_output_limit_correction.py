@@ -42,19 +42,24 @@ class _FinalizeAnswer(AbstractCapability):
 
 @asynccontextmanager
 async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
-                        model_output_recovery=None, output_retries=None):
+                        model_output_retries=None, output_retries=None,
+                        retry_reasons=(), output_capability=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
     async with engine.connect() as connection:
         mode = (await connection.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one()
         assert mode == "wal"
     await provision_database(engine)
     execution_defaults = {"retain_history": True, "checkpoints": True}
-    if model_output_recovery is not None:
-        execution_defaults["model_output_recovery"] = model_output_recovery
+    if model_output_retries is not None:
+        execution_defaults["model_output_retries"] = model_output_retries
+    if retry_reasons:
+        execution_defaults["model_output_retry_reasons"] = list(retry_reasons)
     group = RuntimeFeatures("graph-cutoff", defaults={"execution": execution_defaults})
     group.capability(TraceCapability(), scope="runtime")
     if custom_finalization:
         group.capability(_FinalizeAnswer(), id="finalize", scope="runtime")
+    if output_capability is not None:
+        group.capability(output_capability, id="output-validation", scope="runtime")
     group.tool(tool, effect_policy="non_replay_safe")
     group.model("default", binding)
     group.agent("default", model="default", allow_tools=(tool.__name__,), output_retries=output_retries)
@@ -68,7 +73,9 @@ async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
 
 async def _worker(channel, db, boundary, owner, count):
     custom_finalization = boundary == "before_boundary_with_finalization"
-    before_boundary = owner and (boundary == "before_boundary" or custom_finalization)
+    multiple_corrections = boundary == "before_second_correction"
+    before_boundary = owner and (boundary == "before_boundary" or custom_finalization or multiple_corrections)
+    pause_after = 3 if multiple_corrections else 2
     before_send = owner and boundary == "boundary_persisted"
     uninterrupted = boundary in {"second_cutoff", "repeat_call"}
     sent = []
@@ -77,7 +84,7 @@ async def _worker(channel, db, boundary, owner, count):
     publish = ModelObservationCapability._publish_request_event
 
     async def pause(self, fact, *, phase, **kwargs):
-        if before_boundary and len(sent) == 2 and phase == "started" and not intercepted.is_set():
+        if before_boundary and len(sent) == pause_after and phase == "started" and not intercepted.is_set():
             intercepted.set()
             await asyncio.Event().wait()
         return await publish(self, fact, phase=phase, **kwargs)
@@ -117,7 +124,8 @@ async def _worker(channel, db, boundary, owner, count):
             value = {"tool_calls": [{"id": "one-effect", "type": "function", "function": {
                 "name": "work", "arguments": "{}"}}]}
             finish = "tool_calls"
-        elif number == 2 or (number == 3 and boundary == "second_cutoff"):
+        elif (number == 2 or (number == 3 and boundary == "second_cutoff")
+              or (multiple_corrections and number in (3, 4))):
             value, finish = {"content": '{"value":'}, "length"
         else:
             assert all(t["function"]["name"] != "work" for t in body["tools"])
@@ -150,9 +158,9 @@ async def _worker(channel, db, boundary, owner, count):
 
     policy = _RecoverySessionPolicy()
     # Disable new corrections after restart; an already dispatched request must still be fenced.
-    enabled = False if not owner and boundary == "accepted" else None
+    retries = 2 if multiple_corrections else (0 if not owner and boundary == "accepted" else None)
     async with _http_runtime(db, binding(), work, policy, custom_finalization=custom_finalization,
-                             model_output_recovery=enabled) as (runtime, state):
+                             model_output_retries=retries) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())
@@ -195,6 +203,7 @@ def _process(channel, db, boundary, owner, count):
 
 @pytest.mark.parametrize("boundary", [
     "before_boundary", "before_boundary_with_finalization", "boundary_persisted", "accepted",
+    "before_second_correction",
 ])
 def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
     context = multiprocessing.get_context("spawn")
@@ -224,13 +233,14 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
     try:
         ident, receipts = run(True, 0)
         owner_requests = sum(k == "http" for k, _ in seen)
-        assert owner_requests == (3 if boundary == "accepted" else 2)
+        assert owner_requests == (3 if boundary in {"accepted", "before_second_correction"} else 2)
         assert (tmp_path / "runtime.db-wal").exists()
         recovered_ident, recovered_receipts, status, error = run(False, owner_requests)
         assert recovered_ident == ident
         assert recovered_receipts == receipts
         assert [v for k, v in seen if k == "effect"] == ["saved"]
-        assert [v for k, v in seen if k == "http"] == list(range(1, 3 if boundary == "boundary_persisted" else 4))
+        requests = {"boundary_persisted": 2, "before_second_correction": 4}.get(boundary, 3)
+        assert [v for k, v in seen if k == "http"] == list(range(1, requests + 1))
         may_correct = boundary.startswith("before_boundary")
         assert status == ("SUCCEEDED" if may_correct else "FAILED")
         assert error == (None if may_correct else "MODEL_RESPONSE_INVALID")

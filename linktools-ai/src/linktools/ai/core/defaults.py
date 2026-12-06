@@ -12,7 +12,7 @@ DEFAULTS: Final = {
     "execution": {
         "auto_recover": False,
         "checkpoints": False,
-        "model_output_recovery": True,
+        "model_output_retries": 1,
         "retain_history": False,
     },
     "model_transport": {
