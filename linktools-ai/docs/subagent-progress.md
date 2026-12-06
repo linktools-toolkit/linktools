@@ -92,6 +92,60 @@ Examples: an IDE consumes content-free descendant watch for the execution tree a
 - `ExecutionTreeStreamer.capture()` already has authorized execution views and per-execution event cutoffs. The first implementation slice should expose a lifecycle-only read plus handoff to the existing watch cursor. This is a per-execution vector, not a globally atomic snapshot. A child discovered after capture starts at its existing initial event position. Bootstrapping activities already in flight requires replay/projection; a lifecycle cursor alone must not silently claim to include them.
 - Plain tree watch follows newly discovered children but emits an outward frame only for a child source event. The existing model-interaction projection can discover a child earlier, but it is not a lifecycle/topology contract. Keep plain watch and wait compatible; expose any topology frames only through an opt-in progress projection. A newly visible child has position zero and its first real event remains observable. Check child read authorization before exposing its identity, including when the parent is readable but the child is not. Do not invent a source sequence number or a fake model/tool event.
 
+## Reuse for graph-owned Agent nodes
+
+An Agent execution and the orchestration that started it are different things. A delegated child belongs to a parent tool invocation. A graph-owned Agent belongs to a graph node attempt. Neither owns the other's scheduling or result publication.
+
+### Shared execution layer; two adapters
+
+| Concern | Shared by Agent executions | Owned by the caller |
+| --- | --- | --- |
+| Live progress | Authorized execution tree, actual activity, optional host progress | Task graph shows node/attempt state; delegation shows invocation state |
+| Terminal outcome | Actual execution identity/status and safe failure; optional typed host `data` | `delegate_task` tool receipt, or a graph consumer's dependency handoff |
+| Formal output | Validate with the registered output schema | Graph publishes its existing successful node result; delegation returns its successful child `output` |
+| Policy | No business interpretation of `data` | The graph/host decides which failed or cancelled dependencies a specific consumer can accept |
+
+Move only the typed terminal-data projection out of the delegation-specific path and bind it to the resolved Agent execution configuration. Both callers can use it on demand. It is not a second execution result writer, a graph result status, or a replacement for a caller's policies. Do not run it automatically for every graph list/replay or write its payload to the graph result table. No extension means no hook call or extra I/O. Existing graph result listing and success-only result reads retain their contracts and budgets.
+
+### Runtime flow (illustrative)
+
+```python
+# UI: use the graph to select an actual attempt, not to infer its model/tool details.
+attempt = await graph.authorized_attempt(node_id, attempt_id)
+if attempt.execution_id:
+    render_progress(await execution_progress(attempt.execution_id))
+
+# Graph business consumer: invoked only for a declared dependency.
+attempt = await dependency.bound_terminal_attempt()
+decision = dependency_policy(attempt.node_status, attempt.error_code)
+if not decision.may_continue:
+    return blocked_by(attempt)
+
+output = await dependency.validated_output() if attempt.node_succeeded else ABSENT
+data = (
+    await resolve_agent_data(attempt.execution_id, attempt.committed_fact_ref)
+    if decision.needs_host_data and attempt.execution_id else ABSENT
+)
+return dependency_handoff(status=attempt.node_status, output=output, data=data)
+```
+
+The graph binding supplies the authorized exact attempt and execution; consumers cannot substitute an execution ID or follow a mutable "latest attempt" pointer. A node blocked before Agent admission has no execution to query. A graph cancellation or node failure can differ from the Agent's terminal disposition; show the graph and execution states in their own contexts rather than rewriting either.
+
+### Committed results, retries and recovery
+
+- The host supplies only facts committed to the exact execution, via a stable committed reference or a fixed read scope that resolves the same version on retry. A child-written scratch file, an unconfirmed tool response or a mutable latest record is not evidence. If no stable reference exists, report unavailable rather than invent a version or duplicate large content in SDK storage. Do not require a distributed transaction across business stores.
+- Verify both the graph/delegation binding and execution read authority before exposing identity or host data. Bind credentials on the host. A previous attempt's facts may still be auditable in that attempt, but are not automatically included in the winning attempt's input. If the bound attempt changes before the downstream handoff is fixed, reconcile/resolve it again; never mix versions.
+- Subagent canonical receipt stores the first settled projection and replays it. A graph consumer freezes the particular handoff it used at admission using its existing input/checkpoint path, including the exact attempt/reference; later graph observation is not allowed to refresh already admitted model inputs. No global shadow receipt store. If the optional data cannot be resolved, keep the true failure and distinguish unavailable from known-empty; do not retry effects. An external operation that might still commit cannot become a confirmed result because the Agent or node is terminal.
+- A declared noncritical dependency may be handed to its consumer with failed status and confirmed data. Mandatory dependency failure, authorization failure, and unsettled persistence are not converted into business success by the presence of useful data.
+
+### Checks that distinguish the design from a workaround
+
+- Compare three ordinary paths at the real entry points: Agent node without extension, Agent node with a typed host projection, and delegated child with the same projection. One projection implementation, two thin callers; no graph engine import of delegation or business modules. The default graph result bulk read does not query data.
+- Simulate an Agent committing one fact then failing before the consumer receipt/input is sealed. Resume without rerunning tools, deliver that exact fact only, and leave the graph node failed. Repeat with cancellation before admission, an unconfirmed external write, denial of a child execution read, and a newer attempt while an older snapshot is being assembled. Assert no fabricated output, data leakage or mixed attempts.
+- Confirm regular success uses its existing validated output and no duplicate data. Exercise a dependency explicitly allowed to proceed and one which must stay blocked. In Trace, the same renderer opens both kinds of Agent execution while the graph still owns its dependency status.
+
+Alternatives rejected: turn graph Agents into delegated children (loses graph ownership); put data on every graph result row or in every bulk result read (duplicates state or adds avoidable I/O); map business values into lifecycle statuses (breaks dependency and recovery semantics).
+
 ## Implementation and acceptance
 
 - First prove the current admission → event → wait/receipt → recovery path. Cover both normal and native delegation and reconcile durable links after restart; review compatibility with existing observers.
