@@ -72,6 +72,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                     "delivery": {"requested": 2, "delivered": "1"},
                     "business_status": {"code": "invalid-not-namespaced", "reason": "not model safe"},
                     "delivery_status": "PARTIAL_SUCCESS", "error_code": "OVERRIDDEN",
+                    "status": "SUCCEEDED", "execution_id": "not-the-child", "output": "not-terminal-output",
                 }
             if failed_partial:
                 return {
@@ -112,10 +113,12 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             [result] = results
             if project_failure:
                 assert result.outcome == "failed"
+                assert result.content["status"] == "FAILED"
+                assert "output" not in result.content
                 if projected_failure:
                     message = result.content["error"]
                     if failed_partial:
-                        assert result.content["saved"] == [{"ref": "NOTE-example"}]
+                        assert result.content["details"]["saved"] == [{"ref": "NOTE-example"}]
                         assert result.content["error_code"] == ErrorCode.TOOL_EXECUTION_FAILED.value
                         assert "stop_reason" not in result.content
                         assert "item_unavailable" in message
@@ -132,19 +135,24 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                         assert "delivery_status" not in result.content
                         assert delegate_result_summary(result) is None
                         if failed_invalid_fields:
-                            assert set(result.content) == {"error", "saved"}
-                            assert result.content["saved"] == [{"ref": "NOTE-example"}]
+                            assert set(result.content) == {"error", "execution_id", "status", "error_code", "details"}
+                            assert result.content["details"] == {
+                                "saved": [{"ref": "NOTE-example"}], "status": "SUCCEEDED",
+                                "execution_id": "not-the-child", "output": "not-terminal-output",
+                            }
                     assert tool_delivery_summary(result) is None
                 elif outcome == "recovered-structured-failure":
-                    assert result.content["saved"] == [{"ref": "NOTE-example", "sections": [1, 2]}]
+                    assert result.content["details"]["saved"] == [{"ref": "NOTE-example", "sections": [1, 2]}]
                     message = result.content["error"]
                 else:
-                    message = result.content
-                    assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in message
-                            ) == (outcome != "recovered-projector-error")
+                    message = result.content["error"]
+                    assert result.content.get("details") == (
+                        {"note": "Synthetic committed item: NOTE-example"} if outcome != "recovered-projector-error" else None
+                    )
                 assert ("produced no result" in message) != failed_partial
                 assert "PRIVATE_PROJECTION_DETAILS" not in message
-                returned_children.append(project_calls[-1].child_execution_id)
+                assert result.content["execution_id"] == project_calls[-1].child_execution_id
+                returned_children.append(result.content["execution_id"])
             else:
                 assert result.content["status"] == "SUCCEEDED"
                 assert result.content["output"] == {"text": "read the retained file"}

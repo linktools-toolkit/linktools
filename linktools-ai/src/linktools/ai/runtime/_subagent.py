@@ -221,10 +221,6 @@ class SubagentDispatcher:
             )
         except ToolCallFailed as error:
             return child, error
-        except AIError as error:
-            if error.code is not ErrorCode.TOOL_EXECUTION_FAILED:
-                raise
-            return child, ToolCallFailed(SubagentCapability.format_failure(error, subagent_id=agent_id))
 
     def claimed_native_leaf(
         self, *, turns: SqlSessionTurns, key: SessionTurnKey, generation: int,
@@ -508,8 +504,14 @@ class SubagentDispatcher:
         self, result: ExecutionResult, agent_id: str, *, principal: Principal,
         parent_execution_id: str, invocation_id: str,
     ) -> dict[str, JsonValue]:
+        payload: dict[str, JsonValue] = {
+            "execution_id": result.execution_id,
+            "status": result.status.value,
+            "error_code": result.error_code,
+        }
         if result.status is ExecutionStatus.SUCCEEDED:
-            payload = _subagent_result(result)
+            payload["output"] = result.output
+            payload["safe_error_details"] = dict(result.safe_error_details)
             if self._result_projection is not None:
                 try:
                     projection = await self._result_projection(SubagentResult(
@@ -524,52 +526,46 @@ class SubagentDispatcher:
                     )
             return payload
         if result.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            details: dict[str, JsonValue] = {
-                "phase": "subagent_execution",
-                "subagent_id": agent_id,
-                "execution_id": result.execution_id,
-                "status": result.status.value,
+            error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details={
+                "status": result.status.value, "error_code": result.error_code, "subagent_id": agent_id,
                 "safe_error_details": dict(result.safe_error_details),
-            }
-            if result.error_code is not None:
-                details["error_code"] = result.error_code
-            error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details=details)
+            })
             if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
                 try:
                     supplement = await self._failure_projection(SubagentFailure(
                         principal, parent_execution_id, invocation_id, result.execution_id,
                         error_code=result.error_code,
                     ))
-                    partial_delivery = False
+                    projected: dict[str, JsonValue] = {}
                     if isinstance(supplement, dict):
-                        standard = _subagent_result_details(supplement)
-                        supplement = {key: value for key, value in supplement.items()
-                                      if key not in {"delivery", "business_status", "delivery_status", "error_code"}}
-                        supplement.update(standard)
-                        partial_delivery = delivery_counts(standard.get("delivery"), partial_only=True) is not None
-                        if partial_delivery:
-                            supplement["delivery_status"] = PARTIAL_SUCCESS
-                            supplement["error_code"] = result.error_code or error.code.value
-                    if supplement:
-                        projected = ToolCallFailed(
-                            SubagentCapability.format_failure(
-                                error, subagent_id=agent_id,
-                                supplement=supplement if isinstance(supplement, str) else None,
-                                partial_delivery=partial_delivery,
-                            ),
-                            details=supplement if isinstance(supplement, dict) else None,
+                        projected.update(_subagent_result_details(supplement))
+                        facts = {key: value for key, value in supplement.items()
+                                 if key not in {"delivery", "business_status", "delivery_status", "error_code"}}
+                        if facts:
+                            projected["details"] = facts
+                    elif (isinstance(supplement, str) and supplement.isprintable()
+                          and len(supplement) <= 2048 and "://" not in supplement):
+                        projected["details"] = {"note": supplement}
+                    partial = delivery_counts(projected.get("delivery"), partial_only=True) is not None
+                    if partial:
+                        projected["delivery_status"] = PARTIAL_SUCCESS
+                    if projected:
+                        failure = ToolCallFailed(
+                            SubagentCapability.format_failure(error, subagent_id=agent_id, partial_delivery=partial),
+                            details={**payload, **projected},
                         )
                     else:
-                        projected = None
+                        failure = None
                 except Exception as projection_error:
-                    _logger.warning(
-                        "subagent failure projection unavailable: exception_type=%s",
-                        type(projection_error).__name__,
-                    )
+                    _logger.warning("subagent failure projection unavailable: exception_type=%s",
+                                    type(projection_error).__name__)
                 else:
-                    if projected is not None:
-                        raise projected from error
-            raise error
+                    if failure is not None:
+                        raise failure from error
+            raise ToolCallFailed(
+                SubagentCapability.format_failure(error, subagent_id=agent_id),
+                details=payload,
+            ) from error
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "subagent_result", "reason": "unexpected_child_execution_status"},
@@ -820,16 +816,5 @@ def _subagent_result_details(projection: Mapping[str, JsonValue]) -> dict[str, J
         if isinstance(reason, str) and reason.isprintable() and len(reason) <= 240 and "://" not in reason:
             status["reason"] = reason
     return details
-
-
-def _subagent_result(result: ExecutionResult) -> "dict[str, JsonValue]":
-    return {
-        "execution_id": result.execution_id,
-        "status": result.status.value,
-        "output": result.output,
-        "error_code": result.error_code,
-        "safe_error_details": dict(result.safe_error_details),
-    }
-
 
 __all__ = ["SubagentDispatcher"]

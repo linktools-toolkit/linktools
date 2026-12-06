@@ -100,9 +100,15 @@ It receives the original child error code for diagnostics, not as a gate
 for partial delivery. If the host supplies a frozen
 requested count and confirms `0 < delivered < requested`, the SDK adds
 `delivery_status: "PARTIAL_SUCCESS"` to the failure receipt alongside the
-original error code and confirmed facts. Child and tool lifecycle remain
-failed, no failed output is passed to the success schema, and no effect is
-retried. Cancellation, uncertain writes, and results without confirmed mixed
+original error code and the host's confirmed facts in `details`. Once an
+authorized child is terminal, both return channels carry `execution_id`,
+`status`, and `error_code`. Successful returns contain the schema-validated
+`output`; failed and cancelled children have a safe `error` message and do
+not include `output`. An optional `delivery` or `business_status` describes
+work independently of lifecycle. Free-form host notes and structured
+references or gaps appear only under `details`. Failure and cancellation
+retain the child's actual state and the existing tool failure channel, and
+no effect is retried. Cancellation, uncertain writes, and results without confirmed mixed
 coverage do not get a partial-success code. The SDK normalizes the standard
 `delivery` and `business_status` fields before writing the receipt; invalid
 standard fields are omitted without discarding separate confirmed facts.

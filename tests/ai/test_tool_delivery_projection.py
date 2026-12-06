@@ -179,7 +179,9 @@ def test_partial_delivery_agrees_across_tool_and_delegate_projections(
     assert delegate_result_summary(success_receipt) == ({"delivery": counts} if valid else None)
 
     failure = ToolReturnPart(
-        "delegate_task", {"delivery_status": PARTIAL_SUCCESS, "delivery": counts}, outcome="failed",
+        "delegate_task", {
+            "execution_id": "child-1", "status": "FAILED", "delivery_status": PARTIAL_SUCCESS, "delivery": counts,
+        }, outcome="failed",
     )
     assert tool_delivery_summary(failure) is None
     assert delegate_result_summary(failure) == (

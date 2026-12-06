@@ -58,11 +58,11 @@ class SubagentFailureProjection(Protocol):
     async def __call__(self, failure: SubagentFailure, /) -> str | dict[str, JsonValue] | None:
         """Return short text, confirmed JSON object fields, or None.
 
-        JSON fields are added alongside the reserved `error` field. Include
-        `delivery` with the frozen requested count and confirmed delivered
-        count for mixed delivery. The SDK sets `delivery_status`; do not set it
-        yourself. Provide only model-safe facts, no credentials, signed URLs
-        or raw diagnostics. Structured details are limited to 64 KiB of JSON.
+        Include `delivery` with the frozen requested count and confirmed
+        delivered count, and an optional `business_status`. Other business
+        facts are nested in `details`, not merged into the SDK envelope.
+        Return only model-safe facts; no credentials, signed URLs or raw
+        diagnostics. The structured failure receipt is limited to 64 KiB.
         """
         ...
 

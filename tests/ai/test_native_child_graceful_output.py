@@ -73,9 +73,11 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
                 assert tool_delivery_summary(part) == "1/2"
             else:
                 assert part.outcome == "failed"
+                assert part.content["status"] == "FAILED"
+                assert "output" not in part.content
                 if lost_failure_receipt:
                     assert part.content["delivery_status"] == "PARTIAL_SUCCESS"
-                    assert part.content["saved"] == [output["confirmed"]]
+                    assert part.content["details"]["saved"] == [output["confirmed"]]
                     assert part.content["error_code"] == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
             return ModelResponse(parts=[TextPart("done")])
         calls.append("parent dispatch")
@@ -179,8 +181,7 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
         assert settled.status is (ToolOperationStatus.FAILED if lost_failure_receipt else ToolOperationStatus.COMPLETED)
         assert same_child.status is child_record.status
         [returned] = returns
-        if not lost_failure_receipt:
-            assert returned.content["execution_id"] == child_record.execution_id
+        assert returned.content["execution_id"] == child_record.execution_id
         replay = await http.post("/api/session/messages", params=params, headers=_HEADERS, json=payload)
         assert replay.json()["turn_id"] == turn_id
         assert saved.read_text() == output["confirmed"]

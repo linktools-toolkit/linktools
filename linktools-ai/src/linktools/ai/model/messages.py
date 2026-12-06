@@ -97,10 +97,9 @@ def delegate_result_summary(value: object) -> dict[str, JsonValue] | None:
             return None
         failed = value.outcome == "failed"
         value = value.content
-        if not isinstance(value, Mapping):
-            return None
-        if not failed and (value.get("status") != "SUCCEEDED"
-                           or not isinstance(value.get("execution_id"), str) or not value["execution_id"]):
+        if (not isinstance(value, Mapping)
+                or value.get("status") != ("FAILED" if failed else "SUCCEEDED")
+                or not isinstance(value.get("execution_id"), str) or not value["execution_id"]):
             return None
     elif isinstance(value, str):
         try:

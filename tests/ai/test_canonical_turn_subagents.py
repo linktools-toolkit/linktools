@@ -259,14 +259,17 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             assert result.tool_call_id == _DELEGATE_CALL
             if project_failure:
                 assert result.outcome == "failed"
+                assert result.content["status"] == "FAILED"
+                assert "output" not in result.content
                 if structured_failure:
-                    assert result.content["saved"] == [{"ref": "NOTE-example",
+                    assert result.content["details"]["saved"] == [{"ref": "NOTE-example",
                         "summary": "Synthetic committed item: NOTE-example"}]
                     message = result.content["error"]
                 else:
-                    message = result.content
-                    assert ("Confirmed before failure: Synthetic committed item: NOTE-example" in message
-                            ) == (project_failure != "unavailable")
+                    message = result.content["error"]
+                    assert result.content.get("details") == (
+                        {"note": "Synthetic committed item: NOTE-example"} if project_failure != "unavailable" else None
+                    )
                 assert ("produced no result" in message) != format_exhausted
                 assert "PRIVATE_PROJECTION_DETAILS" not in message
                 if format_exhausted:
@@ -275,7 +278,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 assert all(note not in repr(result.content) for note in (
                     "Superseded note", "Sibling note", "Other tenant note", "Other principal note",
                 ))
-                returned_ids.append(child_ids[0])
+                assert result.content["execution_id"] == child_ids[0]
+                returned_ids.append(result.content["execution_id"])
             else:
                 assert result.outcome == "success"
                 assert result.content["status"] == "SUCCEEDED"
