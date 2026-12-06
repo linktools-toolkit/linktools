@@ -399,10 +399,6 @@ def _validate_package_roots(roots: Sequence[str]) -> None:
                 raise AIError(ErrorCode.ASSET_LAYOUT_CONFLICT)
 
 
-def _inside_package(identifier: str, roots: Sequence[str]) -> bool:
-    return any(identifier.startswith(f"{root}/") for root in roots)
-
-
 __all__ = [
     "AgentDeclarationLoader",
     "capture_contributions",

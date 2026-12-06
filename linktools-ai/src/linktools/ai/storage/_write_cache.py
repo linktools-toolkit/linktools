@@ -599,10 +599,6 @@ class BatchWriteScope:
             self._unconfirmed, self._write_failures,
         )
 
-    def _log_close(self) -> None:
-        if self._rejected or self._unconfirmed or self._write_failures:
-            self._warn("write cache closed with unconfirmed delivery")
-
 
 @runtime_checkable
 class _BufferStore(Protocol[_Key, _Info]):
