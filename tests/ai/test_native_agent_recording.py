@@ -115,7 +115,7 @@ async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str
             "single": {"refs": AgentRecordRef("saved-refs")},
         }.get(scenario, {
             "refs": AgentRecordRef("saved-refs"),
-            "failure_count": AgentRecordRef("saved-count", report=("failed",)),
+            "failure_count": AgentRecordRef("saved-count", return_on=("failed",)),
         })
         features.agent("default", model="parent", allow_tools=(), allow_skills=(), allow_subagents=("child",))
         features.agent(

@@ -799,7 +799,7 @@ async def _build_local_components(
             if binding is None or not binding.agent_spec.record:
                 return None
             configured = binding.agent_spec.record
-            fields = [name for name, rule in configured.items() if execution_status.value.lower() in rule.report]
+            fields = [name for name, rule in configured.items() if execution_status.value.lower() in rule.return_on]
             if not fields:
                 return {}
             try:

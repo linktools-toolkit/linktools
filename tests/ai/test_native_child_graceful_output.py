@@ -98,7 +98,7 @@ async def test_native_child_can_submit_confirmed_output_before_request_limit(
     features.agent(
         "child", model="child", allow_subagents=(), allow_tools=("save_note",), allow_skills=(),
         usage_limits=AgentUsageLimits(model_requests=1),
-        record={"saved": AgentRecordRef("saved_notes", report=("failed",))} if lost_failure_receipt else None,
+        record={"saved": AgentRecordRef("saved_notes", return_on=("failed",))} if lost_failure_receipt else None,
         output_schema={"type": "object", "required": ["confirmed"], "additionalProperties": False,
                        "properties": {"confirmed": {"type": "string"}}},
     )

@@ -32,7 +32,7 @@ def test_same_tool_records_independent_fields_and_filters_only_at_handoff() -> N
     ))
     assert features.bind_recording({}) is None
     selected = features.bind_recording({
-        "refs": AgentRecordRef("refs", report=("failed",)),
+        "refs": AgentRecordRef("refs", return_on=("failed",)),
         "count": AgentRecordRef("counts", revision=2),
     })
     assert selected is not None and selected.matches("save") and not selected.matches("search")

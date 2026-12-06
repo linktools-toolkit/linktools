@@ -1229,7 +1229,7 @@ For example, `{"task":"Summarize the supplied notes.","id":"triage","files":["no
 
 A subagent can [record committed tool results](docs/subagent-progress.md) with
 host-registered rules selected by the Agent's `record` declaration. The
-`report` condition selects which terminal outcomes include each field in
+`return` condition selects which terminal outcomes include each field in
 the parent's `data`. Execution status and failure codes remain unchanged;
 only successful executions have formal `output`. Recovery replays committed
 receipts without repeating the child or its tool effects.

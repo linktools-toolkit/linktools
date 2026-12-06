@@ -75,7 +75,7 @@ provider behavior, or downstream application authorization acceptance.
 
 New delegation receipts contain the child's true execution status and error,
 its schema-validated output on success, and optional `data` from the child's
-[recorded tool results](subagent-progress.md). Use `record` and `report` to choose
+[recorded tool results](subagent-progress.md). Use `record` and `return` to choose
 the fields and terminal outcomes. Failure or cancellation does not transform
 confirmed data into a successful output or authorize replaying an effect.
 The ordinary batch-tool coverage annotation remains independent. Existing

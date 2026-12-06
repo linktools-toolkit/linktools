@@ -167,7 +167,7 @@ class AgentSpecCodec:
 
 def _encode_agent_record(record: Mapping[str, AgentRecordRef]) -> dict[str, JsonValue]:
     return {
-        name: {"id": rule.id, "revision": rule.revision, "report": list(rule.report)}
+        name: {"id": rule.id, "revision": rule.revision, "return": list(rule.return_on)}
         for name, rule in record.items()
     }
 
@@ -179,12 +179,16 @@ def _decode_agent_record(value: object) -> dict[str, AgentRecordRef]:
     for name, raw in value.items():
         if not isinstance(name, str) or not name.strip():
             raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "record field names must be non-empty strings")
-        if not isinstance(raw, Mapping) or not {"id"} <= raw.keys() <= {"id", "revision", "report"}:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "each record rule needs an id, with optional revision and report")
+        if not isinstance(raw, Mapping) or not {"id"} <= raw.keys() <= {"id", "revision", "return"}:
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "each record rule needs an id, with optional revision and return")
         try:
-            record[name] = AgentRecordRef(**raw)
+            reference = dict(raw)
+            if "return" in reference:
+                outcomes = reference.pop("return")
+                reference["return_on"] = (outcomes,) if isinstance(outcomes, str) else outcomes
+            record[name] = AgentRecordRef(**reference)
         except (TypeError, ValueError) as error:
-            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "record rule id, revision or report is invalid") from error
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "record rule id, revision or return is invalid") from error
     return record
 
 

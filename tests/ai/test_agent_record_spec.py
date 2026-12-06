@@ -14,7 +14,7 @@ id: audit
 record:
   analysis_refs:
     id: saved_analyses
-    report: [failed]
+    return: [failed]
   counts:
     id: audit_counts
     revision: 2
@@ -24,16 +24,16 @@ Audit every artifact.
         logical_id="audit",
     )
     assert dict(spec.record) == {
-        "analysis_refs": AgentRecordRef("saved_analyses", report=("failed",)),
+        "analysis_refs": AgentRecordRef("saved_analyses", return_on=("failed",)),
         "counts": AgentRecordRef("audit_counts", revision=2),
     }
     codec = AgentSpecCodec()
     assert codec.to_contract_payload(spec)["record"] == {
-        "analysis_refs": {"id": "saved_analyses", "revision": 1, "report": ["failed"]},
+        "analysis_refs": {"id": "saved_analyses", "revision": 1, "return": ["failed"]},
         "counts": {
             "id": "audit_counts",
             "revision": 2,
-            "report": ["succeeded", "failed", "cancelled"],
+            "return": ["succeeded", "failed", "cancelled"],
         },
     }
     assert codec.decode(codec.encode(spec)) == spec
@@ -62,7 +62,7 @@ Audit.
     assert error.value.code is ErrorCode.OUTPUT_CONTRACT_INVALID
 
 
-@pytest.mark.parametrize("rule", [{"id": "rule", "revision": None}, {"id": "rule", "report": ["running"]}])
+@pytest.mark.parametrize("rule", [{"id": "rule", "revision": None}, {"id": "rule", "return": ["running"]}])
 def test_agent_record_rejects_malformed_explicit_config(rule: dict[str, object]) -> None:
     with pytest.raises(AIError) as error:
         AgentSpecAdapter().from_mapping({"record": {"refs": rule}}, logical_id="audit")
@@ -84,7 +84,36 @@ def test_binding_digest_pins_record_rules_and_their_handoff_policy() -> None:
 
     ordinary = bind({})
     recorded = bind({"refs": AgentRecordRef("saved_analyses")})
-    failed_only = bind({"refs": AgentRecordRef("saved_analyses", report=("failed",))})
+    failed_only = bind({"refs": AgentRecordRef("saved_analyses", return_on=("failed",))})
     newer = bind({"refs": AgentRecordRef("saved_analyses", revision=2)})
     assert len({item.binding_digest for item in (ordinary, recorded, failed_only, newer)}) == 4
     assert AgentBindingContract.from_payload(failed_only.to_payload()).binding_digest == failed_only.binding_digest
+
+
+def test_scalar_and_list_return_have_the_same_durable_contract() -> None:
+    adapter = AgentSpecAdapter()
+    template = """---
+id: audit
+record:
+  refs:
+    id: saved_analyses
+    return: VALUE
+---
+Audit.
+"""
+    scalar, array, several = (
+        adapter.decode_markdown(template.replace("VALUE", value).encode(), logical_id="audit")
+        for value in ("failed", "[failed]", "[failed, cancelled]")
+    )
+    codec = AgentSpecCodec()
+    assert scalar.record == array.record == {"refs": AgentRecordRef("saved_analyses", return_on=("failed",))}
+    assert codec.encode(scalar) == codec.encode(array)
+    assert codec.to_contract_payload(scalar)["record"]["refs"]["return"] == ["failed"]
+    assert several.record["refs"].return_on == ("failed", "cancelled")
+
+
+@pytest.mark.parametrize("field,value", [("return", "running"), ("return", None), ("report", ["failed"])])
+def test_invalid_or_superseded_return_config_is_rejected(field: str, value: object) -> None:
+    with pytest.raises(AIError) as caught:
+        AgentSpecAdapter().from_mapping({"record": {"refs": {"id": "saved_analyses", field: value}}}, logical_id="audit")
+    assert caught.value.code is ErrorCode.OUTPUT_CONTRACT_INVALID

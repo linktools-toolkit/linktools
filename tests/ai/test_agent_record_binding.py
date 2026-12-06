@@ -21,7 +21,7 @@ async def test_recording_uses_one_observation_and_restores_the_admitted_revision
             models={"default": create_model_binding(api="openai", model="test")},
             candidates=(),
             agents={"audit": AgentSpec(
-                "audit", record={"refs": AgentRecordRef("refs", revision=revision, report=("failed",))},
+                "audit", record={"refs": AgentRecordRef("refs", revision=revision, return_on=("failed",))},
             )},
         )
 

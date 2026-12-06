@@ -237,21 +237,21 @@ class AgentRecordRef:
 
     id: str
     revision: int = field(default=1, kw_only=True)
-    report: "tuple[str, ...]" = field(default=_RECORD_TERMINAL_STATUSES, kw_only=True)
+    return_on: "tuple[str, ...]" = field(default=_RECORD_TERMINAL_STATUSES, kw_only=True)
 
     def __post_init__(self) -> None:
         validate_logical_id(self.id)
         _validate_revision(self.revision)
-        values = self.report
+        values = self.return_on
         if (
             not isinstance(values, (tuple, list))
             or not values
             or any(value not in _RECORD_TERMINAL_STATUSES for value in values)
             or len(values) != len(set(values))
         ):
-            raise ValueError("record report must list distinct terminal statuses")
+            raise ValueError("record return must list distinct terminal statuses")
         object.__setattr__(
-            self, "report", tuple(status for status in _RECORD_TERMINAL_STATUSES if status in values)
+            self, "return_on", tuple(status for status in _RECORD_TERMINAL_STATUSES if status in values)
         )
 
 

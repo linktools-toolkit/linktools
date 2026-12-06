@@ -88,7 +88,7 @@ class AgentRecording:
     def receipt(
         self, outcome: ExecutionStatus, values: Mapping[str, JsonValue] | None,
     ) -> dict[str, JsonValue]:
-        fields = [field for field, (ref, _) in self.slots.items() if outcome.value.lower() in ref.report]
+        fields = [field for field, (ref, _) in self.slots.items() if outcome.value.lower() in ref.return_on]
         if not fields:
             return {}
         return {"data": None if values is None else {field: values[field] for field in fields}}
