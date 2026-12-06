@@ -15,6 +15,8 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task.engine import TaskEngine
 from linktools.ai.task import Task, TaskGraph, TaskNode, TaskNodeContext
 
+from ._runtime_test_helpers import _wait_for_committed
+
 
 
 @pytest.mark.asyncio
@@ -140,7 +142,6 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
     task = Task("cancel-timeout-diagnostics", execute, effect_policy="none", cancel=cancel)
     tasks = (task,)
     nodes = (TaskNode("model_node", task=task),)
-    model_failure = asyncio.Event()
     slow_metrics = stage in {"metric_projection", "scheduler_metrics"}
     if slow_metrics:
         async def model_reaches_cap(context: TaskNodeContext[None]) -> JsonValue:
@@ -154,7 +155,6 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
             except OutputTokenLimitExceeded as error:
                 mapped = _execution_error(error, usage_limits=UsageLimits(), run_usage=RunUsage())
                 assert mapped.code is ErrorCode.MODEL_RESPONSE_INVALID
-                model_failure.set()
                 raise mapped from error
             raise AssertionError("incomplete provider output did not fail")
 
@@ -170,12 +170,15 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
         run = await engine.start(graph, principal=principal, idempotency_key="start")
         await asyncio.wait_for(started.wait(), timeout=10)
         if slow_metrics:
-            await asyncio.wait_for(model_failure.wait(), timeout=10)
+            async def read_model_node():
+                return next(node for node in (await run.state()).node_states if node.node_id == "model_node")
+
+            model_node = await _wait_for_committed(
+                read_model_node, lambda node: node.status is TaskStatus.FAILED, timeout=10,
+            )
             with pytest.raises(AIError) as wait_error:
                 await run.wait(timeout_seconds=0.5)
             assert wait_error.value.code is ErrorCode.WAIT_TIMEOUT
-            model_node = next(node for node in (await run.state()).node_states if node.node_id == "model_node")
-            assert model_node.status is TaskStatus.FAILED
             assert model_node.error_code == ErrorCode.MODEL_RESPONSE_INVALID.value
         service = engine._graph_service
         if stage == "control_registration":
