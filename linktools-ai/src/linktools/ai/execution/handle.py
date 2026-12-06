@@ -18,6 +18,7 @@ from ..core import BudgetUsage, RunBudget, JsonValue, Page, Principal, ThinkingV
 from ..errors import AIError, ErrorCode, ObservationError
 from .stream import SharedStreamEvent
 from ._tree_ready import ExecutionDiscovered, ExecutionTopologyReady
+from ._progress import ExecutionActiveOperations, capture_active_operations, project_progress_event
 from ..observe import WaitResult
 from ._observation import _ExecutionModelObservation
 from .projection import ModelProgress
@@ -79,6 +80,7 @@ class ExecutionProgressCapture:
 
     nodes: tuple[ExecutionView, ...]
     cursor: str
+    active: tuple[ExecutionActiveOperations, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,9 +106,10 @@ class Execution(Generic[AppT]):
         return await self._binding.service.inspect(self.execution_id, principal=self._principal)
 
     async def capture_progress(self) -> ExecutionProgressCapture:
-        """Read current lifecycle views and resume watch after their durable cutoffs.
+        """Replace a missing progress baseline with lifecycle and active operations.
 
-        This is not an activity history or a globally atomic tree snapshot.
+        Reconcile overlapping events by their execution/run/call identity.
+        Cutoffs and activity are read separately, not a global snapshot.
         """
         self._binding.ensure_open()
         captured = await self._binding.capture_tree(self.execution_id, principal=self._principal)
@@ -115,7 +118,10 @@ class Execution(Generic[AppT]):
             include_content=False,
             event_seqs={view.execution_id: cutoff for view, _, cutoff in captured},
         )
-        return ExecutionProgressCapture(tuple(view for view, _, _ in captured), cursor)
+        nodes = tuple(view for view, _, _ in captured)
+        return ExecutionProgressCapture(nodes, cursor, await capture_active_operations(
+            self._binding.service, nodes, principal=self._principal,
+        ))
 
     async def result(self) -> ExecutionResult:
         """Read the result now; use wait() to wait for completion."""
@@ -311,12 +317,12 @@ class Execution(Generic[AppT]):
             include_output_preview=include_output_preview,
             include_descendants=include_descendants,
         )
-        return self._watch_with_cursor(stream, sequences, include_content, cursor)
+        return self._watch_with_cursor(stream, sequences, include_content, cursor, progress=isinstance(ready, ExecutionTopologyReady))
 
     async def _watch_with_cursor(
         self, stream: AsyncIterator[TreeItemT],
         after_event_seqs: Mapping[str, int] | None, include_content: bool,
-        cursor: str | None,
+        cursor: str | None, *, progress: bool = False,
     ) -> AsyncIterator[TreeItemT]:
         sequences = dict(after_event_seqs or {})
         previews = get_preview_positions(after_event_seqs)
@@ -344,7 +350,8 @@ class Execution(Generic[AppT]):
                     self._binding.namespace, self._principal.tenant_id, self.execution_id,
                     include_content=include_content, event_seqs=sequences, preview_positions=previews,
                 )
-                yield replace(event, cursor=last_cursor)
+                updated = replace(event, cursor=last_cursor)
+                yield project_progress_event(updated) if progress else updated
         except ExecutionStreamFailure as failure:
             cause = failure.cause
             raise ObservationError(

@@ -463,7 +463,9 @@ class StepExecutionHistoryReader:
         if record is None:
             raise AIError(ErrorCode.STORAGE_NOT_FOUND)
         limit = validate_page_limit(limit)
-        entries = await self._history_tree(record, tenant_id, metadata_only=True)
+        entries = await self._history_tree(
+            record, tenant_id, metadata_only=True, include_descendants=agent_run_seq is None,
+        )
         return await self._trace_page(
             execution_id, tenant_id=tenant_id, entries=entries,
             cursor=cursor, limit=limit, filters=filters,
@@ -2255,7 +2257,8 @@ class StepExecutionHistoryReader:
         return sources
 
     async def _history_tree(
-        self, selected: ExecutionRecord | ExecutionView, tenant_id: str, *, metadata_only: bool = False,
+        self, selected: ExecutionRecord | ExecutionView, tenant_id: str, *,
+        metadata_only: bool = False, include_descendants: bool = True,
     ) -> list[tuple[ExecutionRecord | ExecutionView, int]]:
         if selected.lineage_kind.value == "SUBAGENT":
             if (
@@ -2278,6 +2281,8 @@ class StepExecutionHistoryReader:
             )
 
         result: list[tuple[ExecutionRecord | ExecutionView, int]] = [(selected, 0)]
+        if not include_descendants:
+            return result
         visited = {selected.execution_id}
         children = (await self._executions.list_child_views(selected.execution_id, tenant_id=tenant_id)
                     if metadata_only else
