@@ -3,7 +3,6 @@
 """Runtime-owned one-level subagent dispatch and cancellation."""
 
 import asyncio
-import re
 from base64 import urlsafe_b64encode
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
@@ -14,7 +13,7 @@ from linktools.core import environ
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
 from ..capability import (
     SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection,
-    SubagentResult, SubagentResultDetails, SubagentResultProjection, ToolCallFailed,
+    SubagentResult, SubagentResultProjection, ToolCallFailed,
 )
 from ..core import (
     ExecutionLineageKind,
@@ -543,10 +542,12 @@ class SubagentDispatcher:
                     ))
                     partial_delivery = False
                     if isinstance(supplement, dict):
-                        supplement = dict(supplement)
-                        supplement.pop("delivery_status", None)
-                        summary = delegate_result_summary({**supplement, "delivery_status": PARTIAL_SUCCESS})
-                        partial_delivery = summary is not None and summary.get("delivery_status") == PARTIAL_SUCCESS
+                        standard = _subagent_result_details(supplement)
+                        supplement = {key: value for key, value in supplement.items()
+                                      if key not in {"delivery", "business_status", "delivery_status", "error_code"}}
+                        supplement.update(standard)
+                        delivery = standard.get("delivery")
+                        partial_delivery = isinstance(delivery, dict) and 0 < delivery["delivered"] < delivery["requested"]
                         if partial_delivery:
                             supplement["delivery_status"] = PARTIAL_SUCCESS
                             supplement["error_code"] = result.error_code or error.code.value
@@ -810,20 +811,15 @@ def _child_request_key(parent_execution_id: str, invocation_id: str) -> str:
     })
 
 
-def _subagent_result_details(projection: SubagentResultDetails) -> dict[str, JsonValue]:
-    details: dict[str, JsonValue] = {}
-    if (status := projection.get("business_status")) is not None:
-        code, reason = status["code"], status.get("reason")
-        if (len(code) > 96 or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", code)
-                or (reason is not None and (not reason.isprintable() or len(reason) > 240 or "://" in reason))):
-            raise ValueError("invalid subagent business status")
-        details["business_status"] = {"code": code} if reason is None else {"code": code, "reason": reason}
-    if (delivery := projection.get("delivery")) is not None:
-        requested, delivered = delivery["requested"], delivery["delivered"]
-        if (type(requested) is not int or type(delivered) is not int
-                or not 0 <= delivered <= requested <= 9_007_199_254_740_991):
-            raise ValueError("invalid subagent delivery counts")
-        details["delivery"] = {"requested": requested, "delivered": delivered}
+def _subagent_result_details(projection: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    details = delegate_result_summary({
+        "delivery": projection.get("delivery"), "business_status": projection.get("business_status"),
+    }) or {}
+    if (isinstance(status := details.get("business_status"), dict)
+            and isinstance(supplied := projection.get("business_status"), Mapping)):
+        reason = supplied.get("reason")
+        if isinstance(reason, str) and reason.isprintable() and len(reason) <= 240 and "://" not in reason:
+            status["reason"] = reason
     return details
 
 

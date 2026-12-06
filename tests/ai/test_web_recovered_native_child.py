@@ -34,6 +34,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
     ("reservation-missing", False), ("recovered", True), ("recovered-failure", False), ("recovered-failure", True), ("recovered-projector-error", False),
     ("recovered-structured-failure", False), ("recovered-partial", False), ("recovered-terminal-partial", False),
     ("recovered-failed-partial", False), ("recovered-failed-unconfirmed", False),
+    ("recovered-failed-invalid-fields", False),
 ))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
@@ -43,7 +44,9 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
 
     failed_partial = outcome == "recovered-failed-partial"
     failed_unconfirmed = outcome == "recovered-failed-unconfirmed"
-    project_failure = failed_partial or failed_unconfirmed or outcome in {
+    failed_invalid_fields = outcome == "recovered-failed-invalid-fields"
+    projected_failure = failed_partial or failed_unconfirmed or failed_invalid_fields
+    project_failure = projected_failure or outcome in {
         "recovered-failure", "recovered-projector-error", "recovered-structured-failure",
     }
     project_calls = []
@@ -61,12 +64,20 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         project_calls.append(failure)
         if outcome == "recovered-projector-error":
             raise RuntimeError("PRIVATE_PROJECTION_DETAILS")
-        if failed_partial or failed_unconfirmed:
+        if projected_failure:
             assert failure.error_code == ErrorCode.TOOL_EXECUTION_FAILED.value
+            if failed_invalid_fields:
+                return {
+                    "saved": [{"ref": "NOTE-example"}],
+                    "delivery": {"requested": 2, "delivered": "1"},
+                    "business_status": {"code": "invalid-not-namespaced", "reason": "not model safe"},
+                    "delivery_status": "PARTIAL_SUCCESS", "error_code": "OVERRIDDEN",
+                }
             if failed_partial:
                 return {
                     "saved": [{"ref": "NOTE-example"}],
-                    "delivery": {"requested": 2, "delivered": 1},
+                    "delivery": {"requested": 2, "delivered": 1, "internal": "not delivered"},
+                    "business_status": {"code": "fixture.incomplete", "reason": "One item unavailable"},
                 }
             return {"delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 0}}
         if outcome == "recovered-structured-failure":
@@ -101,7 +112,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             [result] = results
             if project_failure:
                 assert result.outcome == "failed"
-                if failed_partial or failed_unconfirmed:
+                if projected_failure:
                     message = result.content["error"]
                     if failed_partial:
                         assert result.content["saved"] == [{"ref": "NOTE-example"}]
@@ -109,12 +120,20 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                         assert "stop_reason" not in result.content
                         assert "item_unavailable" in message
                         assert result.content["delivery_status"] == "PARTIAL_SUCCESS"
+                        assert result.content["delivery"] == {"requested": 2, "delivered": 1}
+                        assert result.content["business_status"] == {
+                            "code": "fixture.incomplete", "reason": "One item unavailable",
+                        }
                         assert delegate_result_summary(result) == {
                             "delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 1},
+                            "business_status": {"code": "fixture.incomplete"},
                         }
                     else:
                         assert "delivery_status" not in result.content
                         assert delegate_result_summary(result) is None
+                        if failed_invalid_fields:
+                            assert set(result.content) == {"error", "saved"}
+                            assert result.content["saved"] == [{"ref": "NOTE-example"}]
                     assert tool_delivery_summary(result) is None
                 elif outcome == "recovered-structured-failure":
                     assert result.content["saved"] == [{"ref": "NOTE-example", "sections": [1, 2]}]
@@ -158,7 +177,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         if project_failure:
             raise AIError(
                 ErrorCode.TOOL_EXECUTION_FAILED,
-                safe_details={"reason": "item_unavailable"} if failed_partial or failed_unconfirmed else None,
+                safe_details={"reason": "item_unavailable"} if projected_failure else None,
             )
         return ModelResponse(parts=[TextPart("read the retained file")])
 
@@ -367,7 +386,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             assert replay.json()["turn_id"] == turn_id
             result = await runtime.history.turn_result(_SESSION, turn_id, principal=runtime.default_principal)
             assert result["output"] == {"text": "completed from retained delegation"}
-            if failed_partial or failed_unconfirmed:
+            if projected_failure:
                 stored = await http.get("/api/session", params={**params, "turn_id": turn_id})
                 assert stored.status_code == 200, stored.text
                 [tool] = [item for item in stored.json()["process"] if item["key"] == f"tool:{invocation}"]
@@ -375,6 +394,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                 if failed_partial:
                     assert tool["delegate_result"] == {
                         "delivery_status": "PARTIAL_SUCCESS", "delivery": {"requested": 2, "delivered": 1},
+                        "business_status": {"code": "fixture.incomplete"},
                     }
                 else:
                     assert tool.get("delegate_result") is None
