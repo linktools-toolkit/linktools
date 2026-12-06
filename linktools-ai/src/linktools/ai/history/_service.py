@@ -339,6 +339,7 @@ class DefaultExecutionHistoryService:
                     finished_at=item.finished_at,
                     duration_ns=item.duration_ns,
                     status=item.status,
+                    tool_delivery=item.tool_delivery,
                     part_index=item.part_index,
                 )
                 for item in page.items

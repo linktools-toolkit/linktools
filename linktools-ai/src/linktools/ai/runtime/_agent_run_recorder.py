@@ -49,7 +49,7 @@ from ..observe.journal import (
 from ..model.messages import (
     THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
     TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, freeze_model_messages, message_part_timing,
-    model_response_usage,
+    TOOL_DELIVERY_METADATA_KEY, model_response_usage, tool_delivery_summary,
 )
 from ._run_context import RunContextProjection
 from ._trace_capture import ModelInteractionCapture, TraceStagingPort
@@ -683,6 +683,8 @@ class AgentRunRecorder:
             part.tool_call_id, ({}, None)
         )
         metadata.update(execution_metadata)
+        if (delivery := tool_delivery_summary(part)) is not None:
+            metadata[TOOL_DELIVERY_METADATA_KEY] = delivery
         await self.record_tool_start(part, step_index)
         if not recorded.intersection({"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"}):
             succeeded = isinstance(part, ToolReturnPart) and part.outcome == "success"

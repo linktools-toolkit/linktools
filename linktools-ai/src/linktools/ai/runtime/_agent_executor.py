@@ -157,7 +157,7 @@ from ._output_preview import OutputPreview
 from ._tool_metrics import (
     ToolMetricsCapability,
 )
-from ..model.messages import CANONICAL_OUTPUT_TOOL_NAME, rehydrate_deferred_tool_results, tool_error_message, tool_return_content_digest
+from ..model.messages import CANONICAL_OUTPUT_TOOL_NAME, rehydrate_deferred_tool_results, tool_delivery_summary, tool_error_message, tool_return_content_digest
 from ..persistence.contracts import LoadedContextMessage, LoadedModelContext
 from ..persistence.runs import AgentRunCheckpoint, AgentRunStore
 
@@ -1952,6 +1952,7 @@ def _map_event(event: object) -> "AgentEmission | None":
             )
         if isinstance(part, ToolReturnPart):
             success = part.outcome == "success"
+            delivery = tool_delivery_summary(part)
             return DurableBoundary(
                 ExecutionEventType.TOOL_CALL_FINISHED,
                 {
@@ -1961,6 +1962,7 @@ def _map_event(event: object) -> "AgentEmission | None":
                         tool_return_content_digest(part.content) if success else None
                     ),
                     "status": "SUCCEEDED" if success else "FAILED",
+                    **({"tool_delivery": delivery} if delivery is not None else {}),
                     **({"error_code": ErrorCode.AUTHORIZATION_DENIED.value} if part.outcome == "denied" else {}),
                 },
                 live_error_message=tool_error_message(part),

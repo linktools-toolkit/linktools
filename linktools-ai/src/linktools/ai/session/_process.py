@@ -23,6 +23,7 @@ class ToolProcessItem:
     argument_preview: str | None = None
     error_message: str | None = None
     started_at: str | None = None
+    tool_delivery: str | None = None
     kind: Literal["tool"] = field(default="tool", init=False)
 
 
@@ -48,6 +49,7 @@ class ToolProcessItem:
         preview = row.get("argument_preview")
         code = row.get("error_code") if status == "FAILED" else None
         message = row.get("error_message") if status == "FAILED" else None
+        delivery = row.get("tool_delivery") if status == "SUCCEEDED" else None
         try:
             reason = ErrorCode(code) if isinstance(code, str) else None
         except ValueError:
@@ -58,6 +60,7 @@ class ToolProcessItem:
             reason, preview if isinstance(preview, str) else None,
             message if isinstance(message, str) and message else None,
             started_at=start if isinstance(start, str) else None,
+            tool_delivery=delivery if isinstance(delivery, str) else None,
         )
 
 
@@ -103,6 +106,7 @@ def project_tool_process_event(event_type: str, payload: JsonValue) -> ToolProce
         "status": status, "position": payload.get("tool_position"),
         "duration_ms": payload.get("duration_ms", payload.get("tool_elapsed_ms")), "started_at": payload.get("started_at"),
         "error_code": payload.get("error_code"), "argument_preview": payload.get("argument_preview"),
+        "tool_delivery": payload.get("tool_delivery"),
         "error_message": content.get("error_message") if isinstance(content, Mapping) else None,
     })
 

@@ -32,6 +32,23 @@ after that evidence has been captured. A flush does not synthesize later hooks:
 for example, an outer hook running before Trace's tool-start hook cannot flush a
 `TOOL_CALL_STARTED` event that has not happened yet.
 
+## Partial delivery
+
+A tool that processes independently completable items can return confirmed
+results and actionable item failures in its ordinary result. When some but not
+all requested items are confirmed delivered, the producer can also set
+`ToolReturn.metadata[TOOL_DELIVERY_METADATA_KEY]` (import the key from
+`linktools.ai.model.messages`) to `{"delivered": 1, "requested": 2}`. Counts
+are JavaScript-safe integers with `0 < delivered < requested`; do not annotate whole-batch
+rejection, unknown effects or complete delivery.
+
+Tool execution remains `SUCCEEDED`. Live execution and Session observations,
+Trace and History expose the optional `tool_delivery` summary (for example,
+`"1/2"`) on the matching tool result. An absent summary makes no claim about
+per-item completion. This annotation neither changes the model-facing result
+nor authorizes retrying any item. Other return metadata is not projected by
+this feature.
+
 ## Runtime boundary regression coverage
 
 The upstream integration tests exercise these contracts with SQLite and both

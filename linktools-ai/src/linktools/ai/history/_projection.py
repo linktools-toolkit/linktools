@@ -20,6 +20,7 @@ from pydantic_ai.messages import (
 )
 
 from ..execution import tool_operation_references
+from ..model.messages import TOOL_DELIVERY_METADATA_KEY
 
 from ..core import (
     CursorSigner,
@@ -1628,6 +1629,7 @@ class StepExecutionHistoryReader:
             int | None,
             str,
             int | None,
+            str | None,
         ],
     ]:
         values: dict[str, list[object | None]] = {}
@@ -1663,7 +1665,7 @@ class StepExecutionHistoryReader:
             if (event.event_type == "TOOL_CALL_FAILED"
                     and event.metadata.get(TOOL_ERROR_CODE_METADATA_KEY) == ErrorCode.TOOL_EFFECT_UNKNOWN.value):
                 continue
-            value = values.setdefault(call_id, [None, None, None, "STARTED", None])
+            value = values.setdefault(call_id, [None, None, None, "STARTED", None, None])
             if event_request_seq is not None:
                 value[4] = event_request_seq
             if event.event_type == "TOOL_CALL_STARTED":
@@ -1683,6 +1685,8 @@ class StepExecutionHistoryReader:
             if raw_duration is not None:
                 value[2] = int(raw_duration)
             value[3] = "SUCCEEDED" if event.event_type == "TOOL_CALL_SUCCEEDED" else "FAILED"
+            if value[3] == "SUCCEEDED":
+                value[5] = event.metadata.get(TOOL_DELIVERY_METADATA_KEY)
 
         return {
             call_id: (
@@ -1691,6 +1695,7 @@ class StepExecutionHistoryReader:
                 cast("int | None", value[2]),
                 cast(str, value[3]),
                 cast("int | None", value[4]),
+                cast("str | None", value[5]),
             )
             for call_id, value in values.items()
         }
@@ -1966,6 +1971,8 @@ class StepExecutionHistoryReader:
                             duration_ns=None if metadata is None else metadata[2],
                             status=status,
                             skill_read=value.skill_read,
+                            tool_delivery=(metadata[5] if metadata is not None
+                                           and status == "SUCCEEDED" and value.item_kind == "tool_result" else None),
                         ),
                         source.record.execution_id,
                         source.agent_run_seq,
@@ -2569,6 +2576,8 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
         "depth": depth,
         "occurred_at": _event_timestamp(event).isoformat(),
     }
+    if event.event_type == "TOOL_CALL_SUCCEEDED" and (delivery := event.metadata.get(TOOL_DELIVERY_METADATA_KEY)) is not None:
+        payload["tool_delivery"] = delivery
     if event.event_type == "TOOL_CALL_FAILED" and tool_error_code is not None:
         payload["error_code"] = tool_error_code
     observation_id = event.metadata.get(OBSERVATION_ID_METADATA_KEY)
