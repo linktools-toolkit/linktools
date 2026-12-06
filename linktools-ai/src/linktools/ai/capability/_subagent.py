@@ -14,7 +14,7 @@ from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..core import JsonValue, Principal, validate_user_prompt
 from ..errors import AIError, ErrorCode
-from ..model.messages import TOOL_DELIVERY_METADATA_KEY
+from ..model.messages import TOOL_DELIVERY_METADATA_KEY, delivery_counts
 from ..spec import SubagentRef
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry, _MAX_MESSAGE_LENGTH
@@ -246,11 +246,8 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     @staticmethod
     def project_tool_return(result: dict[str, JsonValue]) -> dict[str, PydanticJsonValue] | ToolReturn:
         """Build one tool return shape for live execution and durable reconstruction."""
-        delivery = result.get("delivery")
-        if isinstance(delivery, dict):
-            requested, delivered = delivery.get("requested"), delivery.get("delivered")
-            if type(requested) is int and type(delivered) is int and 0 < delivered < requested:
-                return ToolReturn(return_value=result, metadata={TOOL_DELIVERY_METADATA_KEY: delivery})
+        if (delivery := delivery_counts(result.get("delivery"), partial_only=True)) is not None:
+            return ToolReturn(return_value=result, metadata={TOOL_DELIVERY_METADATA_KEY: delivery})
         return result
 
     @classmethod

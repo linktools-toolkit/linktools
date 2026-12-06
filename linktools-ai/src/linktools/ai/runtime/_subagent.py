@@ -26,7 +26,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..inputs import stored_user_input_view
 from ..model import normalize_input_files
-from ..model.messages import PARTIAL_SUCCESS, delegate_result_summary
+from ..model.messages import PARTIAL_SUCCESS, delegate_result_summary, delivery_counts
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.turns import SessionTurnKey, SqlSessionTurns
 from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
@@ -546,8 +546,7 @@ class SubagentDispatcher:
                         supplement = {key: value for key, value in supplement.items()
                                       if key not in {"delivery", "business_status", "delivery_status", "error_code"}}
                         supplement.update(standard)
-                        delivery = standard.get("delivery")
-                        partial_delivery = isinstance(delivery, dict) and 0 < delivery["delivered"] < delivery["requested"]
+                        partial_delivery = delivery_counts(standard.get("delivery"), partial_only=True) is not None
                         if partial_delivery:
                             supplement["delivery_status"] = PARTIAL_SUCCESS
                             supplement["error_code"] = result.error_code or error.code.value

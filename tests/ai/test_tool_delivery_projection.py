@@ -146,6 +146,47 @@ def test_delegate_summary_keeps_explicit_coverage_and_only_public_status_code(de
     assert projected is not None and projected.delegate_result == expected
 
 
+@pytest.mark.parametrize(("requested", "delivered", "valid", "partial"), [
+    (2, 1, True, True),
+    (2, 0, True, False),
+    (2, 2, True, False),
+    (0, 0, True, False),
+    (2, -1, False, False),
+    (2, 3, False, False),
+    (2, True, False, False),
+    (None, 1, False, False),
+    (2**53, 1, False, False),
+    (2**53 - 1, 1, True, True),
+])
+def test_partial_delivery_agrees_across_tool_and_delegate_projections(
+    requested: int | None, delivered: int, valid: bool, partial: bool,
+) -> None:
+    from linktools.ai.capability import SubagentCapability
+    from linktools.ai.model.messages import PARTIAL_SUCCESS, delegate_result_summary, tool_delivery_summary
+
+    counts = {"requested": requested, "delivered": delivered}
+    expected = f"{delivered}/{requested}" if partial else None
+    batch = ToolReturnPart("read_batch", "done", metadata={TOOL_DELIVERY_METADATA_KEY: counts})
+    assert tool_delivery_summary(batch) == expected
+
+    success = {"execution_id": "child-1", "status": "SUCCEEDED", "delivery": counts}
+    projected = SubagentCapability.project_tool_return(success)
+    assert isinstance(projected, ToolReturn) == partial
+    success_receipt = ToolReturnPart(
+        "delegate_task", success, metadata=projected.metadata if isinstance(projected, ToolReturn) else None,
+    )
+    assert tool_delivery_summary(success_receipt) == expected
+    assert delegate_result_summary(success_receipt) == ({"delivery": counts} if valid else None)
+
+    failure = ToolReturnPart(
+        "delegate_task", {"delivery_status": PARTIAL_SUCCESS, "delivery": counts}, outcome="failed",
+    )
+    assert tool_delivery_summary(failure) is None
+    assert delegate_result_summary(failure) == (
+        {"delivery_status": PARTIAL_SUCCESS, "delivery": counts} if partial else None
+    )
+
+
 @pytest.mark.asyncio
 async def test_registered_delegate_has_same_live_and_recorded_content_free_summary(tmp_path: Path) -> None:
     from linktools.ai.capability import SubagentResult, SubagentResultDetails
