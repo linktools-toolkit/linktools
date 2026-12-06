@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCall
 from pydantic_ai.models.function import AgentInfo
 
 from linktools.ai.capability import TraceCapability
-from linktools.ai.core import ExecutionStatus
+from linktools.ai.core import ExecutionStatus, JsonValue
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.persistence import PersistenceStorage
 
@@ -48,7 +48,7 @@ async def test_child_stream_failure_details_survive_parent_history_and_reopen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     streams: list[_DisconnectedStream] = []
-    feedback: list[str] = []
+    feedback: list[dict[str, JsonValue]] = []
     parent_requests = 0
 
     def transport(request: httpx2.Request) -> httpx2.Response:
@@ -66,7 +66,9 @@ async def test_child_stream_failure_details_survive_parent_history_and_reopen(
                    if isinstance(part, ToolReturnPart)]
         if returns:
             assert len(returns) == 1 and returns[0].outcome == "failed"
-            feedback.append(str(returns[0].content))
+            receipt = returns[0].content
+            assert isinstance(receipt, dict)
+            feedback.append(receipt)
             return ModelResponse(parts=[TextPart("Child work failed; no findings are available.")])
         assert any(tool.name == "delegate_task" for tool in info.function_tools)
         return ModelResponse(parts=[ToolCallPart(
@@ -101,14 +103,20 @@ async def test_child_stream_failure_details_survive_parent_history_and_reopen(
         details = child_result.safe_error_details
         assert details["model_request_seq"] == 1
         assert details["stream_attempt_seq"] == details["stream_attempt_count"] == 2
+        receipt, = feedback
+        assert set(receipt) == {"execution_id", "status", "error_code", "error"}
+        assert receipt["execution_id"] == child.execution_id
+        assert receipt["status"] == "FAILED"
+        assert receipt["error_code"] == child_result.error_code == "MODEL_UNAVAILABLE"
+        message = receipt["error"]
+        assert isinstance(message, str)
         for key in ("model_request_seq", "stream_attempt_seq", "stream_attempt_count", "model_name", "phase", "reason"):
             if key in details:
-                assert json.dumps(key) + ":" + json.dumps(details[key], separators=(",", ":")) in feedback[0]
-        assert child_result.error_code in feedback[0]
-        assert "Do not infer findings" in feedback[0]
-        assert "Continue from the parent" not in feedback[0]
+                assert json.dumps(key) + ":" + json.dumps(details[key], separators=(",", ":")) in message
+        assert "Do not infer findings" in message
+        assert "Continue from the parent" not in message
         for secret in (_PARTIAL, "capture.invalid", "connection-secret", "synthetic disconnect"):
-            assert secret not in feedback[0]
+            assert secret not in json.dumps(receipt)
 
         interactions = (await child.model_interactions(include_content=True)).items
         assert len(interactions) == 1 and interactions[0].response is None
