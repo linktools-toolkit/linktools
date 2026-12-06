@@ -17,6 +17,7 @@ from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
     ToolCallPart,
+    ToolReturn,
     ToolReturnPart,
 )
 from pydantic_ai.tools import RunContext as PydanticRunContext, ToolDefinition
@@ -1543,7 +1544,8 @@ class RuntimeToolOperationBridge:
         record_update: RecordUpdate | None = None
         if decision.record_result and self.records_tool(decision.capability_ref):
             assert self._recording is not None and decision.capability_ref is not None
-            record_update = self._recording.prepare_update(decision.capability_ref.id, result)
+            fact = result.return_value if isinstance(result, ToolReturn) else result
+            record_update = self._recording.prepare_update(decision.capability_ref.id, fact)
 
         async def finish() -> Observed[ToolOperationRecord]:
             if self._terminal_boundary is not None:

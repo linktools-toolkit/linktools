@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturn, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo
 from pydantic_ai_harness.step_persistence import StepPersistence
 from sqlalchemy import event
@@ -29,6 +29,7 @@ from .test_execution_recorded_data import _configured
 
 async def _run_recording(
     tmp_path: Path, scenario: str, *, effect_policy: Literal["none", "non_replay_safe"] = "none",
+    wrapped_result: bool = False,
 ) -> dict[str, Counter[str]]:
     namespace = "native-agent-recording"
     saved: list[str] = []
@@ -46,17 +47,19 @@ async def _run_recording(
                 if verb == "SELECT" and "WITH content_owners AS" in statement:
                     sql[phase]["content_prefetch"] += 1
 
-    async def save(ctx: AgentContext[None], name: str) -> dict[str, str]:
+    async def save(ctx: AgentContext[None], name: str) -> dict[str, str] | ToolReturn:
         save_execution_ids.add(ctx.execution_id)
         saved.append(name)
+        if wrapped_result and name == "bar":
+            return ToolReturn(return_value={"ref": name}, content="preview", metadata={"host_only": "ignored"})
         return {"ref": name}
 
     def record_refs(current: JsonValue, result: JsonValue) -> JsonValue:
-        assert isinstance(current, list) and isinstance(result, dict)
+        assert isinstance(current, list) and isinstance(result, dict) and result.keys() == {"ref"}
         return [*current, result["ref"]]
 
     def record_count(current: JsonValue, result: JsonValue) -> JsonValue:
-        assert isinstance(current, int) and isinstance(result, dict)
+        assert isinstance(current, int) and isinstance(result, dict) and result.keys() == {"ref"}
         return current + 1
 
     async def child(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -182,6 +185,11 @@ async def _run_recording(
 @pytest.mark.asyncio
 async def test_failed_delegation_reports_data_durably_captured_before_termination(tmp_path: Path) -> None:
     await _run_recording(tmp_path, "failure")
+
+
+@pytest.mark.asyncio
+async def test_recording_uses_tool_return_value_without_content_or_metadata(tmp_path: Path) -> None:
+    await _run_recording(tmp_path, "failure", wrapped_result=True)
 
 
 @pytest.mark.asyncio
