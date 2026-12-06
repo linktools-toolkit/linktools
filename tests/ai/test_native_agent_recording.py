@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Native Agent recording reaches the parent model through a real delegation."""
 
+import asyncio
 from collections import Counter
 from pathlib import Path
 from typing import Literal
@@ -17,6 +18,7 @@ from linktools.ai.agent import AgentRecordRule
 from linktools.ai.capability import AgentContext
 from linktools.ai.core import ExecutionStatus, JsonValue
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.execution import CancelExecutionRequest
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.persistence.contracts import ExecutionCancelRequestCommit
@@ -29,11 +31,13 @@ from .test_execution_recorded_data import _configured
 
 async def _run_recording(
     tmp_path: Path, scenario: str, *, effect_policy: Literal["none", "non_replay_safe"] = "none",
-    wrapped_result: bool = False,
+    wrapped_result: bool = False, inherited: bool = False,
 ) -> dict[str, Counter[str]]:
     namespace = "native-agent-recording"
     saved: list[str] = []
     save_execution_ids: set[str] = set()
+    child_blocked = asyncio.Event()
+    release = asyncio.Event()
     values_seen_before_terminal: list[JsonValue] = []
     feedback: list[tuple[str, JsonValue]] = []
     phase: str | None = None
@@ -56,7 +60,8 @@ async def _run_recording(
 
     def record_refs(current: JsonValue, result: JsonValue) -> JsonValue:
         assert isinstance(current, list) and isinstance(result, dict) and result.keys() == {"ref"}
-        return [*current, result["ref"]]
+        ref = result["ref"]
+        return [*current, ("x" * 8_300 + ref) if scenario == "unavailable" else ref]
 
     def record_count(current: JsonValue, result: JsonValue) -> JsonValue:
         assert isinstance(current, int) and isinstance(result, dict) and result.keys() == {"ref"}
@@ -81,19 +86,32 @@ async def _run_recording(
         phase = "handoff"
         if scenario == "failure":
             raise AIError(ErrorCode.MODEL_UNAVAILABLE, retryable=False)
+        if scenario == "cancelled":
+            child_blocked.set()
+            await release.wait()
+            raise AssertionError("child must be cancelled")
         return ModelResponse(parts=[TextPart("Artifacts saved.")])
 
     async def parent(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         nonlocal phase
+        tools = {tool.name: tool for tool in info.function_tools}
+        if inherited and "delegate_task" not in tools:
+            return await child(messages, info)
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if returns:
             phase = None
             receipt, = returns
             feedback.append((receipt.outcome, receipt.content))
             return ModelResponse(parts=[TextPart("Finished delegation.")])
-        assert "delegate_task" in {tool.name for tool in info.function_tools}
+        delegate = tools["delegate_task"]
+        assert "Null (for data or for a field) means unavailable" in delegate.description
+        args = {"task": "save two artifacts"}
+        if inherited:
+            assert "id" not in delegate.parameters_json_schema.get("required", ())
+        else:
+            args["id"] = "child"
         return ModelResponse(parts=[ToolCallPart(
-            "delegate_task", {"id": "child", "task": "save two artifacts"}, tool_call_id="delegate-child",
+            "delegate_task", args, tool_call_id="delegate-child",
         )])
 
     tmp_path.mkdir(exist_ok=True)
@@ -128,7 +146,10 @@ async def _run_recording(
             "refs": AgentRecordRef("saved-refs"),
             "failure_count": AgentRecordRef("saved-count", return_on=("failed",)),
         })
-        features.agent("default", model="parent", allow_tools=(), allow_skills=(), allow_subagents=("child",))
+        features.agent(
+            "default", model="parent", allow_tools=("save",) if inherited else (),
+            allow_skills=(), allow_subagents=("child",), record=configured if inherited else {},
+        )
         features.agent(
             "child", model="child", allow_tools=("save",), allow_skills=(), allow_subagents=(),
             record=configured,
@@ -137,7 +158,16 @@ async def _run_recording(
             persistence=persistence, features=features,
         ) as runtime:
             execution = await runtime.agents.get().start("Delegate once.")
-            assert (await execution.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
+            try:
+                if scenario == "cancelled":
+                    await asyncio.wait_for(child_blocked.wait(), 10)
+                    child_id, = save_execution_ids
+                    await asyncio.wait_for(runtime.executions.cancel(
+                        child_id, CancelExecutionRequest(runtime.default_principal, "cancel-recorded-child"),
+                    ), 10)
+                assert (await execution.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
+            finally:
+                release.set()
             child_view, = await runtime.executions.list_children(
                 execution.execution_id, principal=runtime.default_principal,
             )
@@ -148,6 +178,10 @@ async def _run_recording(
                 assert outcome == "failed"
                 assert receipt["status"] == "FAILED" and "output" not in receipt
                 assert receipt["error_code"] == "MODEL_UNAVAILABLE"
+            elif scenario == "cancelled":
+                assert outcome == "failed"
+                assert receipt["status"] == "CANCELLED" and "output" not in receipt
+                assert receipt["error_code"] == "EXECUTION_CANCELLED"
             else:
                 assert outcome == "success"
                 assert receipt["status"] == "SUCCEEDED" and receipt["output"] == {"text": "Artifacts saved."}
@@ -164,11 +198,16 @@ async def _run_recording(
                 assert len(operations) == (0 if effect_policy == "none" else 2)
             else:
                 assert isinstance(recorded_while_running, dict)
-                assert sorted(recorded_while_running["refs"]) == ["bar", "foo"]
+                expected_refs = ["bar", "foo"]
+                if scenario == "unavailable":
+                    expected_refs = ["x" * 8_300 + ref for ref in expected_refs]
+                assert sorted(recorded_while_running["refs"]) == expected_refs
                 if scenario not in {"single", "filtered"}:
                     assert recorded_while_running["failure_count"] == 2
                 if scenario == "filtered":
                     assert "data" not in receipt
+                elif scenario == "unavailable":
+                    assert receipt["data"] is None
                 else:
                     data = receipt["data"]
                     assert isinstance(data, dict)
@@ -190,6 +229,21 @@ async def test_failed_delegation_reports_data_durably_captured_before_terminatio
 @pytest.mark.asyncio
 async def test_recording_uses_tool_return_value_without_content_or_metadata(tmp_path: Path) -> None:
     await _run_recording(tmp_path, "failure", wrapped_result=True)
+
+
+@pytest.mark.asyncio
+async def test_inherited_delegate_receives_recorded_fields_without_discovery(tmp_path: Path) -> None:
+    await _run_recording(tmp_path, "failure", inherited=True)
+
+
+@pytest.mark.asyncio
+async def test_delegate_reports_unavailable_data_without_hiding_output(tmp_path: Path) -> None:
+    await _run_recording(tmp_path, "unavailable")
+
+
+@pytest.mark.asyncio
+async def test_cancelled_child_reports_confirmed_recorded_data_to_live_parent(tmp_path: Path) -> None:
+    await _run_recording(tmp_path, "cancelled")
 
 
 @pytest.mark.asyncio

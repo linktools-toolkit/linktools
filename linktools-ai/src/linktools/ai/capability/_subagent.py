@@ -91,6 +91,11 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         ) -> dict[str, PydanticJsonValue]:
             """Delegate one task and an explicit file subset to a subagent.
 
+            An optional data object contains confirmed fields recorded by that subagent,
+            even if the execution failed. An absent data member means no data was reported
+            for this outcome. Null (for data or for a field) means unavailable, not empty.
+            Treat execution status and formal output separately from the recorded fields.
+
             Args:
                 id: Exact target subagent ID, not its display name or a task ID. Use it directly if known; otherwise call list_subagents. Omit to inherit this Agent's configuration.
                 task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
