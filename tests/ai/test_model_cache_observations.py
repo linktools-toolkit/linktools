@@ -62,3 +62,63 @@ async def test_anthropic_final_counters_survive_metadata_only_history(monkeypatc
         assert (item.usage.cache_read_tokens, item.usage.cache_write_tokens) == (read or 0, write or 0)
     request, = replayed.client_requests
     assert request.response.body is None
+
+
+@pytest.mark.asyncio
+async def test_skill_preload_prefix_is_stable_until_bound_content_changes(monkeypatch, tmp_path):
+    import json
+
+    from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
+    from linktools.ai.capability import AssetCapability
+    from linktools.ai.storage import StorageOverlay
+
+    sent = []
+
+    def gateway(request):
+        sent.append(json.loads(request.content))
+        return _sse([
+            {"type": "message_start", "message": {
+                "id": "msg-1", "type": "message", "role": "assistant", "model": "fixture",
+                "content": [], "stop_reason": None, "stop_sequence": None,
+                "usage": {"input_tokens": 50, "output_tokens": 0},
+            }},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "answer"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+             "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        ])
+
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **kwargs:
+                        httpx2.AsyncClient(transport=httpx2.MockTransport(gateway), **kwargs))
+    binding = create_model_binding(api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
+                                   api_key="synthetic", max_retries=0)
+    features = RuntimeFeatures("skill-prefix", workspace_factory=None)
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    features.capability(AssetCapability(store))
+    features.model("default", binding)
+    features.agent("default", allow_tools=(), allow_skills=("guide",), preload_skills=("guide",))
+    await store.initialize()
+    declaration = AssetKey("skill", "guide/SKILL.md")
+    await store.put(declaration, b"---\nname: guide\ndescription: Example.\n---\nPINNED_RULE_A")
+    try:
+        async with Persistence.open("skill-prefix", storage=PersistenceStorage.sqlite(tmp_path / "prefix.db")) as persistence:
+            async with Runtime.open(persistence=persistence, features=features.borrow()) as runtime:
+                agent = runtime.agents.get()
+                await agent.run("synthetic input A", timeout_seconds=15)
+                await agent.run("synthetic input B", timeout_seconds=15)
+                await store.put(declaration, b"---\nname: guide\ndescription: Example.\n---\nPINNED_RULE_B")
+                await agent.run("synthetic input B", timeout_seconds=15)
+    finally:
+        await store.close()
+
+    first, same, changed = sent
+    assert first["tools"] == same["tools"] == changed["tools"]
+    assert first["system"] == same["system"]
+    assert first["messages"] != same["messages"]
+    assert same["messages"] == changed["messages"]
+    assert "Skill ID: `guide`" in json.dumps(first["system"])
+    assert "PINNED_RULE_A" in json.dumps(first["system"])
+    assert "PINNED_RULE_A" not in json.dumps(changed["system"])
+    assert "PINNED_RULE_B" in json.dumps(changed["system"])

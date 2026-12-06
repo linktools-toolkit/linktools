@@ -37,6 +37,9 @@ from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
 
 
+_PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
+
+
 @dataclass(frozen=True, slots=True)
 class SkillDefinition:
     spec: SkillSpec
@@ -255,32 +258,35 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         )
         metadata = dict(current.metadata or {})
         previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
-        rendered = parts is None or flattened
         definitions = self._preload_skills.values()
-        original = f"\n\n{(current.instructions or '').strip()}\n\n"
-        if resumed and rendered and previous is not None:
-            # Older requests have no rendered ID. Preserve those already
-            # attested receipts, but never infer IDs from shared bare text.
-            legacy_texts = [definition.model_content.strip() for definition in definitions]
+        expected = tuple((definition, _preload_model_text(definition)) for definition in definitions)
+        receipts = [self._root_receipt(definition, content=text).to_payload() for definition, text in expected]
+        if parts is None or flattened:
+            original = current.instructions or ""
             if (
-                len(set(legacy_texts)) == len(legacy_texts)
-                and all(f"\n\n{text}\n\n" in original for text in legacy_texts)
-                and previous == [self._root_receipt(definition).to_payload() for definition in definitions]
+                previous == receipts
+                and metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest()
             ):
                 return
-        receipts = []
-        for definition in definitions:
-            expected = _preload_model_text(definition)
-            if rendered:
-                delivered = f"\n\n{expected}\n\n" in original
-            else:
-                identity = InstructionId(CapabilityInstructionSource(self.id), name=_preload_part_name(definition.id))
-                matches = [part.content.strip() for part in parts if part.id == identity]
-                delivered = matches == [expected]
-            if not delivered:
+            if resumed and _PRELOAD_PREFIX_DIGEST_KEY not in metadata and previous is not None:
+                # Retained legacy requests already attest the old body, but cannot establish new provenance.
+                legacy_texts = [definition.model_content.strip() for definition in definitions]
+                if (
+                    len(set(legacy_texts)) == len(legacy_texts)
+                    and all(f"\n\n{text}\n\n" in f"\n\n{original.strip()}\n\n" for text in legacy_texts)
+                    and previous == [self._root_receipt(definition).to_payload() for definition in definitions]
+                ):
+                    return
+            raise AIError(
+                ErrorCode.BINDING_CONFLICT,
+                safe_details={"reason": "preload_skill_provenance_unavailable"},
+            )
+        for definition, text in expected:
+            identity = InstructionId(CapabilityInstructionSource(self.id), name=_preload_part_name(definition.id))
+            matches = [part.content.strip() for part in parts if part.id == identity]
+            if matches != [text]:
                 raise AIError(ErrorCode.BINDING_CONFLICT,
                               safe_details={"reason": "preload_skill_instructions_removed", "id": definition.id})
-            receipts.append(self._root_receipt(definition, content=expected).to_payload())
         # Record only the request that is about to be sent, after all hooks.
         if previous is not None and previous != receipts:
             raise AIError(
@@ -288,6 +294,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 safe_details={"phase": "skill_restore", "reason": "skill_model_call_receipts_mismatch"},
             )
         metadata[PRELOAD_SKILL_READS_METADATA_KEY] = receipts
+        rendered = InstructionPart.join(parts) or ""
+        metadata[_PRELOAD_PREFIX_DIGEST_KEY] = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
         current.metadata = metadata
 
     @classmethod
