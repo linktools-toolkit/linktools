@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Anthropic output-limit correction uses the already settled tool receipt."""
+import json
+
+import httpx2
+import pytest
+
+from linktools.ai.capability import AgentContext
+from linktools.ai.inputs import AgentTaskInput
+from linktools.ai.model import _anthropic, create_model_binding
+from linktools.ai.task import Task, TaskGraph, TaskNode
+from linktools.ai.task.engine import TaskEngine
+
+from .test_official_runtime_recovery import _RecoverySessionPolicy
+from .test_output_limit_correction import Answer, _http_runtime
+from .test_output_only_tool_policy import _sse
+
+
+def _response(*, block, delta, stop, sequence, output_tokens=3):
+    usage = {"input_tokens": 10, "output_tokens": output_tokens}
+    message = {
+        "id": f"message-{sequence}", "type": "message", "role": "assistant",
+        "model": "fixture", "content": [], "stop_reason": None,
+        "stop_sequence": None, "usage": {**usage, "output_tokens": 0},
+    }
+    return _sse([
+        {"type": "message_start", "message": message},
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        {"type": "content_block_delta", "index": 0, "delta": delta},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+         "usage": {"output_tokens": output_tokens}},
+        {"type": "message_stop"},
+    ])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_limit", [False, True])
+async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(monkeypatch, tmp_path, second_limit):
+    requests = []
+    effects = []
+
+    async def work(_ctx: AgentContext[None]) -> str:
+        effects.append("work")
+        return "saved receipt"
+
+    def handler(request):
+        body = json.loads(request.content)
+        assert body.get("stream")
+        requests.append(body)
+        step = len(requests)
+        if step == 2 or (step == 3 and second_limit):
+            return _response(block={"type": "text", "text": ""},
+                             delta={"type": "text_delta", "text": '{"value":'},
+                             stop="max_tokens", sequence=step, output_tokens=32768)
+        assert step in (1, 3)
+        name = "work" if step == 1 else "final_result"
+        return _response(
+            block={"type": "tool_use", "name": name, "id": f"tool-{step}", "input": {}},
+            delta={"type": "input_json_delta", "partial_json": "{}" if step == 1 else '{"value":7}'},
+            stop="tool_use", sequence=step,
+        )
+
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **kwargs:
+                        httpx2.AsyncClient(transport=httpx2.MockTransport(handler), **kwargs))
+    binding = create_model_binding(
+        api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
+        api_key="synthetic", max_retries=0, model_settings={"max_tokens": 32768},
+    )
+    policy = _RecoverySessionPolicy()
+    async with _http_runtime(tmp_path / "run.sqlite", binding, work, policy,
+                             custom_finalization=False) as (runtime, state):
+        principal = runtime.default_principal
+        async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
+            task = Task.from_agent("probe.agent", runtime.agents.get())
+            run = await engine.with_definitions(task).start(TaskGraph("graph-cutoff", (
+                TaskNode("audit", task=task, input=AgentTaskInput("use work and answer"), output_type=Answer),
+            )), idempotency_key="one", principal=principal)
+            await run.wait(timeout_seconds=15)
+            assert len(requests) == 3
+            assert effects == ["work"]
+            assert requests[1]["max_tokens"] == 32768
+            assert [tool["name"] for tool in requests[2]["tools"]] == ["final_result"]
+            results = [block for message in requests[2]["messages"] for block in message["content"]
+                       if isinstance(block, dict) and block["type"] == "tool_result"]
+            assert len(results) == 1
+            assert results[0]["tool_use_id"] == "tool-1"
+            assert "saved receipt" in json.dumps(results[0])
+            if second_limit:
+                assert (await run.state()).node_states[0].error_code == "MODEL_RESPONSE_INVALID"
+            else:
+                output = await run.results(include_content=True)
+                assert output.items[0].output == {"value": 7}
+            execution_id = (await run.execution("audit")).execution_id
+            receipts = await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id)
+            assert len(receipts) == 1
