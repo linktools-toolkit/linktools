@@ -1613,6 +1613,7 @@ class RuntimeToolOperationBridge:
             decision,
             expected_status=ToolOperationStatus.COMPLETED,
             expected_payload=payload,
+            refresh_execution=record_update is not None,
         )
 
     async def fail(
@@ -1984,6 +1985,7 @@ class RuntimeToolOperationBridge:
         expected_status: ToolOperationStatus,
         expected_payload: StoredPayload,
         expected_error: "str | None" = None,
+        refresh_execution: bool = False,
     ) -> bool:
         async def readback() -> CommitObservation[Observed[ToolOperationRecord]]:
             for call_id, prior in tuple(self._effect_receipts.items()):
@@ -2020,6 +2022,10 @@ class RuntimeToolOperationBridge:
                         error=(None if expected_status is ToolOperationStatus.COMPLETED else
                                decode_tool_operation_failure(observed.error_code, observed.error_payload)),
                     ), readback=True, fixed_error_source=expected_status is ToolOperationStatus.FAILED)
+                if refresh_execution:
+                    assert self._read_execution is not None
+                    if await self._read_execution() is None:
+                        return CommitObservation(DurableCommitState.UNRESOLVED)
                 return CommitObservation(
                     DurableCommitState.COMMITTED,
                     value=receipt,

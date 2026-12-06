@@ -715,12 +715,30 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
         producer_generation: int,
         update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
+        observed: Observed[ExecutionRecord] | None = None,
     ) -> Observed[ExecutionRecord] | None:
         """Apply one matching tool's effects without reopening a closed producer fence."""
-        stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
-        if stored is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-        current = await self._decode(stored, ExecutionRecord)
+        _require_repository_tenant(tenant_id, self._tenant_id)
+        key = self.execution_record_key(execution_id)
+        current = stored = None
+        if observed is not None and observed.value.execution_id == execution_id:
+            projection = self._execution_content.projection(observed.value)
+            if projection is not None and (projection.key, projection.kind) == (key, "execution"):
+                # Tool admission can advance only the physical revision. The
+                # current row must still match the entire retained projection.
+                fresh = await transaction.get_record(key)
+                if fresh is None:
+                    raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+                if (fresh.storage_revision == observed.storage_revision
+                        and replace(projection, storage_revision=fresh.storage_revision) == fresh):
+                    current, stored = observed.value, fresh
+        exact_owner = current is not None
+        if current is None:
+            stored = await self._execution_owner_in_transaction(transaction, execution_id, tenant_id=tenant_id)
+            if stored is None:
+                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
+            current = await self._decode(stored, ExecutionRecord)
+        assert stored is not None
         if (current.status is not ExecutionStatus.STARTED
                 or current.recovery_state is ExecutionRecoveryState.HANDOFF
                 or producer_generation < 1 or current.producer_generation != producer_generation):
@@ -732,8 +750,19 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             current, recorded_data=data, revision=current.revision + 1,
             updated_at=await transaction.now(),
         )
-        candidate = await self._projected_content(stored, next_value, verified_native_previous=current)
+        if exact_owner:
+            envelope = decode_envelope(stored.data)
+            payload = envelope.value["payload"]
+            data = encode_envelope({**envelope.value, "payload": {**payload, "fields": {
+                **payload["fields"], "recorded_data": encode_domain(next_value.recorded_data),
+                "revision": next_value.revision, "updated_at": encode_domain(next_value.updated_at),
+            }}})
+            candidate = replace(stored, data=data, storage_revision=stored.storage_revision + 1)
+        else:
+            candidate = await self._projected_content(stored, next_value, verified_native_previous=current)
         await _replace_checked(transaction, candidate, stored.storage_revision)
+        if exact_owner:
+            self._execution_content.remember_projection(next_value, candidate)
         return Observed(next_value, candidate.storage_revision)
 
     async def list_recoverable_page(

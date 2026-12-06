@@ -11,7 +11,7 @@ import pytest
 
 from linktools.ai.core import Principal
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.execution import ExecutionStreamEvent, ExecutionTreeEvent, ExecutionView, TaskModelProjection
+from linktools.ai.execution import ExecutionDiscovered, ExecutionStreamEvent, ExecutionTreeEvent, ExecutionView, TaskModelProjection
 from linktools.ai.execution import tree as tree_module
 
 from .test_execution_root_observation import _History, _handle
@@ -184,8 +184,9 @@ async def test_capture_checks_cursors_at_read_start_not_after_a_concurrent_event
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("discovery", ["broker", "durable_index"])
+@pytest.mark.parametrize("topology", [False, True])
 async def test_child_admitted_after_capture_keeps_its_first_event(
-    monkeypatch: pytest.MonkeyPatch, discovery: str,
+    monkeypatch: pytest.MonkeyPatch, discovery: str, topology: bool,
 ) -> None:
     handle, reader, events, broker, active = _handle()
     reader.root = replace(reader.root, event_seq=0)
@@ -216,7 +217,7 @@ async def test_child_admitted_after_capture_keeps_its_first_event(
     monkeypatch.setattr(tree_module, "_DISCOVERY_BACKOFF_INITIAL", 0.01 if discovery == "durable_index" else 30)
     captured = await handle.capture_progress()
     assert [node.execution_id for node in captured.nodes] == ["execution"]
-    watch = handle.watch(cursor=captured.cursor)
+    watch = handle.watch_progress(cursor=captured.cursor) if topology else handle.watch(cursor=captured.cursor)
     pending = asyncio.create_task(anext(watch))
     try:
         await asyncio.wait_for(root_opened.wait(), 1)
@@ -224,9 +225,18 @@ async def test_child_admitted_after_capture_keeps_its_first_event(
         if discovery == "broker":
             broker.publish("execution", "child")
         await asyncio.wait_for(child_opened.wait(), 1)
-        assert not pending.done()
+        if topology:
+            notice = await asyncio.wait_for(pending, 1)
+            assert isinstance(notice, ExecutionDiscovered)
+            assert (notice.execution_id, notice.parent_execution_id, notice.depth, notice.cursor) == (
+                "child", "execution", 1, captured.cursor,
+            )
+            pending = asyncio.create_task(anext(watch))
+        else:
+            assert not pending.done()
         first_child_event.set()
         event = await asyncio.wait_for(pending, 1)
+        assert isinstance(event, ExecutionTreeEvent)
         assert (event.execution_id, event.depth, event.event.durable_seq) == ("child", 1, 1)
     finally:
         if not pending.done():
@@ -237,7 +247,8 @@ async def test_child_admitted_after_capture_keeps_its_first_event(
 
 
 @pytest.mark.asyncio
-async def test_watch_authorizes_a_child_discovered_as_parent_stream_ends() -> None:
+@pytest.mark.parametrize("topology", [False, True])
+async def test_watch_authorizes_a_child_discovered_as_parent_stream_ends(topology: bool) -> None:
     handle, reader, events, broker, active = _handle()
     reader.root = replace(reader.root, event_seq=0)
     reader.child = replace(reader.child, event_seq=0)
@@ -265,10 +276,43 @@ async def test_watch_authorizes_a_child_discovered_as_parent_stream_ends() -> No
     captured = await handle.capture_progress()
     assert [node.execution_id for node in captured.nodes] == ["execution"]
     observed = []
+    watch = handle.watch_progress(cursor=captured.cursor) if topology else handle.watch(cursor=captured.cursor)
     with pytest.raises(AIError) as caught:
-        async for event in handle.watch(cursor=captured.cursor):
+        async for event in watch:
             observed.append(event)
     assert caught.value.code is ErrorCode.AUTHORIZATION_DENIED
     assert denied_child
     assert not observed
+    assert not active and not broker._subscriptions
+
+
+@pytest.mark.asyncio
+async def test_progress_watch_announces_zero_event_child_found_at_final_discovery() -> None:
+    handle, reader, events, broker, active = _handle()
+    reader.root = replace(reader.root, event_seq=0)
+    reader.child = replace(reader.child, event_seq=0)
+    admitted = False
+
+    async def children(execution_id: str, *, principal: Principal) -> tuple[ExecutionView, ...]:
+        return (reader.child,) if execution_id == "execution" and admitted else ()
+
+    async def stream(
+        execution_id: str, *, principal: Principal, after_event_seq: int = 0,
+    ) -> AsyncIterator[ExecutionStreamEvent]:
+        nonlocal admitted
+        await reader.inspect(execution_id, principal=principal)
+        if execution_id == "execution":
+            admitted = True
+        for event in ():
+            yield event
+
+    reader.list_children = children
+    events.stream = stream
+    captured = await handle.capture_progress()
+    observed = [item async for item in handle.watch_progress(cursor=captured.cursor)]
+    assert observed == [ExecutionDiscovered("child", "execution", reader.child.agent_id,
+                                            reader.child.parent_invocation_id, 1, captured.cursor)]
+    recaptured = await handle.capture_progress()
+    assert [node.execution_id for node in recaptured.nodes] == ["execution", "child"]
+    assert [item async for item in handle.watch_progress(cursor=recaptured.cursor)] == []
     assert not active and not broker._subscriptions

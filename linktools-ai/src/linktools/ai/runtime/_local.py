@@ -5995,6 +5995,22 @@ class LocalExecutionBackend:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
             tool_repository = self._tool_operations
             pending_tools = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
+
+            async def read_recording_execution() -> "Observed[ExecutionRecord] | None":
+                repository = self._execution.executions
+                if owner is None:
+                    return await repository.get_observed(execution_id, tenant_id=self._tenant_id)
+                async with owner.boundary:
+                    confirmed = await repository.get_observed(execution_id, tenant_id=self._tenant_id)
+                    if confirmed is not None and (
+                        confirmed.value.producer_generation == producer_generation
+                        and confirmed.value.producer_claim_id == current.producer_claim_id
+                    ):
+                        owner.observed = confirmed
+                        session = None if owner.attempt is None else owner.attempt.session
+                        owner.attempt = _InitialAttemptCapture(confirmed.value, session)
+                    return confirmed
+
             tool_operations = (
                 RuntimeToolOperationBridge(
                     tool_repository,
@@ -6017,9 +6033,7 @@ class LocalExecutionBackend:
                     require_active=lambda: self.require_tool_authority(execution_id, agent_run_id),
                     require_fresh_control=lambda: self.require_tool_authority(execution_id, agent_run_id, authoritative=True),
                     recording=binding.recording,
-                    read_execution=(None if binding.recording is None else lambda: self._execution.executions.get_observed(
-                        execution_id, tenant_id=self._tenant_id,
-                    )),
+                    read_execution=None if binding.recording is None else read_recording_execution,
                 )
                 if tool_repository is not None
                 else None

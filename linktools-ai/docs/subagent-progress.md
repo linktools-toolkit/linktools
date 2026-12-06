@@ -1,6 +1,6 @@
 # Native Agent progress and recorded tool data
 
-Status: #387 draft. Lifecycle capture and first shared-store recording path exist, including native delegation. Cross-store effect recovery, graph-consumer admission, and opt-in live progress are remaining design scope, not shipping claims.
+Status: #387 draft. Lifecycle capture, opt-in descendant discovery, native delegation, and shared-store recording for TaskGraph-owned Agents are implemented. Active-operation reseeding, cross-store effect recovery and graph-consumer admission remain design scope.
 
 ## Ownership
 
@@ -57,7 +57,7 @@ Bind recording on the resolved Agent execution, not in the delegation adapter. T
 
 ## 5. Live progress and reconnect
 
-Keep current `watch()` and `wait()` behavior. `Execution.capture_progress()` already exposes authorized execution views and a content-free resume cursor over per-execution positions, not a global snapshot or an activity list. Build an opt-in presentation path over existing observation. Durable parent/child/invocation lineage is authoritative; broker notifications only wake discovery. A newly admitted child can appear before its first source event: reauthorize it, deliver the topology notice ahead of its first event including during final discovery, and do not increment the child's position to create the notice. Do not add a topology/event table or change existing default event shapes.
+Keep current `watch()` and `wait()` behavior. Pair `Execution.capture_progress()` with the opt-in `Execution.watch_progress(cursor=capture.cursor)`. Capture exposes authorized execution views and per-execution source positions, not a global snapshot or an activity list. Progress yields ordinary content-free tree events and `ExecutionDiscovered` notices; a notice never moves the source cursor. Durable parent/child/invocation lineage is authoritative; broker notifications only wake discovery. A newly admitted child can appear before its first source event: reauthorize it, deliver the topology notice ahead of its first event including during final discovery, and do not increment the child's position to create the notice. Do not add a topology/event table or change existing default event shapes.
 
 For initial load or invalid cursor, replace the client baseline with authorized lifecycle and active operations, then follow incrementally. Reuse the model request projection (execution/run/request; provider attempt separate), and the authorized history/Step source for active tools. The blocked-tool test proves the live start may have no durable execution-event sequence even when history reports it as started; the later event tail can deliver both start and finish. Reconcile by exact tool-operation identity or recorded provenance, not name or time. Do not mistake a provider retry for a new logical model request, duplicate a tool, keep an unmatched start running after terminal state, or silently report empty when retention, ambiguity or a bounded read prevents a reliable baseline. Do not add a synchronous tool-event flush. A client with a valid retained baseline resumes without making a cold scan; a slow/disconnected viewer cannot delay cancel or settlement. Safe progress uses identity, status and timing, not raw content or tool previews. Preserve root, tenant and per-child authorization on capture and resume.
 

@@ -4,6 +4,7 @@
 
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -18,13 +19,17 @@ from linktools.ai.core import ExecutionStatus, JsonValue
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
+from linktools.ai.persistence.contracts import ExecutionCancelRequestCommit
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.spec import AgentRecordRef
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel
+from .test_execution_recorded_data import _configured
 
 
-async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str]]:
+async def _run_recording(
+    tmp_path: Path, scenario: str, *, effect_policy: Literal["none", "non_replay_safe"] = "none",
+) -> dict[str, Counter[str]]:
     namespace = "native-agent-recording"
     saved: list[str] = []
     save_execution_ids: set[str] = set()
@@ -38,6 +43,8 @@ async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str
             verb = statement.split(maxsplit=1)[0].upper()
             if verb in {"SELECT", "INSERT", "UPDATE", "DELETE"}:
                 sql[phase][verb] += 1
+                if verb == "SELECT" and "WITH content_owners AS" in statement:
+                    sql[phase]["content_prefetch"] += 1
 
     async def save(ctx: AgentContext[None], name: str) -> dict[str, str]:
         save_execution_ids.add(ctx.execution_id)
@@ -96,7 +103,7 @@ async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str
         features.capability(StepPersistence(store=native, capture_frontier=True), scope="runtime")
         features.model("parent", _Models(_UsageFunctionModel(parent)))
         features.model("child", _Models(_UsageFunctionModel(child)))
-        features.tool(save, effect_policy="none")
+        features.tool(save, effect_policy=effect_policy)
         features.record(AgentRecordRule(
             id="saved-refs",
             schema={"type": "array", "items": {"type": "string"}},
@@ -113,6 +120,7 @@ async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str
             "unconfigured": {},
             "unmatched": {"unused": AgentRecordRef("unused-rule")},
             "single": {"refs": AgentRecordRef("saved-refs")},
+            "filtered": {"refs": AgentRecordRef("saved-refs", return_on=("failed",))},
         }.get(scenario, {
             "refs": AgentRecordRef("saved-refs"),
             "failure_count": AgentRecordRef("saved-count", return_on=("failed",)),
@@ -147,21 +155,25 @@ async def _run_recording(tmp_path: Path, scenario: str) -> dict[str, Counter[str
                     assert "data" not in receipt
                 else:
                     assert receipt["data"] == {"unused": 0}
-                assert not await persistence.checkpoint.tools.list_by_execution(
+                operations = await persistence.checkpoint.tools.list_by_execution(
                     child_view.execution_id, tenant_id="default",
                 )
+                assert len(operations) == (0 if effect_policy == "none" else 2)
             else:
                 assert isinstance(recorded_while_running, dict)
                 assert sorted(recorded_while_running["refs"]) == ["bar", "foo"]
-                if scenario != "single":
+                if scenario not in {"single", "filtered"}:
                     assert recorded_while_running["failure_count"] == 2
-                data = receipt["data"]
-                assert isinstance(data, dict)
-                assert sorted(data["refs"]) == ["bar", "foo"]
-                if scenario == "failure":
-                    assert data["failure_count"] == 2
+                if scenario == "filtered":
+                    assert "data" not in receipt
                 else:
-                    assert "failure_count" not in data
+                    data = receipt["data"]
+                    assert isinstance(data, dict)
+                    assert sorted(data["refs"]) == ["bar", "foo"]
+                    if scenario == "failure":
+                        assert data["failure_count"] == 2
+                    else:
+                        assert "failure_count" not in data
         return sql
     finally:
         await engine.dispose()
@@ -173,12 +185,51 @@ async def test_failed_delegation_reports_data_durably_captured_before_terminatio
 
 
 @pytest.mark.asyncio
-async def test_recording_sql_does_not_scale_with_slot_count(tmp_path: Path, record_property) -> None:
+@pytest.mark.parametrize("effect_policy", ("none", "non_replay_safe"))
+async def test_recording_sql_does_not_scale_with_slot_count(
+    tmp_path: Path, record_property, effect_policy: Literal["none", "non_replay_safe"],
+) -> None:
     results = {
-        name: await _run_recording(tmp_path / name, name)
-        for name in ("unconfigured", "unmatched", "single", "success")
+        name: await _run_recording(tmp_path / name, name, effect_policy=effect_policy)
+        for name in ("unconfigured", "unmatched", "single", "success", "filtered")
     }
     record_property("recording_sql_statements", repr(results))
     assert all(counts for run in results.values() for counts in run.values())
     assert results["unconfigured"]["tools"] == results["unmatched"]["tools"]
     assert results["single"] == results["success"]
+    assert results["single"]["tools"]["content_prefetch"] == 0
+    assert results["filtered"]["tools"] == results["single"]["tools"]
+    assert results["filtered"]["handoff"] == results["unconfigured"]["handoff"]
+
+
+
+@pytest.mark.asyncio
+async def test_stale_recording_observation_does_not_overwrite_or_reopen_current_owner(tmp_path: Path) -> None:
+    storage = PersistenceStorage.sqlite(tmp_path / "observed-recording.db")
+    async with Persistence.open("observed-recording", storage=storage, tenant_id="tenant") as state:
+        executions = state.execution.executions
+        await executions.create_execution(_configured())
+        first = await executions.get_observed("execution", tenant_id="tenant")
+        assert first is not None
+
+        async def record(ref: str):
+            def update(data):
+                return {"refs": [*data["refs"], ref] if data is not None else [ref],
+                        "count": data["count"] + 1 if data is not None else 1}
+
+            return await executions.state_store.mutate(lambda transaction: executions.update_recorded_data_in_transaction(
+                transaction, "execution", tenant_id="tenant", producer_generation=1, update=update, observed=first,
+            ))
+
+        second = await record("first")
+        assert second is not None and second.value.recorded_data == {"refs": ["first"], "count": 1}
+        third = await record("next")
+        assert third is not None and third.value.recorded_data == {"refs": ["first", "next"], "count": 2}
+
+        await executions.request_cancel(ExecutionCancelRequestCommit(
+            "execution", third.value.revision, third.value.event_seq, "cancel", third.value.updated_at,
+        ))
+        assert await record("too-late") is None
+        current = await executions.get("execution", tenant_id="tenant")
+        assert current is not None and current.status is ExecutionStatus.CANCELLING
+        assert current.recorded_data == third.value.recorded_data

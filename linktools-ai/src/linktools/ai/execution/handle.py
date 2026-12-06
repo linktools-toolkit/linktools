@@ -17,6 +17,7 @@ from ..core.defaults import DEFAULTS
 from ..core import BudgetUsage, RunBudget, JsonValue, Page, Principal, ThinkingValue
 from ..errors import AIError, ErrorCode, ObservationError
 from .stream import SharedStreamEvent
+from ._tree_ready import ExecutionDiscovered, ExecutionTopologyReady
 from ..observe import WaitResult
 from ._observation import _ExecutionModelObservation
 from .projection import ModelProgress
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
     from ..observe.stream import ObservationSession
 
 AppT = TypeVar("AppT")
+TreeItemT = TypeVar("TreeItemT", bound=ExecutionTreeEvent | ExecutionDiscovered)
 
 
 class ExecutionTreeWatcher(Protocol):
@@ -73,7 +75,7 @@ class ExecutionBinding:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionProgressCapture:
-    """Content-free execution tree and starting cursor for the default watch."""
+    """Content-free execution tree and starting cursor for execution watches."""
 
     nodes: tuple[ExecutionView, ...]
     cursor: str
@@ -263,6 +265,20 @@ class Execution(Generic[AppT]):
             register=self._binding.register_observation, release=self._binding.release_observation,
         )
 
+    def watch_progress(self, *, cursor: str | None = None) -> AsyncIterator[ExecutionTreeEvent | ExecutionDiscovered]:
+        """Watch content-free events and authorized descendant discovery.
+
+        Pair with capture_progress() to obtain the starting nodes. Discovery
+        does not move the event cursor and can repeat when resuming, so key
+        nodes by execution_id.
+        """
+        return owned_watch(
+            self._watch_prepared(cursor, False, ExecutionTopologyReady()),
+            scope="execution", resource_id=self.execution_id, cursor=cursor,
+            finalizing=asyncio.Event(),
+            register=self._binding.register_observation, release=self._binding.release_observation,
+        )
+
     def _watch_models(
         self, cursor: str | None, include_content: bool, ready: asyncio.Event | None,
         finalizing: asyncio.Event | None = None, *, include_output_preview: bool = False,
@@ -298,15 +314,18 @@ class Execution(Generic[AppT]):
         return self._watch_with_cursor(stream, sequences, include_content, cursor)
 
     async def _watch_with_cursor(
-        self, stream: AsyncIterator[ExecutionTreeEvent],
+        self, stream: AsyncIterator[TreeItemT],
         after_event_seqs: Mapping[str, int] | None, include_content: bool,
         cursor: str | None,
-    ) -> AsyncIterator[ExecutionTreeEvent]:
+    ) -> AsyncIterator[TreeItemT]:
         sequences = dict(after_event_seqs or {})
         previews = get_preview_positions(after_event_seqs)
         last_cursor = cursor
         try:
             async for event in stream:
+                if isinstance(event, ExecutionDiscovered):
+                    yield replace(event, cursor=last_cursor)
+                    continue
                 durable_seq = event.event.durable_seq
                 if durable_seq is not None:
                     previous = sequences.get(event.execution_id, 0)

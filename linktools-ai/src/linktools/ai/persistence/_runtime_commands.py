@@ -3629,7 +3629,7 @@ class StateCommands:
                     recorded = await self._execution.update_recorded_data_in_transaction(
                         group.transaction(self._execution.state_store), execution.value.execution_id,
                         tenant_id=tenant_id, producer_generation=execution.value.producer_generation,
-                        update=record_update,
+                        update=record_update, observed=execution,
                     )
                     if after_complete is not None:
                         await after_complete(transaction)
