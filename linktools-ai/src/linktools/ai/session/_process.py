@@ -64,7 +64,7 @@ class ToolProcessItem:
             started_at=start if isinstance(start, str) else None,
             tool_delivery=delivery if isinstance(delivery, str) else None,
             delegate_result=delegate_result_summary(row.get("delegate_result"))
-            if status == "SUCCEEDED" and name == "delegate_task" else None,
+            if status in {"SUCCEEDED", "FAILED"} and name == "delegate_task" else None,
         )
 
 

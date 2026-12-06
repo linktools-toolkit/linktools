@@ -489,7 +489,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 assert failed_child.status is ExecutionStatus.FAILED and failed_child.output is None
                 [failed_invocation] = project_calls
                 assert failed_invocation.stop_reason == (
-                    "model_request_limit" if project_failure == "model-request-limit" else None
+                    {"model-request-limit": "model_request_limit",
+                     "duplicate-dispatch": "duplicate_dispatch"}.get(project_failure)
                 )
         if trace:
             child_trace = await runtime.history.trace(child_id, principal=runtime.default_principal)

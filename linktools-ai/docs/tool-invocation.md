@@ -95,4 +95,12 @@ parent receipt from the same terminal child; an already committed parent
 receipt is replayed without rerunning the projection. An unavailable projection
 leaves the original successful result unchanged. Neither field changes
 execution lifecycle, authorization, or retries. Failed child receipt
-enrichment continues to use the failure projection.
+enrichment uses the existing `RuntimeFeatures.subagent_failure_projection`.
+It receives the child error code and any available machine-readable stop
+reason. Neither value gates partial delivery. If the host supplies a frozen
+requested count and confirms `0 < delivered < requested`, the SDK adds
+`delivery_status: "PARTIAL_SUCCESS"` to the failure receipt alongside the
+original error code and confirmed facts. Child and tool lifecycle remain
+failed, no failed output is passed to the success schema, and no effect is
+retried. Cancellation, uncertain writes, and results without confirmed mixed
+coverage do not get a partial-success code.

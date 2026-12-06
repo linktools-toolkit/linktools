@@ -1688,8 +1688,8 @@ class StepExecutionHistoryReader:
             value[3] = "SUCCEEDED" if event.event_type == "TOOL_CALL_SUCCEEDED" else "FAILED"
             if value[3] == "SUCCEEDED":
                 value[5] = event.metadata.get(TOOL_DELIVERY_METADATA_KEY)
-                if event.tool_name == "delegate_task":
-                    value[6] = delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))
+            if value[3] in {"SUCCEEDED", "FAILED"} and event.tool_name == "delegate_task":
+                value[6] = delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))
 
         return {
             call_id: (
@@ -1978,7 +1978,8 @@ class StepExecutionHistoryReader:
                             tool_delivery=(metadata[5] if metadata is not None
                                            and status == "SUCCEEDED" and value.item_kind == "tool_result" else None),
                             delegate_result=(metadata[6] if metadata is not None
-                                             and status == "SUCCEEDED" and value.item_kind == "tool_result" else None),
+                                             and status in {"SUCCEEDED", "FAILED"}
+                                             and value.item_kind == "tool_result" else None),
                         ),
                         source.record.execution_id,
                         source.agent_run_seq,
@@ -2584,7 +2585,7 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
     }
     if event.event_type == "TOOL_CALL_SUCCEEDED" and (delivery := event.metadata.get(TOOL_DELIVERY_METADATA_KEY)) is not None:
         payload["tool_delivery"] = delivery
-    if (event.event_type == "TOOL_CALL_SUCCEEDED" and event.tool_name == "delegate_task"
+    if (event.event_type in {"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"} and event.tool_name == "delegate_task"
             and (delegate_result := delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))) is not None):
         payload["delegate_result"] = delegate_result
     if event.event_type == "TOOL_CALL_FAILED" and tool_error_code is not None:

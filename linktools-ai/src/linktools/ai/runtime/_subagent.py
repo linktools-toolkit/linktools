@@ -27,6 +27,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..inputs import stored_user_input_view
 from ..model import normalize_input_files
+from ..model.messages import PARTIAL_SUCCESS, delegate_result_summary
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.turns import SessionTurnKey, SqlSessionTurns
 from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
@@ -34,7 +35,6 @@ from ..spec import RepositoryInstructions, SubagentRef
 from ._execution import DefaultExecutionService
 from ._handoff import execution_handoff_scope
 from ._native_subagent import NativeSubagentAdmission
-from ._output_limit import MODEL_OUTPUT_RETRY_LIMIT
 from ._tool_boundary import _ClaimedLeaf
 from ..execution import CancelExecutionRequest, ExecutionRecord, ExecutionRequest, ExecutionResult
 
@@ -536,24 +536,36 @@ class SubagentDispatcher:
                 details["error_code"] = result.error_code
             error = AIError(ErrorCode.TOOL_EXECUTION_FAILED, safe_details=details)
             if result.status is ExecutionStatus.FAILED and self._failure_projection is not None:
-                reason = None
-                if result.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value:
-                    if (result.safe_error_details.get("dimension") == "model_requests"
-                            and result.safe_error_details.get("reason") == "limit_exceeded"):
-                        reason = "model_request_limit"
-                elif (result.error_code == ErrorCode.MODEL_RESPONSE_INVALID.value
-                      and result.safe_error_details.get("phase") == "model_response"
-                      and result.safe_error_details.get("stop_reason") == MODEL_OUTPUT_RETRY_LIMIT):
-                    reason = MODEL_OUTPUT_RETRY_LIMIT
+                cause = result.safe_error_details.get("stop_reason", result.safe_error_details.get("reason"))
+                reason = cause if isinstance(cause, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,95}", cause) else None
+                if (result.error_code == ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
+                        and result.safe_error_details.get("dimension") == "model_requests"
+                        and reason == "limit_exceeded"):
+                    reason = "model_request_limit"
                 try:
                     supplement = await self._failure_projection(SubagentFailure(
-                        principal, parent_execution_id, invocation_id, result.execution_id, stop_reason=reason,
+                        principal, parent_execution_id, invocation_id, result.execution_id,
+                        stop_reason=reason, error_code=result.error_code,
                     ))
+                    partial_delivery = False
+                    if isinstance(supplement, dict):
+                        supplement = dict(supplement)
+                        supplement.pop("delivery_status", None)
+                        summary = delegate_result_summary({**supplement, "delivery_status": PARTIAL_SUCCESS})
+                        partial_delivery = summary is not None and summary.get("delivery_status") == PARTIAL_SUCCESS
+                        if partial_delivery:
+                            supplement["delivery_status"] = PARTIAL_SUCCESS
+                            supplement["error_code"] = result.error_code or error.code.value
+                            if reason is not None:
+                                supplement["stop_reason"] = reason
+                            else:
+                                supplement.pop("stop_reason", None)
                     if supplement:
                         projected = ToolCallFailed(
                             SubagentCapability.format_failure(
                                 error, subagent_id=agent_id,
                                 supplement=supplement if isinstance(supplement, str) else None,
+                                partial_delivery=partial_delivery,
                             ),
                             details=supplement if isinstance(supplement, dict) else None,
                         )

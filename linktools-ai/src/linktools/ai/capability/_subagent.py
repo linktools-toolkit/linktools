@@ -5,7 +5,7 @@
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, NotRequired, Protocol, TypedDict
+from typing import NotRequired, Protocol, TypedDict
 
 from pydantic import JsonValue as PydanticJsonValue
 from pydantic_ai.capabilities import AbstractCapability
@@ -42,15 +42,16 @@ class SubagentDelegate(Protocol):
 class SubagentFailure:
     """The exact authorized invocation whose child has failed.
 
-    A stop reason identifies a known exhausted SDK budget, not the success of
-    any work performed before that stop. None means no such cause was proven.
+    The error code and optional stop reason explain why the child stopped.
+    Neither establishes whether its work was delivered.
     """
 
     principal: Principal
     parent_execution_id: str
     invocation_id: str
     child_execution_id: str
-    stop_reason: Literal["model_request_limit", "model_output_retry_limit"] | None = None
+    stop_reason: str | None = None
+    error_code: str | None = None
 
 
 class SubagentFailureProjection(Protocol):
@@ -59,8 +60,10 @@ class SubagentFailureProjection(Protocol):
     async def __call__(self, failure: SubagentFailure, /) -> str | dict[str, JsonValue] | None:
         """Return short text, confirmed JSON object fields, or None.
 
-        JSON fields are added to the failed receipt alongside the reserved
-        `error` field. Provide only model-safe facts, no credentials, signed URLs
+        JSON fields are added alongside the reserved `error` field. Include
+        `delivery` with the frozen requested count and confirmed delivered
+        count for mixed delivery. The SDK sets `delivery_status`; do not set it
+        yourself. Provide only model-safe facts, no credentials, signed URLs
         or raw diagnostics. Structured details are limited to 64 KiB of JSON.
         """
         ...
@@ -352,6 +355,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     @classmethod
     def format_failure(
         cls, error: AIError, *, subagent_id: str | None, supplement: str | None = None,
+        partial_delivery: bool = False,
     ) -> str:
         def diagnostic_value(value: object) -> str | None:
             if not isinstance(value, str) or not value:
@@ -387,10 +391,13 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             if isinstance(value, int) and not isinstance(value, bool) and 0 < value < 2 ** 63:
                 projected[key] = value
         description = "was cancelled" if cancelled else f"failed with {code}"
-        message = f"{subject} {description} and produced no result."
+        message = (f"{subject} {description} after delivering part of the requested work."
+                   if partial_delivery else f"{subject} {description} and produced no result.")
         if projected:
             message += " Details: " + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + "."
-        message += (" Do not infer findings or claim completion from this missing result. "
+        message += (" Use only the confirmed results. Do not claim the remaining work was completed."
+                    if partial_delivery else
+                    " Do not infer findings or claim completion from this missing result. "
                     "If the task depends on this work, resolve or report the failure.")
         if not cancelled and supplement and supplement.isprintable() and "://" not in supplement:
             confirmed = f" Confirmed before failure: {supplement}"
