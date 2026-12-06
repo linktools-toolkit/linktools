@@ -150,16 +150,19 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             _ctx: PydanticRunContext[AgentContext[object]],
             id: str,
             path: str | None = None,
-        ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load skill instructions or a resource. Do not reload preloaded instructions.
+        ) -> ToolReturn[dict[str, str | bool | list[str]]]:
+            """Load skill instructions or a resource. Show available resources without repeating preloaded instructions.
 
             Args:
                 id: Skill ID, not its display name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
-                path: Optional, defaults to omitted (show instructions and the resource list).
+                path: Optional, defaults to omitted (show the resource list and any instructions not already preloaded).
                     To read a resource, copy its exact skill-relative path from the resources list.
                     Do not paste the location or prefix the path with it.
             """
             try:
+                if path is None and (definition := self._preload_skills.get(id)) is not None:
+                    resources = await self._load_root(definition, include_instructions=False)
+                    return ToolReturn(return_value={**resources, "preloaded": True})
                 result, receipt = await self._read_skill(id, path)
                 return ToolReturn(return_value=result, metadata={SKILL_READ_METADATA_KEY: receipt.to_payload()})
             except AIError as error:
@@ -352,18 +355,21 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     async def _load_root(
         self,
         definition: SkillDefinition,
+        *,
+        include_instructions: bool = True,
     ) -> "dict[str, str | list[str]]":
         result: dict[str, str | list[str]] = {
             "id": definition.id,
             "description": _skill_description(definition.spec),
-            "instructions": definition.model_content,
             "resources": [],
         }
+        if include_instructions:
+            result["instructions"] = definition.model_content
         source_ref = definition.source_ref
         if source_ref is None:
             return result
-        source = self._sources.resolve(source_ref.source_id)
-        if source_ref.declaration is not None:
+        if include_instructions and source_ref.declaration is not None:
+            source = self._sources.resolve(source_ref.source_id)
             data = await source.read(source_ref, source_ref.declaration.path)
             source_ref.declaration.asset.verify_content(data)
             try:
@@ -381,9 +387,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 result["resource_status"] = "unavailable"
                 return result
             source_ref = current.source_ref
-            source = self._sources.resolve(source_ref.source_id)
             result["resource_status"] = "current"
-        view = await source.inspect(source_ref)
+        view = await self._sources.resolve(source_ref.source_id).inspect(source_ref)
         _validate_view(view)
         if self._resource_paths is not None:
             native_path = self._resource_paths.get(definition.id)
