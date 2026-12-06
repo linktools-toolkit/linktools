@@ -17,8 +17,9 @@ from .test_official_runtime_recovery import _RecoverySessionPolicy
 from .test_output_limit_correction import Answer, _http_runtime
 
 
+@pytest.mark.parametrize("partial_text", [False, True], ids=["thinking-only", "thinking-plus-text"])
 @pytest.mark.asyncio
-async def test_correction_retains_reasoning_and_tool_receipt(monkeypatch, tmp_path):
+async def test_correction_retains_reasoning_and_tool_receipt(monkeypatch, tmp_path, partial_text):
     requests = []
     effects = []
     reasoning = ["Inspect the fixture.", "Use the recorded result.", "Produce the answer."]
@@ -38,6 +39,7 @@ async def test_correction_retains_reasoning_and_tool_receipt(monkeypatch, tmp_pa
         assistant = [m for m in body["messages"] if m["role"] == "assistant"]
         assert [m.get("reasoning_content") for m in assistant] == reasoning[:index]
         if index == 2:
+            assert assistant[-1]["content"] == ('{"value":' if partial_text else "")
             assert tools == ["final_result"]
             assert prompt in json.dumps(body["messages"])
             results = [m for m in body["messages"] if m["role"] == "tool"]
@@ -46,7 +48,7 @@ async def test_correction_retains_reasoning_and_tool_receipt(monkeypatch, tmp_pa
             assert "work" in tools
             assert prompt not in json.dumps(body["messages"])
         if index == 1:
-            payload, stop = {"content": '{"value":'}, "length"
+            payload, stop = ({"content": '{"value":'} if partial_text else {}), "length"
         else:
             name, arguments = ("work", "{}") if index == 0 else ("final_result", '{"value":7}')
             payload, stop = {"tool_calls": [{"index": 0, "id": f"call-{index}", "type": "function",
