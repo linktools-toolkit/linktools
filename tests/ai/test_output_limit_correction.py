@@ -43,7 +43,7 @@ class _FinalizeAnswer(AbstractCapability):
 @asynccontextmanager
 async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
                         model_output_retries=None, output_retries=None,
-                        retry_reasons=(), output_capability=None):
+                        retry_prompts=None, output_capability=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
     async with engine.connect() as connection:
         mode = (await connection.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one()
@@ -52,8 +52,8 @@ async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
     execution_defaults = {"retain_history": True, "checkpoints": True}
     if model_output_retries is not None:
         execution_defaults["model_output_retries"] = model_output_retries
-    if retry_reasons:
-        execution_defaults["model_output_retry_reasons"] = list(retry_reasons)
+    if retry_prompts is not None:
+        execution_defaults["model_output_retry_prompts"] = retry_prompts
     group = RuntimeFeatures("graph-cutoff", defaults={"execution": execution_defaults})
     group.capability(TraceCapability(), scope="runtime")
     if custom_finalization:

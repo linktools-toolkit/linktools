@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 
 from pydantic_ai import CallToolsNode, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability
@@ -20,6 +21,10 @@ from ..core import JsonValue
 from ..core.defaults import DEFAULTS
 from ..errors import AIError, ErrorCode
 from ..model.messages import OUTPUT_LIMIT_CORRECTION_METADATA_KEY
+
+
+MODEL_OUTPUT_LIMIT_REASON = "output_token_limit_exceeded"
+_DEFAULT_LIMIT_PROMPT = "The response exceeded its output limit. Return a complete concise answer."
 
 
 def _correction(
@@ -39,17 +44,22 @@ def _last_request(messages: Sequence[ModelMessage]) -> ModelRequest | None:
 @dataclass(frozen=True, slots=True)
 class ModelOutputRetryPolicy:
     retries: int = DEFAULTS["execution"]["model_output_retries"]
-    reasons: frozenset[str] = frozenset()
+    prompts: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     @classmethod
     def from_defaults(cls, defaults: Mapping[str, JsonValue]) -> ModelOutputRetryPolicy:
         retries = defaults.get("model_output_retries", DEFAULTS["execution"]["model_output_retries"])
         if type(retries) is not int or retries < 0:
             raise ValueError("execution.model_output_retries must be a non-negative integer")
-        reasons = defaults.get("model_output_retry_reasons", [])
-        if not isinstance(reasons, list) or any(not isinstance(reason, str) or not reason for reason in reasons):
-            raise ValueError("execution.model_output_retry_reasons must be a list of non-empty strings")
-        return cls(retries, frozenset(reasons))
+        prompts = defaults.get("model_output_retry_prompts", {})
+        if not isinstance(prompts, dict):
+            raise ValueError("execution.model_output_retry_prompts must map reason codes to non-empty prompts")
+        configured: dict[str, str] = {}
+        for reason, prompt in prompts.items():
+            if not reason.strip() or not isinstance(prompt, str) or not prompt.strip():
+                raise ValueError("execution.model_output_retry_prompts must map reason codes to non-empty prompts")
+            configured[reason] = prompt
+        return cls(retries, MappingProxyType(configured))
 
 
 class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
@@ -112,13 +122,13 @@ class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
                 or any(not isinstance(part, (TextPart, ThinkingPart)) for part in response.parts)):
             raise error
         if isinstance(error, OutputTokenLimitExceeded) and response.finish_reason == "length":
-            reason = "output_token_limit_exceeded"
-            correction = "The response exceeded its output limit. Return a complete concise answer"
+            reason = MODEL_OUTPUT_LIMIT_REASON
+            correction = self._policy.prompts.get(reason, _DEFAULT_LIMIT_PROMPT)
         elif (isinstance(error, AIError) and error.code is ErrorCode.MODEL_RESPONSE_INVALID
               and error.safe_details.get("phase") == "model_response"
               and isinstance(reason := error.safe_details.get("reason"), str)
-              and reason in self._policy.reasons):
-            correction = "The response could not be used. Return a complete valid answer"
+              and reason in self._policy.prompts):
+            correction = self._policy.prompts[reason]
         else:
             raise error
         if sum(_correction(message, ctx.deps.execution_id) is not None
@@ -126,7 +136,7 @@ class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
             raise error
         return ModelRequestNode(ModelRequest(
             parts=[RetryFeedbackPart(
-                content=f"{correction} using the results already collected; do not repeat completed tools.",
+                content=f"{correction}\nUse the results already collected; do not repeat completed tools.",
                 retry=RetryInfo(cause="validation_error"),
             )],
             metadata={OUTPUT_LIMIT_CORRECTION_METADATA_KEY: {

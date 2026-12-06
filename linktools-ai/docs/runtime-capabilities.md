@@ -317,13 +317,33 @@ require native checkpoints and never replay tools or resend a request with
 unknown delivery. This option neither enables checkpoints nor changes
 `agent.output_retries` (normal output validation).
 
-An application can add reason codes via `execution.model_output_retry_reasons`
-(a list of strings). An output capability must explicitly raise
+Use `execution.model_output_retry_prompts` to map reason codes to
+host-authored prompts. For example, this overrides the built-in cutoff prompt:
+
+```python
+defaults = {
+    "execution": {
+        "checkpoints": True,
+        "model_output_retries": 1,
+        "model_output_retry_prompts": {
+            "output_token_limit_exceeded": (
+                "Return only the final result in the required format. "
+                "State each finding once and stop when the result is complete."
+            ),
+        },
+    },
+}
+```
+
+An application can add a reason by configuring its prompt and raising
 `AIError(ErrorCode.MODEL_RESPONSE_INVALID, safe_details={"phase": "model_response", "reason": ...})`
-while handling a completed text/thinking response. The SDK records the reason
-on the corrective request, shares the same retry budget, and never uses the
-error body as a prompt. Transport errors, refusals, and responses containing
-tool calls are not eligible.
+from an output capability handling a completed text/thinking response. The SDK
+injects the selected prompt only on a corrective request, saves it with the
+checkpointed request, and does not forward the error body. A terminal cutoff
+reports `safe_error_details["reason"] == "output_token_limit_exceeded"`.
+Transport failures, refusals, and tool-call responses are not eligible for
+correction. A cutoff is not itself proof of repetitive output.
+
 An optional `stream.output_preview_field` selects a top-level string from structured
 output for live display; it does not change output validation or the stored
 Agent binding. Omit it to disable structured previews.

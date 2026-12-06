@@ -36,6 +36,7 @@ from pydantic_ai.capabilities import (
 from pydantic_ai.exceptions import (
     ConcurrencyLimitExceeded,
     ContentFilterError,
+    OutputTokenLimitExceeded,
     RunCancelled,
     UnexpectedModelBehavior,
     UserError,
@@ -134,7 +135,7 @@ from ..inputs import CanonicalUserInput
 from ..observe.journal import ModelRequestJournal
 from pydantic_ai_harness.memory import MemoryStore
 from ._metric_capability import ModelObservationCapability
-from ._output_limit import ModelOutputRetryPolicy, OutputLimitCorrection
+from ._output_limit import MODEL_OUTPUT_LIMIT_REASON, ModelOutputRetryPolicy, OutputLimitCorrection
 from ..capability.planning import PlanningStore
 from ._harness import (
     BindReferencedInputOrigins, ReinjectRuntimeSystemPrompt, SummaryProviderModel,
@@ -2047,6 +2048,13 @@ def _execution_error(
     usage_limits: UsageLimits,
     run_usage: RunUsage,
 ) -> AIError:
+    if isinstance(error, OutputTokenLimitExceeded):
+        return AIError(
+            ErrorCode.MODEL_RESPONSE_INVALID,
+            retryable=False,
+            safe_details={"phase": "model_response", "reason": MODEL_OUTPUT_LIMIT_REASON},
+            diagnostics=ErrorDiagnostics.from_exception(error),
+        )
     output_error = output_validation_error(
         error,
         code=(

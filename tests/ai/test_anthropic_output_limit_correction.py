@@ -37,16 +37,20 @@ def _response(*, block, delta, stop, sequence, output_tokens=3):
     ])
 
 
+_CUTOFF_PROMPT = "State each finding once and stop after the required final result."
+_CUSTOM_PROMPT = "Include a concise summary of the confirmed findings."
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("cutoffs", "model_output_retries", "output_retries", "calls", "succeeds"), [
-    pytest.param(1, None, 0, 3, True, id="default-independent-of-validation"),
-    pytest.param(2, None, None, 3, False, id="default-budget-exhausted"),
-    pytest.param(1, 0, None, 2, False, id="disabled"),
-    pytest.param(2, 2, None, 4, True, id="two-corrections-succeed"),
-    pytest.param(3, 2, None, 4, False, id="two-corrections-exhausted"),
+@pytest.mark.parametrize(("cutoffs", "model_output_retries", "output_retries", "calls", "succeeds", "custom_prompt"), [
+    pytest.param(1, None, 0, 3, True, False, id="default-independent-of-validation"),
+    pytest.param(2, None, None, 3, False, False, id="default-budget-exhausted"),
+    pytest.param(1, 0, None, 2, False, True, id="disabled"),
+    pytest.param(2, 2, None, 4, True, True, id="two-corrections-succeed"),
+    pytest.param(3, 2, None, 4, False, False, id="two-corrections-exhausted"),
 ])
 async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
-    monkeypatch, tmp_path, cutoffs, model_output_retries, output_retries, calls, succeeds,
+    monkeypatch, tmp_path, cutoffs, model_output_retries, output_retries, calls, succeeds, custom_prompt,
 ):
     requests = []
     effects = []
@@ -79,9 +83,10 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
         api_key="synthetic", max_retries=0, model_settings={"max_tokens": 32768},
     )
     policy = _RecoverySessionPolicy()
+    prompts = {"output_token_limit_exceeded": _CUTOFF_PROMPT} if custom_prompt else None
     async with _http_runtime(tmp_path / "run.sqlite", binding, work, policy,
                              custom_finalization=False, model_output_retries=model_output_retries,
-                             output_retries=output_retries) as (runtime, state):
+                             output_retries=output_retries, retry_prompts=prompts) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())
@@ -95,7 +100,11 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
             receipts = await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id)
             assert len(receipts) == 1
             assert len(requests) == calls
+            assert all(_CUTOFF_PROMPT not in json.dumps(request) for request in requests[:2])
             for correction in requests[2:]:
+                prompt = _CUTOFF_PROMPT if custom_prompt else "The response exceeded its output limit."
+                assert prompt in json.dumps(correction["messages"])
+                assert "do not repeat completed tools" in json.dumps(correction["messages"])
                 assert [tool["name"] for tool in correction["tools"]] == ["final_result"]
                 results = [block for message in correction["messages"] for block in message["content"]
                            if isinstance(block, dict) and block["type"] == "tool_result"]
@@ -106,7 +115,9 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
                 output = await run.results(include_content=True)
                 assert output.items[0].output == {"value": 7}
             else:
-                assert (await run.state()).node_states[0].error_code == "MODEL_RESPONSE_INVALID"
+                result = await runtime.executions.result(execution_id, principal=principal)
+                assert result.error_code == "MODEL_RESPONSE_INVALID"
+                assert result.safe_error_details["reason"] == "output_token_limit_exceeded"
 
 
 
@@ -144,11 +155,14 @@ async def test_runtime_retries_only_configured_application_reason(monkeypatch, t
         api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
         api_key="synthetic", max_retries=0, model_settings={"max_tokens": 1024},
     )
-    reasons = ("application_summary_missing",) if allow_reason else ()
+    prompts = {"application_summary_missing": _CUSTOM_PROMPT} if allow_reason else {}
     async with _http_runtime(
         tmp_path / "run.sqlite", binding, work, _RecoverySessionPolicy(), custom_finalization=False,
-        retry_reasons=reasons, output_capability=_RejectIncompleteSummary(),
+        retry_prompts=prompts, output_capability=_RejectIncompleteSummary(),
     ) as (runtime, _):
         result = (await runtime.agents.get().run("write a summary", timeout_seconds=15)).result
         assert len(sent) == (2 if allow_reason else 1)
+        assert _CUSTOM_PROMPT not in json.dumps(sent[0])
+        if allow_reason:
+            assert _CUSTOM_PROMPT in json.dumps(sent[1]["messages"])
         assert result.status.value == ("SUCCEEDED" if allow_reason else "FAILED")
