@@ -13,7 +13,7 @@ except ModuleNotFoundError as error:
     if error.name != "openai":
         raise
     raise ImportError('OpenAI model adapters require pip install "linktools-ai[openai]"') from error
-from openai.types.chat import ChatCompletion
+from openai.types.chat import ChatCompletion, ChatCompletionAssistantMessageParam
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import Model, ModelMessage, ModelRequestParameters, ModelSettings, StreamedResponse
 from pydantic_ai.tools import RunContext
@@ -57,6 +57,15 @@ _RESPONSES_REQUEST_SETTING_FIELDS = {
 
 
 class _OutputOnlyOpenAIChatModel(OpenAIChatModel):
+    class _MapModelResponseContext(OpenAIChatModel._MapModelResponseContext):
+        def _into_message_param(self) -> ChatCompletionAssistantMessageParam | None:
+            # Keep native reasoning on cutoff replies even when no visible output was generated.
+            if self.message is not None and self.message.finish_reason == "length" and (
+                self.thinkings and not self.texts and not self.tool_calls
+            ):
+                self.texts.append("")
+            return super()._into_message_param()
+
     def _validate_completion(self, response: ChatCompletion) -> ChatCompletion:
         # The SDK's documented validation hook runs before its first-choice access.
         response = super()._validate_completion(response)
