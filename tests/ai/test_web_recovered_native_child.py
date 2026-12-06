@@ -14,7 +14,7 @@ from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCal
 from linktools.ai.capability import FileSystemCapability, SessionCapability, SubagentFailure, SubagentResult, SubagentResultDetails
 from linktools.ai.core import JsonValue, ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.model.messages import tool_delivery_summary
+from linktools.ai.model.messages import delegate_result_summary, tool_delivery_summary
 from linktools.ai.observe import turn_diagnostics
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
@@ -106,6 +106,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                     }
                     assert result.content["delivery"] == {"requested": 2, "delivered": 1}
                     assert tool_delivery_summary(result) == "1/2"
+                    assert delegate_result_summary(result) == {
+                        "business_status": {"code": "research.pending_review"},
+                        "delivery": {"requested": 2, "delivered": 1},
+                    }
                 returned_children.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart("completed from retained delegation")])
         calls.append("parent dispatch")
@@ -331,6 +335,14 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             assert replay.json()["turn_id"] == turn_id
             result = await runtime.history.turn_result(_SESSION, turn_id, principal=runtime.default_principal)
             assert result["output"] == {"text": "completed from retained delegation"}
+            if partial:
+                stored = await http.get("/api/session", params={**params, "turn_id": turn_id})
+                assert stored.status_code == 200, stored.text
+                [tool] = [item for item in stored.json()["process"] if item["key"] == f"tool:{invocation}"]
+                assert tool["delegate_result"] == {
+                    "business_status": {"code": "research.pending_review"},
+                    "delivery": {"requested": 2, "delivered": 1},
+                }
             assert calls == ["parent dispatch", "child dispatch", "parent continuation"]
             assert [(value.parent_execution_id, value.invocation_id, value.child_execution_id, value.subagent_id)
                     for value in projected_results] == (

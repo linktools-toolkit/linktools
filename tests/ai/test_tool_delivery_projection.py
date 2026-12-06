@@ -116,3 +116,94 @@ def test_unknown_tool_effect_retains_authoritative_status() -> None:
     assert projected is not None
     assert projected["status"] == "EFFECT_UNKNOWN"
     assert "tool_delivery" not in projected
+
+
+@pytest.mark.parametrize("delivered", [0, 1, 2])
+def test_delegate_summary_keeps_explicit_coverage_and_only_public_status_code(delivered: int) -> None:
+    from linktools.ai.model.messages import delegate_result_summary
+    from linktools.ai.session import project_tool_process_event
+
+    content = {
+        "execution_id": "child-1", "status": "SUCCEEDED",
+        "delivery": {"requested": 2, "delivered": delivered, "private": "hidden"},
+        "business_status": {"code": "research.reviewed", "reason": "hidden"},
+        "output": {"receipt_ref": "hidden"},
+    }
+    expected = {
+        "delivery": {"requested": 2, "delivered": delivered},
+        "business_status": {"code": "research.reviewed"},
+    }
+    receipt = ToolReturnPart("delegate_task", content, tool_call_id="delegate-1")
+    assert delegate_result_summary(receipt) == expected
+    assert delegate_result_summary(ToolReturnPart("other_tool", content)) is None
+    assert delegate_result_summary(ToolReturnPart("delegate_task", {
+        "execution_id": "child-1", "status": "SUCCEEDED", "output": content,
+    })) is None
+    projected = project_tool_process_event("TOOL_CALL_FINISHED", {
+        "call_id": "delegate-1", "tool_name": "delegate_task", "status": "SUCCEEDED",
+        "delegate_result": content,
+    })
+    assert projected is not None and projected.delegate_result == expected
+
+
+@pytest.mark.asyncio
+async def test_registered_delegate_has_same_live_and_recorded_content_free_summary(tmp_path: Path) -> None:
+    from linktools.ai.capability import SubagentResult, SubagentResultDetails
+
+    async def project(_result: SubagentResult) -> SubagentResultDetails:
+        return {
+            "delivery": {"requested": 2, "delivered": 2},
+            "business_status": {"code": "research.reviewed", "reason": "not-for-observer"},
+        }
+
+    async def parent(messages, _info):
+        receipts = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if receipts:
+            [receipt] = receipts
+            assert receipt.content["business_status"]["reason"] == "not-for-observer"
+            return ModelResponse([TextPart("done")])
+        return ModelResponse([ToolCallPart("delegate_task", {"id": "child", "task": "Read both items"}, "delegate-1")])
+
+    async def child(_messages, _info):
+        return ModelResponse([TextPart("private-child-output")])
+
+    features = RuntimeFeatures("delegate-summary", defaults={"execution": {"retain_history": True}})
+    features.model("parent", _Models(_UsageFunctionModel(parent)))
+    features.model("child", _Models(_UsageFunctionModel(child)))
+    features.agent("default", model="parent", allow_tools=(), allow_subagents=("child",))
+    features.agent("child", model="child", allow_tools=(), allow_subagents=())
+    features.capability(TraceCapability())
+    features.subagent_result_projection = project
+    storage = PersistenceStorage.from_root(tmp_path)
+    seen = []
+
+    async def capture(observation):
+        event = observation.event
+        if event.event_type == "TOOL_CALL_FINISHED" and event.payload.get("call_id") == "delegate-1":
+            seen.append(event.payload)
+
+    async with (
+        Persistence.open("delegate-summary", storage=storage) as state,
+        Runtime.open(persistence=state, features=features) as runtime,
+    ):
+        execution = await runtime.agents.get().start("Get the results")
+        await execution.wait(timeout_seconds=10, on_event=capture, include_event_content=False)
+        execution_id = execution.execution_id
+
+    async with (
+        Persistence.open("delegate-summary", storage=storage) as state,
+        Runtime.open(persistence=state, features=features) as fresh,
+    ):
+        trace = await fresh.executions.trace(execution_id, principal=fresh.default_principal)
+        [stored] = [item.payload for item in trace.items if item.payload["kind"] == "TOOL_RESULT"]
+        history = await fresh.executions.history(
+            execution_id, principal=fresh.default_principal, include_content=False,
+        )
+        [receipt] = [item for item in history.items if item.item_kind == "tool_result"]
+
+    [live] = seen
+    expected = {"delivery": {"requested": 2, "delivered": 2}, "business_status": {"code": "research.reviewed"}}
+    assert live["delegate_result"] == stored["delegate_result"] == receipt.delegate_result == expected
+    assert live.get("tool_delivery") is None and stored.get("tool_delivery") is None and receipt.tool_delivery is None
+    assert receipt.content is None
+    assert all(secret not in repr((live, stored, receipt)) for secret in ("not-for-observer", "private-child-output"))

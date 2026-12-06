@@ -118,6 +118,9 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
                 result = await runtime.executions.result(execution_id, principal=principal)
                 assert result.error_code == "MODEL_RESPONSE_INVALID"
                 assert result.safe_error_details["reason"] == "output_token_limit_exceeded"
+                assert result.safe_error_details.get("stop_reason") == (
+                    None if model_output_retries == 0 else "model_output_retry_limit"
+                )
 
 
 

@@ -5,7 +5,7 @@
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import NotRequired, Protocol, TypedDict
+from typing import Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import JsonValue as PydanticJsonValue
 from pydantic_ai.capabilities import AbstractCapability
@@ -40,12 +40,17 @@ class SubagentDelegate(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class SubagentFailure:
-    """The exact authorized invocation whose child has failed."""
+    """The exact authorized invocation whose child has failed.
+
+    A stop reason identifies a known exhausted SDK budget, not the success of
+    any work performed before that stop. None means no such cause was proven.
+    """
 
     principal: Principal
     parent_execution_id: str
     invocation_id: str
     child_execution_id: str
+    stop_reason: Literal["model_request_limit", "model_output_retry_limit"] | None = None
 
 
 class SubagentFailureProjection(Protocol):

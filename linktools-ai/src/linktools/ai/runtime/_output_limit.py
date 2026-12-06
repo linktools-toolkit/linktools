@@ -19,12 +19,23 @@ from pydantic_ai.tools import RunContext, ToolDefinition
 from ..capability import AgentContext
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model.messages import OUTPUT_LIMIT_CORRECTION_METADATA_KEY
 
 
 MODEL_OUTPUT_LIMIT_REASON = "output_token_limit_exceeded"
+MODEL_OUTPUT_RETRY_LIMIT = "model_output_retry_limit"
 _DEFAULT_LIMIT_PROMPT = "The response exceeded its output limit. Return a complete concise answer."
+
+
+def model_output_limit_error(error: Exception, *, retries_exhausted: bool = False) -> AIError:
+    details: dict[str, JsonValue] = {"phase": "model_response", "reason": MODEL_OUTPUT_LIMIT_REASON}
+    if retries_exhausted:
+        details["stop_reason"] = MODEL_OUTPUT_RETRY_LIMIT
+    return AIError(
+        ErrorCode.MODEL_RESPONSE_INVALID, retryable=False,
+        safe_details=details, diagnostics=ErrorDiagnostics.from_exception(error),
+    )
 
 
 def _correction(
@@ -133,7 +144,13 @@ class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
             raise error
         if sum(_correction(message, ctx.deps.execution_id) is not None
                for message in ctx.messages) >= self._policy.retries:
-            raise error
+            if isinstance(error, AIError):
+                details = {**error.safe_details, "stop_reason": MODEL_OUTPUT_RETRY_LIMIT}
+                raise AIError(
+                    error.code, str(error), category=error.category, retryable=error.retryable,
+                    operation_id=error.operation_id, safe_details=details, diagnostics=error.diagnostics,
+                ) from error
+            raise model_output_limit_error(error, retries_exhausted=True) from error
         return ModelRequestNode(ModelRequest(
             parts=[RetryFeedbackPart(
                 content=f"{correction}\nUse the results already collected; do not repeat completed tools.",

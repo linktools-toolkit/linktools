@@ -39,7 +39,7 @@ from ..core import encode_cursor as encode_runtime_cursor
 from ..inputs import stored_user_input_view
 from ..model.messages import (
     TOOL_ARGUMENT_PREVIEWS_METADATA_KEY, message_part_timing,
-    tool_delivery_summary, tool_error_message,
+    delegate_result_summary, tool_delivery_summary, tool_error_message,
 )
 from ..session import SessionTurn, SessionTurnItem
 from ..persistence.contracts import (
@@ -897,6 +897,7 @@ def _project_turn_tool_process(messages: tuple[ModelMessage, ...]) -> tuple[Tool
                     call, status=status, duration_ms=elapsed, started_at=start,
                     error_code=reason,
                     error_message=tool_error_message(part), tool_delivery=tool_delivery_summary(part),
+                    delegate_result=delegate_result_summary(part),
                 )
     return tuple(calls.values())
 

@@ -340,6 +340,7 @@ class DefaultExecutionHistoryService:
                     duration_ns=item.duration_ns,
                     status=item.status,
                     tool_delivery=item.tool_delivery,
+                    delegate_result=item.delegate_result,
                     part_index=item.part_index,
                 )
                 for item in page.items
