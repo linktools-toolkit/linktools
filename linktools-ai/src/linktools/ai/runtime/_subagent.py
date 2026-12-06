@@ -3,6 +3,7 @@
 """Runtime-owned one-level subagent dispatch and cancellation."""
 
 import asyncio
+import re
 from base64 import urlsafe_b64encode
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
@@ -12,7 +13,8 @@ from linktools.core import environ
 
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
 from ..capability import (
-    SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection, ToolCallFailed,
+    SubagentCapability, SubagentDelegate, SubagentFailure, SubagentFailureProjection,
+    SubagentResult, SubagentResultDetails, SubagentResultProjection, ToolCallFailed,
 )
 from ..core import (
     ExecutionLineageKind,
@@ -66,6 +68,7 @@ class SubagentDispatcher:
         restore_binding: Callable[[AgentBindingContract], Awaitable[AgentBinding]] | None = None,
         *,
         failure_projection: SubagentFailureProjection | None = None,
+        result_projection: SubagentResultProjection | None = None,
     ) -> None:
         self._catalog = catalog
         self._compiler = compiler
@@ -73,6 +76,7 @@ class SubagentDispatcher:
         self._execution = execution
         self._child_observer = child_observer
         self._failure_projection = failure_projection
+        self._result_projection = result_projection
         self._detached_tasks: set[asyncio.Task[object]] = set()
         self._background_failures: dict[str, AIError] = {}
 
@@ -505,7 +509,20 @@ class SubagentDispatcher:
         parent_execution_id: str, invocation_id: str,
     ) -> dict[str, JsonValue]:
         if result.status is ExecutionStatus.SUCCEEDED:
-            return _subagent_result(result)
+            payload = _subagent_result(result)
+            if self._result_projection is not None:
+                try:
+                    projection = await self._result_projection(SubagentResult(
+                        principal, parent_execution_id, invocation_id, result.execution_id, agent_id, result.output,
+                    ))
+                    if projection is not None:
+                        payload.update(_subagent_result_details(projection))
+                except Exception as projection_error:
+                    _logger.warning(
+                        "subagent result projection unavailable: exception_type=%s",
+                        type(projection_error).__name__,
+                    )
+            return payload
         if result.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
             details: dict[str, JsonValue] = {
                 "phase": "subagent_execution",
@@ -779,6 +796,23 @@ def _child_request_key(parent_execution_id: str, invocation_id: str) -> str:
     return canonical_sha256({
         "kind": "subagent", "parent_execution_id": parent_execution_id, "invocation_id": invocation_id,
     })
+
+
+def _subagent_result_details(projection: SubagentResultDetails) -> dict[str, JsonValue]:
+    details: dict[str, JsonValue] = {}
+    if (status := projection.get("business_status")) is not None:
+        code, reason = status["code"], status.get("reason")
+        if (len(code) > 96 or not re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+", code)
+                or (reason is not None and (not reason.isprintable() or len(reason) > 240 or "://" in reason))):
+            raise ValueError("invalid subagent business status")
+        details["business_status"] = {"code": code} if reason is None else {"code": code, "reason": reason}
+    if (delivery := projection.get("delivery")) is not None:
+        requested, delivered = delivery["requested"], delivery["delivered"]
+        if (type(requested) is not int or type(delivered) is not int
+                or not 0 <= delivered <= requested <= 9_007_199_254_740_991):
+            raise ValueError("invalid subagent delivery counts")
+        details["delivery"] = {"requested": requested, "delivered": delivered}
+    return details
 
 
 def _subagent_result(result: ExecutionResult) -> "dict[str, JsonValue]":

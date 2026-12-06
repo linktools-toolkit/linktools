@@ -14,7 +14,7 @@ import pytest
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import AgentContext, SessionCapability, SubagentFailure, TraceCapability
+from linktools.ai.capability import AgentContext, SessionCapability, SubagentFailure, SubagentResult, SubagentResultDetails, TraceCapability
 from linktools.ai.core import (
     JsonValue,
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
@@ -111,6 +111,12 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     from linktools.ai.web import create_app
 
     project_calls = []
+    project_partial = trace and not cancel and not recover and not ordinary and not inherit and not project_failure
+
+    async def project_result(result: SubagentResult) -> SubagentResultDetails:
+        assert result.output == {"text": _CHILD_OUTPUT}
+        return {"business_status": {"code": "research.pending_review"},
+                "delivery": {"requested": 3, "delivered": 2}}
     artifact_path = tmp_path / "artifacts.sqlite3"
     if project_failure:
         with closing(sqlite3.connect(artifact_path)) as conn, conn:
@@ -243,6 +249,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 assert result.outcome == "success"
                 assert result.content["status"] == "SUCCEEDED"
                 assert result.content["output"] == {"text": _CHILD_OUTPUT}
+                if project_partial:
+                    assert result.content["business_status"] == {"code": "research.pending_review"}
+                    assert result.content["delivery"] == {"requested": 3, "delivered": 2}
                 returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
         tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
@@ -331,6 +340,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     await entered.wait()
                     if project_failure:
                         features.subagent_failure_projection = project
+                    if project_partial:
+                        features.subagent_result_projection = project_result
                     assert await request(http) == turn_id
                     if cancel:
                         stage = "Stop request"
@@ -402,6 +413,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             parent_tools = {item.payload.get("tool_call_id") for item in parent_trace.items
                             if item.payload["kind"] == "TOOL_RESULT"}
             assert parent_tools == {_DELEGATE_CALL}
+            if project_partial:
+                [tool_result] = [item for item in parent_trace.items if item.payload["kind"] == "TOOL_RESULT"]
+                assert tool_result.payload["tool_delivery"] == "2/3"
 
     features.subagent_failure_projection = None
     async with open_host() as (state, runtime, _, http):

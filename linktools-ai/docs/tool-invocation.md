@@ -70,3 +70,29 @@ These tests use a deterministic model, the same authorized actor after restart,
 and the currently supported single level of subagent delegation. They do not
 claim recursive subagent delegation, a different recovery actor, remote model
 provider behavior, or downstream application authorization acceptance.
+
+## Subagent result details
+
+A host can register `RuntimeFeatures.subagent_result_projection` to attach
+model-safe coverage and a business status to a successful `delegate_task`
+result. The async projection receives a `SubagentResult` from
+`linktools.ai.capability`, with the authorized principal, parent execution,
+invocation and child execution IDs, and the child's confirmed terminal output.
+It returns optional fields in a `SubagentResultDetails`:
+
+- `business_status`: a dot-namespaced `code` (up to 96 characters, lowercase
+  snake_case segments) and optional short `reason` (up to 240 printable
+  characters). Supply sanitized text only, without underlying records, secrets
+  or signed links. The SDK does not interpret status codes.
+- `delivery`: JavaScript-safe integer `requested` and `delivered` counts,
+  with `0 <= delivered <= requested`. Omit this if the scope is unknown.
+  Only confirmed mixed delivery generates the existing partial-delivery
+  annotation.
+
+Project from the frozen deliverables and confirmed output, not live mutable
+state, and never perform an effect. Native recovery can rebuild a missing
+parent receipt from the same terminal child; an already committed parent
+receipt is replayed without rerunning the projection. An unavailable projection
+leaves the original successful result unchanged. Neither field changes
+execution lifecycle, authorization, or retries. Failed child receipt
+enrichment continues to use the failure projection.

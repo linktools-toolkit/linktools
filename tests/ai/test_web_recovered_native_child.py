@@ -11,14 +11,16 @@ import httpx
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import FileSystemCapability, SessionCapability, SubagentFailure
+from linktools.ai.capability import FileSystemCapability, SessionCapability, SubagentFailure, SubagentResult, SubagentResultDetails
 from linktools.ai.core import JsonValue, ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.model.messages import tool_delivery_summary
 from linktools.ai.observe import turn_diagnostics
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._native_subagent import NativeSubagentAdmission
+from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.workspace import ToolPermissionPolicy, Workspace, WorkspacePolicy
 
 from ._runtime_test_helpers import configure_execution
@@ -30,7 +32,7 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 @pytest.mark.parametrize(("outcome", "inherit"), (
     ("recovered", False), ("unknown-start-no-dispatch", False), ("unknown-settlement-no-handoff", False),
     ("reservation-missing", False), ("recovered", True), ("recovered-failure", False), ("recovered-failure", True), ("recovered-projector-error", False),
-    ("recovered-structured-failure", False),
+    ("recovered-structured-failure", False), ("recovered-partial", False), ("recovered-terminal-partial", False),
 ))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
@@ -40,6 +42,15 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
 
     project_failure = outcome in {"recovered-failure", "recovered-projector-error", "recovered-structured-failure"}
     project_calls = []
+    already_terminal = outcome == "recovered-terminal-partial"
+    partial = outcome in {"recovered-partial", "recovered-terminal-partial"}
+    projected_results: list[SubagentResult] = []
+
+    async def project_success(result: SubagentResult) -> SubagentResultDetails:
+        projected_results.append(result)
+        assert result.output == {"text": "read the retained file"}
+        return {"business_status": {"code": "research.pending_review", "reason": "One source was unavailable"},
+                "delivery": {"requested": 2, "delivered": 1}}
 
     async def project_failed_child(failure: SubagentFailure) -> str | dict[str, JsonValue]:
         project_calls.append(failure)
@@ -89,6 +100,12 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             else:
                 assert result.content["status"] == "SUCCEEDED"
                 assert result.content["output"] == {"text": "read the retained file"}
+                if partial:
+                    assert result.content["business_status"] == {
+                        "code": "research.pending_review", "reason": "One source was unavailable",
+                    }
+                    assert result.content["delivery"] == {"requested": 2, "delivered": 1}
+                    assert tool_delivery_summary(result) == "1/2"
                 returned_children.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart("completed from retained delegation")])
         calls.append("parent dispatch")
@@ -121,6 +138,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     })
     if project_failure:
         features.subagent_failure_projection = project_failed_child
+    if partial:
+        features.subagent_result_projection = project_success
     parent_model = _model("parent", parent)
     if inherit:
         parent_model.contract["input_mime_types"] = ["text/plain"]
@@ -151,10 +170,17 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     async def stop_before_reservation(_proof, _repository, _request, *, authority):
         raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
+    async def stop_before_receipt(bridge, decision, result):
+        error = AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
+        await bridge.unknown(decision, error)
+        raise error
+
     missing = outcome == "reservation-missing"
     with monkeypatch.context() as fault:
         if missing:
             fault.setattr(NativeSubagentAdmission, "reserve", stop_before_reservation)
+        elif already_terminal:
+            fault.setattr(RuntimeToolOperationBridge, "complete", stop_before_receipt)
         else:
             fault.setattr(NativeSubagentAdmission, "commit_start", stop_before_start)
         async with open_host() as (state, runtime, http):
@@ -179,8 +205,11 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
                 reserved = None
             else:
                 [reserved] = children
-                assert reserved.status is ExecutionStatus.PENDING_START and reserved.started_at is None
-            assert calls == ["parent dispatch"]
+                if already_terminal:
+                    assert reserved.status is ExecutionStatus.SUCCEEDED
+                else:
+                    assert reserved.status is ExecutionStatus.PENDING_START and reserved.started_at is None
+            assert calls == (["parent dispatch", "child dispatch"] if already_terminal else ["parent dispatch"])
             await runtime.handoff()
 
     attachment.unlink()
@@ -193,7 +222,9 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         if missing:
             assert initial is None
         else:
-            assert (initial.resource_id, initial.status) == (reserved.execution_id, IdempotencyStatus.RESERVED)
+            assert (initial.resource_id, initial.status) == (
+                reserved.execution_id, IdempotencyStatus.COMPLETED if already_terminal else IdempotencyStatus.RESERVED,
+            )
         async with turns._context.engine.begin() as connection:
             changed = await connection.execute(
                 turns._turns.update().filter_by(**turns._turn_values(key), generation=1, state="accepted")
@@ -301,3 +332,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             result = await runtime.history.turn_result(_SESSION, turn_id, principal=runtime.default_principal)
             assert result["output"] == {"text": "completed from retained delegation"}
             assert calls == ["parent dispatch", "child dispatch", "parent continuation"]
+            assert [(value.parent_execution_id, value.invocation_id, value.child_execution_id, value.subagent_id)
+                    for value in projected_results] == (
+                        [(turn_id, invocation, reserved.execution_id, "child")] * (2 if already_terminal else 1)
+                        if partial else []
+                    )
