@@ -23,12 +23,14 @@ from ..core import (
     IdempotencyStatus,
     OperationLedgerInput,
     OperationLedgerRecord,
+    OperationStatus,
     Principal,
     SessionStatus,
     ToolOperationStatus,
     canonical_sha256,
     canonical_json_bytes,
     agent_run_id,
+    operation_replay_matches,
 )
 from ..errors import AIError, ErrorCode
 from ..storage import StoredPayload, TurnCoordination, TurnScopeIdentity, sql_observation_phase
@@ -5244,6 +5246,7 @@ class StateCommands:
         audit_events: Sequence[ExecutionEventAppend] = (),
         background_tasks: "set[asyncio.Task[object]] | None" = None,
         turn_fence: SourceTurnWriteFence | None = None,
+        recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionTerminalCommitResult:
         if expected_execution is not None and (
             expected_execution.execution_id != commit.execution.execution_id
@@ -5291,6 +5294,20 @@ class StateCommands:
             else background_tasks
         )
         stores = [self._execution.state_store]
+        operations = self._operations
+        settled_recovery = None
+        if recovery_operation is not None:
+            if (operations is None or session_id is not None or commit.producer_generation is None
+                    or expected_execution is None or expected_execution.status is not ExecutionStatus.STARTED
+                    or commit.execution.status is not ExecutionStatus.SUCCEEDED):
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            recovery_operation = replace(recovery_operation, result_ref=None)
+            validate_recovery_operation(
+                recovery_operation, execution_id=commit.execution.execution_id,
+                tenant_id=self._tenant_id, producer=False,
+            )
+            settled_recovery = replace(recovery_operation, status=OperationStatus.SUCCEEDED)
+            stores.append(operations.state_store)
         if session_id is not None:
             self._require_conversation()
             stores.append(self._conversation.state_store)
@@ -5313,6 +5330,10 @@ class StateCommands:
             if not _same_group(stores):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH,
                               "A source-owned terminal commit cannot publish across SQL groups")
+        if settled_recovery is not None:
+            stores = list(_dedupe_stores(stores))
+            if not _same_group(stores):
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         terminal_archives = tuple(
             archive for archive, participates in (
                 (self._execution_run_store, execution_run is not None and bool(execution_projections or execution_checkpoints)),
@@ -5461,7 +5482,7 @@ class StateCommands:
             ) if self._capability_writes is not None else None)
             if prepared is not None:
                 stores.extend(prepared.stores)
-                if turn_fence is not None and not _same_group(stores):
+                if (turn_fence is not None or settled_recovery is not None) and not _same_group(stores):
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH,
                                   "A source-owned terminal commit cannot publish across SQL groups")
             fresh_record_keys: dict[StateStore, tuple[bytes, ...]] = {}
@@ -5677,6 +5698,12 @@ class StateCommands:
                             closed_result = await self._execution.commit_terminal_in_transaction(
                                 execution_transaction, effective_commit, pending_events=audit_events, result_source=result_source,
                             )
+                    if settled_recovery is not None:
+                        # Neither a recovery receipt nor a terminal Execution may
+                        # become visible without the other.
+                        await operations.append_in_transaction(
+                            group.transaction(operations.state_store), settled_recovery,
+                        )
                     if closed_result.execution.recovery_state is ExecutionRecoveryState.HANDOFF:
                         return closed_result
                     observed = (await self._execution.confirm_terminal_write_in_transaction(
@@ -5729,6 +5756,15 @@ class StateCommands:
                         )
                         if not visible:
                             return CommitObservation(DurableCommitState.NOT_COMMITTED)
+                        if settled_recovery is not None:
+                            receipt = await operations.get(
+                                settled_recovery.operation_id, tenant_id=self._tenant_id,
+                            )
+                            if receipt is None or not operation_replay_matches(receipt, settled_recovery):
+                                raise AIError(
+                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                    safe_details={"phase": "runtime_commit", "reason": "terminal_recovery_receipt_mismatch"},
+                                )
                         if prepared is not None and not await prepared.readback():
                             return CommitObservation(
                                 DurableCommitState.PARTIAL_INTEGRITY_ERROR,

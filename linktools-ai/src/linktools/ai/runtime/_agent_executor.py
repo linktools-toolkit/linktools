@@ -68,7 +68,8 @@ from pydantic_ai.tools import (
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from pydantic_ai.usage import RunUsage, UsageLimitExceeded, UsageLimits
 
-from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_validation_error
+from ..steps import NativeAcceptedResult
+from ..agent import AgentBinding, CompiledAgent, OutputBinding, AssistantTextOutput, output_validation_error
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
     AgentContext,
@@ -111,7 +112,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
-from ..observe.service import record_metric_observation
+from ..observe.service import MetricsService, record_metric_observation
 from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
@@ -134,6 +135,7 @@ from ..inputs import CanonicalUserInput
 from ..observe.journal import ModelRequestJournal
 from pydantic_ai_harness.memory import MemoryStore
 from ._metric_capability import ModelObservationCapability
+from ._output_limit import OutputLimitCorrection
 from ..capability.planning import PlanningStore
 from ._harness import (
     BindReferencedInputOrigins, ReinjectRuntimeSystemPrompt, SummaryProviderModel,
@@ -256,6 +258,7 @@ class _AgentRunScope:
     event_sink: EventSink | None = None
     streamed_output_bytes: int | None = None
     usage_sink: UsageSink | None = None
+    completed_metric_sink: Callable[[Observation], None] | None = None
     tool_operations: ToolOperationBridge | None = None
     tool_response_ref: AssetVersionRef | None = None
     tool_effects: ToolEffects = "live"
@@ -672,7 +675,16 @@ class AgentExecutor:
                             exc_info=False,
                         )
             finally:
-                await self._record_agent_run(observation)
+                if (observation is not None and isinstance(result, AgentExecutionResult)
+                        and scope.completed_metric_sink is not None):
+                    # Capture correlation while this run still owns its metric
+                    # context; let the Execution producer publish the result first.
+                    if isinstance(self._metrics, MetricsService):
+                        observation = self._metrics.capture(observation)
+                    if observation is not None:
+                        scope.completed_metric_sink(observation)
+                else:
+                    await self._record_agent_run(observation)
 
     def _capture_agent_run(
         self,
@@ -965,6 +977,16 @@ class AgentExecutor:
                         callbacks=callbacks,
                         model_journal=model_journal,
                         output_preview_field=self._output_preview_field,
+                        capture_accepted_result=(
+                            lambda output: NativeAcceptedResult(
+                                _accepted_output(binding.output_binding, output), _usage_metrics(run_usage),
+                            )
+                        ) if (not scope.regenerable and scope.canonical_step is None
+                              and scope.context.session_id is None and scope.parent_agent_run_id is None
+                              # Native acceptance does not establish that an owned sandbox or MCP
+                              # transport has finished its teardown.
+                              and scope.workspace_backend is None and not compiled_agent.mcp_servers)
+                        else None,
                     )
                     if scope.thinking is not None:
                         capabilities = (*capabilities, _thinking_capability(scope.thinking))
@@ -1059,29 +1081,7 @@ class AgentExecutor:
                                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                                 safe_details={"phase": "execution_checkpoint", "reason": "run_checkpoint_or_conversation_mismatch"},
                             )
-                        if binding.output_binding.mode == "text":
-                            if not isinstance(output, AssistantTextOutput):
-                                raise AIError(
-                                    ErrorCode.OUTPUT_VALIDATION_FAILED,
-                                    safe_details={"phase": "agent_output", "reason": "text_output_type_mismatch"},
-                                )
-                            output_payload: object = output.model_dump(mode="json")
-                        elif isinstance(output, Mapping):
-                            output_payload = dict(output)
-                        else:
-                            raise AIError(
-                                ErrorCode.OUTPUT_VALIDATION_FAILED,
-                                safe_details={"phase": "agent_output", "reason": "structured_output_not_mapping"},
-                            )
-                        try:
-                            payload = normalize_json_value(output_payload)
-                        except (TypeError, ValueError) as error:
-                            raise AIError(
-                                ErrorCode.OUTPUT_VALIDATION_FAILED,
-                                retryable=False,
-                                safe_details={"phase": "agent_output", "reason": "output_not_json_compatible"},
-                            ) from error
-                        binding.output_binding.validate_payload(payload)
+                        payload = _accepted_output(binding.output_binding, output)
                         usage = _usage_metrics(run_usage)
                         messages = final_result.all_messages()
                         compacted = None
@@ -1285,6 +1285,7 @@ async def _materialize_agent(
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
     collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
     output_preview_field: str | None = None,
+    capture_accepted_result: Callable[[object], NativeAcceptedResult] | None = None,
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
     tuple[AbstractCapability[AgentContext[object]], ...],
@@ -1648,7 +1649,12 @@ async def _materialize_agent(
         callbacks=callbacks,
         stage_session_trace=scope.stage_session_trace,
         budget=scope.budget,
+        capture_accepted_result=capture_accepted_result,
     )
+    if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
+           for capability in platform for leaf in runtime_feature_leaves(capability)):
+        capabilities.append(OutputLimitCorrection())
+
     existing_ids: set[str] = set()
 
     def register_capability_id(capability: AbstractCapability[object]) -> None:
@@ -2101,6 +2107,33 @@ def _execution_error(
         safe_details={"phase": "agent_execution"},
         diagnostics=diagnostics,
     )
+
+
+def _accepted_output(binding: OutputBinding, output: object) -> JsonValue:
+    if binding.mode == "text":
+        if not isinstance(output, AssistantTextOutput):
+            raise AIError(
+                ErrorCode.OUTPUT_VALIDATION_FAILED,
+                safe_details={"phase": "agent_output", "reason": "text_output_type_mismatch"},
+            )
+        output_payload: object = output.model_dump(mode="json")
+    elif isinstance(output, Mapping):
+        output_payload = dict(output)
+    else:
+        raise AIError(
+            ErrorCode.OUTPUT_VALIDATION_FAILED,
+            safe_details={"phase": "agent_output", "reason": "structured_output_not_mapping"},
+        )
+    try:
+        payload = normalize_json_value(output_payload)
+    except (TypeError, ValueError) as error:
+        raise AIError(
+            ErrorCode.OUTPUT_VALIDATION_FAILED,
+            retryable=False,
+            safe_details={"phase": "agent_output", "reason": "output_not_json_compatible"},
+        ) from error
+    binding.validate_payload(payload)
+    return payload
 
 
 def _usage_metrics(value: RunUsage) -> UsageMetrics:

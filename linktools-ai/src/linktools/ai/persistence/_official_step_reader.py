@@ -206,7 +206,10 @@ class OfficialStepReader:
             step_index=event.step_index, timestamp=event.timestamp,
             agent_conversation_id=event.conversation_id, parent_agent_run_id=event.parent_run_id,
             agent_id=event.agent_name, tool_call_id=event.tool_call_id, tool_name=event.tool_name,
-            error=event.error, metadata=dict(event.metadata), idempotency_key=event.idempotency_key,
+            error=event.error,
+            metadata=(event.terminal_metadata(event.metadata, None)
+                      if isinstance(event, NativeLifecycleEvent) else dict(event.metadata)),
+            idempotency_key=event.idempotency_key,
             event_index=index,
         ) for index, event in enumerate(await self.step_store.list_events(run_id=agent_run_id), 1)]
 

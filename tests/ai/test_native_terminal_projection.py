@@ -136,6 +136,35 @@ async def test_owned_runtime_terminal_is_native_with_only_trace_position(
         record_property("terminal_native_proof_ascii_bytes", 128)
 
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ("success", "failure", "cancel", "deferred"))
+async def test_exact_native_result_is_durable_and_not_trace_metadata(tmp_path: Path, outcome: str) -> None:
+    async with _runtime_start(tmp_path, outcome=outcome, trace_sync=True, yield_while_attached=True,
+                              observe_without_wait=True) as (state, native, run, _):
+        # A newly opened native store has no in-process source proof cache.
+        cold = SqlStepStore(native.storage_context.engine, namespace="native-start", tenant_id="default")
+        try:
+            terminal = await cold.read_native_terminal(run_id=run.run_id)
+            assert terminal is not None
+            accepted = terminal.accepted_result
+            if outcome == "success":
+                assert accepted is not None
+                assert accepted.output == {"text": "done"}
+                assert accepted.usage.model_requests == 1
+                assert accepted.usage.tool_calls == 0
+                assert accepted.usage.input_tokens > 0
+                assert accepted.usage.output_tokens > 0
+            else:
+                assert accepted is None
+            projected = await OfficialStepReader(cold).list_events(agent_run_id=run.run_id)
+            assert all("linktools.native.accepted_result" not in event.metadata for event in projected)
+            archive = state.run_store.read_store(PersistenceDomain.TRACE)
+            assert all("linktools.native.accepted_result" not in event.metadata
+                       for event in await archive.list_events(agent_run_id=run.run_id))
+        finally:
+            await cold.close()
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ("none", "missing", "outcome", "metadata", "hash"))
 async def test_terminal_seal_unknown_readback_checks_source_in_existing_run_read(

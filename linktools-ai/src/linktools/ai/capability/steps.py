@@ -45,7 +45,7 @@ import anyio
 from pydantic_ai import CallToolsNode, DeferredToolRequests, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, CombinedCapability, durable_operation
 from pydantic_ai.capabilities.abstract import AgentNode, NodeResult, WrapRunHandler
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
@@ -65,7 +65,8 @@ from pydantic_ai_harness.step_persistence import (
 
 from ..core import deterministic_id, validate_resource_id
 from ..errors import AIError, ErrorCode
-from ..steps import LifecycleOutcome, NativeLifecycleEvent
+from ..model.messages import OUTPUT_LIMIT_CORRECTION_METADATA_KEY
+from ..steps import LifecycleOutcome, NativeAcceptedResult, NativeLifecycleEvent
 
 
 @runtime_checkable
@@ -173,6 +174,7 @@ class StepRunRegistration:
     share_started: bool = False
     lifecycle_participant_types: tuple[type[AbstractCapability[Any]], ...] = ()
     lifecycle_observer_types: tuple[type[AbstractCapability[Any]], ...] = ()
+    capture_accepted_result: Callable[[object], NativeAcceptedResult] | None = field(default=None, repr=False)
     _record: RunRecord | None = field(default=None, init=False, repr=False)
     _started: StepEvent | None = field(default=None, init=False, repr=False)
     _terminal: NativeLifecycleEvent | None = field(default=None, init=False, repr=False)
@@ -225,7 +227,8 @@ class StepRunRegistration:
 
     async def prepare_terminal(self, *, context: RunContext[Any], conversation_id: str | None, step_index: int,
                          outcome: LifecycleOutcome, publisher: Literal["native", "trace"],
-                         error: BaseException | None = None) -> tuple[RunRecord, NativeLifecycleEvent] | None:
+                         error: BaseException | None = None,
+                         result: AgentRunResult[Any] | None = None) -> tuple[RunRecord, NativeLifecycleEvent] | None:
         """Share the terminal hook's source and clock, regardless of hook order."""
         if (not self.share_started or not self._trace_started or self._record is None
                 or self._started is None or context.in_durable_context):
@@ -260,10 +263,15 @@ class StepRunRegistration:
         event = self._terminal
         if event is None:
             timestamp = datetime.now(UTC)
+            accepted = (self.capture_accepted_result(result.output)
+                        if outcome == "succeeded" and result is not None
+                        and self.capture_accepted_result is not None and is_provider_valid(result.all_messages())
+                        else None)
             event = NativeLifecycleEvent(
                 run_id=run.run_id, kind=kind, step_index=step_index, outcome=outcome, timestamp=timestamp,
                 conversation_id=run.conversation_id, parent_run_id=run.parent_run_id,
-                agent_name=run.agent_name, metadata=dict(run.metadata), error=None if error is None else repr(error),
+                agent_name=run.agent_name, metadata=NativeLifecycleEvent.terminal_metadata(run.metadata, accepted),
+                error=None if error is None else repr(error),
                 idempotency_key=NativeLifecycleEvent.source_key(),
             )
             self._terminal = event
@@ -570,7 +578,7 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
             )
         shared = (await self.run_registration.prepare_terminal(
             context=ctx, conversation_id=ctx.conversation_id, step_index=ctx.run_step, publisher="native",
-            outcome="interrupted" if interrupted else "succeeded",
+            outcome="interrupted" if interrupted else "succeeded", result=result,
         ) if self.run_registration is not None and self.run_registration.share_started else None)
         if shared is not None:
             self._atomic_event_sequence = max(1, self._atomic_event_sequence) + 1
@@ -622,6 +630,13 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
     ) -> ContinuableSnapshot | None:
         self._atomic_stash_live_history(ctx)
         messages = list(ctx.messages)
+        if messages and isinstance(request := messages[-1], ModelRequest):
+            correction = (request.metadata or {}).get(OUTPUT_LIMIT_CORRECTION_METADATA_KEY)
+            if isinstance(correction, dict) and correction.get("dispatched") is False:
+                # Record intent with the existing producer-fenced model request before transport.
+                request.metadata = {**(request.metadata or {}), OUTPUT_LIMIT_CORRECTION_METADATA_KEY: {
+                    **correction, "dispatched": True,
+                }}
         snapshot = None
         if self.capture_frontier or (_has_model_response(messages) and is_provider_valid(messages)):
             snapshot = self._atomic_prepare_snapshot(ctx, messages, ctx.run_step, _snapshot_state(messages))

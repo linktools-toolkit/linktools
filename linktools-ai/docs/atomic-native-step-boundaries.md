@@ -51,6 +51,39 @@ publication: the SDK does not know the validated final output until it executes
 the following CallToolsNode. The implementation must not silently weaken that
 recovery point to meet a transaction budget.
 
+## Output-limit correction
+
+A Runtime-bound native run with frontier checkpoints can ask for a concise
+answer once when the SDK reports an output-token limit on a complete
+text/thinking response. The corrective request uses the admitted context and
+completed tool returns. It exposes no business or provider-native tools; a
+model attempting another function call cannot run it. Incomplete tool calls,
+approval, cancellation, other model errors, and provider retries keep their
+existing behavior.
+
+The existing Step request checkpoint records the correction's dispatch intent
+before transport. A restored pending correction can make its one request; a
+confirmed intent without a known response does not send it again. This policy
+does not bypass request budgets or prove that an uncertain provider call
+completed.
+
+## Recovering an accepted result
+
+A fenced, independently checkpointed execution can settle an accepted result
+from its paired native Step/Trace terminal source in the same SQL group. The
+source carries the validated result and usage, not a reconstruction of
+messages. A keyed recovery publishes the result and its recovery receipt in
+one transaction. Cancellation and unknown tool effects still use their
+existing settlement rules. An interrupted lifecycle, a session-owned result,
+and an inner response still subject to transforming hooks or owned resource
+cleanup cannot establish this terminal fact.
+
+For executions with outer hooks, the result becomes authoritative only
+after those hooks and cleanup finish and the existing Execution terminal
+write commits. Agent success telemetry does not delay that write. A Task
+can reuse the committed result after its producer disappears; this does not
+make a crash before that write a successful completion.
+
 ## One existing SQL transaction
 
 For ordinary tool-enabled sessions, keep Conversation, native Step and

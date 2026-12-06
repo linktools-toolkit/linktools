@@ -90,7 +90,7 @@ from ..core import (
     validate_tenant_id,
 )
 from ..errors import AIError, ErrorCode, ErrorDiagnostics, public_error_context
-from ..observe import MetricRecorder
+from ..observe import MetricRecorder, Observation
 from ..storage import (
     ObjectRef,
     ObjectStore,
@@ -5399,6 +5399,7 @@ class LocalExecutionBackend:
         recovery_operation_ids: dict[str, str] = {}
         graph_pending_approvals: frozenset[str] = frozenset()
         metric_recorder = self._metric_recorder
+        agent_success_metrics: list[Observation] = []
         metric_id = uuid.uuid4().hex if metric_recorder is not None else None
         metric_started = monotonic_ns() if metric_id is not None else None
         metric_status = "FAILED"
@@ -6123,6 +6124,7 @@ class LocalExecutionBackend:
                         usage_sink=lambda usage: self._capture_usage(
                             execution_id, usage
                         ),
+                        completed_metric_sink=agent_success_metrics.append,
                         tool_operations=tool_operations,
                         tool_response_ref=current.tool_response_ref,
                         tool_effects=current.tool_effects,
@@ -6627,6 +6629,8 @@ class LocalExecutionBackend:
             raise
         finally:
             self._handoff_scopes.pop(execution_id, None)
+            for observation in agent_success_metrics:
+                await record_metric_observation(metric_recorder, observation, defer=True)
             await record_storage_operation(
                 metric_recorder,
                 observation_id=metric_id,
@@ -8234,6 +8238,8 @@ class LocalExecutionBackend:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "execution_recovery_admission", "reason": "recovery_receipt_missing"},
             )
+        if receipt.status is not OperationStatus.RUNNING:
+            return await self._replay_recovery(receipt)
         if launched or result.status is ExecutionStatus.SUCCEEDED:
             status = OperationStatus.SUCCEEDED
         elif result.status is ExecutionStatus.FAILED:
@@ -9453,6 +9459,51 @@ class LocalExecutionBackend:
             store.storage_group is stores[0].storage_group for store in stores[1:]
         )
 
+    async def _settle_native_terminal(
+        self, execution: ExecutionRecord, *, binding: AgentBinding,
+        recovery_operation: OperationLedgerInput | None,
+    ) -> ExecutionRecord | None:
+        # Attached sessions and child execution have their own terminal owner.
+        recovery = execution.recovery
+        if (execution.status is not ExecutionStatus.STARTED
+                or execution.session_id is not None or execution.parent_execution_id is not None
+                or not execution.restart_checkpoints
+                or execution.producer_generation is None
+                or recovery is None or recovery.agent_run_id is None):
+            return None
+        if not isinstance(self._run_store, RuntimeAgentRunStore):
+            return None
+        native = self._run_store.step_store
+        state = self._execution.executions.state_store
+        context = getattr(state.storage_group, "context", None)
+        if (not isinstance(native, SqlStepStore) or not isinstance(context, SqlStorageContext)
+                or native.storage_context.engine is not context.engine):
+            return None
+        run_id = recovery.agent_run_id
+        try:
+            marker = await native.read_native_terminal(run_id=run_id)
+            accepted = None if marker is None else marker.accepted_result
+        except ValueError as error:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "execution_recovery", "reason": "invalid_native_terminal_source"},
+            ) from error
+        if accepted is None:
+            return None
+        if not self._same_terminal_storage_group(execution, status=ExecutionStatus.SUCCEEDED, agent_run_id=run_id):
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        self._run_store.bind_execution_persistence(
+            run_id, conversation=execution.conversation,
+            restart_checkpoints=execution.restart_checkpoints, durable_trace=execution.durable_trace,
+        )
+        return await self._commit_same_group_recovery_terminal(
+            execution, execution, status=ExecutionStatus.SUCCEEDED,
+            output=StoredPayload.inline_json(accepted.output), error_code=None, stop_reason=StopReason.END_TURN,
+            binding=binding, agent_run_id=run_id, usage=accepted.usage,
+            safe_error_details=None, error_diagnostics=None,
+            producer_generation=execution.producer_generation, recovery_operation=recovery_operation,
+        )
+
     async def _commit_same_group_recovery_terminal(
         self,
         current: ExecutionRecord,
@@ -9468,6 +9519,7 @@ class LocalExecutionBackend:
         safe_error_details: Mapping[str, JsonValue] | None,
         error_diagnostics: ErrorDiagnostics | None,
         producer_generation: int | None = None,
+        recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionRecord:
         if current.status in {
             ExecutionStatus.SUCCEEDED,
@@ -9559,6 +9611,7 @@ class LocalExecutionBackend:
             expected_cursor=expected_cursor,
             conversation_agent_run=conversation_agent_run,
             conversation_checkpoint=conversation_checkpoint,
+            recovery_operation=recovery_operation,
         )
         _logger.info(
             "same-group terminal checkpoint committed: execution=%s status=%s",
@@ -9578,6 +9631,7 @@ class LocalExecutionBackend:
         conversation_agent_run: AgentRunRecord | None = None,
         conversation_checkpoint: AgentRunCheckpoint | None = None,
         conversation_message_range: tuple[int, int] | None = None,
+        recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionTerminalCommitResult:
         async def commit_owned() -> ExecutionTerminalCommitResult:
             nonlocal commit, conversation_agent_run, conversation_checkpoint
@@ -9685,7 +9739,8 @@ class LocalExecutionBackend:
                                 conversation_agent_run=conversation_agent_run,
                                 conversation_checkpoint=conversation_checkpoint,
                                 conversation_message_range=conversation_message_range,
-                                                    terminal_plan=plan,
+                                terminal_plan=plan,
+                                recovery_operation=recovery_operation,
                             )
                         )
                     except AIError as source_error:
@@ -9777,6 +9832,11 @@ class LocalExecutionBackend:
                                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                                     safe_details={"phase": "terminal_commit_readback", "reason": "execution_terminal_state_mismatch"},
                                 ) from error
+                            if recovery_operation is not None:
+                                receipt = await self._recovery_receipt(recovery_operation)
+                                if (receipt is None or receipt.status is not OperationStatus.SUCCEEDED
+                                        or receipt.result_ref is not None):
+                                    raise error
                             if not current.durable_trace:
                                 if (observed.history_seal_digest is not None
                                         or commit.producer_generation is not None
@@ -9905,6 +9965,7 @@ class LocalExecutionBackend:
         conversation_checkpoint: AgentRunCheckpoint | None = None,
         conversation_message_range: tuple[int, int] | None = None,
         terminal_plan: ExecutionTerminalSealPlan | None,
+        recovery_operation: OperationLedgerInput | None = None,
     ) -> ExecutionTerminalCommitResult:
         pending_audit = await self._source_audit_prefix(current.execution_id)
         agent_run = None
@@ -9955,6 +10016,7 @@ class LocalExecutionBackend:
             capability_run_id=agent_run_id,
             audit_events=pending_audit,
             background_tasks=self._execution_task_set(current.execution_id),
+            recovery_operation=recovery_operation,
         )
         return committed
 

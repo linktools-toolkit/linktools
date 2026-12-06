@@ -355,6 +355,11 @@ class _RecoveryCoordinatorPort(Protocol):
         producer_generation: int | None = None,
     ) -> ExecutionRecord: ...
 
+    async def _settle_native_terminal(
+        self, execution: ExecutionRecord, *, binding: AgentBinding,
+        recovery_operation: OperationLedgerInput | None,
+    ) -> ExecutionRecord | None: ...
+
     async def _commit_recovery_resume(
         self,
         execution: ExecutionRecord,
@@ -1094,7 +1099,7 @@ class _RecoveryCoordinator:
             return await self._port._reconcile_handoff(current), False
         if current.status is ExecutionStatus.CANCELLING:
             await self._port._reconcile_cancelled_tool_claims(current)
-        unresolved, _ = await self._port._reconcile_tool_effects(
+        unresolved, active_claims = await self._port._reconcile_tool_effects(
             execution_id,
             tenant_id=tenant_id,
         )
@@ -1156,6 +1161,7 @@ class _RecoveryCoordinator:
         async def resume() -> tuple[ExecutionRecord, bool]:
             return await self._resume_execution(
                 current, tenant_id=tenant_id, recovery_operation=recovery_operation,
+                tool_effects_settled=not active_claims,
             )
 
         return await self._port.run_recovery_turn(execution_id, resume)
@@ -1166,6 +1172,7 @@ class _RecoveryCoordinator:
         *,
         tenant_id: str,
         recovery_operation: OperationLedgerInput | None,
+        tool_effects_settled: bool,
     ) -> tuple[ExecutionRecord, bool]:
         execution_id = current.execution_id
         self._port._reset_local_producer(execution_id)
@@ -1190,6 +1197,12 @@ class _RecoveryCoordinator:
                 )
             return latest, launched
         resolved_binding = await self._port.validate_recovery_inputs(current)
+        if tool_effects_settled:
+            terminal = await self._port._settle_native_terminal(
+                current, binding=resolved_binding, recovery_operation=recovery_operation,
+            )
+            if terminal is not None:
+                return terminal, False
         resumed = await self._port._commit_recovery_resume(
             current, recovery_operation=recovery_operation,
         )
