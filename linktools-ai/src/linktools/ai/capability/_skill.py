@@ -223,7 +223,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         directory = "\n".join(lines)
         if not self._preload_skills:
             return directory
-        return (directory, *(InstructionPart(content=definition.model_content, name=_preload_part_name(definition.id))
+        return (directory, *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
                              for definition in self._preload_skills.values()))
 
     def get_ordering(self) -> CapabilityOrdering | None:
@@ -253,12 +253,26 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             resumed and parts is not None and len(parts) == 1 and parts[0].name is None
             and parts[0].content == current.instructions
         )
+        metadata = dict(current.metadata or {})
+        previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
+        rendered = parts is None or flattened
+        definitions = self._preload_skills.values()
+        original = f"\n\n{(current.instructions or '').strip()}\n\n"
+        if resumed and rendered and previous is not None:
+            # Older requests have no rendered ID. Preserve those already
+            # attested receipts, but never infer IDs from shared bare text.
+            legacy_texts = [definition.model_content.strip() for definition in definitions]
+            if (
+                len(set(legacy_texts)) == len(legacy_texts)
+                and all(f"\n\n{text}\n\n" in original for text in legacy_texts)
+                and previous == [self._root_receipt(definition).to_payload() for definition in definitions]
+            ):
+                return
         receipts = []
-        for definition in self._preload_skills.values():
-            expected = definition.model_content.strip()
-            if parts is None or flattened:
-                original = (current.instructions or "").strip()
-                delivered = f"\n\n{expected}\n\n" in f"\n\n{original}\n\n"
+        for definition in definitions:
+            expected = _preload_model_text(definition)
+            if rendered:
+                delivered = f"\n\n{expected}\n\n" in original
             else:
                 identity = InstructionId(CapabilityInstructionSource(self.id), name=_preload_part_name(definition.id))
                 matches = [part.content.strip() for part in parts if part.id == identity]
@@ -266,10 +280,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             if not delivered:
                 raise AIError(ErrorCode.BINDING_CONFLICT,
                               safe_details={"reason": "preload_skill_instructions_removed", "id": definition.id})
-            receipts.append(self._root_receipt(definition).to_payload())
+            receipts.append(self._root_receipt(definition, content=expected).to_payload())
         # Record only the request that is about to be sent, after all hooks.
-        metadata = dict(current.metadata or {})
-        previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
         if previous is not None and previous != receipts:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -279,12 +291,12 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         current.metadata = metadata
 
     @classmethod
-    def _root_receipt(cls, definition: SkillDefinition) -> SkillReadReceipt:
+    def _root_receipt(cls, definition: SkillDefinition, *, content: str | None = None) -> SkillReadReceipt:
         source = definition.source_ref
         declaration = None if source is None else source.declaration
         return SkillReadReceipt(
             CapabilityRef("skill", definition.id, definition.spec.revision),
-            hashlib.sha256(definition.model_content.encode("utf-8")).hexdigest(),
+            hashlib.sha256((definition.model_content if content is None else content).encode("utf-8")).hexdigest(),
             None if source is None else source.source_id,
             None if declaration is None else declaration.path,
             None if declaration is None else declaration.asset,
@@ -414,6 +426,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if view.resources:
             result["usage_hint"] = _usage_hint(view)
         return result
+
+
+def _preload_model_text(definition: SkillDefinition) -> str:
+    return f"Skill ID: `{definition.id}`\n\n{definition.model_content}".strip()
 
 
 def _preload_part_name(skill_id: str) -> str:
