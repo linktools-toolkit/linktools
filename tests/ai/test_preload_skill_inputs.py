@@ -412,6 +412,7 @@ async def test_preload_scope_includes_its_live_resources_but_no_unlisted_skill(t
             result = ModelResponse(parts=[ToolCallPart("list_skills", {}, "list")])
         elif stage == 1:
             assert [item["id"] for item in returns[-1].content] == ["guide"]
+            assert returns[-1].content[0]["preloaded"] is True
             result = ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "root")])
         elif stage == 2:
             assert returns[-1].content["instructions"].endswith("PRELOADED_RULE")

@@ -129,8 +129,12 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         )
         async def list_skills(
             _ctx: PydanticRunContext[AgentContext[object]],
-        ) -> list[dict[str, str]]:
-            """List available skills. Copy a returned id into load_skill."""
+        ) -> list[dict[str, str | bool]]:
+            """List available skills. Each item has a Skill ID, description, and preload status.
+
+            Copy `id` exactly into load_skill. If `preloaded` is true, the instructions
+            are already in context; call load_skill only if you need its resources.
+            """
             return await self.list_skills()
 
         @toolset.tool(
@@ -149,7 +153,9 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
 
             Args:
                 id: Skill ID, not its display name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
-                path: Omit for instructions and resources. Otherwise copy a path from the resources list.
+                path: Optional, defaults to omitted (show instructions and the resource list).
+                    To read a resource, copy its exact skill-relative path from the resources list.
+                    Do not paste the location or prefix the path with it.
             """
             try:
                 result, receipt = await self._read_skill(id, path)
@@ -160,9 +166,14 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                         "id: not available. Call list_skills and copy the ID of an available skill."
                     ) from error
                 if error.code is ErrorCode.REQUEST_FIELD_INVALID:
-                    raise ToolCallRetry(
-                        "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
-                    ) from error
+                    reason = error.safe_details.get("reason")
+                    if reason == "skill_location_used_as_path":
+                        message = "path: a skill location is not a resource path. Omit path to list resources, then copy a listed path exactly."
+                    elif reason == "skill_declaration_used_as_path":
+                        message = "path: the declaration is the skill root, not a resource. Omit path for the instructions and resource list."
+                    else:
+                        message = "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
+                    raise ToolCallRetry(message) from error
                 if error.code is ErrorCode.ASSET_PATH_OUTSIDE_ROOT:
                     raise ToolCallFailed(
                         "path: outside the skill root. Omit path to list resources, then copy a listed path."
@@ -200,7 +211,9 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if self._discover is not None:
             lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
         lines.extend(
-            f"- {item.id}: {_skill_description(item.spec)}" for item in self._skills
+            f"- `{item.id}`{' (preloaded)' if item.id in self._preload_skills else ''}: {_skill_description(item.spec)}"
+            for item in sorted({item.id: item for item in self._skills + tuple(self._preload_skills.values())}.values(),
+                               key=lambda item: item.id)
         )
         directory = "\n".join(lines)
         if not self._preload_skills:
@@ -269,10 +282,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         return values
 
-    async def list_skills(self) -> "list[dict[str, str]]":
+    async def list_skills(self) -> "list[dict[str, str | bool]]":
         values = {item.id: item for item in await self._current_skills()}
         values.update(self._preload_skills)
-        return [{"id": item.id, "description": _skill_description(item.spec)}
+        return [{"id": item.id, "description": _skill_description(item.spec), "preloaded": item.id in self._preload_skills}
                 for item in sorted(values.values(), key=lambda item: item.id)]
 
     async def load_skill(
@@ -297,9 +310,11 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if path is None:
             result = await self._load_root(definition)
             return result, self._root_receipt(definition)
+        if path.startswith(("asset:", "virtual:", "/")):
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "skill_location_used_as_path"})
         relative = require_skill_resource_path(path)
         if relative in SKILL_DECLARATION_FILES:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "skill_declaration_used_as_path"})
         source_ref = definition.source_ref
         if source_ref is None:
             raise AIError(ErrorCode.ASSET_NOT_FOUND)
@@ -402,8 +417,8 @@ def _usage_hint(view: SkillSourceView) -> str:
             "When invoking a script, always use its resolved absolute path and do not rely on the current working directory."
         )
     return (
-        "Resources are relative to the virtual skill location. Use `load_skill(id, path)` to read them. "
-        "Virtual paths are not operating-system paths and must not be passed directly to filesystem or shell tools."
+        "Use `load_skill(id, path)` with a path copied from `resources` to read an asset. "
+        "The `asset:` location is not an operating-system path; do not pass it to filesystem or shell tools."
     )
 
 
