@@ -71,6 +71,7 @@ from ..workspace import (
     WorkspaceAccess,
 )
 from ._agent_executor import AgentExecutor
+from ._output_limit import ModelOutputRetryPolicy
 from ._approval import DefaultApprovalService
 from ._agent_binding_resolver import _AgentBindingResolver
 from ..history import DefaultArtifactService
@@ -235,6 +236,7 @@ async def compose_runtime_components(
     execution_checkpoints = execution_defaults.get("checkpoints", DEFAULTS["execution"]["checkpoints"])
     if not isinstance(execution_checkpoints, bool):
         raise TypeError("execution.checkpoints must be bool")
+    model_output_retry = ModelOutputRetryPolicy.from_defaults(execution_defaults)
     step_contribution = None
     if execution_checkpoints:
         declaration = _StepPersistenceCapability()
@@ -488,6 +490,7 @@ async def compose_runtime_components(
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
+            model_output_retry=model_output_retry,
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
@@ -665,6 +668,7 @@ async def _build_local_components(
     session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
+    model_output_retry: ModelOutputRetryPolicy,
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
@@ -823,6 +827,7 @@ async def _build_local_components(
             tool_responses=tool_responses,
             canonical_memory_store=canonical_memory_store,
             output_preview_field=output_preview_field,
+            model_output_retry=model_output_retry,
         )
     except BaseException:
         raise

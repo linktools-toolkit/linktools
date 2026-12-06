@@ -294,7 +294,7 @@ preserve atomic recovery and historical reads. Local SQLite initializes its own
 schema; server SQL schemas require explicit provisioning. Unselected modules do
 not write new business archives or start observation workers.
 
-### Retry defaults
+### Retry and model output recovery defaults
 
 `AgentSpec.tool_retries` and `AgentSpec.output_retries` default to `None`, as do
 omitted fields in declaration payloads. `RuntimeFeatures` supplies defaults of
@@ -303,13 +303,47 @@ omitted fields in declaration payloads. `RuntimeFeatures` supplies defaults of
 ```python
 features = RuntimeFeatures("application", defaults={
     "agent": {"tool_retries": 5, "output_retries": 2},
-    "execution": {"auto_recover": False},
+    "execution": {"auto_recover": False, "model_output_retries": 1},
     "stream": {"output_preview_field": "message"},
     "custom.search": {"timeout": 10},
 })
 ```
 
-The `execution` namespace configures Execution, not Session or its history.
+`execution.model_output_retries` is a non-negative integer (default `1`,
+`0` disables new corrections). The budget counts additional model requests
+per execution and is counted from existing checkpoint request records after
+restart. The built-in reason is a confirmed output-limit cutoff. Corrections
+require native checkpoints and never replay tools or resend a request with
+unknown delivery. This option neither enables checkpoints nor changes
+`agent.output_retries` (normal output validation).
+
+Use `execution.model_output_retry_prompts` to map reason codes to
+host-authored prompts. For example, this overrides the built-in cutoff prompt:
+
+```python
+defaults = {
+    "execution": {
+        "checkpoints": True,
+        "model_output_retries": 1,
+        "model_output_retry_prompts": {
+            "output_token_limit_exceeded": (
+                "Return only the final result in the required format. "
+                "State each finding once and stop when the result is complete."
+            ),
+        },
+    },
+}
+```
+
+An application can add a reason by configuring its prompt and raising
+`AIError(ErrorCode.MODEL_RESPONSE_INVALID, safe_details={"phase": "model_response", "reason": ...})`
+from an output capability handling a completed text/thinking response. The SDK
+injects the selected prompt only on a corrective request, saves it with the
+checkpointed request, and does not forward the error body. A terminal cutoff
+reports `safe_error_details["reason"] == "output_token_limit_exceeded"`.
+Transport failures, refusals, and tool-call responses are not eligible for
+correction. A cutoff is not itself proof of repetitive output.
+
 An optional `stream.output_preview_field` selects a top-level string from structured
 output for live display; it does not change output validation or the stored
 Agent binding. Omit it to disable structured previews.

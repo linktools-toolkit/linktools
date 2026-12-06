@@ -45,7 +45,7 @@ import anyio
 from pydantic_ai import CallToolsNode, DeferredToolRequests, ModelRequestNode
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, CombinedCapability, durable_operation
 from pydantic_ai.capabilities.abstract import AgentNode, NodeResult, WrapRunHandler
-from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
@@ -65,6 +65,7 @@ from pydantic_ai_harness.step_persistence import (
 
 from ..core import deterministic_id, validate_resource_id
 from ..errors import AIError, ErrorCode
+from ..model.messages import OUTPUT_LIMIT_CORRECTION_METADATA_KEY
 from ..steps import LifecycleOutcome, NativeLifecycleEvent
 
 
@@ -622,6 +623,13 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
     ) -> ContinuableSnapshot | None:
         self._atomic_stash_live_history(ctx)
         messages = list(ctx.messages)
+        if messages and isinstance(request := messages[-1], ModelRequest):
+            correction = (request.metadata or {}).get(OUTPUT_LIMIT_CORRECTION_METADATA_KEY)
+            if isinstance(correction, dict) and correction.get("dispatched") is False:
+                # Record intent with the existing producer-fenced model request before transport.
+                request.metadata = {**(request.metadata or {}), OUTPUT_LIMIT_CORRECTION_METADATA_KEY: {
+                    **correction, "dispatched": True,
+                }}
         snapshot = None
         if self.capture_frontier or (_has_model_response(messages) and is_provider_valid(messages)):
             snapshot = self._atomic_prepare_snapshot(ctx, messages, ctx.run_step, _snapshot_state(messages))

@@ -8,6 +8,7 @@ from linktools.ai.task import Task
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pytest
 
@@ -383,3 +384,86 @@ def test_registered_model_identity_is_independent_of_configuration(protocol) -> 
     with pytest.raises(AIError) as error:
         alias_compiler.restore(original.binding_contract)
     assert error.value.code == ErrorCode.AGENT_BINDING_UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_model_context_cleanup_failure_overrides_native_success(tmp_path: Path) -> None:
+    import asyncio
+    from types import TracebackType
+
+    from pydantic_ai.messages import ModelResponse, TextPart
+    from pydantic_ai_harness.step_persistence import StepPersistence
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from linktools.ai.capability import TraceCapability
+    from linktools.ai.core import ExecutionStatus
+    from linktools.ai.migrate import provision_database
+    from linktools.ai.persistence import PersistenceStorage, SqlStepStore
+    from linktools.ai.runtime import Runtime
+
+    from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
+
+    namespace = "model-terminal-cleanup"
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    requests = 0
+    cleanups = 0
+
+    class CleanupFailureModel(_UsageFunctionModel):
+        async def __aexit__(
+            self, exc_type: type[BaseException] | None, exc: BaseException | None,
+            traceback: TracebackType | None,
+        ) -> None:
+            nonlocal cleanups
+            assert exc is None
+            cleanups += 1
+            cleanup_entered.set()
+            await release_cleanup.wait()
+            raise AIError(ErrorCode.MODEL_UNAVAILABLE, safe_details={"phase": "provider_model_close"})
+
+    async def respond(_messages, _info) -> ModelResponse:
+        nonlocal requests
+        requests += 1
+        return ModelResponse(parts=[TextPart("native completed")])
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'runtime.db'}")
+    try:
+        await provision_database(engine)
+        steps = SqlStepStore(engine, namespace=namespace, tenant_id="default")
+        await steps.initialize()
+        features = RuntimeFeatures(namespace, defaults={"execution": {"retain_history": True}})
+        features.capability(StepPersistence(store=steps, capture_frontier=True), scope="runtime")
+        features.capability(TraceCapability(), scope="runtime")
+        features.agent("default", model="default")
+        features = model_features(_Models(CleanupFailureModel(respond)), features)
+        async with Persistence.open(namespace, storage=PersistenceStorage.sql(engine)) as persistence, Runtime.open(
+            persistence=persistence, features=features,
+        ) as runtime:
+            execution = await runtime.agents.get().start("answer")
+            try:
+                await asyncio.wait_for(cleanup_entered.wait(), 10)
+                original = await persistence.execution.executions.get(
+                    execution.execution_id, tenant_id=runtime.default_principal.tenant_id,
+                )
+                assert original.status is ExecutionStatus.STARTED
+                agent_run_id = original.recovery.agent_run_id
+                snapshot = await steps.latest_snapshot(run_id=agent_run_id, include_interrupted=True)
+                assert snapshot.state == "complete"
+                assert any(
+                    event.kind == "run_completed" for event in await steps.list_events(run_id=agent_run_id)
+                )
+            finally:
+                release_cleanup.set()
+            finished = (await execution.wait(timeout_seconds=10)).result
+            assert finished.status is ExecutionStatus.FAILED
+            assert finished.error_code == ErrorCode.MODEL_UNAVAILABLE.value
+            assert finished.safe_error_details == {"phase": "provider_model_close"}
+            assert finished.output is None
+            with pytest.raises(AIError) as recovery:
+                await runtime.executions.recover(
+                    execution.execution_id, principal=runtime.default_principal, idempotency_key="recover",
+                )
+            assert recovery.value.code is ErrorCode.STORAGE_CONFLICT
+            assert requests == cleanups == 1
+    finally:
+        await engine.dispose()

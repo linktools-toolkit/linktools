@@ -90,7 +90,7 @@ from ..core import (
     validate_tenant_id,
 )
 from ..errors import AIError, ErrorCode, ErrorDiagnostics, public_error_context
-from ..observe import MetricRecorder
+from ..observe import MetricRecorder, Observation
 from ..storage import (
     ObjectRef,
     ObjectStore,
@@ -5399,6 +5399,7 @@ class LocalExecutionBackend:
         recovery_operation_ids: dict[str, str] = {}
         graph_pending_approvals: frozenset[str] = frozenset()
         metric_recorder = self._metric_recorder
+        agent_success_metrics: list[Observation] = []
         metric_id = uuid.uuid4().hex if metric_recorder is not None else None
         metric_started = monotonic_ns() if metric_id is not None else None
         metric_status = "FAILED"
@@ -6123,6 +6124,7 @@ class LocalExecutionBackend:
                         usage_sink=lambda usage: self._capture_usage(
                             execution_id, usage
                         ),
+                        completed_metric_sink=agent_success_metrics.append,
                         tool_operations=tool_operations,
                         tool_response_ref=current.tool_response_ref,
                         tool_effects=current.tool_effects,
@@ -6627,6 +6629,8 @@ class LocalExecutionBackend:
             raise
         finally:
             self._handoff_scopes.pop(execution_id, None)
+            for observation in agent_success_metrics:
+                await record_metric_observation(metric_recorder, observation, defer=True)
             await record_storage_operation(
                 metric_recorder,
                 observation_id=metric_id,
