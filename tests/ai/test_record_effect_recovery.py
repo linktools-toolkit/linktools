@@ -14,6 +14,7 @@ from linktools.ai.agent import AgentRecordRule
 from linktools.ai.capability import AgentContext
 from linktools.ai.core import ExecutionStatus, JsonValue, ToolOperationStatus
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.execution import ToolEffectApplied
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.persistence._runtime_commands import StateCommands
@@ -24,7 +25,7 @@ from ._runtime_test_helpers import _Models, _UsageFunctionModel
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("disruption", ("lost_ack", "unknown_effect"))
+@pytest.mark.parametrize("disruption", ("lost_ack", "unknown_effect", "operator_applied"))
 async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, disruption: str,
 ) -> None:
@@ -48,7 +49,7 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:
             return ModelResponse(parts=[ToolCallPart("save", {"name": "confirmed"}, tool_call_id="save-confirmed")])
-        if disruption == "unknown_effect" and len(returns) == 1:
+        if disruption != "lost_ack" and len(returns) == 1:
             return ModelResponse(parts=[ToolCallPart("save", {"name": "uncertain"}, tool_call_id="save-uncertain")])
         return ModelResponse(parts=[TextPart("done")])
 
@@ -87,7 +88,7 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
             persistence=state, features=features(),
         ) as runtime:
             execution = await runtime.agents.get().start("Save artifacts.")
-            if disruption == "unknown_effect":
+            if disruption != "lost_ack":
                 with pytest.raises(AIError) as interrupted:
                     await execution.wait(timeout_seconds=10)
                 assert interrupted.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
@@ -107,7 +108,7 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
             operation_statuses = {operation.tool_call_id: operation.status for operation in operations}
             assert operation_statuses["save-confirmed"] is ToolOperationStatus.COMPLETED
             assert rule_updates == ["confirmed"]
-            if disruption == "unknown_effect":
+            if disruption != "lost_ack":
                 assert row.status is ExecutionStatus.RECOVERY_REQUIRED
                 assert operation_statuses["save-uncertain"] is ToolOperationStatus.EFFECT_UNKNOWN
                 handle = await remote.executions.get(execution_id)
@@ -117,6 +118,32 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
                     await handle.recover()
                 assert unresolved.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
                 assert calls == ["confirmed", "uncertain"]
+                if disruption == "operator_applied":
+                    first = await handle.resolve_tool_effect(
+                        effect.operation_id, expected_fence=effect.fence,
+                        resolution=ToolEffectApplied({"ref": "manual-confirmed"}),
+                        idempotency_key="confirm-external-save",
+                    )
+                    assert first.status is ToolOperationStatus.COMPLETED
+                    replay = await handle.resolve_tool_effect(
+                        effect.operation_id, expected_fence=effect.fence,
+                        resolution=ToolEffectApplied({"ref": "manual-confirmed"}),
+                        idempotency_key="confirm-external-save",
+                    )
+                    assert replay == first
+                    with pytest.raises(AIError) as different:
+                        await handle.resolve_tool_effect(
+                            effect.operation_id, expected_fence=effect.fence,
+                            resolution=ToolEffectApplied({"ref": "different"}),
+                            idempotency_key="confirm-external-save",
+                        )
+                    assert different.value.code is ErrorCode.IDEMPOTENCY_CONFLICT
+                    updated = await reopened.execution.executions.get(execution_id, tenant_id="default")
+                    assert updated is not None and updated.recorded_data == {"refs": ["confirmed", "manual-confirmed"]}
+                    assert rule_updates == ["confirmed", "manual-confirmed"]
+                    await handle.recover()
+                    assert (await handle.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
+                    assert calls == ["confirmed", "uncertain"]
             else:
                 assert row.status is ExecutionStatus.SUCCEEDED
                 assert calls == ["confirmed"] and lost_acknowledgements == 1

@@ -37,7 +37,10 @@ def test_same_tool_records_independent_fields_and_filters_only_at_handoff() -> N
     })
     assert selected is not None and selected.matches("save") and not selected.matches("search")
     start = selected.initial()
-    saved = selected.apply("save", start, {"ref": "demo"})
+    fact = {"ref": "demo"}
+    update = selected.prepare_update("save", fact)
+    fact["ref"] = "changed before settlement"
+    saved = update(start)
     assert start == {"refs": [], "count": 0}
     assert saved == {"refs": ["demo"], "count": 1}
     assert selected.receipt(ExecutionStatus.SUCCEEDED, saved) == {"data": {"count": 1}}
@@ -62,6 +65,6 @@ def test_a_bad_update_does_not_remove_other_confirmed_fields() -> None:
     ))
     selected = features.bind_recording({"refs": AgentRecordRef("refs"), "count": AgentRecordRef("counts")})
     assert selected is not None
-    observed = selected.apply("save", selected.initial(), {"ref": 1})
+    observed = selected.prepare_update("save", {"ref": 1})(selected.initial())
     assert observed == {"refs": None, "count": 1}
     assert selected.receipt(ExecutionStatus.FAILED, observed) == {"data": observed}

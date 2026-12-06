@@ -716,6 +716,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         producer_generation: int,
         update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
         observed: Observed[ExecutionRecord] | None = None,
+        recovering: bool = False,
     ) -> Observed[ExecutionRecord] | None:
         """Apply one matching tool's effects without reopening a closed producer fence."""
         _require_repository_tenant(tenant_id, self._tenant_id)
@@ -739,7 +740,8 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
                 raise AIError(ErrorCode.STORAGE_NOT_FOUND)
             current = await self._decode(stored, ExecutionRecord)
         assert stored is not None
-        if (current.status is not ExecutionStatus.STARTED
+        expected = ExecutionStatus.RECOVERY_REQUIRED if recovering else ExecutionStatus.STARTED
+        if (current.status is not expected
                 or current.recovery_state is ExecutionRecoveryState.HANDOFF
                 or producer_generation < 1 or current.producer_generation != producer_generation):
             return None

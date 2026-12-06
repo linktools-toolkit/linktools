@@ -1543,21 +1543,7 @@ class RuntimeToolOperationBridge:
         record_update: RecordUpdate | None = None
         if decision.record_result and self.records_tool(decision.capability_ref):
             assert self._recording is not None and decision.capability_ref is not None
-            recording, tool_id = self._recording, decision.capability_ref.id
-            try:
-                fact = normalize_json_value(result)
-            except (TypeError, ValueError):
-                def mark_unavailable(current: Mapping[str, JsonValue] | None) -> Mapping[str, JsonValue]:
-                    values = recording.initial() if current is None else dict(current)
-                    for name, (_, rule) in recording.slots.items():
-                        if tool_id in rule.on_committed:
-                            values[name] = None
-                    return values
-                record_update = mark_unavailable
-            else:
-                def apply_recording(current: Mapping[str, JsonValue] | None) -> Mapping[str, JsonValue]:
-                    return recording.apply(tool_id, recording.initial() if current is None else current, fact)
-                record_update = apply_recording
+            record_update = self._recording.prepare_update(decision.capability_ref.id, result)
 
         async def finish() -> Observed[ToolOperationRecord]:
             if self._terminal_boundary is not None:

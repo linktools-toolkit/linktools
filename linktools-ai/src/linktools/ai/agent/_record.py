@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from jsonschema import Draft202012Validator
 
-from ..core import ExecutionStatus, JsonValue, canonical_json_bytes
+from ..core import ExecutionStatus, JsonValue, canonical_json_bytes, normalize_json_value
 from ..errors import AIError, ErrorCode
 from ..spec import AgentRecordRef, canonicalize_json_schema
 
@@ -64,26 +64,38 @@ class AgentRecording:
     def matches(self, tool_id: str) -> bool:
         return any(tool_id in rule.on_committed for _, rule in self.slots.values())
 
-    def apply(
-        self, tool_id: str, current: Mapping[str, JsonValue], result: JsonValue,
-    ) -> dict[str, JsonValue]:
-        next_values = dict(current)
-        for field, (_, rule) in self.slots.items():
-            if tool_id not in rule.on_committed:
-                continue
-            previous = current[field]
-            if previous is None:
-                continue
-            try:
-                next_values[field] = rule.update(
-                    tool_id,
-                    json.loads(canonical_json_bytes(previous)),
-                    json.loads(canonical_json_bytes(result)),
-                )
-            except Exception:
-                # A broken optional handler must not hide or repeat a committed effect.
-                next_values[field] = None
-        return next_values
+    def prepare_update(
+        self, tool_id: str, result: object,
+    ) -> Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]]:
+        try:
+            result_bytes = canonical_json_bytes(normalize_json_value(result))
+        except (TypeError, ValueError):
+            result_bytes = None
+
+        def update(current: Mapping[str, JsonValue] | None) -> Mapping[str, JsonValue]:
+            current = self.initial() if current is None else current
+            next_values = dict(current)
+            for field, (_, rule) in self.slots.items():
+                if tool_id not in rule.on_committed:
+                    continue
+                previous = current[field]
+                if previous is None:
+                    continue
+                if result_bytes is None:
+                    next_values[field] = None
+                    continue
+                try:
+                    next_values[field] = rule.update(
+                        tool_id,
+                        json.loads(canonical_json_bytes(previous)),
+                        json.loads(result_bytes),
+                    )
+                except Exception:
+                    # A broken optional handler must not hide or repeat a committed effect.
+                    next_values[field] = None
+            return next_values
+
+        return update
 
     def receipt(
         self, outcome: ExecutionStatus, values: Mapping[str, JsonValue] | None,

@@ -120,6 +120,7 @@ from ..memory import PersistentMemoryStore
 from ..steps import NativeLifecycleEvent
 from ..persistence.objects import ObjectKeyFactory, put_runtime_object, read_runtime_object
 from ._tool import (
+    RecordUpdate,
     RuntimeToolOperationBridge,
     _ToolOperationRuntimeRepository,
 )
@@ -8316,6 +8317,7 @@ class LocalExecutionBackend:
         result_payload: StoredPayload | None,
         error_code: str | None,
         error_payload: StoredPayload | None,
+        record_update: RecordUpdate | None = None,
     ) -> ToolOperationRecord:
         return await self._recovery_commands_for(
             execution_id
@@ -8326,6 +8328,7 @@ class LocalExecutionBackend:
             result_payload=result_payload,
             error_code=error_code,
             error_payload=error_payload,
+            record_update=record_update,
         )
 
     async def resolve_tool_effect(
@@ -8580,6 +8583,8 @@ class LocalExecutionBackend:
         execution: ExecutionRecord,
         operation_id: str,
         result: object,
+        *,
+        timestamp: datetime,
     ) -> StoredPayload:
         encoded = encode_model_messages(
             (
@@ -8589,6 +8594,9 @@ class LocalExecutionBackend:
                             "runtime",
                             result,
                             tool_call_id=operation_id,
+                            # Resolution digests cover these exact bytes. The synthetic
+                            # message has the operation's stable creation time.
+                            timestamp=timestamp,
                         )
                     ]
                 ),
