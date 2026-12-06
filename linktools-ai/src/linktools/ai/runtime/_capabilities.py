@@ -29,7 +29,6 @@ from ._tool_boundary import require_tool_effects
 from ..capability import RunCallbacks, RunCallbackScope, TraceCapability
 from ._run_hooks import AgentRunCapture
 from ..spec import CapabilityRef
-from ..steps import NativeAcceptedResult
 from ._conversation_service import ConversationService
 from ._persistence_services import TraceService
 from ..persistence.runs import AgentRunStore
@@ -126,7 +125,6 @@ async def compose_platform_capabilities(
     stage_session_trace: bool = False,
     retain_history: bool = False,
     callbacks: RunCallbacks | None = None,
-    capture_accepted_result: Callable[[object], NativeAcceptedResult] | None = None,
 ) -> tuple[AbstractCapability[None], ...]:
     capabilities: list[AbstractCapability[None]] = []
     run_recorder = recorder or AgentRunRecorder(
@@ -230,7 +228,6 @@ async def compose_platform_capabilities(
                         share_started=run_store.can_share_native_start(agent_run_id, capability.store),
                         lifecycle_participant_types=(AgentRunCapture, AtomicStepPersistence, TraceCapability, ConversationService, RunCallbackScope),
                         lifecycle_observer_types=(AtomicStepPersistence, TraceCapability),
-                        capture_accepted_result=capture_accepted_result,
                     )
                     persistence.native_registration = registration
             if isinstance(capability.store, RuntimeStepStore):

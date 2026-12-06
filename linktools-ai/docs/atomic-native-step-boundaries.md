@@ -67,22 +67,12 @@ confirmed intent without a known response does not send it again. This policy
 does not bypass request budgets or prove that an uncertain provider call
 completed.
 
-## Recovering an accepted result
-
-A fenced, independently checkpointed execution can settle an accepted result
-from its paired native Step/Trace terminal source in the same SQL group. The
-source carries the validated result and usage, not a reconstruction of
-messages. A keyed recovery publishes the result and its recovery receipt in
-one transaction. Cancellation and unknown tool effects still use their
-existing settlement rules. An interrupted lifecycle, a session-owned result,
-and an inner response still subject to transforming hooks or owned resource
-cleanup cannot establish this terminal fact.
-
-For executions with outer hooks, the result becomes authoritative only
-after those hooks and cleanup finish and the existing Execution terminal
-write commits. Agent success telemetry does not delay that write. A Task
-can reuse the committed result after its producer disappears; this does not
-make a crash before that write a successful completion.
+An accepted native response is not a committed Execution result. The existing
+Execution terminal write takes place after model, Workspace and tool cleanup;
+Agent success metrics do not delay it. A Task can reuse the committed result
+after its producer disappears without rerunning tools or the model. A process
+exit before that terminal write cannot establish successful cleanup or result
+publication from a native Step event alone.
 
 ## One existing SQL transaction
 

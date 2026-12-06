@@ -700,7 +700,6 @@ class SqlStepStore:
 
     async def list_events(
         self, *, run_id: str, started_receipt: StepWriteReceipt | None = None,
-        replay_key: str | None = None,
     ) -> list[StepEvent]:
         """Read events, optionally verifying a provisional start in the same query.
 
@@ -740,8 +739,6 @@ class SqlStepStore:
             runs.c.store_locator == table.c.store_locator, runs.c.store_key == table.c.store_key,
             runs.c.run_id == table.c.run_id,
         ))).where(*self._run_predicates(table, run_id)).order_by(table.c.id)
-        if replay_key is not None:
-            query = query.where(table.c.idempotency_key == encode_native_replay_key(replay_key))
         async with self._context.sessions() as session:
             rows = (await self._context.run_statement(session.execute(query))).mappings().all()
         if any(row["invalid_run_reference"] for row in rows):
@@ -768,16 +765,6 @@ class SqlStepStore:
         if matched != len(expected):
             raise ValueError("native lifecycle readback is missing or ambiguous")
         return result
-
-    async def read_native_terminal(self, *, run_id: str) -> NativeLifecycleEvent | None:
-        """Read this run's verified fixed terminal source without scanning its history."""
-        events = await self.list_events(run_id=run_id, replay_key=NativeLifecycleEvent.source_key())
-        if not events:
-            return None
-        terminal, = events
-        if not isinstance(terminal, NativeLifecycleEvent):
-            raise ValueError("fixed native terminal source is not typed")
-        return terminal
 
     def confirmed_run(self, run_id: str) -> RunRecord | None:
         """Return detached committed run proof when retained, without reading SQL."""

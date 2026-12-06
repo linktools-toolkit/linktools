@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""A stopped Task owner can already have a durable accepted Agent result."""
+"""Agent completion telemetry must not race its cleaned execution outcome."""
 
 import asyncio
 import json
@@ -16,8 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.capability import AgentContext, TraceCapability
-from linktools.ai.core import ExecutionStatus, OperationKind, OperationStatus
-from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.core import ExecutionStatus
 from linktools.ai.inputs import AgentTaskInput
 from linktools.ai.migrate import provision_database
 from linktools.ai.model import _openai, create_model_binding
@@ -55,12 +54,7 @@ class _BlockingAgentMetricStore(InMemoryMetricStore):
         await super().put_observations(namespace, observations)
 
 
-async def _worker(pipe, db, *, owner, case):
-    wrapped = case.startswith("wrapped")
-    metrics_pending = case == "wrapped-post-commit"
-    lose_ack = case == "native-ack-lost"
-    expected_output = {"value": 9 if wrapped else 7}
-    ready = asyncio.Event()
+async def _worker(pipe, db, *, owner):
     metric_entered = asyncio.Event()
     execution_committed = asyncio.Event()
     task_result_ready = asyncio.Event()
@@ -104,8 +98,7 @@ async def _worker(pipe, db, *, owner, case):
         features = RuntimeFeatures(namespace, defaults={"execution": {"retain_history": True}})
         features.capability(StepPersistence(store=steps, capture_frontier=True), scope="runtime")
         features.capability(TraceCapability(), scope="runtime")
-        if wrapped:
-            features.capability(_NormalizeAfterRun(), id="normalize", scope="runtime")
+        features.capability(_NormalizeAfterRun(), id="normalize", scope="runtime")
         features.tool(work, effect_policy="non_replay_safe")
         features.model("default", create_model_binding(
             api="openai", model="fixture", base_url="https://offline.invalid/v1", api_key="fake", max_retries=0,
@@ -116,14 +109,11 @@ async def _worker(pipe, db, *, owner, case):
                             httpx2.AsyncClient(transport=httpx2.MockTransport(gateway), **kwargs))
             async with Persistence.open(namespace, storage=PersistenceStorage.sql(engine)) as state, Runtime.open(
                 persistence=state, authorization=policy, features=features,
-                metrics=Metrics.from_store(_BlockingAgentMetricStore(metric_entered))
-                if owner and metrics_pending else None,
+                metrics=Metrics.from_store(_BlockingAgentMetricStore(metric_entered)) if owner else None,
             ) as runtime:
                 principal = runtime.default_principal
                 backend = runtime._execution_service.runtime_backend()
-                receipts = []
-                ack_lost = False
-                if owner and metrics_pending:
+                if owner:
                     commit = backend._commit_success
                     schedule = MetricsService.schedule
 
@@ -146,39 +136,6 @@ async def _worker(pipe, db, *, owner, case):
                     patches.setattr(MetricsService, "schedule", observe_schedule)
                     patches.setattr(state.task.tasks, "complete", pause_task_result)
 
-                elif owner:
-                    async def pause_before_execution_terminal(execution, *args, **kwargs):
-                        ready.set()
-                        await asyncio.Event().wait()
-
-                    patches.setattr(backend, "_commit_success", pause_before_execution_terminal)
-                elif not wrapped:
-                    operations = backend._execution.operations
-                    group = operations.state_store.storage_group
-                    append = type(operations).append_in_transaction
-                    mutate = type(group).mutate
-
-                    async def observe_receipt(repository, transaction, value):
-                        result = await append(repository, transaction, value)
-                        if value.operation_kind is OperationKind.EXECUTION_RECOVER:
-                            assert result.status is OperationStatus.SUCCEEDED and result.result_ref is None
-                            receipts.append(result)
-                        return result
-
-                    async def fail_ack(storage_group, stores, action):
-                        nonlocal ack_lost
-                        before = len(receipts)
-                        result = await mutate(storage_group, stores, action)
-                        if lose_ack and storage_group is group and len(receipts) > before:
-                            assert not ack_lost
-                            ack_lost = True
-                            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN)
-                        return result
-
-                    patches.setattr(type(operations), "append_in_transaction", observe_receipt)
-                    if lose_ack:
-                        patches.setattr(type(group), "mutate", fail_ack)
-
                 async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as tasks:
                     task = Task.from_agent("test.agent", runtime.agents.get())
                     graph = tasks.with_definitions(task)
@@ -186,56 +143,38 @@ async def _worker(pipe, db, *, owner, case):
                         run = await graph.start(TaskGraph("graph", (
                             TaskNode("audit", task=task, input=AgentTaskInput("use work and answer"), output_type=_Answer),
                         )), idempotency_key="start", principal=principal)
-                        if metrics_pending:
-                            await asyncio.wait_for(
-                                asyncio.gather(metric_entered.wait(), task_result_ready.wait()), 15,
-                            )
-                        else:
-                            await asyncio.wait_for(ready.wait(), 15)
+                        await asyncio.wait_for(asyncio.gather(metric_entered.wait(), task_result_ready.wait()), 15)
                     else:
                         run = await graph.get("graph", principal=principal)
                     execution_id = (await run.execution("audit")).execution_id
                     current = await backend.load_execution(execution_id, tenant_id=principal.tenant_id)
-                    expected_status = ExecutionStatus.SUCCEEDED if metrics_pending else ExecutionStatus.STARTED
-                    assert current.status is expected_status
-                    if metrics_pending:
-                        assert current.result.output.decode() == expected_output
+                    assert current.status is ExecutionStatus.SUCCEEDED
+                    assert current.result.output.decode() == {"value": 9}
                     tool_receipts = await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id)
                     assert len(tool_receipts) == 1
                     if owner:
-                        if not wrapped:
-                            stored = await steps.read_native_terminal(run_id=current.recovery.agent_run_id)
-                            assert stored.accepted_result.output == expected_output
                         pipe.send(("barrier", execution_id))
                         await asyncio.Event().wait()
-                    elif case == "wrapped-before-commit":
-                        stored = await steps.read_native_terminal(run_id=current.recovery.agent_run_id)
-                        assert stored is None or stored.accepted_result is None
-                        pipe.send(("result", execution_id))
                     else:
                         for _ in range(2):
                             await run.recover(idempotency_key="recover")
                             assert (await run.wait(timeout_seconds=15)).result.status.value == "SUCCEEDED"
                         output = await run.results(include_content=True)
-                        assert output.items[0].output == expected_output
+                        assert output.items[0].output == {"value": 9}
                         final = await backend.load_execution(execution_id, tenant_id=principal.tenant_id)
                         assert final.producer_generation == current.producer_generation
                         assert final.agent_run_seq == current.agent_run_seq == 1
                         usage = final.result.usage
                         assert (usage.model_requests, usage.tool_calls, usage.input_tokens, usage.output_tokens) == (2, 1, 23, 43)
                         assert await state.checkpoint.tools.list_by_execution(execution_id, tenant_id=principal.tenant_id) == tool_receipts
-                        if not wrapped:
-                            receipt, = receipts
-                            assert await operations.get(receipt.operation_id, tenant_id=principal.tenant_id) == receipt
-                            assert ack_lost == lose_ack
                         pipe.send(("result", execution_id))
     finally:
         await engine.dispose()
 
 
-def _process(pipe, db, owner, case):
+def _process(pipe, db, owner):
     try:
-        asyncio.run(_worker(pipe, db, owner=owner, case=case))
+        asyncio.run(_worker(pipe, db, owner=owner))
     except BaseException:
         import traceback
         pipe.send(("error", traceback.format_exc()))
@@ -244,17 +183,14 @@ def _process(pipe, db, owner, case):
         pipe.close()
 
 
-@pytest.mark.parametrize("case", [
-    "native-terminal", "native-ack-lost", "wrapped-post-commit", "wrapped-before-commit",
-])
-def test_bound_graph_cold_terminal_windows(tmp_path, case):
+def test_closed_graph_execution_is_recoverable_before_agent_metrics_complete(tmp_path):
     context = multiprocessing.get_context("spawn")
     db = tmp_path / "state.db"
     events = []
 
     def run(owner):
         parent, child = context.Pipe(duplex=False)
-        process = context.Process(target=_process, args=(child, db, owner, case))
+        process = context.Process(target=_process, args=(child, db, owner))
         process.start()
         child.close()
         target = "barrier" if owner else "result"
@@ -278,7 +214,4 @@ def test_bound_graph_cold_terminal_windows(tmp_path, case):
             parent.close()
 
     assert run(True) == run(False)
-    expected = [("provider", 1), ("effect", "saved"), ("provider", 2)]
-    if case == "wrapped-post-commit":
-        expected.append(("metric_after_commit", True))
-    assert events == expected
+    assert events == [("provider", 1), ("effect", "saved"), ("provider", 2), ("metric_after_commit", True)]

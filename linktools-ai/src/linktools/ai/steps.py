@@ -6,15 +6,13 @@ from collections.abc import Mapping
 import base64
 import binascii
 import hashlib
-import json
 from uuid import uuid4
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic_ai_harness.step_persistence import StepEvent
 
 from .core import (
-    JsonValue, UsageMetrics, canonical_json_bytes, normalize_json_value,
     PERSISTENCE_NAMESPACE_MAX_BYTES, TENANT_ID_MAX_BYTES, validate_agent_run_id,
     validate_persistence_namespace, validate_resource_id, validate_tenant_id,
 )
@@ -161,29 +159,6 @@ def rekey_native_step_sources(value: object, groups: Mapping[str, str]) -> objec
 
 LifecycleOutcome = Literal["succeeded", "interrupted", "failed", "cancelled"]
 
-_ACCEPTED_RESULT_KEY = "linktools.native.accepted_result"
-
-
-@dataclass(frozen=True)
-class NativeAcceptedResult:
-    """Exact schema-validated result and usage of the native run."""
-
-    output: JsonValue = field(repr=False)
-    usage: UsageMetrics
-
-    def encode(self) -> str:
-        return canonical_json_bytes({"output": self.output, "usage": asdict(self.usage)}).decode("utf-8")
-
-    @classmethod
-    def decode(cls, body: str) -> "NativeAcceptedResult":
-        data = json.loads(body)
-        if (not isinstance(data, dict) or set(data) != {"output", "usage"}
-                or not isinstance(data["usage"], dict)
-                or set(data["usage"]) != {item.name for item in fields(UsageMetrics)}):
-            raise ValueError("invalid native accepted result")
-        return cls(normalize_json_value(data["output"]), UsageMetrics(**data["usage"]))
-
-
 
 @dataclass(kw_only=True)
 class NativeLifecycleEvent(StepEvent):
@@ -201,23 +176,6 @@ class NativeLifecycleEvent(StepEvent):
                 or self.tool_call_id is not None or self.tool_name is not None
                 or (kind == "run_completed" and self.error is not None)):
             raise ValueError("native lifecycle outcome does not match its event")
-
-    @property
-    def accepted_result(self) -> NativeAcceptedResult | None:
-        """Read exact output; never infer success from message history."""
-        body = self.metadata.get(_ACCEPTED_RESULT_KEY)
-        if self.outcome != "succeeded" or body is None:
-            return None
-        return NativeAcceptedResult.decode(body)
-
-    @classmethod
-    def terminal_metadata(
-        cls, metadata: Mapping[str, str], accepted_result: NativeAcceptedResult | None,
-    ) -> dict[str, str]:
-        result = {key: value for key, value in metadata.items() if key != _ACCEPTED_RESULT_KEY}
-        if accepted_result is not None:
-            result[_ACCEPTED_RESULT_KEY] = accepted_result.encode()
-        return result
 
     @classmethod
     def source_key(cls) -> str:
@@ -237,6 +195,6 @@ __all__ = [
     "NATIVE_STORE_KEY_MAX_BYTES", "NATIVE_REPLAY_KEY_MAX_BYTES", "native_store_key",
     "validate_native_store_key", "native_store_locator", "encode_native_store_key", "decode_native_store_key",
     "validate_native_replay_key", "encode_native_replay_key", "decode_native_replay_key",
-    "validate_native_step_ids", "LifecycleOutcome", "NativeAcceptedResult", "NativeLifecycleEvent", "NativeStepSource",
+    "validate_native_step_ids", "LifecycleOutcome", "NativeLifecycleEvent", "NativeStepSource",
     "rekey_native_step_sources",
 ]

@@ -91,7 +91,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         registration = capture.native_registration
         shared = (await registration.prepare_terminal(
             context=ctx, conversation_id=ctx.conversation_id, step_index=ctx.run_step, publisher="trace",
-            outcome="interrupted" if isinstance(result.output, DeferredToolRequests) else "succeeded", result=result,
+            outcome="interrupted" if isinstance(result.output, DeferredToolRequests) else "succeeded",
         ) if registration is not None and registration.share_started else None)
         if shared is not None:
             await capture.recorder.record_native_event(*shared)

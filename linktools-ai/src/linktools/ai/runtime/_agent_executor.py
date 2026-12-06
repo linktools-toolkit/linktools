@@ -68,8 +68,7 @@ from pydantic_ai.tools import (
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 from pydantic_ai.usage import RunUsage, UsageLimitExceeded, UsageLimits
 
-from ..steps import NativeAcceptedResult
-from ..agent import AgentBinding, CompiledAgent, OutputBinding, AssistantTextOutput, output_validation_error
+from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_validation_error
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
     AgentContext,
@@ -977,16 +976,6 @@ class AgentExecutor:
                         callbacks=callbacks,
                         model_journal=model_journal,
                         output_preview_field=self._output_preview_field,
-                        capture_accepted_result=(
-                            lambda output: NativeAcceptedResult(
-                                _accepted_output(binding.output_binding, output), _usage_metrics(run_usage),
-                            )
-                        ) if (not scope.regenerable and scope.canonical_step is None
-                              and scope.context.session_id is None and scope.parent_agent_run_id is None
-                              # Native acceptance does not establish that an owned sandbox or MCP
-                              # transport has finished its teardown.
-                              and scope.workspace_backend is None and not compiled_agent.mcp_servers)
-                        else None,
                     )
                     if scope.thinking is not None:
                         capabilities = (*capabilities, _thinking_capability(scope.thinking))
@@ -1081,7 +1070,29 @@ class AgentExecutor:
                                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                                 safe_details={"phase": "execution_checkpoint", "reason": "run_checkpoint_or_conversation_mismatch"},
                             )
-                        payload = _accepted_output(binding.output_binding, output)
+                        if binding.output_binding.mode == "text":
+                            if not isinstance(output, AssistantTextOutput):
+                                raise AIError(
+                                    ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                    safe_details={"phase": "agent_output", "reason": "text_output_type_mismatch"},
+                                )
+                            output_payload: object = output.model_dump(mode="json")
+                        elif isinstance(output, Mapping):
+                            output_payload = dict(output)
+                        else:
+                            raise AIError(
+                                ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                safe_details={"phase": "agent_output", "reason": "structured_output_not_mapping"},
+                            )
+                        try:
+                            payload = normalize_json_value(output_payload)
+                        except (TypeError, ValueError) as error:
+                            raise AIError(
+                                ErrorCode.OUTPUT_VALIDATION_FAILED,
+                                retryable=False,
+                                safe_details={"phase": "agent_output", "reason": "output_not_json_compatible"},
+                            ) from error
+                        binding.output_binding.validate_payload(payload)
                         usage = _usage_metrics(run_usage)
                         messages = final_result.all_messages()
                         compacted = None
@@ -1285,7 +1296,6 @@ async def _materialize_agent(
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
     collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
     output_preview_field: str | None = None,
-    capture_accepted_result: Callable[[object], NativeAcceptedResult] | None = None,
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
     tuple[AbstractCapability[AgentContext[object]], ...],
@@ -1649,7 +1659,6 @@ async def _materialize_agent(
         callbacks=callbacks,
         stage_session_trace=scope.stage_session_trace,
         budget=scope.budget,
-        capture_accepted_result=capture_accepted_result,
     )
     if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
            for capability in platform for leaf in runtime_feature_leaves(capability)):
@@ -2107,33 +2116,6 @@ def _execution_error(
         safe_details={"phase": "agent_execution"},
         diagnostics=diagnostics,
     )
-
-
-def _accepted_output(binding: OutputBinding, output: object) -> JsonValue:
-    if binding.mode == "text":
-        if not isinstance(output, AssistantTextOutput):
-            raise AIError(
-                ErrorCode.OUTPUT_VALIDATION_FAILED,
-                safe_details={"phase": "agent_output", "reason": "text_output_type_mismatch"},
-            )
-        output_payload: object = output.model_dump(mode="json")
-    elif isinstance(output, Mapping):
-        output_payload = dict(output)
-    else:
-        raise AIError(
-            ErrorCode.OUTPUT_VALIDATION_FAILED,
-            safe_details={"phase": "agent_output", "reason": "structured_output_not_mapping"},
-        )
-    try:
-        payload = normalize_json_value(output_payload)
-    except (TypeError, ValueError) as error:
-        raise AIError(
-            ErrorCode.OUTPUT_VALIDATION_FAILED,
-            retryable=False,
-            safe_details={"phase": "agent_output", "reason": "output_not_json_compatible"},
-        ) from error
-    binding.validate_payload(payload)
-    return payload
 
 
 def _usage_metrics(value: RunUsage) -> UsageMetrics:
