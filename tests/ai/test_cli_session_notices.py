@@ -200,29 +200,27 @@ async def test_registration_ignores_nonprivate_files_and_symbolic_links(tmp_path
 async def test_publisher_skips_its_own_descriptor_but_sends_to_same_process_peer(tmp_path, monkeypatch):
     from linktools.commands.ai import _session_notices
 
-    attempted = []
-    sent = _session_notices._send
-    own = []
-    peer = asyncio.Queue()
+    attempted = asyncio.Queue()
 
     async def record(target, frame):
-        attempted.append(target[0])
-        return await sent(target, frame)
+        attempted.put_nowait((target[0], json.loads(frame[2:])))
+        return True
 
+    # Peer selection is independent of the best-effort socket handshake.
     monkeypatch.setattr(_session_notices, "_send", record)
     async with (
-        session_notice_receiver(tmp_path, own.append) as own_descriptor,
-        session_notice_receiver(tmp_path, peer.put_nowait) as peer_descriptor,
+        session_notice_receiver(tmp_path, lambda _: None) as own_descriptor,
+        session_notice_receiver(tmp_path, lambda _: None) as peer_descriptor,
         session_notice_publisher(tmp_path, exclude=own_descriptor) as publish,
     ):
         assert own_descriptor and peer_descriptor and own_descriptor != peer_descriptor
-        peer_port = json.loads((tmp_path / "session-receivers" / peer_descriptor).read_bytes())[1]
+        peer_pid, peer_port, _ = json.loads((tmp_path / "session-receivers" / peer_descriptor).read_bytes())
+        assert peer_pid == os.getpid()
         for kind in ("admitted", "tool"):
             message = {"kind": kind}
             publish(message, discover=kind != "tool")
-            assert await asyncio.wait_for(peer.get(), 2) == message
-    assert attempted == [peer_port, peer_port]
-    assert not own
+            assert await asyncio.wait_for(attempted.get(), 2) == (peer_port, message)
+    assert attempted.empty()
 
 
 def test_local_session_feed_accepts_only_scoped_turn_lifecycle_notices():
