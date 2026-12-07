@@ -26,6 +26,7 @@ from ...storage import StorageRetentionMode
 from ...task import (
     DefaultTaskGraphService,
     LocalTaskGraphLauncher,
+    TaskMetricProjector,
     TaskGraphRequest,
     CancelGraphRequest,
     RecoverGraphRequest,
@@ -185,11 +186,22 @@ class TaskEngine(Generic[AppT]):
             task_durable=persistence.plan.route(PersistenceDomain.TASK).retention is StorageRetentionMode.DURABLE,
             execution_durable=persistence.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE,
         )
+        self._metrics = None if metrics is None else MetricsService(metrics)
+        if self._metrics is None:
+            self._metrics_control = MetricsControl.disabled()
+        else:
+            self._metrics.configure_runtime_dimensions(self._context.metric_dimensions)
+            self._metrics_control = MetricsControl(self._metrics.status, partial(self._flush_metrics, self._metrics))
+        metric_projector = None if self._metrics is None else TaskMetricProjector(
+            persistence.task.tasks, self._metrics, source_namespace=self.namespace,
+            admissions=persistence.task.admissions,
+        )
         self._launcher = LocalTaskGraphLauncher(
             persistence.task.tasks, self._task_node_runtime,
             owner=f"task-engine:{uuid.uuid4().hex}",
             acquire_execution_hold=self._execution_reads.acquire_dependency_hold,
             release_execution_hold=self._execution_reads.release_dependency_hold,
+            metric_projector=metric_projector,
         )
         event = DefaultEventService(
             persistence.execution.executions, persistence.execution.events, self._authorization,
@@ -206,18 +218,11 @@ class TaskEngine(Generic[AppT]):
             capture_tree=self._capture_execution_tree, replay_tree=self._replay_execution_tree,
             observation_close_timeout_seconds=self._observation_close_timeout_seconds,
         )
-        self._metrics = None if metrics is None else MetricsService(metrics)
-        if self._metrics is None:
-            self._metrics_control = MetricsControl.disabled()
-        else:
-            self._metrics.configure_runtime_dimensions(self._context.metric_dimensions)
-            self._metrics_control = MetricsControl(self._metrics.status, partial(self._flush_metrics, self._metrics))
         self._graph_service = DefaultTaskGraphService(
             persistence.task, self._authorization, self._launcher,
             local_waiter=self._launcher, preflight=self._task_node_runtime,
             bound_execution_recovery=self._task_node_runtime,
-            metric_recorder=self._metrics,
-            metric_source_namespace=self.namespace if self._metrics is not None else None,
+            metric_projector=metric_projector,
         )
         self._release_persistence = persistence.bind_task_engine()
 

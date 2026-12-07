@@ -30,7 +30,6 @@ from ..core import (
     principal_identity_payload,
 )
 from ..errors import AIError, ErrorCode
-from ..observe import MetricRecorder
 from .cancel_diagnostics import _cancel_step
 from ._event import TaskEvent
 from ._handler import TaskEffectResolution
@@ -58,7 +57,7 @@ from ._submission import (
     TaskSubmissionResult,
 )
 from ._local import LocalTaskGraphLauncher
-from ._metrics import _TaskMetricProjector
+from ._metrics import TaskMetricProjector
 from ._service import (
     TaskBoundExecutionRecovery,
     TaskEffectResolutionRequest,
@@ -69,11 +68,6 @@ from ._service import (
 _logger = environ.get_logger("ai.task.service")
 _TASK_EVENT_READ_LIMIT = 200
 _MAX_PENDING_GRAPH_OPERATIONS = 128
-
-
-@runtime_checkable
-class _TaskMetricProjectorBinder(Protocol):
-    def bind_metric_projector(self, projector: _TaskMetricProjector) -> None: ...
 
 
 class _LocalTaskWaiter(Protocol):
@@ -372,34 +366,15 @@ class DefaultTaskGraphService(TaskGraphService):
         local_waiter: "_LocalTaskWaiter | None" = None,
         preflight: "_TaskGraphPreflight | None" = None,
         bound_execution_recovery: TaskBoundExecutionRecovery | None = None,
-        metric_recorder: MetricRecorder | None = None,
-        metric_source_namespace: str | None = None,
+        metric_projector: TaskMetricProjector | None = None,
     ) -> None:
-        if (metric_recorder is None) != (metric_source_namespace is None):
-            raise ValueError(
-                "task metric recorder and source namespace must be configured together"
-            )
         self._persistence = persistence
         self._authorization = authorization
         self._launcher = launcher
         self._local_waiter = local_waiter
         self._preflight = preflight
         self._bound_execution_recovery = bound_execution_recovery
-        self._metric_projector = (
-            None
-            if metric_recorder is None or metric_source_namespace is None
-            else _TaskMetricProjector(
-                persistence.tasks,
-                metric_recorder,
-                source_namespace=metric_source_namespace,
-                admissions=persistence.admissions,
-            )
-        )
-        if (
-            self._metric_projector is not None
-            and isinstance(launcher, _TaskMetricProjectorBinder)
-        ):
-            launcher.bind_metric_projector(self._metric_projector)
+        self._metric_projector = metric_projector
         self._detached_finalizers: set[asyncio.Task[object]] = set()
         self._detached_finalizer_failure: AIError | None = None
 

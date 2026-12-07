@@ -83,7 +83,9 @@ class _ProjectionRun:
     task: asyncio.Task[None] | None = None  # strong reference for scheduled delivery
 
 
-class _TaskMetricProjector:
+class TaskMetricProjector:
+    """Project confirmed graph events off the execution control path."""
+
     def __init__(
         self,
         repository: _TaskMetricRepository,
@@ -486,4 +488,4 @@ def _task_correlation(
     return correlation
 
 
-__all__: list[str] = []
+__all__ = ["TaskMetricProjector"]

@@ -43,7 +43,7 @@ from linktools.ai.task import (
     TaskNodeRunResult,
     TaskNodeView,
 )
-from linktools.ai.task._metrics import _TaskMetricProjector
+from linktools.ai.task import TaskMetricProjector
 from pydantic_ai.models.test import TestModel
 from pydantic_ai import RunContext
 from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
@@ -272,6 +272,8 @@ async def test_isolated_task_failure_keeps_results_events_and_metrics_consistent
     features = RuntimeFeatures("task-metrics")
 
     async with Persistence.open('task-isolation-metrics', storage=PersistenceStorage.in_memory()) as persistence_283, Runtime.open(persistence=persistence_283, metrics=metrics, features=model_features(_TextModels(), features)) as runtime, TaskEngine.open(persistence=persistence_283, metrics=metrics) as engine:
+        assert engine._graph_service._metric_projector is not None
+        assert engine._launcher._metric_projector is engine._graph_service._metric_projector
         run = await engine.with_definitions(failed_task, successful_task).start(
             graph,
             idempotency_key="isolated-task-failure-0001",
@@ -666,7 +668,7 @@ async def test_task_commit_unknown_readback_projects_durable_terminal_history() 
     )
     repository = _CommitUnknownTaskRepository(node)
     recorder = _CaptureRecorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         repository,  # type: ignore[arg-type]
         recorder,
         source_namespace="workspace",
@@ -675,8 +677,8 @@ async def test_task_commit_unknown_readback_projects_durable_terminal_history() 
         repository,  # type: ignore[arg-type]
         _SuccessfulTaskRunner(),  # type: ignore[arg-type]
         owner="worker",
+        metric_projector=projector,
     )
-    launcher.bind_metric_projector(projector)
     launch = TaskGraphLaunch(
         "graph",
         Principal("owner", "tenant"),

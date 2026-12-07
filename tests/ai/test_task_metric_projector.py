@@ -33,7 +33,7 @@ from linktools.ai.task import (
 )
 from linktools.ai.task import _metrics as task_metrics
 from linktools.ai.task._event import TaskEvent, TaskEventType
-from linktools.ai.task._metrics import _TaskMetricProjector
+from linktools.ai.task import TaskMetricProjector
 
 pytestmark = pytest.mark.asyncio
 
@@ -187,7 +187,7 @@ def _graph_terminal(
 
 
 async def _project(events: tuple[TaskEvent, ...], recorder: _Recorder) -> None:
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _Repository(events),
         recorder,
         source_namespace="workspace",
@@ -325,7 +325,7 @@ async def test_trigger_deduplicates_successful_projection() -> None:
         )
     )
     recorder = _Recorder()
-    projector = _TaskMetricProjector(repository, recorder, source_namespace="workspace")
+    projector = TaskMetricProjector(repository, recorder, source_namespace="workspace")
     await projector.trigger("dedup", tenant_id="tenant")
     first_calls = repository.list_calls
     assert first_calls == 1
@@ -360,7 +360,7 @@ def _terminal_repository(graph_id: str) -> _Repository:
 
 async def test_trigger_waits_for_recorder_in_the_producing_task() -> None:
     recorder = _BlockingRecorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _terminal_repository("direct"), recorder, source_namespace="workspace",
     )
     producer = asyncio.create_task(projector.trigger("direct", tenant_id="tenant"))
@@ -379,7 +379,7 @@ async def test_trigger_waits_for_recorder_in_the_producing_task() -> None:
 
 async def test_scheduled_projection_is_registered_before_close_and_coalesces() -> None:
     recorder = _Recorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _terminal_repository("scheduled"), recorder, source_namespace="workspace",
     )
     projector.schedule("scheduled", tenant_id="tenant")
@@ -390,7 +390,7 @@ async def test_scheduled_projection_is_registered_before_close_and_coalesces() -
 
 async def test_duplicate_trigger_waiter_does_not_cancel_active_projection() -> None:
     recorder = _BlockingRecorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _terminal_repository("concurrent"), recorder, source_namespace="workspace",
     )
     producer = asyncio.create_task(projector.trigger("concurrent", tenant_id="tenant"))
@@ -415,7 +415,7 @@ async def test_duplicate_trigger_waiter_does_not_cancel_active_projection() -> N
 
 async def test_cancelled_projection_can_retry_with_the_same_stable_identity() -> None:
     recorder = _BlockingRecorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _terminal_repository("retry"), recorder, source_namespace="workspace",
     )
     producer = asyncio.create_task(projector.trigger("retry", tenant_id="tenant"))
@@ -436,7 +436,7 @@ async def test_fact_collection_budget_does_not_cancel_direct_metric_io(
 ) -> None:
     monkeypatch.setattr(task_metrics, "_PROJECTION_TIMEOUT_SECONDS", 0.01)
     recorder = _BlockingRecorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         _terminal_repository("slow-write"), recorder, source_namespace="workspace",
     )
     producer = asyncio.create_task(projector.trigger("slow-write", tenant_id="tenant"))
@@ -464,7 +464,7 @@ async def test_fact_collection_timeout_records_nothing(
             return None
 
     recorder = _Recorder()
-    projector = _TaskMetricProjector(
+    projector = TaskMetricProjector(
         BlockedRepository(()), recorder, source_namespace="workspace",
     )
     await asyncio.wait_for(projector.trigger("blocked", tenant_id="tenant"), 1)
@@ -483,7 +483,7 @@ async def test_invalid_late_history_cannot_partially_record_metrics(
         _graph_terminal("invalid", 4, now + timedelta(seconds=3)),
     ))
     recorder = _Recorder()
-    projector = _TaskMetricProjector(repository, recorder, source_namespace="workspace")
+    projector = TaskMetricProjector(repository, recorder, source_namespace="workspace")
     await projector.trigger("invalid", tenant_id="tenant")
     assert repository.list_calls == 2
     assert recorder.observations == []
@@ -521,8 +521,9 @@ async def test_metric_cancellation_preserves_cancel_ledger_and_dependency_handof
         storage.task,
         TenantAuthorizationPolicy("tenant"),
         preflight=dependencies,  # type: ignore[arg-type]
-        metric_recorder=recorder,
-        metric_source_namespace="workspace",
+        metric_projector=TaskMetricProjector(
+            storage.task.tasks, recorder, source_namespace="workspace", admissions=storage.task.admissions,
+        ),
     )
     principal = Principal("owner", "tenant")
     graph = TaskGraph("cancel-metric", (TaskNode("node"),))
@@ -592,8 +593,9 @@ async def test_detached_cancel_cleanup_does_not_take_over_metric_delivery() -> N
         storage.task,
         TenantAuthorizationPolicy("tenant"),
         preflight=dependencies,  # type: ignore[arg-type]
-        metric_recorder=recorder,
-        metric_source_namespace="workspace",
+        metric_projector=TaskMetricProjector(
+            storage.task.tasks, recorder, source_namespace="workspace", admissions=storage.task.admissions,
+        ),
     )
     principal = Principal("owner", "tenant")
     graph = TaskGraph("detached", (TaskNode("node"),))
@@ -637,8 +639,9 @@ async def test_terminal_control_returns_with_metrics_blocked(path: str) -> None:
         storage.task,
         TenantAuthorizationPolicy("tenant"),
         preflight=dependencies,  # type: ignore[arg-type]
-        metric_recorder=recorder,
-        metric_source_namespace="workspace",
+        metric_projector=TaskMetricProjector(
+            storage.task.tasks, recorder, source_namespace="workspace", admissions=storage.task.admissions,
+        ),
     )
     principal = Principal("owner", "tenant")
     graph = TaskGraph("wait-metric", (TaskNode("node"),))
@@ -699,7 +702,7 @@ async def test_scheduled_projection_coalesces_and_bounds_distinct_graphs(monkeyp
             await release.wait()
             return None
 
-    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    projector = TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
     try:
         for graph_id in ("one", "one", "two", "two", "three", "four"):
             projector.schedule(graph_id, tenant_id="tenant")
@@ -738,7 +741,7 @@ async def test_projector_close_cancels_after_grace_but_proves_source_quiescent(
                     await release.wait()
                 exited.set()
 
-    projector = _TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
+    projector = TaskMetricProjector(BlockedRepository(()), _Recorder(), source_namespace="workspace")
     projector.schedule("slow", tenant_id="tenant")
     await asyncio.wait_for(entered.wait(), 1)
     original_drain = projector.drain
