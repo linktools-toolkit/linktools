@@ -17,7 +17,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from ..core import JsonValue
+from ..core import DEFAULT_DISCOVERY_POLICY, JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
 from ._base import BaseCapability
@@ -87,7 +87,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
             """List available skills. Each item has a Skill ID, description, and preload status.
 
             Copy `id` exactly into load_skill. If `preloaded` is true, the instructions
-            are already in context; call load_skill only if you need its resources.
+            are already in context.
             """
             return await self.list_skills()
 
@@ -161,13 +161,20 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
     def get_tool_usage(self) -> ToolUsage | None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
-        choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
+        current = {item.id: item for item in self._skills}
+        choices = {**current, **self._preload_skills}
         description = "Skills provide reusable instructions and resources."
         lines = []
         for item in sorted(choices.values(), key=lambda item: item.id):
             detail = item.spec.description or ""
             if item.id in self._preload_skills:
-                detail = f"(preloaded) {detail}".strip()
+                # The pinned instructions do not represent the current resource catalog.
+                live = current.get(item.id)
+                has_resources = live is not None and live.source_ref is not None and any(
+                    not DEFAULT_DISCOVERY_POLICY.ignores(resource.path) for resource in live.source_ref.resources
+                )
+                marker = "(preloaded; has resources: use `load_skill(id)` if needed)" if has_resources else "(preloaded)"
+                detail = f"{marker} {detail}".strip()
             label = f"- `{item.id}`"
             lines.append(f"{label}: {detail}" if detail else label)
         if lines:

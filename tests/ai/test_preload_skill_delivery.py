@@ -298,8 +298,10 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     store = AssetStore(StorageOverlay(backend, writer=backend))
     await store.initialize()
     await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "FIRST_PRELOAD"))
+    await store.put(AssetKey("skill", "guide/reference.txt"), b"Reference content")
     await store.put(AssetKey("skill", "second/SKILL.md"), _declaration("second", "SECOND_PRELOAD"))
     await store.put(AssetKey("skill", "optional/SKILL.md"), _declaration("optional", "NOT_PRELOADED"))
+    await store.put(AssetKey("skill", "optional/reference.txt"), b"Optional reference")
     delivered = []
 
     async def provider(messages, info):
@@ -307,6 +309,7 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
         tools = {tool.name: tool for tool in info.function_tools}
         assert {"list_skills", "load_skill", "list_subagents", "delegate_task", "example_lookup"} <= tools.keys()
         assert tools["example_lookup"].description == "Look up an example."
+        assert "only if you need its resources" not in tools["list_skills"].description
         return ModelResponse(parts=[TextPart("done")])
 
     def example_lookup(_ctx) -> str:
@@ -359,7 +362,11 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     assert ("### Examples\n\nFind a matching example." in directory.content) is not deferred
     assert ("- `example_lookup`: Use after selecting an example." in directory.content) is not deferred
     assert all("not_admitted" not in part.content for part in delivered)
-    assert "- `guide`: (preloaded)" in directory.content and "- `optional`" in directory.content
+    skill_lines = [line for line in skills.splitlines() if line.startswith("- `")]
+    assert "- `guide`: (preloaded; has resources: use `load_skill(id)` if needed)" in skill_lines
+    assert "- `second`: (preloaded)" in skill_lines
+    assert "- `optional`: optional guide" in skill_lines
+    assert directory.content.count("has resources:") == 1
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
     preloads = {part.content.splitlines()[0]: part for part in delivered
