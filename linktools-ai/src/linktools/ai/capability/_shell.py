@@ -3,7 +3,6 @@
 """Command tools borrowing the workspace provider's process ownership."""
 
 from collections.abc import Awaitable, Callable, Sequence
-from copy import copy
 from typing import Any, TypeVar
 
 from pydantic_ai import Tool
@@ -158,10 +157,7 @@ class ShellCapability(BaseCapability[Any]):
     """Expose command tools; the supplied native workspace remains the sole owner."""
 
     id = "runtime.shell"
-
-    def __init__(self) -> None:
-        self._bound = False
-        self._toolset: AbstractToolset[Any] | None = None
+    _unmaterialized_toolset_error = ("shell_toolset", "worker_not_bound")
 
     def tool_definitions(self) -> tuple[Tool[Any], ...]:
         return _tools(None, _TOOL_NAMES)
@@ -177,22 +173,13 @@ class ShellCapability(BaseCapability[Any]):
         if selected and not isinstance(backend, SupportsCommandJobs):
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
                           safe_details={"reason": "workspace_command_jobs_required"})
-        bound = copy(self)
-        bound._bound = True
-        bound._toolset = None
-        if selected:
-            toolset = FunctionToolset(_tools(backend, tuple(name for name in _TOOL_NAMES if name in selected)),
-                                     id="shell")
-            bound._toolset = (wrap_toolset(toolset) if wrap_toolset is not None
-                              else workspace_policy_toolset(toolset, policy or ToolPermissionPolicy()))
-        return bound
+        if not selected:
+            return self._with_run_toolset(None)
+        toolset = FunctionToolset(_tools(backend, tuple(name for name in _TOOL_NAMES if name in selected)), id="shell")
+        if wrap_toolset is None:
+            return self._with_run_toolset(workspace_policy_toolset(toolset, policy or ToolPermissionPolicy()))
+        return self._with_run_toolset(wrap_toolset(toolset))
 
-    def get_toolset(self) -> AbstractToolset[Any] | None:
-        if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
-                "phase": "shell_toolset", "reason": "worker_not_bound",
-            })
-        return self._toolset
 
 
 def _tools(backend: SupportsCommandJobs | None, names: Sequence[str]) -> tuple[Tool[Any], ...]:
