@@ -183,7 +183,9 @@ async def test_shared_start_preparation_has_one_timestamp_and_identity(native_fi
         tokens.append(seed[0])
         return seed
 
-    registration.bind_registration(token)
+    registration.attach_producer(
+        run_id="run", parent_run_id="parent", agent_name="agent", prepare_token=token,
+    )
     if native_first:
         await registration.prepare_registration(conversation_id="conversation")
     run, source = await registration.prepare_started(conversation_id="conversation", step_index=0)
@@ -205,7 +207,9 @@ async def test_shared_start_preparation_has_one_timestamp_and_identity(native_fi
     # A cold consumer derives identical complete bodies from the original seed.
     cold = StepRunRegistration(run_id="run", parent_run_id="parent", agent_name="agent",
         metadata={"custom": "value"}, share_started=True)
-    cold.bind_registration(token)
+    cold.attach_producer(
+        run_id="run", parent_run_id="parent", agent_name="agent", prepare_token=token,
+    )
     cold_run, cold_source = await cold.prepare_started(conversation_id="conversation", step_index=0)
     assert cold_run == run
     assert cold_source == repeated
@@ -638,7 +642,9 @@ async def test_early_start_preparation_failure_preserves_original_error(failure:
         return ("" if failure == "invalid_token" else "token",
                 datetime.now() if failure == "invalid_clock" else datetime.now(timezone.utc))
 
-    registration.bind_registration(seed)
+    registration.attach_producer(
+        run_id="run", parent_run_id=None, agent_name=None, prepare_token=seed,
+    )
     expected = type(original) if failure in {"error", "cancel"} else ValueError
     with pytest.raises(expected) as caught:
         await registration.prepare_started(conversation_id="conversation", step_index=1)

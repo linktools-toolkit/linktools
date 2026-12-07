@@ -426,7 +426,9 @@ async def test_shared_diagnostic_is_produced_once_and_later_native_key_keeps_its
     async def seed() -> tuple[str, datetime]:
         return "registration", datetime.now(timezone.utc)
 
-    registration.bind_registration(seed)
+    registration.attach_producer(
+        run_id="run", parent_run_id=None, agent_name=None, prepare_token=seed,
+    )
     source = InMemoryStepStore()
     capability = AtomicStepPersistence(store=RuntimeStepStore(source, InMemoryStepStore()), run_id="run", run_registration=registration)
 
