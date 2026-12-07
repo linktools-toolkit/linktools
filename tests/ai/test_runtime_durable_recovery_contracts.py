@@ -139,6 +139,8 @@ async def test_tool_effect_resolution_digest_uses_fixed_protocol_kind(
     expected_status: ToolOperationStatus,
     payload_digest: str | None,
 ) -> None:
+    admitted_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+
     class Port:
         tenant_id = "tenant"
 
@@ -148,20 +150,23 @@ async def test_tool_effect_resolution_digest_uses_fixed_protocol_kind(
         async def load_execution(self, execution_id: str, *, tenant_id: str):
             assert execution_id == "execution"
             assert tenant_id == "tenant"
-            return SimpleNamespace(status=ExecutionStatus.RECOVERY_REQUIRED)
+            return SimpleNamespace(status=ExecutionStatus.RECOVERY_REQUIRED, binding=None)
 
         async def _get_tool_operation(self, operation_id: str, *, tenant_id: str):
             assert operation_id == "operation"
             assert tenant_id == "tenant"
-            return SimpleNamespace(execution_id="execution")
+            return SimpleNamespace(execution_id="execution", created_at=admitted_at)
 
         async def _tool_result_payload(
             self,
             execution: object,
             operation_id: str,
             result: object,
+            *,
+            timestamp: datetime,
         ) -> StoredPayload:
             del execution, operation_id
+            assert timestamp == admitted_at
             assert result == {"ok": True}
             return StoredPayload.inline_json({"ok": True})
 
@@ -182,8 +187,10 @@ async def test_tool_effect_resolution_digest_uses_fixed_protocol_kind(
             result_payload: StoredPayload | None,
             error_code: str | None,
             error_payload: StoredPayload | None,
+            record_update=None,
         ):
             del result_payload, error_code, error_payload
+            assert record_update is None
             self.ledger = ledger
             return SimpleNamespace(
                 tool_operation_id="operation",

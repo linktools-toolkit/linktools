@@ -158,10 +158,9 @@ def test_delegate_summary_keeps_explicit_coverage_and_only_public_status_code(de
     (2**53, 1, False, False),
     (2**53 - 1, 1, True, True),
 ])
-def test_partial_delivery_agrees_across_tool_and_delegate_projections(
+def test_batch_and_historical_delegate_delivery_are_still_readable(
     requested: int | None, delivered: int, valid: bool, partial: bool,
 ) -> None:
-    from linktools.ai.capability import SubagentCapability
     from linktools.ai.model.messages import PARTIAL_SUCCESS, delegate_result_summary, tool_delivery_summary
 
     counts = {"requested": requested, "delivered": delivered}
@@ -170,10 +169,8 @@ def test_partial_delivery_agrees_across_tool_and_delegate_projections(
     assert tool_delivery_summary(batch) == expected
 
     success = {"execution_id": "child-1", "status": "SUCCEEDED", "delivery": counts}
-    projected = SubagentCapability.project_tool_return(success)
-    assert isinstance(projected, ToolReturn) == partial
     success_receipt = ToolReturnPart(
-        "delegate_task", success, metadata=projected.metadata if isinstance(projected, ToolReturn) else None,
+        "delegate_task", success, metadata={TOOL_DELIVERY_METADATA_KEY: counts} if partial else None,
     )
     assert tool_delivery_summary(success_receipt) == expected
     assert delegate_result_summary(success_receipt) == ({"delivery": counts} if valid else None)
@@ -190,20 +187,13 @@ def test_partial_delivery_agrees_across_tool_and_delegate_projections(
 
 
 @pytest.mark.asyncio
-async def test_registered_delegate_has_same_live_and_recorded_content_free_summary(tmp_path: Path) -> None:
-    from linktools.ai.capability import SubagentResult, SubagentResultDetails
-
-    async def project(_result: SubagentResult) -> SubagentResultDetails:
-        return {
-            "delivery": {"requested": 2, "delivered": 2},
-            "business_status": {"code": "research.reviewed", "reason": "not-for-observer"},
-        }
-
+async def test_new_delegate_does_not_emit_legacy_coverage_in_live_or_cold_history(tmp_path: Path) -> None:
     async def parent(messages, _info):
         receipts = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if receipts:
             [receipt] = receipts
-            assert receipt.content["business_status"]["reason"] == "not-for-observer"
+            assert receipt.content["output"] == {"text": "private-child-output"}
+            assert {"delivery", "delivery_status", "business_status", "data"}.isdisjoint(receipt.content)
             return ModelResponse([TextPart("done")])
         return ModelResponse([ToolCallPart("delegate_task", {"id": "child", "task": "Read both items"}, "delegate-1")])
 
@@ -216,7 +206,6 @@ async def test_registered_delegate_has_same_live_and_recorded_content_free_summa
     features.agent("default", model="parent", allow_tools=(), allow_subagents=("child",))
     features.agent("child", model="child", allow_tools=(), allow_subagents=())
     features.capability(TraceCapability())
-    features.subagent_result_projection = project
     storage = PersistenceStorage.from_root(tmp_path)
     seen = []
 
@@ -245,8 +234,8 @@ async def test_registered_delegate_has_same_live_and_recorded_content_free_summa
         [receipt] = [item for item in history.items if item.item_kind == "tool_result"]
 
     [live] = seen
-    expected = {"delivery": {"requested": 2, "delivered": 2}, "business_status": {"code": "research.reviewed"}}
-    assert live["delegate_result"] == stored["delegate_result"] == receipt.delegate_result == expected
+    assert live.get("delegate_result") is None and stored.get("delegate_result") is None
+    assert receipt.delegate_result is None
     assert live.get("tool_delivery") is None and stored.get("tool_delivery") is None and receipt.tool_delivery is None
     assert receipt.content is None
     assert all(secret not in repr((live, stored, receipt)) for secret in ("not-for-observer", "private-child-output"))

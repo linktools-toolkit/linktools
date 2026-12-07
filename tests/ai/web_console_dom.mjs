@@ -1417,7 +1417,7 @@ if(process.argv[3]==='tools') {
   let paintQueued=false;globalThis.requestAnimationFrame=()=>{paintQueued=true;return -1;};
   globalThis.cancelAnimationFrame=id=>{if(id!==-1)cancel(id);};
   delta('thinking','1.4.1.1',{text:' span'},'final-thinking-tail');
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0,thinking_elapsed_ms:999});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0});
   event('MODEL_ATTEMPT_FINISHED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,status:'SUCCEEDED'});
   await until('last thinking timing is queued',()=>paintQueued);
   assert.doesNotMatch(previousLive.textContent,/Final thinking span/);

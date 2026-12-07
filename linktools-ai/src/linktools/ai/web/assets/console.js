@@ -76,7 +76,7 @@ export function updateStreamAttempts(requests,item) {
     const identity=streamAttemptIdentity(item),request=identity && requests.get(identity.key);
     if(!request || identity.stream_attempt_seq!==request.current)return false;
     const attempt=request.attempts.get(request.current),part=attempt?.parts.get(payload.part_index);
-    const durationMs=payload.duration_ms ?? payload.thinking_elapsed_ms;
+    const durationMs=payload.duration_ms;
     if(!part || part.kind!=='thinking' || !['RUNNING','SUCCEEDED'].includes(attempt.status)
       || !Number.isSafeInteger(durationMs) || durationMs<0)return false;
     part.elapsedMs=durationMs;

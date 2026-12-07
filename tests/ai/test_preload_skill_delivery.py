@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic_ai import Agent, RetryModelRequest
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
+from pydantic_ai.messages import InstructionPart, ModelRequest, ModelResponse, TextPart
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
 from linktools.ai.capability import (
@@ -39,10 +39,13 @@ class _ChangePreload(AbstractCapability):
             part for part in parameters.instruction_parts
             if not (part.name or "").startswith("preload-skill-")
         ]
+        if self.phase == "lookalike":
+            removed, = [part for part in parameters.instruction_parts if (part.name or "").startswith("preload-skill-")]
+            parts.append(InstructionPart(content=f"Quoted example, not active rules:\n{removed.content}", name="unrelated"))
         return replace(request_context, model_request_parameters=replace(parameters, instruction_parts=parts))
 
     async def before_model_request(self, ctx, request_context):
-        return self.change(request_context) if self.phase == "before" else request_context
+        return self.change(request_context) if self.phase in {"before", "lookalike"} else request_context
 
     async def prepare_model_request(self, ctx, request_context):
         self.attempts.append(request_context.attempt)
@@ -52,7 +55,7 @@ class _ChangePreload(AbstractCapability):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ("before", "prepare", "retry"))
+@pytest.mark.parametrize("phase", ("before", "prepare", "retry", "lookalike"))
 async def test_preload_removed_by_request_hooks_fails_without_delivery_receipt(tmp_path: Path, phase: str):
     backend = InMemoryAssetBackend()
     store = AssetStore(StorageOverlay(backend, writer=backend))
@@ -88,8 +91,7 @@ async def test_preload_removed_by_request_hooks_fails_without_delivery_receipt(t
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unset", (False, True))
-@pytest.mark.parametrize("resumed", (False, True))
-async def test_preload_delivery_accepts_rendered_instructions_and_native_continuation(unset: bool, resumed: bool):
+async def test_preload_delivery_accepts_exact_attested_native_continuation(unset: bool):
     definition = SkillDefinition(SkillSpec("guide", "PINNED_RULE\n"))
     skill = SkillCapability((), SkillSourceRegistry(), preload_skills=(definition,))
     received = []
@@ -101,20 +103,31 @@ async def test_preload_delivery_accepts_rendered_instructions_and_native_continu
         receipt, = current.metadata[PRELOAD_SKILL_READS_METADATA_KEY]
         assert SkillReadReceipt.from_payload(receipt).skill.id == "guide"
         received.append(info.instructions)
-        if not resumed and len(received) == 1:
+        if len(received) == 1:
             return ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="continuation")
         return ModelResponse(parts=[TextPart("done")])
 
-    agent = Agent(_UsageFunctionModel(provider), capabilities=[skill, _ChangePreload("prepare", unset=unset)]
+    class _UnsetOnContinuation(_ChangePreload):
+        async def prepare_model_request(self, ctx, request_context):
+            return self.change(request_context) if received else request_context
+
+    agent = Agent(_UsageFunctionModel(provider), capabilities=[skill, _UnsetOnContinuation("prepare", unset=True)]
                   if unset else [skill])
-    if resumed:
-        history = [ModelRequest.user_text_prompt("go", instructions="PINNED_RULE"),
-                   ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="continuation")]
-        result = await agent.run(message_history=history)
-    else:
-        result = await agent.run("go")
+    result = await agent.run("go")
     assert result.output == "partialdone"
-    assert len(received) == (1 if resumed else 2)
+    assert len(received) == 2 and received[0] == received[1]
+
+    from pydantic_ai.models import ModelRequestParameters
+
+    original = next(message for message in result.all_messages() if isinstance(message, ModelRequest))
+    quoted = replace(original, instructions=f"Documentation only:\n\n{original.instructions}")
+    resumed = ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume")
+    wrapper = skill.get_wrapper_model(_UsageFunctionModel(provider))
+    parts = None if unset else [InstructionPart(content=quoted.instructions)]
+    with pytest.raises(AIError) as error:
+        await wrapper.request([quoted, resumed], None, ModelRequestParameters(instruction_parts=parts))
+    assert error.value.code is ErrorCode.BINDING_CONFLICT
+    assert len(received) == 2
 
 
 @pytest.mark.asyncio
@@ -129,11 +142,105 @@ async def test_standalone_preload_wrapper_validates_nonstream_request_before_pro
 
     from pydantic_ai.models import ModelRequestParameters
     model = skill.get_wrapper_model(_UsageFunctionModel(provider))
-    message = ModelRequest.user_text_prompt("go", instructions="PINNED_RULE")
+    message = ModelRequest.user_text_prompt("go", instructions="[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]")
     with pytest.raises(AIError) as removed:
         await model.request([message], None, ModelRequestParameters(instruction_parts=[]))
     assert removed.value.code is ErrorCode.BINDING_CONFLICT
     assert message.metadata is None and delivered == []
-    await model.request([message], None, ModelRequestParameters(instruction_parts=None))
-    assert delivered == ["PINNED_RULE"]
-    assert PRELOAD_SKILL_READS_METADATA_KEY in message.metadata
+    with pytest.raises(AIError) as unattested:
+        await model.request([message], None, ModelRequestParameters(instruction_parts=None))
+    assert unattested.value.code is ErrorCode.BINDING_CONFLICT
+    assert message.metadata is None and delivered == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resumed", (False, True))
+async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool):
+    from pydantic_ai.models import ModelRequestParameters
+
+    body = "# Rules\nSAME_RULE\n## Examples\nNested heading."
+    definitions = tuple(SkillDefinition(SkillSpec(f"{group}/guide", body)) for group in ("a", "b"))
+    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=definitions)
+    delivered = []
+
+    async def provider(messages, info):
+        delivered.append(info.instructions)
+        return ModelResponse(parts=[TextPart("done")])
+
+    model = skill.get_wrapper_model(_UsageFunctionModel(provider))
+    request = ModelRequest.user_text_prompt("go", instructions=body)
+    messages = [request]
+    parts = None
+    if resumed:
+        messages.append(ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume"))
+        parts = [InstructionPart(content=body)]
+    with pytest.raises(AIError) as error:
+        await model.request(messages, None, ModelRequestParameters(instruction_parts=parts))
+    assert error.value.code is ErrorCode.BINDING_CONFLICT
+    assert request.metadata is None
+    assert not delivered
+
+    # Two real named parts can deliver the same body with different identities.
+    agent = Agent(_UsageFunctionModel(provider), capabilities=[skill])
+    result = await agent.run("go")
+    (original,) = [message for message in result.all_messages() if isinstance(message, ModelRequest)]
+    receipts = [SkillReadReceipt.from_payload(item) for item in original.metadata[PRELOAD_SKILL_READS_METADATA_KEY]]
+    assert [receipt.skill.id for receipt in receipts] == ["a/guide", "b/guide"]
+    assert len({receipt.content_digest for receipt in receipts}) == 2
+
+    expected = "\n\n".join(f"[Begin preload skill: {group}/guide]\n\n{body}\n\n[End preload skill: {group}/guide]" for group in ("a", "b"))
+    prefix, = delivered
+    assert prefix.endswith(expected)
+    assert prefix.index("## Available skills") < prefix.index("## Preloaded skill instructions")
+
+
+@pytest.mark.asyncio
+async def test_native_resume_keeps_a_previously_attested_legacy_preload():
+    import hashlib
+
+    from pydantic_ai.models import ModelRequestParameters
+
+    definition = SkillDefinition(SkillSpec("guide", "SAME_RULE"))
+    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=(definition,))
+    receipt = skill._root_receipt(definition).to_payload()
+    assert receipt["content_digest"] == hashlib.sha256(b"SAME_RULE").hexdigest()
+    request = ModelRequest.user_text_prompt("go", instructions="SAME_RULE")
+    request.metadata = {PRELOAD_SKILL_READS_METADATA_KEY: [receipt]}
+    suspended = ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume")
+
+    async def provider(messages, info):
+        assert info.instructions == "SAME_RULE"
+        assert messages[-2].metadata[PRELOAD_SKILL_READS_METADATA_KEY] == [receipt]
+        return ModelResponse(parts=[TextPart("done")])
+
+    model = skill.get_wrapper_model(_UsageFunctionModel(provider))
+    await model.request([request, suspended], None, ModelRequestParameters(
+        instruction_parts=[InstructionPart(content=request.instructions)],
+    ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resumed", (False, True))
+async def test_quoted_complete_skill_block_does_not_create_preload_receipt(resumed: bool):
+    from pydantic_ai.models import ModelRequestParameters
+
+    definition = SkillDefinition(SkillSpec("guide", "PINNED_RULE"))
+    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=(definition,))
+    sent = []
+
+    async def provider(messages, info):
+        sent.append(info.instructions)
+        return ModelResponse(parts=[TextPart("done")])
+
+    quote = "Documentation example, not an active Skill:\n\n[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]"
+    request = ModelRequest.user_text_prompt("go", instructions=quote)
+    messages = [request]
+    parts = None
+    if resumed:
+        messages.append(ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume"))
+        parts = [InstructionPart(content=quote)]
+    model = skill.get_wrapper_model(_UsageFunctionModel(provider))
+    with pytest.raises(AIError) as error:
+        await model.request(messages, None, ModelRequestParameters(instruction_parts=parts))
+    assert error.value.code is ErrorCode.BINDING_CONFLICT
+    assert request.metadata is None and sent == []

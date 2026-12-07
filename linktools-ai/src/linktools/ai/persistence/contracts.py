@@ -742,6 +742,8 @@ class ModelInteractionRecord:
     attachments: tuple[Mapping[str, JsonValue], ...] = ()
     client_requests: tuple[ModelClientRequestRef, ...] | None = None
     stream_attempts: tuple[StreamAttemptRecord, ...] | None = None
+    reported_cache_read_tokens: int | None = None
+    reported_cache_write_tokens: int | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -1600,6 +1602,14 @@ class ExecutionRepository(RuntimeRepository, Protocol):
     async def get_observed(self, execution_id: str, *, tenant_id: str) -> Observed[ExecutionRecord] | None: ...
     async def get_observed_in_transaction(
         self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
+    ) -> Observed[ExecutionRecord] | None: ...
+    async def update_recorded_data_in_transaction(
+        self, transaction: StateTransaction, execution_id: str, *, tenant_id: str,
+        producer_generation: int,
+        update: Callable[[Mapping[str, JsonValue] | None], Mapping[str, JsonValue]],
+        observed: Observed[ExecutionRecord] | None = None,
+        recovering: bool = False,
+        updated_at: datetime | None = None,
     ) -> Observed[ExecutionRecord] | None: ...
     async def list_recoverable_page(
         self, *, tenant_id: str, cursor: str | None, limit: int,

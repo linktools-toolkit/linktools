@@ -844,8 +844,15 @@ their existing case-sensitive matching.
 `AGENT.md` and `SKILL.md` may include a `metadata` map. Skill metadata is
 not shown to the model. The optional `metadata.linktools-revision` value may
 be a positive integer or its decimal string representation and maps only to
-the named Skill revision. Other Agent Skills fields, including
+the named Skill revision. The `name` in `SKILL.md` is the package-local
+authoring name; the model uses the full Skill ID from `list_skills` or the
+preload heading. Model-facing root instructions do not repeat the local
+name, a frontmatter `id`, or the catalog description. Other Agent Skills fields, including
 `allowed-tools`, remain author content and do not grant Runtime permissions.
+Request hooks must preserve named preload instruction parts on new requests.
+A native continuation can reuse an already recorded preload when replaying
+the same instruction prefix; matching text in another instruction does not
+create a preload receipt.
 
 Shared MCP configuration uses the common `mcpServers` JSON shape through
 `MCPServerSpecAdapter.decode_config(data, revision=...)`. LinkTools does not
@@ -882,7 +889,7 @@ The workspace provider exposes existing local resource files by path after verif
 bound Asset versions and executable bits. Resources without native file paths
 remain available through `load_skill` but cannot be executed by file path.
 Skill resource bytes are not copied to a temporary directory or Runtime ObjectStore.
-Because the paths point to original files, external edits after verification can be observed by an already running process. A Skill or resource added during a run does not expand its prepared resources: `load_skill` exposes it as virtual when no matching path is available. Files already under the authorized Workspace remain usable through ordinary FileSystemCapability/Shell tools. The next run prepares its resources from the current allowed Skills.
+Because the paths point to original files, external edits after verification can be observed by an already running process. A Skill or resource added during a run does not expand its prepared resources: `load_skill` returns an `asset:` location when no matching native path is available. Pass a listed relative resource path back to `load_skill`, not the location. Files already under the authorized Workspace remain usable through ordinary FileSystemCapability/Shell tools. The next run prepares its resources from the current allowed Skills.
 
 For a stdio MCP package, the package directory supplies the default resource
 root when `resource` is omitted; an explicit resource root takes precedence.
@@ -1227,17 +1234,12 @@ The model calls `delegate_task(task, id?, files?)`. Use a known exact Subagent I
 
 For example, `{"task":"Summarize the supplied notes.","id":"triage","files":["notes.md"]}`. Role instructions belong to the host's Agent definition, not the tool arguments.
 
-A Runtime may set `features.subagent_failure_projection` to an async
-`SubagentFailureProjection`. It receives the admitted principal and the exact
-parent execution, invocation, and failed child IDs as a `SubagentFailure`. Read
-only already committed facts for that invocation and return a short, model-safe,
-single-line summary, or `None`. Do not return credentials, links, raw payloads,
-or diagnostic stacks. The Runtime keeps the delegation failed and stores the
-summary in the same tool receipt as its normal failure message. Nothing changes
-on success, cancellation, or for unconfigured Runtime features. Recovery can
-project a confirmed failure if the original receipt is missing; replay of a
-committed receipt never invokes the projector again. If the projection fails,
-the Runtime records the original failure without a summary.
+A subagent can [record committed tool results](docs/subagent-progress.md) with
+host-registered rules selected by the Agent's `record` declaration. The
+`return` condition selects which terminal outcomes include each field in
+the parent's `data`. Execution status and failure codes remain unchanged;
+only successful executions have formal `output`. Recovery replays committed
+receipts without repeating the child or its tool effects.
 
 ## 5. Output contracts
 

@@ -6,7 +6,6 @@ import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -19,14 +18,9 @@ from pydantic_ai.workspaces import WorkspaceBackend
 from ..asset import AssetStoreReader
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, CompiledAgent
+from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
-    SubagentFailure,
-    SubagentFailureProjection,
-    SubagentResult,
-    SubagentResultDetails,
-    SubagentResultProjection,
     AgentContext,
     AssetCapability,
     AssetSkillSource,
@@ -46,6 +40,8 @@ from ._features import (
 from ..core import (
     CommitPolicy,
     ExecutionStatus,
+    ExecutionLineageKind,
+    canonical_json_bytes,
     AuthorizationAction,
     AuthorizationPolicy,
     HmacCursorSigner,
@@ -327,10 +323,10 @@ async def compose_runtime_components(
                                   safe_details={"reason": "runtime_resource_replacement"})
             return current
 
-        async def current_compiler() -> AgentCompiler:
+        async def current_binding_source() -> tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]:
             current = await current_resolution()
             await prepare_runtime_policy(_runtime_feature_policy(runtime_candidates(current)))
-            return build_compiler(current)
+            return build_compiler(current), {} if current is None else current.record_rules
 
         async def current_policy():
             current = await current_resolution()
@@ -454,14 +450,6 @@ async def compose_runtime_components(
             if authorization is None else authorization
         )
 
-        async def project_subagent_failure(failure: SubagentFailure) -> str | dict[str, JsonValue] | None:
-            projector = None if source is None else source.declaration.subagent_failure_projection
-            return None if projector is None else await projector(failure)
-
-        async def project_subagent_result(result: SubagentResult) -> SubagentResultDetails | None:
-            projector = None if source is None else source.declaration.subagent_result_projection
-            return None if projector is None else await projector(replace(result, output=deepcopy(result.output)))
-
         components = await _build_local_components(
             state=selected_state,
             lifecycle=lifecycle,
@@ -483,7 +471,7 @@ async def compose_runtime_components(
             memory_store_factory=memory_store_factory,
             skill_sources=skill_sources,
             current_agent=current_agent,
-            current_compiler=current_compiler,
+            current_binding_source=current_binding_source,
             prepare_runtime_capabilities=prepare_runtime_capabilities,
             prepare_session_step=prepare_session_step,
             current_policy=current_policy,
@@ -502,8 +490,6 @@ async def compose_runtime_components(
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
-            failure_projection=project_subagent_failure if source is not None else None,
-            result_projection=project_subagent_result if source is not None else None,
             wake_graph=wake_graph,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
@@ -662,7 +648,7 @@ async def _build_local_components(
     memory_store_factory: "Callable[[str, str, str, ObjectStore, bool], MemoryStore] | None",
     skill_sources: SkillSourceRegistry,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]],
-    current_compiler: Callable[[], Awaitable[AgentCompiler]],
+    current_binding_source: Callable[[], Awaitable[tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]]],
     prepare_runtime_capabilities: Callable[[CompiledAgent], Awaitable[Sequence[AbstractCapability[AgentContext[AppT]]]]],
     prepare_session_step: Callable[[], Awaitable[StepPersistence]],
     current_policy: Callable[[], Awaitable[_RuntimeFeaturePolicy]],
@@ -681,8 +667,6 @@ async def _build_local_components(
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
-    failure_projection: SubagentFailureProjection | None,
-    result_projection: SubagentResultProjection | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
 ) -> _RuntimeComponents:
     metric_buffer: MetricsService | None = None
@@ -761,7 +745,7 @@ async def _build_local_components(
         binding_resolver = _AgentBindingResolver(
             catalog,
             compiler,
-            current_compiler=current_compiler,
+            current_source=current_binding_source,
         )
         async def native_step_source(binding: AgentBinding) -> NativeStepSource | None:
             await prepare_runtime_capabilities(binding.compiled_agent)
@@ -807,14 +791,48 @@ async def _build_local_components(
         )
         lifecycle.execution = execution
         execution_tree_broker = ExecutionTreeBroker()
+        async def read_recorded_data(
+            *, principal: Principal, parent_execution_id: str, invocation_id: str,
+            execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
+            binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
+        ) -> dict[str, JsonValue] | None:
+            if binding is None or not binding.agent_spec.record:
+                return None
+            configured = binding.agent_spec.record
+            fields = [name for name, rule in configured.items() if execution_status.value.lower() in rule.return_on]
+            if not fields:
+                return {}
+            try:
+                child = child_record
+                if child is None:
+                    child = await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
+                if (
+                    child.execution_id != execution_id or child.status is not execution_status
+                    or child.lineage_kind is not ExecutionLineageKind.SUBAGENT
+                    or child.parent_execution_id != parent_execution_id or child.parent_invocation_id != invocation_id
+                    or child.root_execution_id != root_execution_id
+                    or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
+                    or child.binding_digest != binding.binding_digest
+                ):
+                    return {"data": None}
+                values = child.recorded_data
+                if values is None:
+                    restored = await binding_resolver.restore(binding)
+                    if restored.recording is None:
+                        return {"data": None}
+                    values = restored.recording.initial()
+                data = {name: values[name] for name in fields}
+                return {"data": data if len(canonical_json_bytes(data)) <= 16_384 else None}
+            except AIError:
+                return {"data": None}
+
         dispatcher = SubagentDispatcher(
             catalog,
             compiler,
             execution,
             child_observer=execution_tree_broker,
             restore_binding=binding_resolver.restore,
-            failure_projection=failure_projection,
-            result_projection=result_projection,
+            read_recorded_data=read_recorded_data,
         )
         turn_state = state.conversation.histories.state_store
         conversation_group = turn_state.storage_group

@@ -67,13 +67,13 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             stage += 1
             return ModelResponse(parts=[ToolCallPart("list_skills", {}, "list-new")])
         if stage == 2:
-            assert returns[-1].content == [{"id": "guide", "description": "First"}]
+            assert returns[-1].content == [{"id": "guide", "description": "First", "preloaded": False}]
             stage += 1
             return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "load-old")])
         if stage == 3:
             old_observation = returns[-1].content
             assert old_observation["instructions"].endswith("First")
-            assert old_observation["location"].startswith("virtual:")
+            assert old_observation["location"].startswith("asset:")
             await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "Second"))
             await store.put(AssetKey("skill", "guide/new.txt"), b"new resource")
             stage += 1
@@ -108,6 +108,16 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             listed = next(part.content for part in returns if part.tool_call_id == "load-new")
             stage += 1
             return ModelResponse(parts=[ToolCallPart(
+                "load_skill", {"id": listed["id"], "path": listed["location"]}, "location-as-path")])
+        if stage == 8:
+            assert returns[-1].tool_call_id == "location-as-path" and returns[-1].outcome == "retried"
+            feedback = str(returns[-1].content)
+            assert "path: a skill location is not a resource path" in feedback
+            assert "copy a listed path exactly" in feedback
+            assert "asset:" not in feedback
+            listed = next(part.content for part in returns if part.tool_call_id == "load-new")
+            stage += 1
+            return ModelResponse(parts=[ToolCallPart(
                 "load_skill", {"id": listed["id"], "path": listed["resources"][0]}, "reused")])
         assert returns[-1].tool_call_id == "reused"
         assert returns[-1].content["content"] == "new resource"
@@ -130,7 +140,7 @@ async def test_runtime_discovers_and_reloads_skills_in_one_native_run(tmp_path, 
             turn = await agent.session("session").start("Use the new skill", idempotency_key="input")
             result = await turn.wait_final(timeout_seconds=10)
             assert result.status is ExecutionStatus.SUCCEEDED, result
-    assert stage == 9
+    assert stage == 10
 
 
 @pytest.mark.asyncio
@@ -155,7 +165,7 @@ async def test_new_resource_membership_does_not_advertise_an_existing_mount():
         )
         assert (await capability.load_skill("guide"))["location"] == "/sandbox/guide"
         await store.put(AssetKey("skill", "guide/new.txt"), b"new")
-        assert (await capability.load_skill("guide"))["location"].startswith("virtual:")
+        assert (await capability.load_skill("guide"))["location"].startswith("asset:")
         assert (await capability.load_skill("guide", "new.txt"))["content"] == "new"
     finally:
         await store.close()
@@ -427,7 +437,7 @@ async def test_same_named_resource_switching_overlay_layer_does_not_advertise_ol
         (primary / "skill" / "guide" / "run.sh").write_text(content)
         result = await capability.load_skill("guide")
         assert result["resources"] == ["run.sh"]
-        assert result["location"].startswith("virtual:")
+        assert result["location"].startswith("asset:")
         assert (await capability.load_skill("guide", "run.sh"))["content"] == content
     finally:
         await store.close()

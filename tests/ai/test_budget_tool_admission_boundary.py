@@ -364,3 +364,51 @@ async def test_budgeted_bridge_cannot_reuse_a_claimed_dispatch_receipt(admission
     cached = await bridge.begin(ctx, call, definition, {}, True)
     assert cached.has_cached_result and cached.cached_result == "certain"
     assert (await state.execution.budgets.read("shared")).tool_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_record_update_commits_with_tool_receipt_and_is_not_replayed(admission_state: Persistence) -> None:
+    state = admission_state
+    commands = _commands(state)
+    execution = await _execution(state, limit=2)
+    admitted = await commands.commit_tool_admission_boundary(_request(), execution=execution, known_new=True)
+    assert admitted.operation.value.status is ToolOperationStatus.CLAIMED
+    dependent = await commands.commit_tool_admission_boundary(
+        replace(_request(), tool_operation_id="dependent", tool_call_id="dependent"),
+        execution=admitted.execution, known_new=True,
+    )
+    tools = state.checkpoint.tools
+    written = []
+    payload = StoredPayload.inline_text("confirmed")
+    result_kwargs = dict(
+        tenant_id="tenant", owner="worker", fence=1, execution=dependent.execution, result_payload=payload,
+    )
+
+    async def write_dependent(transaction) -> None:
+        await tools.complete_in_transaction(
+            transaction, "dependent", tenant_id="tenant", owner="worker", fence=1, result_payload=payload,
+        )
+
+    async def broken(transaction) -> None:
+        receipt = await tools.get_operation_in_transaction(transaction, "operation", tenant_id="tenant")
+        assert receipt.status is ToolOperationStatus.COMPLETED
+        await write_dependent(transaction)
+        raise AIError(ErrorCode.STORAGE_UNAVAILABLE, "cannot commit the recording")
+
+    with pytest.raises(AIError, match="cannot commit the recording"):
+        await commands.commit_tool_terminal_boundary("operation", after_complete=broken, **result_kwargs)
+    assert (await tools.get_operation("operation", tenant_id="tenant")).status is ToolOperationStatus.CLAIMED
+
+    assert (await tools.get_operation("dependent", tenant_id="tenant")).status is ToolOperationStatus.CLAIMED
+
+    async def project(transaction) -> None:
+        receipt = await tools.get_operation_in_transaction(transaction, "operation", tenant_id="tenant")
+        assert receipt.status is ToolOperationStatus.COMPLETED
+        await write_dependent(transaction)
+        written.append(receipt.tool_operation_id)
+
+    first = await commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
+    replay = await commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
+    assert replay.operation == first.operation
+    assert written == ["operation"]
+    assert (await tools.get_operation("dependent", tenant_id="tenant")).status is ToolOperationStatus.COMPLETED

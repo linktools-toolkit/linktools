@@ -3,6 +3,7 @@
 """Preloaded rules are fixed execution inputs; actual Skill reads retain provenance."""
 
 import asyncio
+import hashlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -91,7 +92,8 @@ async def test_preload_root_is_preloaded_while_resources_and_other_skills_stay_l
             await store.put(resource, b"current resource")
             await store.put(AssetKey("skill", "optional/SKILL.md"), _declaration("optional", "CHANGED_OPTIONAL"))
         elif stage == 1:
-            assert returns[-1].content["instructions"].endswith("ORIGINAL_RULE")
+            assert returns[-1].content["preloaded"] is True
+            assert "instructions" not in returns[-1].content
             assert returns[-1].content["resources"] == ["resource.txt"]
             assert returns[-1].content["resource_status"] == "current"
             assert "usage_hint" in returns[-1].content
@@ -124,16 +126,14 @@ async def test_preload_root_is_preloaded_while_resources_and_other_skills_stay_l
                 pages[call_id] = page.items
                 result_item, = (item for item in page.items if item.item_kind == "tool_result")
                 assert result_item.tool_operation_id is None
-                if call_id == "missing":
-                    assert result_item.status == "FAILED" and result_item.skill_read is None
+                if call_id in {"missing", "root"}:
+                    assert result_item.status == ("FAILED" if call_id == "missing" else "SUCCEEDED")
+                    assert result_item.skill_read is None
                 else:
                     receipt = result_item.skill_read
                     assert isinstance(receipt, SkillReadReceipt)
                     assert result_item.status == "SUCCEEDED"
                     assert receipt.identity_verified is (call_id != "unknown")
-                    if call_id == "root":
-                        assert receipt.asset == original_ref
-                        assert receipt.path == "SKILL.md" and receipt.source_id == "preload-skills"
             requests = await runtime.history.read_model_interactions(execution_id, principal=principal,
                 identities=((1, 1),), include_content=True)
             assert len(requests) == 1
@@ -286,7 +286,8 @@ async def test_preload_rules_recover_from_sql_history_after_source_changes(tmp_p
             returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
             if returns[-1].tool_call_id == "before":
                 return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "after")])
-            assert returns[-1].content["instructions"].endswith("ORIGINAL_RULE")
+            assert returns[-1].content["preloaded"] is True
+            assert "instructions" not in returns[-1].content
             assert returns[-1].content["resource_status"] == "unavailable"
             return ModelResponse(parts=[TextPart("done")])
 
@@ -300,7 +301,8 @@ async def test_preload_rules_recover_from_sql_history_after_source_changes(tmp_p
             page = await runtime.history.history(execution.execution_id, principal=runtime.default_principal,
                 tool_call_id="after", include_content=True)
             loaded, = (item for item in page.items if item.item_kind == "tool_result")
-            assert loaded.skill_read.asset == SkillReadReceipt.from_payload(old_requests[0].request["preload_skill_reads"][0]).asset
+            assert loaded.status == "SUCCEEDED" and loaded.skill_read is None
+            assert SkillReadReceipt.from_payload(old_requests[0].request["preload_skill_reads"][0]).asset is not None
     finally:
         await engine.dispose()
 
@@ -412,9 +414,11 @@ async def test_preload_scope_includes_its_live_resources_but_no_unlisted_skill(t
             result = ModelResponse(parts=[ToolCallPart("list_skills", {}, "list")])
         elif stage == 1:
             assert [item["id"] for item in returns[-1].content] == ["guide"]
+            assert returns[-1].content[0]["preloaded"] is True
             result = ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "root")])
         elif stage == 2:
-            assert returns[-1].content["instructions"].endswith("PRELOADED_RULE")
+            assert returns[-1].content["preloaded"] is True
+            assert "instructions" not in returns[-1].content
             assert returns[-1].content["resources"] == ["resource.txt"]
             await store.put(resource, b"current resource")
             result = ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide", "path": "resource.txt"}, "resource")])
@@ -439,3 +443,60 @@ async def test_preload_scope_includes_its_live_resources_but_no_unlisted_skill(t
             execution = await agent.start("Read the guide", idempotency_key="scope")
             result = (await execution.wait(timeout_seconds=20)).result
             assert result.status is ExecutionStatus.SUCCEEDED, result
+
+
+@pytest.mark.asyncio
+async def test_model_uses_qualified_skill_ids_instead_of_shared_authoring_name(tmp_path):
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    left = _declaration("guide", "Use the left-hand procedure.")
+    right = _declaration("guide", "Use the right-hand procedure.").replace(
+        b"---\nUse the right-hand procedure.", b"id: author-label\ncompatibility: standard tools\n---\nUse the right-hand procedure.",
+    )
+    delivered_right = "---\ncompatibility: standard tools\n---\nUse the right-hand procedure."
+    await store.put(AssetKey("skill", "left/guide/SKILL.md"), left)
+    await store.put(AssetKey("skill", "right/guide/SKILL.md"), right)
+
+    async def provider(messages, info):
+        assert "[Begin preload skill: left/guide]\n\nUse the left-hand procedure.\n\n[End preload skill: left/guide]" in info.instructions
+        assert "[Begin preload skill: right/guide]" not in info.instructions
+        assert "name: guide" not in info.instructions
+        returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+        if not returns:
+            return ModelResponse(parts=[ToolCallPart("list_skills", {}, "listed")])
+        latest = returns[-1]
+        if latest.tool_call_id == "listed":
+            assert [(item["id"], item["preloaded"]) for item in latest.content] == [
+                ("left/guide", True), ("right/guide", False),
+            ]
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "bare")])
+        if latest.tool_call_id == "bare":
+            assert latest.outcome == "retried"
+            assert "id: not available" in str(latest.content) and "list_skills" in str(latest.content)
+            choice = next(part.content[1]["id"] for part in returns if part.tool_call_id == "listed")
+            return ModelResponse(parts=[ToolCallPart("load_skill", {"id": choice}, "qualified")])
+        assert latest.content["id"] == "right/guide"
+        assert latest.content["instructions"] == delivered_right
+        return ModelResponse(parts=[TextPart("done")])
+
+    try:
+        features = _features(store, provider, preload=("left/guide",), allowed=("right/guide",))
+        async with Persistence.open("qualified-skills", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as state:
+            async with Runtime.open(persistence=state, features=features) as runtime:
+                execution = await runtime.agents.get().start("Follow the requested procedures")
+                result = (await execution.wait(timeout_seconds=20)).result
+                assert result.status is ExecutionStatus.SUCCEEDED, result
+                interactions = await runtime.history.read_model_interactions(
+                    execution.execution_id, principal=runtime.default_principal, identities=((1, 1),), include_content=True,
+                )
+                first, = interactions
+                preload, = first.request["preload_skill_reads"]
+                assert SkillReadReceipt.from_payload(preload).skill.id == "left/guide"
+                page = await runtime.history.history(execution.execution_id, principal=runtime.default_principal,
+                                                     tool_call_id="qualified", include_content=True)
+                item, = (item for item in page.items if item.item_kind == "tool_result")
+                assert item.skill_read.skill.id == "right/guide"
+                assert item.skill_read.content_digest == hashlib.sha256(delivered_right.encode()).hexdigest()
+    finally:
+        await store.close()

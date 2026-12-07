@@ -8,11 +8,13 @@ from pathlib import Path
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 
+from linktools.ai.agent import AgentRecordRule
 from linktools.ai.capability import TraceCapability
 from linktools.ai.core import CommitPolicy, ExecutionStatus, PersistenceDomain, agent_run_id
 
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
+from linktools.ai.spec import AgentRecordRef
 from linktools.ai.storage import InMemoryCacheBackend, SqlStorageContext
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
@@ -20,16 +22,17 @@ from .test_execution_terminal_payload_runtime import _PayloadBuffer
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("outcome", "execution_buffered", "trace_buffered"), (
-    ("success", True, True), ("failure", True, True),
-    ("cancelled", True, True),
-    ("reject_before", True, True), ("reject_response", True, True),
-    ("cancel_reject", True, True), ("source_unknown", True, True),
-    ("success", True, False), ("success", False, True),
+@pytest.mark.parametrize(("outcome", "execution_buffered", "trace_buffered", "record_configured"), (
+    ("success", True, True, False), ("failure", True, True, False),
+    ("cancelled", True, True, False),
+    ("reject_before", True, True, False), ("reject_response", True, True, False),
+    ("cancel_reject", True, True, False), ("source_unknown", True, True, False),
+    ("success", True, False, False), ("success", False, True, False),
+    ("success", True, True, True),
 ))
 async def test_pending_execution_and_trace_payloads_share_the_terminal_source_boundary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
-    execution_buffered: bool, trace_buffered: bool,
+    execution_buffered: bool, trace_buffered: bool, record_configured: bool,
 ) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
     execution_buffer = _PayloadBuffer()
@@ -71,7 +74,11 @@ async def test_pending_execution_and_trace_payloads_share_the_terminal_source_bo
 
     features = RuntimeFeatures("pending-trace-payload", defaults={"execution": {"retain_history": True}}, execution_commit=CommitPolicy.terminal(buffer=execution_buffer if execution_buffered else None))
     features.capability(TraceCapability(commit=CommitPolicy.terminal(buffer=trace_buffer if trace_buffered else None)), scope="runtime")
-    features.agent("default", model="default", allow_tools=())
+    record = {}
+    if record_configured:
+        features.record(AgentRecordRule(id="unused-rule", schema={"type": "integer"}, initial=0, on_committed={}))
+        record["count"] = AgentRecordRef("unused-rule")
+    features.agent("default", model="default", allow_tools=(), record=record)
     storage = PersistenceStorage.sqlite(tmp_path / "state.db",
         coordination=InMemoryCacheBackend(max_bytes=4 * 1024 * 1024))
     async with Persistence.open("pending-trace-payload", storage=storage) as persistence:
