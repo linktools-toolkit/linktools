@@ -195,7 +195,7 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     prefix, = delivered
     assert prefix.endswith(expected)
     assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide]")
-    assert "Preloaded skills are already active." in prefix
+    assert "Load them only to access their resources." not in prefix
 
 
 @pytest.mark.asyncio

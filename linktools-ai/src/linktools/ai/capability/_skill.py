@@ -172,15 +172,12 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
             lines.append(f"{label}: {detail}" if detail else label)
         if lines:
             description += "\n\n" + "\n".join(lines)
-        load = "Pass the exact skill ID as `id`; copy the resource path exactly when needed."
-        if self._preload_skills:
-            load += " Preloaded skills are already active. Load them only to access their resources."
         return ToolUsage(
             title="Available skills",
             description=description,
             tools={
                 "list_skills": "Find current skill IDs when you do not know the exact ID.",
-                "load_skill": load,
+                "load_skill": "Pass the exact skill ID as `id`; copy the resource path exactly when needed.",
             },
         )
 
