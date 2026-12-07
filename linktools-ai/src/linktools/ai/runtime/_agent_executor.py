@@ -87,6 +87,7 @@ from ..capability import (
     SubagentCapability,
     SubagentDelegate,
     ToolPrompt,
+    ToolPromptCapability,
     tool_class_from_metadata,
     tool_compaction_keep_result_from_metadata,
     tool_context_dedupe_from_metadata,
@@ -1389,8 +1390,9 @@ async def _materialize_agent(
     for candidate in compiled_agent.selected_capabilities:
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
-        capability = tool_prompt.bind(
-            candidate.value, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
+        capability = candidate.value
+        tool_prompt.collect(
+            capability, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
         )
         if candidate.tool_members is None:
             capabilities.append(bind_run_callbacks(
@@ -1432,7 +1434,8 @@ async def _materialize_agent(
                 if skill.source_ref is not None
             },
         )
-        capabilities.append(tool_prompt.bind(skill_capability))
+        tool_prompt.collect(skill_capability)
+        capabilities.append(skill_capability)
 
     if any(tool_class_from_metadata(_bound_tool_metadata(candidate)) != "shell"
            for candidate in compiled_agent.selected_tools if candidate.id in workspace_names) and scope.workspace is None:
@@ -1531,7 +1534,8 @@ async def _materialize_agent(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
             _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
         )
-        capabilities.append(tool_prompt.bind(subagent_capability))
+        tool_prompt.collect(subagent_capability)
+        capabilities.append(subagent_capability)
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
@@ -1579,9 +1583,13 @@ async def _materialize_agent(
         return capability
 
     bound_runtime_capabilities = tuple(
-        tool_prompt.bind(bound, available=available_tools) for template in runtime_capabilities
+        bound for template in runtime_capabilities
         if (bound := template.visit_and_replace(bind_workspace)) is not None
     )
+    for capability in bound_runtime_capabilities:
+        tool_prompt.collect(capability, available=available_tools)
+    if tool_prompt.has_contributions:
+        capabilities.append(ToolPromptCapability(tool_prompt))
     native_turn = scope.canonical_step is not None
 
     async def current_tools() -> CompiledAgent:
@@ -1706,8 +1714,6 @@ async def _materialize_agent(
     runtime_instructions: list[Any] = []
     if base_instructions:
         runtime_instructions.append(base_instructions)
-    if prompt_block := tool_prompt.render():
-        runtime_instructions.append(prompt_block)
     agent = PydanticAgent(
         model,
         name=compiled_agent.spec.id,

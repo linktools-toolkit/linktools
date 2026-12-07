@@ -4,20 +4,22 @@
 """Shared instructions for SDK capabilities; callers own tool selection."""
 
 from collections.abc import Mapping, Set
-from copy import copy
-from typing import Self, TypeVar
+from dataclasses import replace
+from typing import TypeVar
 
 from pydantic_ai.capabilities import AbstractCapability, AgentInstructions
+from pydantic_ai.messages import InstructionPart
+from pydantic_ai.models import ModelRequestContext
+from pydantic_ai.tools import RunContext
 
 from ._tool_prompt import ToolPrompt
 
 _DepsT = TypeVar("_DepsT")
+_STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
 
 
 class BaseCapability(AbstractCapability[_DepsT]):
     """A native capability that can describe its tools on its own or in Runtime."""
-
-    _tool_prompt_collected = False
 
     def get_tool_usage(self) -> Mapping[str, str]:
         """Return short notes keyed by the exact registered tool ID."""
@@ -27,23 +29,38 @@ class BaseCapability(AbstractCapability[_DepsT]):
         """Return the available directory and its usage note when this capability has one."""
         return None
 
-    def bind_tool_prompt(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> Self:
-        """Contribute to a shared prompt without changing this reusable capability."""
-        directory = self._tool_directory()
-        usage = self.get_tool_usage()
-        if directory is None and not usage:
-            return self
-        prompt.add_tool_usage(usage, available=available, directory=directory)
-        bound = copy(self)
-        bound._tool_prompt_collected = True
-        return bound
+    def contribute_tool_usage(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> None:
+        """Contribute descriptions without changing any capability state."""
+        prompt.add_tool_usage(self.get_tool_usage(), available=available, directory=self._tool_directory())
 
     def get_instructions(self) -> AgentInstructions[_DepsT]:
-        if self._tool_prompt_collected:
-            return None
         prompt = ToolPrompt()
-        prompt.add_tool_usage(self.get_tool_usage(), directory=self._tool_directory())
-        return prompt.render()
+        self.contribute_tool_usage(prompt)
+        if text := prompt.render():
+            return InstructionPart(content=text, name=_STANDALONE_TOOL_USAGE)
+        return None
 
 
-__all__ = ["BaseCapability"]
+class ToolPromptCapability(AbstractCapability[_DepsT]):
+    """Send one shared tool guide instead of each capability's standalone guide."""
+
+    def __init__(self, prompt: ToolPrompt) -> None:
+        self._instructions = prompt.render()
+
+    def get_instructions(self) -> AgentInstructions[_DepsT]:
+        return self._instructions
+
+    async def before_model_request(
+        self, ctx: RunContext[_DepsT], request_context: ModelRequestContext,
+    ) -> ModelRequestContext:
+        parameters = request_context.model_request_parameters
+        parts = parameters.instruction_parts
+        if parts is None:
+            return request_context
+        visible = [part for part in parts if part.name != _STANDALONE_TOOL_USAGE]
+        if len(visible) == len(parts):
+            return request_context
+        return replace(request_context, model_request_parameters=replace(parameters, instruction_parts=visible))
+
+
+__all__ = ["BaseCapability", "ToolPromptCapability"]

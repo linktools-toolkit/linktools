@@ -18,7 +18,7 @@ class Notes:
 prompt = ToolPrompt()
 assert prompt.render() is None
 notes = Notes()
-assert prompt.bind(notes, available={"read_evidence"}) is notes
+prompt.collect(notes, available={"read_evidence"})
 assert prompt.render() == "## How to call\\n- `read_evidence`: Use the returned ID."
 assert ToolUsage is not None
 assert AgentContext is RootContext

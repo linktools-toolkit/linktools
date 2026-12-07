@@ -34,7 +34,7 @@ from ._tool_metadata import (
 )
 
 if TYPE_CHECKING:
-    from ._base import BaseCapability
+    from ._base import BaseCapability, ToolPromptCapability
     from ._persistence import TraceCapability
     from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
     from ._tool_results import ToolResultsCapability
@@ -81,6 +81,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "BaseCapability",
+    "ToolPromptCapability",
     "MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability", "ProviderMessagesCapability",
     "SessionCapability",
     "MemoryCapability",
@@ -153,6 +154,7 @@ __all__ = [
 
 _EXPORT_MODULES = {
     "BaseCapability": "._base",
+    "ToolPromptCapability": "._base",
     "TraceCapability": "._persistence",
     "ToolResponseFixture": "._tool_responses",
     "ToolResponsesCapability": "._tool_responses",

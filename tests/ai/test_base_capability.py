@@ -5,15 +5,19 @@
 
 import pytest
 from pydantic_ai import Agent
+from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import InstructionPart, ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.tools import RunContext
 
-from linktools.ai.capability import BaseCapability, ToolPrompt
+from linktools.ai.capability import BaseCapability, ToolPrompt, ToolPromptCapability
 
 
 class _Evidence(BaseCapability[object]):
     id = "evidence"
+
+    def __copy__(self):
+        raise AssertionError("Prompt composition must use the original capability.")
 
     def get_instructions(self):
         async def existing(ctx: RunContext[object]) -> str:
@@ -40,8 +44,11 @@ async def test_base_capability_preserves_native_instructions(selected):
 
     original = _Evidence()
     prompt = ToolPrompt()
-    attached = original if selected is None else prompt.bind(original, available=selected)
-    agent = Agent(FunctionModel(provider), capabilities=[attached], instructions=prompt.render())
+    capabilities: list[AbstractCapability[object]] = [original]
+    if selected is not None:
+        prompt.collect(original, available=selected)
+        capabilities.append(ToolPromptCapability(prompt))
+    agent = Agent(FunctionModel(provider), capabilities=capabilities)
     assert (await agent.run("go")).output == "done"
     assert any(part.content == "Existing static instruction." and part.name == "existing" for part in seen)
     assert any(part.content == "Existing dynamic instruction." for part in seen)
@@ -77,10 +84,12 @@ async def test_built_in_capability_directories_share_a_prompt_but_not_preload_bo
     listed = SkillCapability((skill,), SkillSourceRegistry(), preload_skills=(skill,))
     delegates = SubagentCapability((SubagentRef("agent", "reviewer"),), delegate, {"reviewer": "Review."})
     prompt = ToolPrompt()
-    capabilities = prompt.compose((listed, delegates))
+    for capability in (listed, delegates):
+        prompt.collect(capability)
+    capabilities = [listed, delegates, ToolPromptCapability(prompt)]
     assert any("Available skills" in str(part) for part in listed.get_instructions() or ())
     assert "Available subagents" in str(delegates.get_instructions())
-    assert (await Agent(FunctionModel(provider), instructions=prompt.render(), capabilities=capabilities)
+    assert (await Agent(FunctionModel(provider), capabilities=capabilities)
             .run("go")).output == "done"
     guide, = [part.content for part in seen if "## How to call" in part.content]
     assert "Available skills" in guide and "Available subagents" in guide and "GUIDE BODY" not in guide
@@ -99,4 +108,6 @@ def test_exported_capabilities_share_base_without_copying_lifecycle_owners():
     )
     assert all(issubclass(getattr(capability, name), BaseCapability) for name in leaves)
     native = BaseCapability()
-    assert ToolPrompt().bind(native) is native
+    prompt = ToolPrompt()
+    prompt.collect(native)
+    assert not prompt.has_contributions and prompt.render() is None

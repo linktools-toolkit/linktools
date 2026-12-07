@@ -5,11 +5,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Mapping, Set
 from dataclasses import dataclass, field
-from typing import Protocol, Self, TypeVar, runtime_checkable
-
-_CapabilityT = TypeVar("_CapabilityT")
+from typing import Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -22,14 +20,15 @@ class ToolUsage(Protocol):
 
 
 @runtime_checkable
-class _BindableToolPrompt(Protocol):
-    def bind_tool_prompt(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> Self: ...
+class _ToolUsageContributor(Protocol):
+    def contribute_tool_usage(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> None: ...
 
 
 @dataclass(slots=True)
 class ToolPrompt:
     """One Agent's shared tool guides; scan registered capabilities, not prompt text."""
 
+    has_contributions: bool = field(default=False, init=False)
     _directories: list[str] = field(default_factory=list, init=False)
     _usage: list[str] = field(default_factory=list, init=False)
 
@@ -44,23 +43,20 @@ class ToolPrompt:
         directory: tuple[str, str] | None = None,
     ) -> None:
         """Render tool notes and any directory, filtered only by a host selection."""
+        if usage or directory is not None:
+            self.has_contributions = True
         if available is None and directory is not None:
             self.add(directory=directory[0], usage=directory[1])
         for name, note in sorted(usage.items()):
             if (available is None or name in available) and (note := note.strip()):
                 self.add(usage=f"- `{name}`: {note}")
 
-    def bind(self, capability: _CapabilityT, *, available: Set[str] | None = None) -> _CapabilityT:
-        """Collect one capability's guidance; no selection means no filter."""
-        if isinstance(capability, _BindableToolPrompt):
-            return capability.bind_tool_prompt(self, available=available)
-        if isinstance(capability, ToolUsage):
+    def collect(self, capability: object, *, available: Set[str] | None = None) -> None:
+        """Collect prompt text without wrapping or mutating the capability."""
+        if isinstance(capability, _ToolUsageContributor):
+            capability.contribute_tool_usage(self, available=available)
+        elif isinstance(capability, ToolUsage):
             self.add_tool_usage(capability.get_tool_usage(), available=available)
-        return capability
-
-    def compose(self, capabilities: Sequence[_CapabilityT]) -> list[_CapabilityT]:
-        """Bind each capability once, leaving the originals reusable."""
-        return [self.bind(item) for item in capabilities]
 
     def render(self) -> str | None:
         parts = list(self._directories)
