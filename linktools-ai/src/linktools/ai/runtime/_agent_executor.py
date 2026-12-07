@@ -1581,8 +1581,9 @@ async def _materialize_agent(
                               safe_details={"reason": "workspace_command_jobs_required"})
             return capability.for_runtime(selected, wrap_toolset=wrap_workspace_toolset)
         if isinstance(capability, FileSystemCapability):
+            names = {tool.name for tool in capability.tool_definitions()}
             return capability.for_runtime(
-                [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
+                [name for name in workspace_names if name in names],
                 limits=workspace_limits,
                 model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
