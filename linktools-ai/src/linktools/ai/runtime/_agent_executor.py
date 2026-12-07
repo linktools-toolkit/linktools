@@ -1389,8 +1389,8 @@ async def _materialize_agent(
     for candidate in compiled_agent.selected_capabilities:
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
-        capability = tool_prompt.collect_tool_usage(
-            candidate.value, available_tools if not candidate.contract["defer_loading"] else frozenset(),
+        capability = tool_prompt.bind(
+            candidate.value, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
         )
         if candidate.tool_members is None:
             capabilities.append(bind_run_callbacks(
@@ -1432,7 +1432,7 @@ async def _materialize_agent(
                 if skill.source_ref is not None
             },
         )
-        capabilities.append(skill_capability)
+        capabilities.append(tool_prompt.bind(skill_capability))
 
     if any(tool_class_from_metadata(_bound_tool_metadata(candidate)) != "shell"
            for candidate in compiled_agent.selected_tools if candidate.id in workspace_names) and scope.workspace is None:
@@ -1531,7 +1531,7 @@ async def _materialize_agent(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
             _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
         )
-        capabilities.append(subagent_capability)
+        capabilities.append(tool_prompt.bind(subagent_capability))
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
@@ -1579,7 +1579,7 @@ async def _materialize_agent(
         return capability
 
     bound_runtime_capabilities = tuple(
-        bound for template in runtime_capabilities
+        tool_prompt.bind(bound, available=available_tools) for template in runtime_capabilities
         if (bound := template.visit_and_replace(bind_workspace)) is not None
     )
     native_turn = scope.canonical_step is not None
@@ -1693,7 +1693,6 @@ async def _materialize_agent(
     for capability in (*capabilities, *platform):
         capability.apply(register_capability_id)
     capabilities.extend(platform)
-    capabilities = tool_prompt.compose(capabilities)
 
     business_output_type: object
     if scope.binding.output_binding.mode == "text":

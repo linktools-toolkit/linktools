@@ -1,8 +1,9 @@
 """Combine tool directories and usage notes before an Agent's prompt is built."""
 
 from collections.abc import Mapping, Sequence, Set
+from copy import copy
 from dataclasses import dataclass, field
-from typing import Protocol, Self, TypeVar, runtime_checkable
+from typing import Protocol, TypeVar, runtime_checkable
 
 _CapabilityT = TypeVar("_CapabilityT")
 
@@ -14,11 +15,6 @@ class ToolUsage(Protocol):
     def get_tool_usage(self) -> Mapping[str, str]:
         """Return `tool_id -> usage note`, without restating tool schemas."""
         ...
-
-
-@runtime_checkable
-class _ToolPromptSource(Protocol):
-    def _with_tool_prompt(self, prompt: "ToolPrompt", available: Set[str] | None = None) -> Self: ...
 
 
 @dataclass(slots=True)
@@ -34,26 +30,39 @@ class ToolPrompt:
         if usage:
             self._usage.append(usage)
 
-    def add_tool_usage(self, usage: Mapping[str, str], *, available: Set[str] | None = None) -> None:
-        """Render the given tool notes, filtered only by an explicit host selection."""
+    def add_tool_usage(
+        self, usage: Mapping[str, str], *, available: Set[str] | None = None,
+        directory: tuple[str, str] | None = None,
+    ) -> None:
+        """Render tool notes and any directory, filtered only by a host selection."""
+        if available is None and directory is not None:
+            self.add(directory=directory[0], usage=directory[1])
         for name, note in sorted(usage.items()):
             if (available is None or name in available) and (note := note.strip()):
                 self.add(usage=f"- `{name}`: {note}")
 
-    def collect_tool_usage(self, capability: _CapabilityT, available: Set[str]) -> _CapabilityT:
-        """Use a selected capability's notes instead of its standalone block."""
-        if isinstance(capability, _ToolPromptSource):
-            return capability._with_tool_prompt(self, available)
-        if available and isinstance(capability, ToolUsage):
-            self.add_tool_usage(capability.get_tool_usage(), available=available)
+    def bind(self, capability: _CapabilityT, *, available: Set[str] | None = None) -> _CapabilityT:
+        """Collect one capability's guidance; no selection means no filter."""
+        if not isinstance(capability, ToolUsage):
+            return capability
+        # Keep plain prompt rendering independent of the native capability stack.
+        from ._base import BaseCapability
+
+        usage = capability.get_tool_usage()
+        if isinstance(capability, BaseCapability):
+            directory = capability._tool_directory()
+            if directory is not None or usage:
+                self.add_tool_usage(usage, available=available, directory=directory)
+                bound = copy(capability)
+                bound._tool_prompt_collected = True
+                return bound
+        elif usage:
+            self.add_tool_usage(usage, available=available)
         return capability
 
     def compose(self, capabilities: Sequence[_CapabilityT]) -> list[_CapabilityT]:
-        """Collect known guides and keep the original capability instances reusable."""
-        return [
-            item._with_tool_prompt(self) if isinstance(item, _ToolPromptSource) else item
-            for item in capabilities
-        ]
+        """Bind each capability once, leaving the originals reusable."""
+        return [self.bind(item) for item in capabilities]
 
     def render(self) -> str | None:
         parts = list(self._directories)

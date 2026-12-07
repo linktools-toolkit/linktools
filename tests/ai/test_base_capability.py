@@ -10,6 +10,17 @@ from linktools.ai.capability import BaseCapability, ToolPrompt
 
 
 class _Evidence(BaseCapability[object]):
+    id = "evidence"
+
+    def get_instructions(self):
+        async def existing(ctx: RunContext[object]) -> str:
+            return "Existing dynamic instruction."
+
+        guidance = super().get_instructions()
+        ordinary = (InstructionPart(content="Existing static instruction.", name="existing"),
+                    existing, "Evidence-specific instruction.")
+        return (guidance, *ordinary) if guidance is not None else ordinary
+
     def get_tool_usage(self) -> dict[str, str]:
         return {"read_evidence": "Use the returned evidence ID.",
                 "save_evidence": "Keep the conclusion short."}
@@ -24,20 +35,14 @@ async def test_base_capability_preserves_native_instructions(selected):
         seen.extend(info.model_request_parameters.instruction_parts or ())
         return ModelResponse(parts=[TextPart("done")])
 
-    async def existing(ctx: RunContext[object]) -> str:
-        return "Existing dynamic instruction."
-
-    original = _Evidence(id="evidence", instructions=(
-        InstructionPart(content="Existing static instruction.", name="existing"),
-        existing,
-    ))
+    original = _Evidence()
     prompt = ToolPrompt()
-    attached = original if selected is None else prompt.collect_tool_usage(original, selected)
-    attached, = prompt.compose([attached]) if selected is not None else [attached]
+    attached = original if selected is None else prompt.bind(original, available=selected)
     agent = Agent(FunctionModel(provider), capabilities=[attached], instructions=prompt.render())
     assert (await agent.run("go")).output == "done"
     assert any(part.content == "Existing static instruction." and part.name == "existing" for part in seen)
     assert any(part.content == "Existing dynamic instruction." for part in seen)
+    assert any(part.content == "Evidence-specific instruction." for part in seen)
     guides = [part.content for part in seen if "## How to call" in part.content]
     if selected == set():
         assert guides == []
@@ -78,3 +83,18 @@ async def test_built_in_capability_directories_share_a_prompt_but_not_preload_bo
     assert "Available skills" in guide and "Available subagents" in guide and "GUIDE BODY" not in guide
     preload, = [part.content for part in seen if part.content.startswith("[Begin preload skill: guide]")]
     assert preload.endswith("[End preload skill: guide]") and "GUIDE BODY" in preload
+
+
+
+def test_exported_capabilities_share_base_without_copying_lifecycle_owners():
+    from linktools.ai import capability
+
+    leaves = (
+        "AssetCapability", "FileSystemCapability", "MemoryCapability",
+        "ProviderMessagesCapability", "PydanticToolControlCapability", "ReferencedInputsCapability",
+        "SessionCapability", "ShellCapability", "SkillCapability", "SubagentCapability",
+        "ToolResponsesCapability", "ToolResultsCapability", "TraceCapability",
+    )
+    assert all(issubclass(getattr(capability, name), BaseCapability) for name in leaves)
+    native = BaseCapability()
+    assert ToolPrompt().bind(native) is native

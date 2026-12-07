@@ -5,9 +5,9 @@
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
-from pydantic_ai.capabilities import AbstractCapability
 
 from ..asset import AssetStoreReader, AssetVersionRef
+from ._base import BaseCapability
 from ._context import AgentContext
 from ..errors import AIError, ErrorCode
 
@@ -33,7 +33,7 @@ class ToolResponseFixture:
             raise TypeError("tool response fixture reader must be AssetStoreReader")
 
 
-class ToolResponsesCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
+class ToolResponsesCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
     """Use one borrowed response fixture for Runtime execution admission.
 
     Runtime consumes this declaration before constructing native Agents. Saved

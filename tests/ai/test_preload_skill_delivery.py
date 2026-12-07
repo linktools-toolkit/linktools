@@ -292,8 +292,8 @@ async def test_direct_result_with_preloaded_skill_does_not_claim_delivery(tmp_pa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("deferred", [False, True])
-async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path: Path, deferred: bool):
+@pytest.mark.parametrize(("scope", "deferred"), [("agent", False), ("agent", True), ("runtime", False)])
+async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path: Path, scope: str, deferred: bool):
     backend = InMemoryAssetBackend()
     store = AssetStore(StorageOverlay(backend, writer=backend))
     await store.initialize()
@@ -317,6 +317,9 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
         return "not visible to this Agent"
 
     class ExampleCapability(BaseCapability[object]):
+        id = "example-guidance"
+        defer_loading = deferred
+
         def get_tool_usage(self) -> dict[str, str]:
             return {"example_lookup": "Use after selecting an example.",
                     "not_admitted": "Do not expose this note."}
@@ -325,7 +328,7 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
                          tools=("example_lookup",))
     features.tool(example_lookup)
     features.tool(not_admitted)
-    features.capability(ExampleCapability(id="example-guidance", defer_loading=deferred), scope="agent")
+    features.capability(ExampleCapability(), scope=scope)
     features.agent("reviewer", allow_tools=(), allow_skills=(), allow_subagents=(), allow_capabilities=(), description="Review the evidence.")
     try:
         async with Persistence.open("combined-directory", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as persistence:

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import asynccontextmanager
 from typing import Any
 
-from pydantic_ai.capabilities import CapabilityOrdering
+from pydantic_ai.capabilities import AgentInstructions, CapabilityOrdering
 from pydantic_ai.messages import (
     CapabilityInstructionSource, InstructionId, InstructionPart, ModelMessage, ModelRequest, ModelResponse, ToolReturn,
 )
@@ -36,7 +36,6 @@ from ._skill_source import (
 )
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
-from ._tool_prompt import ToolPrompt
 
 
 _PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
@@ -53,7 +52,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         mounted_resources: Mapping[str, SkillSourceRef] | None = None,
         preload_skills: Sequence[SkillDefinition] = (),
     ) -> None:
-        super().__init__(id="linktools.ai.skills")
+        self.id = "linktools.ai.skills"
         if not isinstance(sources, SkillSourceRegistry):
             raise TypeError("sources must be SkillSourceRegistry")
         ordered = tuple(sorted(skills, key=lambda item: item.id))
@@ -158,7 +157,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def _add_tool_directory(self, prompt: ToolPrompt) -> None:
+    def _tool_directory(self) -> tuple[str, str] | None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return
         lines = ["## Available skills"]
@@ -173,13 +172,19 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         usage = "- Skills: call `load_skill` with the exact `id`. If unsure, call `list_skills`."
         if self._preload_skills:
             usage += " Preloaded skills are already active. Load them only to access their resources."
-        prompt.add(directory="\n".join(lines), usage=usage)
+        return "\n".join(lines), usage
 
-    def get_capability_instructions(self) -> Sequence[InstructionPart] | None:
-        if self._preload_skills:
-            return tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
-                         for definition in self._preload_skills.values())
-        return None
+    def get_instructions(self) -> AgentInstructions[AgentContext[object]]:
+        instructions = super().get_instructions()
+        if not self._preload_skills:
+            return instructions
+        preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
+                        for definition in self._preload_skills.values())
+        if instructions is None:
+            return preload
+        if isinstance(instructions, Sequence) and not isinstance(instructions, str):
+            return (*instructions, *preload)
+        return (instructions, *preload)
 
     def get_ordering(self) -> CapabilityOrdering | None:
         return CapabilityOrdering(position="innermost") if self._preload_skills else None

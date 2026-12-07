@@ -17,7 +17,6 @@ from ._base import BaseCapability
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
-from ._tool_prompt import ToolPrompt
 
 SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
 
@@ -49,7 +48,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
     ) -> None:
-        super().__init__(id=SUBAGENT_CAPABILITY_ID)
+        self.id = SUBAGENT_CAPABILITY_ID
         ordered = tuple(sorted(refs, key=lambda item: item.id))
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
@@ -187,7 +186,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def _add_tool_directory(self, prompt: ToolPrompt) -> None:
+    def _tool_directory(self) -> tuple[str, str] | None:
         if not self._refs:
             return
         lines = ["## Available subagents"]
@@ -198,7 +197,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
             for ref in self._refs
         )
-        prompt.add(directory="\n".join(lines), usage=usage)
+        return "\n".join(lines), usage
 
     async def list_subagents(self) -> "list[dict[str, str]]":
         return [

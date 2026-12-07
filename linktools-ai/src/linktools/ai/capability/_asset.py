@@ -9,6 +9,7 @@ from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, Wra
 from ..asset import AssetStore, AssetStoreReader
 from ..errors import AIError, ErrorCode
 from ..spec import AgentSpec, MCPServerSpec, RepositoryInstructionDocument
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._contribution import CapabilityContribution
 from ._declaration import BuiltinDeclarationLoader
@@ -18,7 +19,7 @@ from ._skill_source import SkillDefinition
 AppT = TypeVar("AppT")
 
 
-class AssetCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
+class AssetCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
     """Load declarations from one versioned AssetStore.
 
     Runtime owns the declared store when consuming RuntimeFeatures. An explicit live

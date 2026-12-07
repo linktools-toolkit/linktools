@@ -14,6 +14,7 @@ from pydantic_ai_harness.memory import Memory, MemoryFile, MemoryMutation, Memor
 
 from ..core import validate_memory_scope
 from ..errors import AIError, ErrorCode
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._tool_metadata import _registered_preview, tool_metadata
 from ._tool_signal import ToolCallRetry
@@ -27,7 +28,7 @@ _MEMORY_TOOLS: dict[str, tuple[Mapping[str, object], str | None]] = {
 }
 
 
-class MemoryCapability(AbstractCapability[AgentContext[object]]):
+class MemoryCapability(BaseCapability[AgentContext[object]]):
     """Expose memory tools using the scope captured by the owning Runtime.
 
     The host selects storage; admitted executions retain their original scope.
