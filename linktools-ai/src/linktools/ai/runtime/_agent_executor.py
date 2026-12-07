@@ -232,7 +232,6 @@ class _AgentRunScope:
     output_retries_used: int = 0
     initial_attachments: tuple[Mapping[str, JsonValue], ...] = ()
     history_id: str | None = None
-    memory_store: MemoryStore | None = None
     memory_tool_names: tuple[str, ...] = ()
     stage_session_trace: bool = False
     plan_store_resolver: (
@@ -555,7 +554,7 @@ class AgentExecutor:
                     "phase": "agent_memory_attach", "reason": "canonical_memory_store_missing",
                 })
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
-            context = replace(context, memory_scope=memory_scope)
+            context = replace(context, memory_scope=memory_scope, memory_store=memory_store)
         await store.initialize()
         try:
             outcome = await self.execute(_AgentRunScope(
@@ -578,7 +577,7 @@ class AgentExecutor:
                 tool_effects="read_only" if canonical_step is None else "live",
                 mode=mode, planning=planning, preload_skill_inputs=preload_skill_inputs,
                 plan_store_resolver=None if plan_store is None else lambda _ctx: plan_store,
-                memory_store=memory_store, memory_tool_names=memory_names if memory_store is not None else (),
+                memory_tool_names=memory_names if memory_store is not None else (),
                 subagent_available=native_subagent_leaf is not None,
                 native_subagent_leaf=native_subagent_leaf,
             ))
@@ -1655,6 +1654,9 @@ async def _materialize_agent(
     initial_history_count = len(without_history_system_prompts(scope.history)
                                 if scope.replace_history_system_prompt else scope.history)
     runtime_policy = scope.session_feature_policy or _runtime_feature_policy(compiled_agent.runtime_contributions)
+    if (scope.context.memory_scope is not None and scope.memory_tool_names
+            and scope.context.memory_store is None):
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
     platform = await compose_platform_capabilities(
         runtime_capabilities=bound_runtime_capabilities,
         retain_history=compiled_agent.retain_history,
@@ -1671,7 +1673,6 @@ async def _materialize_agent(
         history_id=scope.history_id,
         memory_scope=scope.context.memory_scope,
         run_store=scope.run_store,
-        memory_store=scope.memory_store,
         tool_policy=scope.memory_tool_names,
         tool_effects=scope.tool_effects,
         compaction_policy=compaction_policy,

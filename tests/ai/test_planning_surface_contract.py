@@ -49,7 +49,6 @@ async def test_linktools_planning_registers_only_write_plan() -> None:
         history_id=None,
         memory_scope=None,
         run_store=StagingAgentRunStore(),
-        memory_store=None,
         tool_policy=(),
         compaction_policy=CompactionPolicy(),
         limits=PromptLimits(),

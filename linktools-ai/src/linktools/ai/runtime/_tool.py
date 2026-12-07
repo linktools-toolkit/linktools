@@ -472,8 +472,8 @@ class RuntimeToolOperationBridge:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         self._prepared_boundaries = admission, terminal, unknown
 
-    def bind_native_step_store(self, store: StepStore) -> None:
-        """Bind native event publication; separate stores use explicit split writes."""
+    def attach_native_step_store(self, store: StepStore) -> None:
+        """Attach native event publication; separate stores use explicit split writes."""
         if self._native_step_store is not None and self._native_step_store is not store:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         self._native_step_store = store

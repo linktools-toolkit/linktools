@@ -64,8 +64,8 @@ class HarnessPlanning(Planning[None]):
     """Expose only the Runtime-supported Planning tool with its semantics."""
 
     @classmethod
-    def bind(cls, store_resolver: Callable[[PydanticRunContext[None]], PlanStore]) -> "HarnessPlanning":
-        """Bind the supported tool surface to an execution's native store resolver."""
+    def for_store_resolver(cls, store_resolver: Callable[[PydanticRunContext[None]], PlanStore]) -> "HarnessPlanning":
+        """Build the supported tool surface with a resolver for the execution's plan store."""
         return cls(
             id=_PLANNING_CAPABILITY_ID,
             tools=(_PLANNING_TOOL_NAME,),

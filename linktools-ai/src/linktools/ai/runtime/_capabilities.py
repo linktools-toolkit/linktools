@@ -24,7 +24,6 @@ from ._budget import RunBudgetContext
 from ._compaction import ExternalModelRequestRecorder, CompactionCapability, CompactionPolicy
 from ..capability import MemoryCapability, tool_effect_policy_from_metadata
 from ..capability.planning import HarnessPlanning, PlanningStore
-from pydantic_ai_harness.memory import MemoryStore
 from ._tool_boundary import require_tool_effects
 from ..capability import RunCallbacks, RunCallbackScope, TraceCapability
 from ._run_hooks import AgentRunCapture
@@ -102,7 +101,6 @@ async def compose_platform_capabilities(
     history_id: str | None,
     memory_scope: str | None,
     run_store: AgentRunStore,
-    memory_store: MemoryStore | None,
     tool_policy: tuple[str, ...],
     tool_effects: ToolEffects = "live",
     compaction_policy: CompactionPolicy,
@@ -279,8 +277,6 @@ async def compose_platform_capabilities(
         callbacks.bind_tool_request_sequence(run_recorder.model_request_seq_for_tool_call)
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
-        if memory_store is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         memory_capability = MemoryCapability(scope=memory_scope)
         if tool_effects != "live":
             for tool in memory_capability.tool_definitions():
@@ -288,7 +284,7 @@ async def compose_platform_capabilities(
                     require_tool_effects(tool_effects, kind="tool", effect_policy=tool_effect_policy_from_metadata(
                         tool.metadata, require=True,
                     ))
-        capabilities.append(memory_capability.bind(selected_memory, store=memory_store))
+        capabilities.append(memory_capability.for_tools(selected_memory))
     if planning:
         if plan_store_resolver is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -301,7 +297,7 @@ async def compose_platform_capabilities(
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             return store
 
-        planning_capability = HarnessPlanning.bind(resolve_plan_store)
+        planning_capability = HarnessPlanning.for_store_resolver(resolve_plan_store)
         capabilities.append(planning_capability)
     capabilities.append(
         CompactionCapability(

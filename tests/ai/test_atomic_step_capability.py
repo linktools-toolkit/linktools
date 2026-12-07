@@ -438,7 +438,6 @@ async def test_runtime_adaptation_preserves_all_native_capability_configuration(
             history_id=None,
             memory_scope=None,
             run_store=StagingAgentRunStore(),
-            memory_store=None,
             tool_policy=(),
             compaction_policy=CompactionPolicy(),
             limits=PromptLimits(),

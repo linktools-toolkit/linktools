@@ -353,7 +353,7 @@ async def compose_runtime_components(
 
         async def prepare_session_step():
             async with resource_lock:
-                return _StepPersistenceCapability().bind(await open_default_steps())
+                return _StepPersistenceCapability().for_store(await open_default_steps())
 
         async def prepare_runtime_policy(selected_policy: _RuntimeFeaturePolicy):
             values = selected_policy.capabilities
@@ -367,7 +367,7 @@ async def compose_runtime_components(
                 if any(isinstance(value, _StepPersistenceCapability) for value in values):
                     store = await open_default_steps()
                     values = tuple(
-                        value.bind(store) if isinstance(value, _StepPersistenceCapability) else value
+                        value.for_store(store) if isinstance(value, _StepPersistenceCapability) else value
                         for value in values
                     )
                 if run_store is not None:

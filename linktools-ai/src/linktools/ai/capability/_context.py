@@ -17,6 +17,8 @@ from ..core import (
     validate_persistence_namespace,
 )
 if TYPE_CHECKING:
+    from pydantic_ai_harness.memory import MemoryStore
+
     from ..execution import ExecutionInputContext
     from ..spec import CapabilityRef
     from ..workspace import SupportsCommandJobs
@@ -56,6 +58,7 @@ class AgentContext(Generic[AppT]):
     input_context: "ExecutionInputContext | None" = field(default=None, repr=False)
     original_input: Mapping[str, JsonValue] | None = field(default=None, repr=False)
     selected_capabilities: "tuple[CapabilityRef, ...]" = ()
+    memory_store: "MemoryStore | None" = field(default=None, repr=False, compare=False)
     command_jobs: "SupportsCommandJobs | None" = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

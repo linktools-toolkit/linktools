@@ -54,7 +54,7 @@ async def test_planning_capability_reuse_reads_and_writes_current_run_store() ->
     stores = {name: InMemoryPlanStore() for name in ("first", "second")}
     await stores["first"].set_items([PlanItem(content="first seed marker")])
     await stores["second"].set_items([PlanItem(content="second seed marker")])
-    capability = HarnessPlanning.bind(lambda ctx: stores[str(ctx.prompt)])
+    capability = HarnessPlanning.for_store_resolver(lambda ctx: stores[str(ctx.prompt)])
     agent = Agent(TestModel(), capabilities=[capability])
     for name in ("first", "second"):
         captured = []
@@ -120,7 +120,7 @@ async def test_invalid_plan_retries_before_changing_store(
         return ModelResponse(parts=[TextPart("done")])
 
     agent = Agent(FunctionModel(respond), capabilities=[
-        PydanticToolControlCapability(), HarnessPlanning.bind(lambda _ctx: store),
+        PydanticToolControlCapability(), HarnessPlanning.for_store_resolver(lambda _ctx: store),
     ])
     await agent.run("plan the work")
     assert calls == 3
