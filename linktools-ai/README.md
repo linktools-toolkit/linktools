@@ -844,8 +844,15 @@ their existing case-sensitive matching.
 `AGENT.md` and `SKILL.md` may include a `metadata` map. Skill metadata is
 not shown to the model. The optional `metadata.linktools-revision` value may
 be a positive integer or its decimal string representation and maps only to
-the named Skill revision. Other Agent Skills fields, including
+the named Skill revision. The `name` in `SKILL.md` is the package-local
+authoring name; the model uses the full Skill ID from `list_skills` or the
+preload heading. Model-facing root instructions do not repeat the local
+name, a frontmatter `id`, or the catalog description. Other Agent Skills fields, including
 `allowed-tools`, remain author content and do not grant Runtime permissions.
+Request hooks must preserve named preload instruction parts on new requests.
+A native continuation can reuse an already recorded preload when replaying
+the same instruction prefix; matching text in another instruction does not
+create a preload receipt.
 
 Shared MCP configuration uses the common `mcpServers` JSON shape through
 `MCPServerSpecAdapter.decode_config(data, revision=...)`. LinkTools does not
@@ -882,7 +889,7 @@ The workspace provider exposes existing local resource files by path after verif
 bound Asset versions and executable bits. Resources without native file paths
 remain available through `load_skill` but cannot be executed by file path.
 Skill resource bytes are not copied to a temporary directory or Runtime ObjectStore.
-Because the paths point to original files, external edits after verification can be observed by an already running process. A Skill or resource added during a run does not expand its prepared resources: `load_skill` exposes it as virtual when no matching path is available. Files already under the authorized Workspace remain usable through ordinary FileSystemCapability/Shell tools. The next run prepares its resources from the current allowed Skills.
+Because the paths point to original files, external edits after verification can be observed by an already running process. A Skill or resource added during a run does not expand its prepared resources: `load_skill` returns an `asset:` location when no matching native path is available. Pass a listed relative resource path back to `load_skill`, not the location. Files already under the authorized Workspace remain usable through ordinary FileSystemCapability/Shell tools. The next run prepares its resources from the current allowed Skills.
 
 For a stdio MCP package, the package directory supplies the default resource
 root when `resource` is omitted; an explicit resource root takes precedence.

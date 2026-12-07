@@ -8,7 +8,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
-from pydantic_ai.messages import ToolReturn, ModelMessage, ModelRequest, ModelResponse, InstructionPart
+from pydantic_ai.messages import (
+    CapabilityInstructionSource, InstructionId, InstructionPart, ModelMessage, ModelRequest, ModelResponse, ToolReturn,
+)
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
@@ -33,6 +35,9 @@ from ._skill_source import (
 )
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
+
+
+_PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
 
 
 class SkillCapability(AbstractCapability[AgentContext[object]]):
@@ -76,8 +81,12 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         )
         async def list_skills(
             _ctx: PydanticRunContext[AgentContext[object]],
-        ) -> list[dict[str, str]]:
-            """List available skills. Copy a returned id into load_skill."""
+        ) -> list[dict[str, str | bool]]:
+            """List available skills. Each item has a Skill ID, description, and preload status.
+
+            Copy `id` exactly into load_skill. If `preloaded` is true, the instructions
+            are already in context; call load_skill only if you need its resources.
+            """
             return await self.list_skills()
 
         @toolset.tool(
@@ -91,15 +100,20 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             _ctx: PydanticRunContext[AgentContext[object]],
             id: str,
             path: str | None = None,
-        ) -> ToolReturn[dict[str, str | list[str]]]:
-            """Load skill instructions or a resource. Do not reload preloaded instructions.
+        ) -> ToolReturn[dict[str, str | bool | list[str]]]:
+            """Load skill instructions or a resource. Show available resources without repeating preloaded instructions.
 
             Args:
-                id: Skill ID, not its display name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
-                path: Omit for instructions and resources. Otherwise copy a path from the resources list.
+                id: Skill ID, not its display name or the local SKILL.md name. Use the exact ID directly if known; otherwise copy `id` from `list_skills`.
+                path: Optional, defaults to omitted (show the resource list and any instructions not already preloaded).
+                    To read a resource, copy its exact skill-relative path from the resources list.
+                    Do not paste the location or prefix the path with it.
             """
             try:
-                result, receipt = await self._read_skill(id, path)
+                if path is None and (definition := self._preload_skills.get(id)) is not None:
+                    resources = await self._load_root(definition, include_instructions=False)
+                    return ToolReturn(return_value={**resources, "preloaded": True})
+                result, receipt = await self._read_skill(id, path, for_model=True)
                 return ToolReturn(return_value=result, metadata={SKILL_READ_METADATA_KEY: receipt.to_payload()})
             except AIError as error:
                 if error.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID:
@@ -107,9 +121,14 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                         "id: not available. Call list_skills and copy the ID of an available skill."
                     ) from error
                 if error.code is ErrorCode.REQUEST_FIELD_INVALID:
-                    raise ToolCallRetry(
-                        "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
-                    ) from error
+                    reason = error.safe_details.get("reason")
+                    if reason == "skill_location_used_as_path":
+                        message = "path: a skill location is not a resource path. Omit path to list resources, then copy a listed path exactly."
+                    elif reason == "skill_declaration_used_as_path":
+                        message = "path: the declaration is the skill root, not a resource. Omit path for the instructions and resource list."
+                    else:
+                        message = "path: invalid skill-relative path. Omit path to list resources, then copy a listed path."
+                    raise ToolCallRetry(message) from error
                 if error.code is ErrorCode.ASSET_PATH_OUTSIDE_ROOT:
                     raise ToolCallFailed(
                         "path: outside the skill root. Omit path to list resources, then copy a listed path."
@@ -141,18 +160,20 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
         lines = [
-            "Available skills (`id`: description):",
+            "## Available skills (`id`: description)",
             "Call `load_skill` directly when the exact Skill ID is known; otherwise use `list_skills`.",
         ]
         if self._discover is not None:
             lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
         lines.extend(
-            f"- {item.id}: {_skill_description(item.spec)}" for item in self._skills
+            f"- `{item.id}`{' (preloaded)' if item.id in self._preload_skills else ''}: {_skill_description(item.spec)}"
+            for item in sorted({item.id: item for item in self._skills + tuple(self._preload_skills.values())}.values(),
+                               key=lambda item: item.id)
         )
-        directory = "\n".join(lines)
         if not self._preload_skills:
-            return directory
-        return (directory, *(InstructionPart(content=definition.model_content, name=f"preload-skill-{hashlib.sha256(definition.id.encode()).hexdigest()}")
+            return "\n".join(lines)
+        lines.extend(("", "## Preloaded skill instructions", "Already active. Load a preloaded skill only to access its resources."))
+        return ("\n".join(lines), *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
                              for definition in self._preload_skills.values()))
 
     def get_ordering(self) -> CapabilityOrdering | None:
@@ -167,7 +188,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         self, messages: Sequence[ModelMessage], parameters: ModelRequestParameters,
     ) -> None:
         current = messages[-1] if messages else None
-        if isinstance(current, ModelResponse) and current.state == "suspended":
+        resumed = isinstance(current, ModelResponse) and current.state == "suspended"
+        if resumed:
             current = messages[-2] if len(messages) > 1 else None
         if not isinstance(current, ModelRequest):
             raise AIError(
@@ -175,34 +197,61 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 safe_details={"phase": "skill_restore", "reason": "skill_request_message_not_request"},
             )
         parts = parameters.instruction_parts
-        # Native continuation can restore a joined, unnamed prefix. Unset
-        # parts use the request's rendering; an empty list removes it.
-        instructions = current.instructions if parts is None else InstructionPart.join(parts)
-        receipts = []
-        for definition in self._preload_skills.values():
-            expected = InstructionPart.join([InstructionPart(content=definition.model_content)]) or ""
-            if expected not in (instructions or ""):
-                raise AIError(ErrorCode.BINDING_CONFLICT,
-                              safe_details={"reason": "preload_skill_instructions_removed", "id": definition.id})
-            receipts.append(self._root_receipt(definition).to_payload())
-        # Record only the request that is about to be sent, after all hooks.
+        # A native continuation may flatten the already-sent instructions.
+        # Only accept that unnamed part when it is the exact original text.
+        flattened = (
+            resumed and parts is not None and len(parts) == 1 and parts[0].name is None
+            and parts[0].content == current.instructions
+        )
         metadata = dict(current.metadata or {})
         previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
+        definitions = self._preload_skills.values()
+        expected = tuple((definition, _preload_model_text(definition)) for definition in definitions)
+        receipts = [self._root_receipt(definition, content=text).to_payload() for definition, text in expected]
+        if parts is None or flattened:
+            original = current.instructions or ""
+            if (
+                previous == receipts
+                and metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest()
+            ):
+                return
+            if resumed and _PRELOAD_PREFIX_DIGEST_KEY not in metadata and previous is not None:
+                # Retained legacy requests already attest the old body, but cannot establish new provenance.
+                legacy_texts = [definition.model_content.strip() for definition in definitions]
+                if (
+                    len(set(legacy_texts)) == len(legacy_texts)
+                    and all(f"\n\n{text}\n\n" in f"\n\n{original.strip()}\n\n" for text in legacy_texts)
+                    and previous == [self._root_receipt(definition).to_payload() for definition in definitions]
+                ):
+                    return
+            raise AIError(
+                ErrorCode.BINDING_CONFLICT,
+                safe_details={"reason": "preload_skill_provenance_unavailable"},
+            )
+        for definition, text in expected:
+            identity = InstructionId(CapabilityInstructionSource(self.id), name=_preload_part_name(definition.id))
+            matches = [part.content.strip() for part in parts if part.id == identity]
+            if matches != [text]:
+                raise AIError(ErrorCode.BINDING_CONFLICT,
+                              safe_details={"reason": "preload_skill_instructions_removed", "id": definition.id})
+        # Record only the request that is about to be sent, after all hooks.
         if previous is not None and previous != receipts:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "skill_restore", "reason": "skill_model_call_receipts_mismatch"},
             )
         metadata[PRELOAD_SKILL_READS_METADATA_KEY] = receipts
+        rendered = InstructionPart.join(parts) or ""
+        metadata[_PRELOAD_PREFIX_DIGEST_KEY] = hashlib.sha256(rendered.encode("utf-8")).hexdigest()
         current.metadata = metadata
 
     @classmethod
-    def _root_receipt(cls, definition: SkillDefinition) -> SkillReadReceipt:
+    def _root_receipt(cls, definition: SkillDefinition, *, content: str | None = None) -> SkillReadReceipt:
         source = definition.source_ref
         declaration = None if source is None else source.declaration
         return SkillReadReceipt(
             CapabilityRef("skill", definition.id, definition.spec.revision),
-            hashlib.sha256(definition.model_content.encode("utf-8")).hexdigest(),
+            hashlib.sha256((definition.model_content if content is None else content).encode("utf-8")).hexdigest(),
             None if source is None else source.source_id,
             None if declaration is None else declaration.path,
             None if declaration is None else declaration.asset,
@@ -216,10 +265,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         return values
 
-    async def list_skills(self) -> "list[dict[str, str]]":
+    async def list_skills(self) -> "list[dict[str, str | bool]]":
         values = {item.id: item for item in await self._current_skills()}
         values.update(self._preload_skills)
-        return [{"id": item.id, "description": _skill_description(item.spec)}
+        return [{"id": item.id, "description": _skill_description(item.spec), "preloaded": item.id in self._preload_skills}
                 for item in sorted(values.values(), key=lambda item: item.id)]
 
     async def load_skill(
@@ -231,7 +280,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         return result
 
     async def _read_skill(
-        self, skill_id: str, path: str | None,
+        self, skill_id: str, path: str | None, *, for_model: bool = False,
     ) -> tuple[dict[str, str | list[str]], SkillReadReceipt]:
         definition = self._preload_skills.get(skill_id) if path is None else None
         if definition is None:
@@ -243,10 +292,16 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             )
         if path is None:
             result = await self._load_root(definition)
+            if for_model:
+                instructions = SkillSpecCodec().instruction_text(definition.spec)
+                result["instructions"] = instructions
+                return result, self._root_receipt(definition, content=instructions)
             return result, self._root_receipt(definition)
+        if path.startswith(("asset:", "virtual:", "/")):
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "skill_location_used_as_path"})
         relative = require_skill_resource_path(path)
         if relative in SKILL_DECLARATION_FILES:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "skill_declaration_used_as_path"})
         source_ref = definition.source_ref
         if source_ref is None:
             raise AIError(ErrorCode.ASSET_NOT_FOUND)
@@ -271,18 +326,21 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     async def _load_root(
         self,
         definition: SkillDefinition,
+        *,
+        include_instructions: bool = True,
     ) -> "dict[str, str | list[str]]":
         result: dict[str, str | list[str]] = {
             "id": definition.id,
             "description": _skill_description(definition.spec),
-            "instructions": definition.model_content,
             "resources": [],
         }
+        if include_instructions:
+            result["instructions"] = definition.model_content
         source_ref = definition.source_ref
         if source_ref is None:
             return result
-        source = self._sources.resolve(source_ref.source_id)
-        if source_ref.declaration is not None:
+        if include_instructions and source_ref.declaration is not None:
+            source = self._sources.resolve(source_ref.source_id)
             data = await source.read(source_ref, source_ref.declaration.path)
             source_ref.declaration.asset.verify_content(data)
             try:
@@ -300,9 +358,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
                 result["resource_status"] = "unavailable"
                 return result
             source_ref = current.source_ref
-            source = self._sources.resolve(source_ref.source_id)
             result["resource_status"] = "current"
-        view = await source.inspect(source_ref)
+        view = await self._sources.resolve(source_ref.source_id).inspect(source_ref)
         _validate_view(view)
         if self._resource_paths is not None:
             native_path = self._resource_paths.get(definition.id)
@@ -330,6 +387,15 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         return result
 
 
+def _preload_model_text(definition: SkillDefinition) -> str:
+    body = SkillSpecCodec().instruction_text(definition.spec)
+    return f"[Begin preload skill: {definition.id}]\n\n{body}\n\n[End preload skill: {definition.id}]"
+
+
+def _preload_part_name(skill_id: str) -> str:
+    return f"preload-skill-{hashlib.sha256(skill_id.encode()).hexdigest()}"
+
+
 def _skill_description(specification: SkillSpec) -> str:
     return specification.description or f"Available skill {specification.id}"
 
@@ -349,8 +415,8 @@ def _usage_hint(view: SkillSourceView) -> str:
             "When invoking a script, always use its resolved absolute path and do not rely on the current working directory."
         )
     return (
-        "Resources are relative to the virtual skill location. Use `load_skill(id, path)` to read them. "
-        "Virtual paths are not operating-system paths and must not be passed directly to filesystem or shell tools."
+        "Use `load_skill(id, path)` with a path copied from `resources` to read an asset. "
+        "The `asset:` location is not an operating-system path; do not pass it to filesystem or shell tools."
     )
 
 

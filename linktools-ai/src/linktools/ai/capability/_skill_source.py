@@ -232,11 +232,11 @@ class SkillLocation:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         if self.kind == "local" and not Path(self.path).is_absolute():
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
-        if self.kind == "virtual" and self.path.startswith("virtual:"):
+        if self.kind == "virtual" and self.path.startswith(("asset:", "virtual:")):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
 
     def display(self) -> str:
-        return self.path if self.kind == "local" else f"virtual:{self.path}"
+        return self.path if self.kind == "local" else f"asset:{self.path}"
 
 
 @dataclass(frozen=True, slots=True)

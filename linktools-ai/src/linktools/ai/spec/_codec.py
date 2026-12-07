@@ -194,10 +194,26 @@ def _decode_agent_record(value: object) -> dict[str, AgentRecordRef]:
 
 class SkillSpecCodec:
     def model_content(self, value: SkillSpec) -> str:
-        """Return the model-visible Skill content used by durable semantics."""
+        """Return the Skill content used by durable semantics."""
         if not isinstance(value, SkillSpec):
             raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
         return _skill_model_content(value.content)
+
+    def instruction_text(self, value: SkillSpec) -> str:
+        """Return model instructions without duplicated declaration fields."""
+        if not isinstance(value, SkillSpec):
+            raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "skill spec is invalid")
+        try:
+            lines, closing = _split_skill_markdown(value.content)
+            frontmatter = _parse_skill_frontmatter("".join(lines[1:closing]))
+        except (AIError, yaml.YAMLError, TypeError, ValueError):
+            return value.content
+        body = "".join(lines[closing + 1:]).lstrip("\r\n")
+        extensions = {key: item for key, item in frontmatter.items() if key not in {"id", "name", "description", "metadata"}}
+        if not extensions:
+            return body
+        header = yaml.safe_dump(extensions, allow_unicode=True, sort_keys=False, default_flow_style=False)
+        return f"---\n{header}---\n{body}"
 
     def to_contract_payload(self, value: SkillSpec) -> "dict[str, JsonValue]":
         """Return the canonical resolved Skill declaration payload."""
@@ -263,16 +279,10 @@ def _skill_model_content(content: str) -> str:
     if not isinstance(content, str):
         raise TypeError("skill content must be a string")
     try:
-        frontmatter = _parse_skill_markdown(content)
-        lines = content.splitlines(keepends=True)
-        closing = next(
-            index
-            for index, line in enumerate(lines[1:], 1)
-            if line.rstrip("\r\n") == "---"
-        )
-        node = yaml.compose(
-            "".join(lines[1:closing]), Loader=_StrictSafeLoader
-        )
+        lines, closing = _split_skill_markdown(content)
+        header = "".join(lines[1:closing])
+        frontmatter = _parse_skill_frontmatter(header)
+        node = yaml.compose(header, Loader=_StrictSafeLoader)
     except (AIError, yaml.YAMLError, TypeError, ValueError):
         return content
     if not isinstance(node, yaml.nodes.MappingNode):
@@ -830,13 +840,22 @@ def _skill_revision(value: object) -> int:
 
 
 def _parse_skill_markdown(content: str) -> dict[str, object]:
+    lines, closing = _split_skill_markdown(content)
+    return _parse_skill_frontmatter("".join(lines[1:closing]))
+
+
+def _split_skill_markdown(content: str) -> tuple[list[str], int]:
     lines = content.splitlines(keepends=True)
     if not lines or lines[0].rstrip("\r\n") != "---":
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     closing = next((index for index, line in enumerate(lines[1:], 1) if line.rstrip("\r\n") == "---"), None)
     if closing is None:
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
-    raw = yaml.load("".join(lines[1:closing]), Loader=_StrictSafeLoader)
+    return lines, closing
+
+
+def _parse_skill_frontmatter(header: str) -> dict[str, object]:
+    raw = yaml.load(header, Loader=_StrictSafeLoader)
     if not isinstance(raw, Mapping):
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     frontmatter = dict(raw)

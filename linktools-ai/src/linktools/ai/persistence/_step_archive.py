@@ -2271,6 +2271,8 @@ class StateStepArchive(AgentRunStore):
                             else None
                         ) for attempt in staged.stream_attempts
                     ]),
+                    reported_cache_read_tokens=staged.reported_cache_read_tokens,
+                    reported_cache_write_tokens=staged.reported_cache_write_tokens,
                 )
             )
         return tuple(result)
