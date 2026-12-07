@@ -4,6 +4,7 @@
 from linktools.ai.model import create_model_binding
 
 import pytest
+from pydantic_ai.messages import InstructionPart
 
 from linktools.ai.agent import AgentCompiler
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
@@ -85,8 +86,9 @@ async def test_skill_catalog_defers_instruction_bodies_until_requested() -> None
         (_skill("z", "z-content"), _skill("a", "a-content")),
         SkillSourceRegistry(),
     )
-    instructions = capability.get_instructions()
-    assert instructions is not None
+    guide = capability.get_instructions()
+    assert isinstance(guide, InstructionPart)
+    instructions = guide.content
     assert "## Available skills" in instructions
     assert "load_skill" in instructions
     assert "added or edited" not in instructions
@@ -120,9 +122,9 @@ def test_subagent_capability_hook_exposes_delegation_instructions(available: boo
     )
     instructions = capability.get_instructions()
     if available:
-        assert instructions is not None
-        assert "delegate_task" in instructions
-        assert "- `reviewer`: Review the proposed changes" in instructions
+        assert isinstance(instructions, InstructionPart)
+        assert "delegate_task" in instructions.content
+        assert "- `reviewer`: Review the proposed changes" in instructions.content
     else:
         assert instructions is None
 
@@ -139,8 +141,8 @@ def test_tool_prompt_can_be_shared_without_runtime() -> None:
     agents = SubagentCapability(
         (SubagentRef("agent", "reviewer"),), delegate, {"reviewer": "Review evidence."},
     )
-    combined_skills, combined_agents = prompt.compose((skills, agents))
-    assert combined_skills.get_instructions() is None and combined_agents.get_instructions() is None
+    prompt.collect(skills)
+    prompt.collect(agents)
     assert skills.get_instructions() is not None and agents.get_instructions() is not None
     rendered = prompt.render()
     assert rendered is not None
