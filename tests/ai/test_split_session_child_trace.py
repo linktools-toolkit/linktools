@@ -16,9 +16,9 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistencePlan, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._canonical_trace_interactions import _CapturedTurnInteractions
+from linktools.ai.runtime._lossy_session_trace import LossySessionTrace, SessionTraceBatch
 from linktools.ai.storage import StorageRoute
 
-from ._runtime_test_helpers import _wait_for_committed
 from .test_canonical_turn_subagents import _HostAuthorization, _model
 
 
@@ -71,7 +71,24 @@ async def test_cold_split_trace_drops_locked_archive_initialization(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_split_session_trace_preserves_native_leaf_without_enabling_execution_trace(tmp_path: Path) -> None:
+async def test_split_session_trace_preserves_native_leaf_without_enabling_execution_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Polling the archive can contend with the intentionally non-blocking SQLite write.
+    trace_writes: asyncio.Queue[tuple[str, Exception | None]] = asyncio.Queue()
+    append = LossySessionTrace._append
+
+    async def observe_commit(archive, batch: SessionTraceBatch) -> None:
+        turn_id = batch.capture.run.agent_run_id
+        try:
+            await append(archive, batch)
+        except Exception as error:
+            trace_writes.put_nowait((turn_id, error))
+            raise
+        else:
+            trace_writes.put_nowait((turn_id, None))
+
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(observe_commit))
     calls: list[str] = []
     returned_ids: list[str] = []
     child_answer = "synthetic reviewer answer"
@@ -137,8 +154,10 @@ async def test_split_session_trace_preserves_native_leaf_without_enabling_execut
         assert not child.durable_trace
         [receipt] = await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=runtime.tenant_id)
         assert receipt.tool_call_id == call_id and receipt.status is ToolOperationStatus.COMPLETED
-        filtered = await _wait_for_committed(
-            lambda: runtime.history.turn_trace("chat", turn_id, principal=principal),
-            lambda page: bool(page.items),
-        )
+        committed_turn_id, error = await asyncio.wait_for(trace_writes.get(), timeout=5)
+        if error is not None:
+            raise error
+        assert committed_turn_id == turn_id
+        filtered = await runtime.history.turn_trace("chat", turn_id, principal=principal)
+        assert filtered.items
         assert all(item.turn_id == turn_id for item in filtered.items)

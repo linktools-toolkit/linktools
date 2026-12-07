@@ -60,7 +60,9 @@ def _context() -> RunContext[None]:
 
 @pytest.mark.parametrize(("arguments", "feedback"), [
     ({"id": "missing"}, r"^id: not available\. Call list_skills and copy"),
-    ({"id": "known", "path": "SKILL.md"}, r"^path: invalid skill-relative path\. Omit path"),
+    ({"id": "known", "path": "SKILL.md"}, r"^path: the declaration is the skill root, not a resource\. Omit path"),
+    ({"id": "known", "path": "asset:source/resources/known"}, r"^path: a skill location is not a resource path\. Omit path"),
+    ({"id": "known", "path": "../secret.txt"}, r"^path: invalid skill-relative path\. Omit path"),
 ])
 async def test_correctable_skill_selection_identifies_the_field(arguments, feedback) -> None:
     capability = SkillCapability(
