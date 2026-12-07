@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """Sandbox lifecycle boundary regressions."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from linktools.ai.capability import ShellCapability
-from linktools.ai.core import PromptLimits
+from linktools.ai.capability import AgentContext, ShellCapability
+from linktools.ai.core import Principal, PromptLimits
+from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime._compaction import (
     CompactionCapability,
     CompactionPolicy,
@@ -49,7 +51,7 @@ async def test_workspace_capability_adapts_the_caller_owned_session(
     tmp_path: Path,
 ) -> None:
     session = _FakeSession()
-    toolset = ShellCapability().bind(("run_command",), backend=session).get_toolset()
+    toolset = ShellCapability.for_backend(("run_command",), backend=session).get_toolset()
     context = _context()
     tools = await toolset.get_tools(context)
     result = await toolset.call_tool("run_command", {"command": "echo ok"}, context, tools["run_command"])
@@ -57,6 +59,34 @@ async def test_workspace_capability_adapts_the_caller_owned_session(
     assert "ok" in result
     assert len(session.calls) == 1
     assert session.calls[0] == "echo ok"
+
+
+
+@pytest.mark.asyncio
+async def test_runtime_shell_toolset_borrows_each_context_backend() -> None:
+    first, second = _FakeSession(), _FakeSession()
+    capability = ShellCapability.for_runtime(("run_command",), wrap_toolset=lambda toolset: toolset)
+    toolset = capability.get_toolset()
+    assert toolset is not None
+    deps = AgentContext(
+        app=None, principal=Principal("operator", "tenant"), namespace="shell-context",
+        session_id=None, execution_id="first", session_metadata={}, command_jobs=first,
+    )
+    for selected, command in (
+        (deps, "echo first"),
+        (replace(deps, execution_id="second", command_jobs=second), "echo second"),
+    ):
+        context = replace(_context(), deps=selected)
+        tools = await toolset.get_tools(context)
+        assert await toolset.call_tool("run_command", {"command": command}, context, tools["run_command"]) == "ok"
+
+    context = replace(_context(), deps=replace(deps, command_jobs=None))
+    tools = await toolset.get_tools(context)
+    with pytest.raises(AIError) as exc:
+        await toolset.call_tool("run_command", {"command": "echo denied"}, context, tools["run_command"])
+    assert exc.value.code is ErrorCode.SANDBOX_UNAVAILABLE
+    assert first.calls == ["echo first"]
+    assert second.calls == ["echo second"]
 
 
 def test_runtime_compaction_uses_current_file_deduplication() -> None:

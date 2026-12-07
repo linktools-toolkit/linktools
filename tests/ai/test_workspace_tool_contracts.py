@@ -166,9 +166,9 @@ async def test_workspace_unknown_command_id_explains_source(tmp_path: Path) -> N
     session = LocalWorkspaceBackend(workspace.root)
     await session.working_dir()
     try:
-        toolset = ShellCapability().bind(("check_command",), backend=session).get_toolset()
+        toolset = ShellCapability.for_backend(("check_command",), backend=session).get_toolset()
         with pytest.raises(ToolCallRetry, match="command id"):
-            await toolset.tools["check_command"].function("missing-command")
+            await toolset.tools["check_command"].function(None, "missing-command")
     finally:
         await session.close()
 
@@ -202,9 +202,9 @@ async def test_workspace_denied_shell_command_is_model_retry(tmp_path: Path) -> 
     session = LocalWorkspaceBackend(workspace.root)
     await session.working_dir()
     try:
-        toolset = ShellCapability().bind(("run_command",), backend=session).get_toolset()
+        toolset = ShellCapability.for_backend(("run_command",), backend=session).get_toolset()
         with pytest.raises(ToolCallRetry, match="not allowed"):
-            await toolset.tools["run_command"].function("ssh example.invalid")
+            await toolset.tools["run_command"].function(None, "ssh example.invalid")
     finally:
         await session.close()
 

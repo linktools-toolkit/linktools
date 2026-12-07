@@ -90,7 +90,7 @@ def test_agent_scoped_shell_cannot_bypass_runtime_tool_admission() -> None:
 @pytest.mark.asyncio
 async def test_native_shell_executes_on_explicit_backend_and_borrows_it() -> None:
     backend = _CommandBackend()
-    capability = ShellCapability().bind(("run_command",), backend=backend)
+    capability = ShellCapability.for_backend(("run_command",), backend=backend)
     result = await Agent(FunctionModel(_command_model), capabilities=[PydanticToolControlCapability(), capability]).run(
         "run the command", workspace=backend,
     )
@@ -102,7 +102,7 @@ async def test_native_shell_executes_on_explicit_backend_and_borrows_it() -> Non
 @pytest.mark.asyncio
 async def test_native_shell_denial_precedes_backend_side_effect() -> None:
     backend = _CommandBackend()
-    capability = ShellCapability().bind(
+    capability = ShellCapability.for_backend(
         ("run_command",), backend=backend,
         policy=ToolPermissionPolicy(rules=(ToolPermissionRule(decision="deny", tool_class="shell"),)),
     )

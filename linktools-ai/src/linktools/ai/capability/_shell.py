@@ -3,15 +3,16 @@
 """Command tools borrowing the workspace provider's process ownership."""
 
 from collections.abc import Awaitable, Callable, Sequence
-from copy import copy
 from typing import Any, TypeVar
 
 from pydantic_ai import Tool
+from pydantic_ai.tools import RunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..errors import AIError, ErrorCode
 from ..workspace import SupportsCommandJobs, ToolPermissionPolicy, WorkspaceOperationRejected
 from ._base import BaseCapability
+from ._context import AgentContext
 from ._tool_metadata import _registered_preview, tool_metadata
 from ._tool_signal import ToolCallRetry
 from ._workspace_policy import workspace_policy_toolset
@@ -33,10 +34,11 @@ class _ShellTools:
     def __init__(self, backend: SupportsCommandJobs | None) -> None:
         self.backend = backend
 
-    def _require_backend(self) -> SupportsCommandJobs:
-        if self.backend is None:
+    def _require_backend(self, ctx: RunContext[AgentContext[object]]) -> SupportsCommandJobs:
+        backend = self.backend if self.backend is not None else ctx.deps.command_jobs
+        if backend is None:
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
-        return self.backend
+        return backend
 
     async def _call(
         self, operation: Awaitable[_ResultT], *, name: str, rejected_codes: frozenset[ErrorCode],
@@ -58,6 +60,7 @@ class _ShellTools:
 
     async def run_command(
         self,
+        ctx: RunContext[AgentContext[object]],
         command: str,
         *,
         timeout_seconds: float | None = None,
@@ -72,7 +75,7 @@ class _ShellTools:
             Labeled stdout/stderr output with exit code on non-zero exit.
         """
         return await self._call(
-            self._require_backend().run_command(
+            self._require_backend(ctx).run_command(
                 command,
                 timeout_seconds=timeout_seconds,
             ),
@@ -86,7 +89,7 @@ class _ShellTools:
             ),
         )
 
-    async def start_command(self, command: str) -> str:
+    async def start_command(self, ctx: RunContext[AgentContext[object]], command: str) -> str:
         """Start a long-running command in the background (e.g. a server or watcher).
 
         Callers MUST call `stop_command(command_id)` when done to terminate the
@@ -99,7 +102,7 @@ class _ShellTools:
             A message containing the unique command ID for later check/stop calls.
         """
         return await self._call(
-            self._require_backend().start_command(command),
+            self._require_backend(ctx).start_command(command),
             name="start_command",
             rejected_codes=frozenset(
                 {
@@ -111,7 +114,7 @@ class _ShellTools:
             ),
         )
 
-    async def check_command(self, command_id: str) -> str:
+    async def check_command(self, ctx: RunContext[AgentContext[object]], command_id: str) -> str:
         """Check the status and recent output of a background command.
 
         Args:
@@ -121,7 +124,7 @@ class _ShellTools:
             Status and recent output of the background command.
         """
         return await self._call(
-            self._require_backend().check_command(command_id),
+            self._require_backend(ctx).check_command(command_id),
             name="check_command",
             rejected_codes=frozenset(
                 {
@@ -132,7 +135,7 @@ class _ShellTools:
             ),
         )
 
-    async def stop_command(self, command_id: str) -> str:
+    async def stop_command(self, ctx: RunContext[AgentContext[object]], command_id: str) -> str:
         """Stop a background command and return its final output.
 
         Args:
@@ -142,7 +145,7 @@ class _ShellTools:
             Final output and exit status of the stopped command.
         """
         return await self._call(
-            self._require_backend().stop_command(command_id),
+            self._require_backend(ctx).stop_command(command_id),
             name="stop_command",
             rejected_codes=frozenset(
                 {
@@ -159,50 +162,66 @@ class ShellCapability(BaseCapability[Any]):
 
     id = "runtime.shell"
 
-    def __init__(self) -> None:
-        self._bound = False
-        self._toolset: AbstractToolset[Any] | None = None
+    def __init__(
+        self, *, _assembled: bool = False, _toolset: AbstractToolset[Any] | None = None,
+    ) -> None:
+        self._assembled = _assembled
+        self._toolset = _toolset
 
     def tool_definitions(self) -> tuple[Tool[Any], ...]:
         return _tools(None, _TOOL_NAMES)
 
-    def bind(
-        self, selected_tool_names: Sequence[str], *, backend: SupportsCommandJobs | None,
+    @classmethod
+    def for_backend(
+        cls, selected_tool_names: Sequence[str], *, backend: SupportsCommandJobs,
         policy: ToolPermissionPolicy | None = None,
-        wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]] | None = None,
+    ) -> "ShellCapability":
+        """Build a standalone capability borrowing the caller's backend."""
+        if selected_tool_names and not isinstance(backend, SupportsCommandJobs):
+            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
+                          safe_details={"reason": "workspace_command_jobs_required"})
+        return cls._assemble(selected_tool_names, backend, lambda toolset: workspace_policy_toolset(
+            toolset, policy or ToolPermissionPolicy(),
+        ))
+
+    @classmethod
+    def for_runtime(
+        cls, selected_tool_names: Sequence[str], *,
+        wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]],
+    ) -> "ShellCapability":
+        """Build tools that borrow the active run context's backend."""
+        return cls._assemble(selected_tool_names, None, wrap_toolset)
+
+    @classmethod
+    def _assemble(
+        cls, selected_tool_names: Sequence[str], backend: SupportsCommandJobs | None,
+        wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]],
     ) -> "ShellCapability":
         selected = frozenset(selected_tool_names)
         if selected.difference(_TOOL_NAMES):
             raise ValueError("unknown shell tools")
-        if selected and not isinstance(backend, SupportsCommandJobs):
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
-                          safe_details={"reason": "workspace_command_jobs_required"})
-        bound = copy(self)
-        bound._bound = True
-        bound._toolset = None
+        toolset = None
         if selected:
-            toolset = FunctionToolset(_tools(backend, tuple(name for name in _TOOL_NAMES if name in selected)),
-                                     id="shell")
-            bound._toolset = (wrap_toolset(toolset) if wrap_toolset is not None
-                              else workspace_policy_toolset(toolset, policy or ToolPermissionPolicy()))
-        return bound
+            tools = _tools(backend, tuple(name for name in _TOOL_NAMES if name in selected), previews=True)
+            toolset = wrap_toolset(FunctionToolset(tools, id="shell"))
+        return cls(_assembled=True, _toolset=toolset)
 
     def get_toolset(self) -> AbstractToolset[Any] | None:
-        if not self._bound:
+        if not self._assembled:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "shell_toolset", "reason": "worker_not_bound",
             })
         return self._toolset
 
 
-def _tools(backend: SupportsCommandJobs | None, names: Sequence[str]) -> tuple[Tool[Any], ...]:
+def _tools(backend: SupportsCommandJobs | None, names: Sequence[str], *, previews: bool = False) -> tuple[Tool[Any], ...]:
     surface = _ShellTools(backend)
     return tuple(Tool(
-        getattr(surface, name), takes_ctx=False, name=name,
+        getattr(surface, name), takes_ctx=True, name=name,
         metadata=tool_metadata(tool_class="shell", effect_policy="none" if name == "check_command" else "non_replay_safe",
                                plan_safe=name == "check_command",
                                base=_registered_preview("command")
-                               if backend is not None and name in ("run_command", "start_command") else None),
+                               if previews and name in ("run_command", "start_command") else None),
     ) for name in names)
 
 

@@ -83,7 +83,7 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
     session = FileToolsStub()
     setattr(session, method, reject)
     if name.endswith("command"):
-        capability = ShellCapability().bind((name,), backend=session)
+        capability = ShellCapability.for_backend((name,), backend=session)
     else:
         capability = filesystem_capabilities(Workspace.load(tmp_path), (name,), backend=session)[0]
     tool = capability.get_toolset().tools[name]
@@ -94,11 +94,11 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
             not effectful or isinstance(error, WorkspaceOperationRejected)
         ):
             with pytest.raises(ToolCallRetry, match=message) as retry:
-                await tool.function(**arguments)
+                await tool.function(*((None,) if name.endswith("command") else ()), **arguments)
             assert retry.value.__cause__ is error
         else:
             with pytest.raises(AIError) as failure:
-                await tool.function(**arguments)
+                await tool.function(*((None,) if name.endswith("command") else ()), **arguments)
             assert failure.value is error
 
 

@@ -119,6 +119,7 @@ from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
     SupportsClose,
+    SupportsCommandJobs,
     SupportsResources,
     Workspace,
 )
@@ -869,6 +870,7 @@ class AgentExecutor:
                 replace(
                     scope,
                     workspace_backend=session,
+                    context=replace(scope.context, command_jobs=session if isinstance(session, SupportsCommandJobs) else None),
                     skill_resource_paths=resource_paths,
                     response_fixture=response_fixture,
                 ),
@@ -1569,10 +1571,12 @@ async def _materialize_agent(
             rebound.wrapped = wrapped
             return rebound
         if isinstance(capability, ShellCapability):
-            return capability.bind(
-                [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=workspace_backend, wrap_toolset=wrap_workspace_toolset,
-            )
+            names = {tool.name for tool in capability.tool_definitions()}
+            selected = [name for name in workspace_names if name in names]
+            if selected and not isinstance(workspace_backend, SupportsCommandJobs):
+                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
+                              safe_details={"reason": "workspace_command_jobs_required"})
+            return capability.for_runtime(selected, wrap_toolset=wrap_workspace_toolset)
         if isinstance(capability, FileSystemCapability):
             return capability.bind(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
