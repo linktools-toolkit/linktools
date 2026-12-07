@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Native recovery and trace capabilities with isolated per-run bindings."""
+"""Run-owned native Trace observation hooks."""
 
 from __future__ import annotations
 
@@ -45,13 +45,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         self._tool_started_ns = {}
 
     id: str | None = "runtime.trace"
-    _capture: AgentRunCapture | None = None
     _tool_started_ns: dict[str, int]
-
-    def _bound_capture(self) -> AgentRunCapture:
-        if self._capture is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        return self._capture
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost")
@@ -59,7 +53,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
     async def before_run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> None:
         if self._canonical_lifecycle:
             return
-        capture = self._bound_capture()
+        capture = self._capture
         await capture.before_run(ctx)
         registration = capture.native_registration
         if registration is not None and registration.share_started:
@@ -79,7 +73,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
     ) -> AgentRunResult[Any]:
         if self._canonical_lifecycle:
             return result
-        capture = self._bound_capture()
+        capture = self._capture
         await capture.after_run(ctx, result=result)
         await capture.context.save_checkpoint(
             ctx,
@@ -110,7 +104,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
     ) -> AgentRunResult[Any]:
         if self._canonical_lifecycle:
             raise error
-        capture = self._bound_capture()
+        capture = self._capture
         capture.capture_interrupted_node()
         capture.recorder.finish_transcript(interrupted=True)
         await capture.context.save_checkpoint(
@@ -129,7 +123,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         raise error
 
     def _tool_request_metadata(self, tool_call_id: str) -> dict[str, str]:
-        sequence = self._bound_capture().recorder.model_request_seq_for_tool_call(
+        sequence = self._capture.recorder.model_request_seq_for_tool_call(
             tool_call_id
         )
         return (
@@ -144,14 +138,13 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         tool_def: ToolDefinition,
         args: dict[str, Any],
     ) -> dict[str, Any]:
-        self._bound_capture()
         if call.tool_call_id in self._tool_started_ns:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "tool_timing", "reason": "duplicate_tool_start"},
             )
         self._tool_started_ns[call.tool_call_id] = monotonic_ns()
-        await self._bound_capture().recorder.record_tool_start(call, ctx.run_step)
+        await self._capture.recorder.record_tool_start(call, ctx.run_step)
         return args
 
     async def after_tool_execute(
@@ -164,7 +157,6 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         result: Any,
     ) -> Any:
         del args
-        self._bound_capture()
         started_ns = self._tool_started_ns.pop(call.tool_call_id, None)
         if started_ns is None:
             raise AIError(
@@ -173,7 +165,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
             )
         metadata = self._tool_request_metadata(call.tool_call_id)
         metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
-        self._bound_capture().recorder.remember_tool_execution(
+        self._capture.recorder.remember_tool_execution(
             call.tool_call_id,
             metadata=metadata,
         )
@@ -189,7 +181,6 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         error: Exception,
     ) -> Any:
         del args
-        self._bound_capture()
         started_ns = self._tool_started_ns.pop(call.tool_call_id, None)
         if started_ns is None:
             raise AIError(
@@ -202,7 +193,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
             metadata[TOOL_ERROR_CODE_METADATA_KEY] = error.code.value
 
         async def record_failure() -> None:
-            await self._bound_capture().recorder.record_event(
+            await self._capture.recorder.record_event(
                 "TOOL_CALL_FAILED",
                 ctx.run_step,
                 tool_call_id=call.tool_call_id,
@@ -210,7 +201,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
                 error=repr(error),
                 metadata=metadata,
             )
-            await self._bound_capture().recorder.commit_history_boundary()
+            await self._capture.recorder.commit_history_boundary()
 
         interrupted = await await_request_handoff(record_failure())
         if interrupted:

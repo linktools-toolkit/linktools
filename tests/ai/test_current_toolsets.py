@@ -3,11 +3,12 @@
 """Current contribution resolution and one-step tool/resource ownership."""
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from pydantic_ai import Agent, Tool
+from pydantic_ai import Agent, RunContext, Tool
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
@@ -19,7 +20,7 @@ from linktools.ai.model import create_model_binding
 from linktools.ai.runtime._current_toolsets import create_current_toolset
 from linktools.ai.runtime._mcp import _MCPModelToolset, _model_tool_name
 from linktools.ai.runtime._tool_boundary import BoundaryToolset, ManagedToolDescriptor
-from linktools.ai.spec import AgentSpec, MCPServerSpec
+from linktools.ai.spec import AgentSpec, CapabilityRef, MCPServerSpec
 
 from ._runtime_test_helpers import tool_run_context
 from .test_tool_effect_semantics import _Bridge
@@ -102,6 +103,41 @@ async def test_boundary_dispatch_retains_prepared_leaf_and_descriptor() -> None:
     assert await boundary.call_tool("value", {}, ctx, changed) == "second"
     with pytest.raises(AIError):
         await boundary.call_tool("other", {}, ctx, original)
+
+
+@pytest.mark.asyncio
+async def test_boundary_resolves_descriptor_with_current_native_step() -> None:
+    def handler(value: int) -> Tool:
+        def read() -> int:
+            return value
+
+        return Tool(read, name="read", metadata={"revision": value})
+
+    class Changing(FunctionToolset):
+        async def for_run_step(self, ctx: RunContext[None]) -> FunctionToolset:
+            return FunctionToolset([handler(ctx.run_step)])
+
+    def resolve(metadata: Mapping[str, object] | None) -> ManagedToolDescriptor:
+        assert metadata is not None
+        revision = metadata["revision"]
+        assert isinstance(revision, int)
+        return ManagedToolDescriptor("none", "none", "business",
+                                     capability_ref=CapabilityRef("tool", "read", revision))
+
+    static = ManagedToolDescriptor("none", "none", "business", capability_ref=CapabilityRef("tool", "read", 9))
+    declaration = BoundaryToolset((Changing([handler(1)]),), {"read": static}, id="boundary", descriptor=resolve)
+    ctx = replace(tool_run_context(), run_step=1)
+    run = await declaration.for_run(ctx)
+    issued = (await run.get_tools(ctx))["read"]
+    next_ctx = replace(ctx, run_step=2)
+    await run.for_run_step(next_ctx)
+    current = (await run.get_tools(next_ctx))["read"]
+    other_run = await declaration.for_run(ctx)
+    independent = (await other_run.get_tools(ctx))["read"]
+
+    assert [tool.descriptor.capability_ref.revision for tool in (issued, current, independent)] == [1, 2, 1]
+    assert await run.call_tool("read", {}, next_ctx, issued) == 1
+    assert await run.call_tool("read", {}, next_ctx, current) == 2
 
 
 def _fake_mcp(monkeypatch: pytest.MonkeyPatch, events: list[str], *, entering: asyncio.Event | None = None,

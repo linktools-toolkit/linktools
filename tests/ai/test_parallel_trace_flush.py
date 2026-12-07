@@ -50,7 +50,7 @@ class FlushBeforeTools(AbstractCapability):
     def __init__(self, first_ready: asyncio.Event, first_returned: asyncio.Event,
                  third_ready: asyncio.Event, second_started: asyncio.Event,
                  assert_visible: Callable[[ToolCallIdentity, int, str], Awaitable[None]],
-                 before_flush: Callable[[str, ToolCallIdentity], Awaitable[None]]) -> None:
+                 before_flush: Callable[[str, ToolCallIdentity, TraceCapability[None]], Awaitable[None]]) -> None:
         self.first_ready, self.first_returned = first_ready, first_returned
         self.third_ready, self.second_started = third_ready, second_started
         self.assert_visible = assert_visible
@@ -69,8 +69,9 @@ class FlushBeforeTools(AbstractCapability):
         elif args['label'] == 'third':
             await asyncio.wait_for(self.first_ready.wait(), 10)
         identity = ToolCallIdentity.from_context(ctx)
-        await self.before_flush(args['label'], identity)
-        await TraceCapability.for_context(ctx).flush()
+        trace = TraceCapability.for_context(ctx)
+        await self.before_flush(args['label'], identity, trace)
+        await trace.flush()
         await self.assert_visible(identity, ctx.run_step, canonical_sha256(call.args_as_dict()))
         if args['label'] == 'first':
             self.first_ready.set()
@@ -86,6 +87,7 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
     calls = []
     sibling_ready, release_sibling = asyncio.Event(), asyncio.Event()
     sibling: ToolCallIdentity | None = None
+    sibling_trace: TraceCapability[None] | None = None
 
     async def stream(messages: "list[ModelMessage]", info: "AgentInfo") -> AsyncIterator[str | dict[int, DeltaToolCall]]:
         returned = [p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
@@ -118,16 +120,19 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
         )
         return any(row.item_kind == 'tool_call' for row in page.items)
 
-    async def before_flush(label: str, identity: ToolCallIdentity) -> None:
-        nonlocal sibling
+    async def before_flush(
+        label: str, identity: ToolCallIdentity, trace: TraceCapability[None],
+    ) -> None:
+        nonlocal sibling, sibling_trace
         if label == 'sibling':
-            sibling = identity
+            sibling, sibling_trace = identity, trace
             assert not await sibling_call_is_visible(identity)
             sibling_ready.set()
             await asyncio.wait_for(release_sibling.wait(), 15)
         elif buffered and label == 'first':
             await asyncio.wait_for(sibling_ready.wait(), 15)
             assert sibling is not None and sibling.execution_id != identity.execution_id
+            assert sibling_trace is not trace
 
     async def assert_visible(identity: ToolCallIdentity, step_index: int, arguments_digest: str) -> None:
         assert identity.agent_run_seq is not None
@@ -145,8 +150,11 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
         assert len(matched) == 1
         assert canonical_sha256(matched[0].content) == arguments_digest
         if buffered and identity.tool_call_id == 'call-first' and identity != sibling:
-            assert sibling is not None
+            assert sibling is not None and sibling_trace is not None
             assert not await sibling_call_is_visible(sibling)
+            # A saved handle keeps the original owner even in another native run.
+            await sibling_trace.flush()
+            assert await sibling_call_is_visible(sibling)
             release_sibling.set()
 
     features = RuntimeFeatures('parallel-trace-flush', defaults={"execution": {"retain_history": True}})
