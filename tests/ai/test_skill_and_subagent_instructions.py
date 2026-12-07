@@ -125,3 +125,26 @@ def test_subagent_capability_hook_exposes_delegation_instructions(available: boo
         assert "- `reviewer`: Review the proposed changes" in instructions
     else:
         assert instructions is None
+
+
+
+def test_tool_prompt_can_be_shared_without_runtime() -> None:
+    from linktools.ai.capability import ToolPrompt
+
+    async def delegate(*args, **kwargs):
+        raise AssertionError("Rendering tool guidance must not delegate")
+
+    prompt = ToolPrompt()
+    skills = SkillCapability((_skill("guide", "unloaded text"),), SkillSourceRegistry())
+    agents = SubagentCapability(
+        (SubagentRef("agent", "reviewer"),), delegate, {"reviewer": "Review evidence."},
+    )
+    combined_skills, combined_agents = prompt.compose((skills, agents))
+    assert combined_skills.get_instructions() is None and combined_agents.get_instructions() is None
+    assert skills.get_instructions() is not None and agents.get_instructions() is not None
+    rendered = prompt.render()
+    assert rendered is not None
+    assert rendered.count("## How to call") == 1
+    assert "- `guide`" in rendered and "- `reviewer`: Review evidence." in rendered
+    assert "unloaded text" not in rendered
+    assert rendered == prompt.render()

@@ -8,6 +8,7 @@ from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
+from ._tool_prompt import ToolPrompt
 from ._tool_metadata import (
     ToolClass,
     ToolEffectPolicy,
@@ -91,6 +92,7 @@ __all__ = [
     "ShellCapability",
     "ToolClass",
     "ToolEffectPolicy",
+    "ToolPrompt",
     "is_tool_class",
     "is_tool_effect_policy",
     "AgentContext",

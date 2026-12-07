@@ -3,6 +3,7 @@
 """Vendor-neutral Subagent discovery and delegation capability."""
 
 import json
+from copy import copy
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
@@ -17,6 +18,7 @@ from ..spec import SubagentRef
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
+from ._tool_prompt import ToolPrompt
 
 SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
 
@@ -44,7 +46,6 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
         _default_ref: SubagentRef | None = None,
-        _include_directory: bool = True,
         _wrap_toolset: Callable[
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
@@ -68,7 +69,8 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         self._delegate = delegate
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
-        self._include_directory = _include_directory
+        self._standalone_prompt: ToolPrompt | None = ToolPrompt()
+        self._add_directory(self._standalone_prompt)
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -189,12 +191,17 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         return None
 
     def get_instructions(self) -> str | None:
-        parts = self.directory_instructions() if self._include_directory else None
-        return "\n\n".join(parts) if parts else None
+        return self._standalone_prompt.render() if self._standalone_prompt is not None else None
 
-    def directory_instructions(self) -> tuple[str, str] | None:
+    def _with_tool_prompt(self, prompt: ToolPrompt) -> "SubagentCapability":
+        bound = copy(self)
+        bound._standalone_prompt = None
+        self._add_directory(prompt)
+        return bound
+
+    def _add_directory(self, prompt: ToolPrompt) -> None:
         if not self._refs:
-            return None
+            return
         lines = ["## Available subagents"]
         usage = "- Subagents: call `delegate_task` with the exact `id`. If unsure, call `list_subagents`."
         if self._default_ref is not None:
@@ -203,7 +210,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             f"- `{ref.id}`: {self._description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
             for ref in self._refs
         )
-        return "\n".join(lines), usage
+        prompt.add(directory="\n".join(lines), usage=usage)
 
     async def list_subagents(self) -> "list[dict[str, str]]":
         return [

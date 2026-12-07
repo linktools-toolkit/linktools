@@ -3,6 +3,7 @@
 """Native function-call capability for Skill definitions."""
 
 import hashlib
+from copy import copy
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -35,6 +36,7 @@ from ._skill_source import (
 )
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
+from ._tool_prompt import ToolPrompt
 
 
 _PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
@@ -50,7 +52,6 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         discover: Callable[[], Awaitable[Sequence[SkillDefinition]]] | None = None,
         mounted_resources: Mapping[str, SkillSourceRef] | None = None,
         preload_skills: Sequence[SkillDefinition] = (),
-        _include_directory: bool = True,
     ) -> None:
         self.id = "linktools.ai.skills"
         if not isinstance(sources, SkillSourceRegistry):
@@ -70,7 +71,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         self._resource_paths = None if resource_paths is None else dict(resource_paths)
         self._mounted_resources = None if mounted_resources is None else dict(mounted_resources)
         self._discover = discover
-        self._include_directory = _include_directory
+        self._standalone_prompt: ToolPrompt | None = ToolPrompt()
+        self._add_directory(self._standalone_prompt)
 
     def get_toolset(self) -> FunctionToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -158,9 +160,15 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def directory_instructions(self) -> tuple[str, str] | None:
+    def _with_tool_prompt(self, prompt: ToolPrompt) -> "SkillCapability":
+        bound = copy(self)
+        bound._standalone_prompt = None
+        self._add_directory(prompt)
+        return bound
+
+    def _add_directory(self, prompt: ToolPrompt) -> None:
         if not self._skills and not self._preload_skills and self._discover is None:
-            return None
+            return
         lines = ["## Available skills"]
         choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
         for item in sorted(choices.values(), key=lambda item: item.id):
@@ -173,11 +181,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         usage = "- Skills: call `load_skill` with the exact `id`. If unsure, call `list_skills`."
         if self._preload_skills:
             usage += " Preloaded skills are already active. Load them only to access their resources."
-        return "\n".join(lines), usage
+        prompt.add(directory="\n".join(lines), usage=usage)
 
     def get_instructions(self) -> str | Sequence[str | InstructionPart] | None:
-        parts = self.directory_instructions() if self._include_directory else None
-        directory = "\n\n".join(parts) if parts else None
+        directory = self._standalone_prompt.render() if self._standalone_prompt is not None else None
         if not self._preload_skills:
             return directory
         preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
