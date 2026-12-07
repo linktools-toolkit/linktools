@@ -3,9 +3,11 @@
 """Command tools borrowing the workspace provider's process ownership."""
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from pydantic_ai import Tool
+from pydantic_ai.capabilities import WrapperCapability
 from pydantic_ai.tools import RunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
@@ -14,6 +16,7 @@ from ..workspace import SupportsCommandJobs, ToolPermissionPolicy, WorkspaceOper
 from ._base import BaseCapability
 from ._context import AgentContext
 from ._tool_metadata import _registered_preview, tool_metadata
+from ._tool_prompt import ToolUsage
 from ._tool_signal import ToolCallRetry
 from ._workspace_policy import workspace_policy_toolset
 
@@ -180,31 +183,17 @@ class ShellCapability(BaseCapability[Any]):
         if selected_tool_names and not isinstance(backend, SupportsCommandJobs):
             raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
                           safe_details={"reason": "workspace_command_jobs_required"})
-        return cls._assemble(selected_tool_names, backend, lambda toolset: workspace_policy_toolset(
-            toolset, policy or ToolPermissionPolicy(),
+        return cls(_assembled=True, _toolset=_shell_toolset(
+            selected_tool_names, backend,
+            lambda toolset: workspace_policy_toolset(toolset, policy or ToolPermissionPolicy()),
         ))
 
-    @classmethod
     def for_runtime(
-        cls, selected_tool_names: Sequence[str], *,
+        self, selected_tool_names: Sequence[str], *,
         wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]],
-    ) -> "ShellCapability":
-        """Build tools that borrow the active run context's backend."""
-        return cls._assemble(selected_tool_names, None, wrap_toolset)
-
-    @classmethod
-    def _assemble(
-        cls, selected_tool_names: Sequence[str], backend: SupportsCommandJobs | None,
-        wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]],
-    ) -> "ShellCapability":
-        selected = frozenset(selected_tool_names)
-        if selected.difference(_TOOL_NAMES):
-            raise ValueError("unknown shell tools")
-        toolset = None
-        if selected:
-            tools = _tools(backend, tuple(name for name in _TOOL_NAMES if name in selected), previews=True)
-            toolset = wrap_toolset(FunctionToolset(tools, id="shell"))
-        return cls(_assembled=True, _toolset=toolset)
+    ) -> WrapperCapability[Any]:
+        """Attach the runtime toolset without rebuilding the configured declaration."""
+        return _RuntimeShell(wrapped=self, toolset=_shell_toolset(selected_tool_names, None, wrap_toolset))
 
     def get_toolset(self) -> AbstractToolset[Any] | None:
         if not self._assembled:
@@ -212,6 +201,31 @@ class ShellCapability(BaseCapability[Any]):
                 "phase": "shell_toolset", "reason": "worker_not_bound",
             })
         return self._toolset
+
+
+@dataclass
+class _RuntimeShell(WrapperCapability[Any]):
+    wrapped: ShellCapability
+    toolset: AbstractToolset[Any] | None = None
+
+    def get_toolset(self) -> AbstractToolset[Any] | None:
+        return self.toolset
+
+    def get_tool_usage(self) -> ToolUsage | None:
+        return self.wrapped.get_tool_usage()
+
+
+def _shell_toolset(
+    selected_tool_names: Sequence[str], backend: SupportsCommandJobs | None,
+    wrap_toolset: Callable[[AbstractToolset[Any]], AbstractToolset[Any]],
+) -> AbstractToolset[Any] | None:
+    selected = frozenset(selected_tool_names)
+    if selected.difference(_TOOL_NAMES):
+        raise ValueError("unknown shell tools")
+    if not selected:
+        return None
+    tools = _tools(backend, tuple(name for name in _TOOL_NAMES if name in selected), previews=True)
+    return wrap_toolset(FunctionToolset(tools, id="shell"))
 
 
 def _tools(backend: SupportsCommandJobs | None, names: Sequence[str], *, previews: bool = False) -> tuple[Tool[Any], ...]:

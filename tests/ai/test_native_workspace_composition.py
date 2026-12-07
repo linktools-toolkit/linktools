@@ -135,6 +135,48 @@ async def test_runtime_native_shell_uses_admitted_tools_and_explicit_environment
 
 
 @pytest.mark.asyncio
+async def test_runtime_shell_preserves_the_configured_capability_instance() -> None:
+    from linktools.ai.capability import ToolUsage
+    from linktools.ai.persistence import Persistence, PersistenceStorage
+    from linktools.ai.runtime import Runtime
+    from linktools.ai.workspace import LocalWorkspaceBackend
+    from .test_explicit_runtime_features import _FeatureFunctionModel, _FeatureModels
+
+    calls = []
+
+    class ConfiguredShell(ShellCapability):
+        def __init__(self, label: str) -> None:
+            super().__init__()
+            self.label = label
+
+        def get_tool_usage(self) -> ToolUsage:
+            return ToolUsage(title="Configured shell", tools={"run_command": self.label})
+
+        async def before_model_request(self, ctx, request_context):
+            calls.append(self)
+            return request_context
+
+    shell = ConfiguredShell("Use the configured shell")
+    seen = []
+
+    def respond(messages, info):
+        seen.extend(part.content for part in info.model_request_parameters.instruction_parts or ())
+        return _command_model(messages, info)
+
+    features = RuntimeFeatures("configured-shell", workspace_factory=LocalWorkspaceBackend)
+    features.capability(shell)
+    features.agent("default", allow_tools=("terminal:*",))
+    features.model("default", _FeatureModels(_FeatureFunctionModel(respond)))
+    async with Persistence.open("configured-shell", storage=PersistenceStorage.in_memory()) as persistence:
+        async with Runtime.open(persistence=persistence, features=features) as runtime:
+            execution = await runtime.agents.get().run("execute command", timeout_seconds=10)
+            assert execution.result.status.value == "SUCCEEDED", execution.result
+            assert execution.result.output == {"text": "done"}
+    assert calls and all(capability is shell for capability in calls)
+    assert any("Use the configured shell" in instruction for instruction in seen)
+
+
+@pytest.mark.asyncio
 async def test_managed_boundary_forwards_native_toolset_lifecycle_per_run() -> None:
     from copy import copy
     from pydantic_ai.models.test import TestModel

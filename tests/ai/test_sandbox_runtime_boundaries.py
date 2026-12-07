@@ -65,7 +65,7 @@ async def test_workspace_capability_adapts_the_caller_owned_session(
 @pytest.mark.asyncio
 async def test_runtime_shell_toolset_borrows_each_context_backend() -> None:
     first, second = _FakeSession(), _FakeSession()
-    capability = ShellCapability.for_runtime(("run_command",), wrap_toolset=lambda toolset: toolset)
+    capability = ShellCapability().for_runtime(("run_command",), wrap_toolset=lambda toolset: toolset)
     toolset = capability.get_toolset()
     assert toolset is not None
     deps = AgentContext(
