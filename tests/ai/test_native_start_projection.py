@@ -498,7 +498,7 @@ async def test_concurrent_first_publishers_keep_receipt_proof_after_cache_evicti
         monkeypatch.setattr(_step_store, "_RUN_CACHE_BYTES", 1)
         archive = state.run_store.read_store(PersistenceDomain.TRACE)
         references = NativeEventReferences(archive.state_store, namespace="native-run-facts", tenant_id="tenant")
-        references.bind(native)
+        references.attach_native_store(native)
         source = NativeEvent(run_id=run.run_id, kind="run_started", step_index=0,
             conversation_id=run.conversation_id, parent_run_id=run.parent_run_id,
             agent_name=run.agent_name, metadata=dict(run.metadata), idempotency_key="0:0:run_started:")
@@ -742,7 +742,7 @@ async def test_replay_metadata_adopts_original_source_in_both_publication_orders
         candidate_start = replace(original_start, metadata=dict(candidate_run.metadata))
         candidate = await native.prepare_step(run=candidate_run, events=(candidate_start,), managed_start=True)
         references = NativeEventReferences(archive.state_store, namespace="native-run-facts", tenant_id="tenant")
-        references.bind(native)
+        references.attach_native_store(native)
         projected = references.project(candidate_start, event_index=0)
         await references.stage(candidate_run, candidate_start, projected)
         traffic = _Traffic()
@@ -1093,7 +1093,7 @@ def test_terminal_source_join_keeps_explicit_locator_bind_budget(dialect_name: s
     native = SqlStepStore(engine, namespace="native-start", tenant_id="tenant")
     state = SimpleNamespace(context=SimpleNamespace(engine=engine, dialect=dialect), store_key=b"state-partition")
     references = NativeRunReferences(state, namespace="native-start", tenant_id="tenant")
-    references.bind(native)
+    references.attach_native_store(native)
     source = NativeEvent(run_id="run", kind="run_started", step_index=0, idempotency_key="0:0:run_started:")
     compiled = references.statement(keys=(b"b" * 32,), expected_start=source).compile(
         dialect=dialect, compile_kwargs={"render_postcompile": True})
