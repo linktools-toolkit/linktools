@@ -247,8 +247,8 @@ class ModelClientRequestRecorder:
         return _ClientRecordingModel(model, self)
 
     @contextmanager
-    def bind(self) -> Iterator[None]:
-        """Bind this open scope for one transport operation in the current task."""
+    def activate(self) -> Iterator[None]:
+        """Make this open recorder current for one transport operation in this task."""
         token = _current_capture.set(self)
         try:
             yield
@@ -283,7 +283,7 @@ class _ClientRecordingModel(WrapperModel):
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
-        with self._recorder.bind():
+        with self._recorder.activate():
             return await self.wrapped.request(messages, model_settings, model_request_parameters)
 
     @asynccontextmanager
@@ -295,7 +295,7 @@ class _ClientRecordingModel(WrapperModel):
         async with AsyncExitStack() as stack:
             # Client dispatch happens while opening the stream. Keep token reset
             # in this task; the SDK may close the stream from another task.
-            with self._recorder.bind():
+            with self._recorder.activate():
                 response = await stack.enter_async_context(self.wrapped.request_stream(
                     messages, model_settings, model_request_parameters, run_context,
                 ))
