@@ -100,7 +100,7 @@ async def test_built_in_capability_directories_share_a_prompt_but_not_preload_bo
             .run("go")).output == "done"
     guide, = [part.content for part in seen if "## Tool usage" in part.content]
     assert "Available skills" in guide and "Available subagents" in guide and "GUIDE BODY" not in guide
-    preload, = [part.content for part in seen if part.content.startswith("[Begin preload skill: guide]")]
+    preload, = [part.content for part in seen if part.content.startswith("[Begin preload skill: guide;")]
     assert preload.endswith("[End preload skill: guide]") and "GUIDE BODY" in preload
 
 

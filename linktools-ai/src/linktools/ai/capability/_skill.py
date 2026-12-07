@@ -409,11 +409,11 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
 
 def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool = True) -> str:
     body = SkillSpecCodec().instruction_text(definition.spec)
-    hint = ""
+    begin = f"Begin preload skill: {definition.id}"
     if resource_hint:
         skill_id = json.dumps(definition.id, ensure_ascii=False)
-        hint = f"Resources, if needed: `load_skill(id={skill_id})` (optional `path`).\n\n"
-    return f"[Begin preload skill: {definition.id}]\n\n{hint}{body}\n\n[End preload skill: {definition.id}]"
+        begin += f"; resources if needed: load_skill(id={skill_id}), path optional"
+    return f"[{begin}]\n\n{body}\n\n[End preload skill: {definition.id}]"
 
 
 def _preload_part_name(skill_id: str) -> str:

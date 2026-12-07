@@ -192,14 +192,13 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     assert len({receipt.content_digest for receipt in receipts}) == 2
 
     expected = "\n\n".join(
-        f"[Begin preload skill: {group}/guide]\n\n"
-        f'Resources, if needed: `load_skill(id="{group}/guide")` (optional `path`).\n\n'
+        f'[Begin preload skill: {group}/guide; resources if needed: load_skill(id="{group}/guide"), path optional]\n\n'
         f"{body}\n\n[End preload skill: {group}/guide]"
         for group in ("a", "b")
     )
     prefix, = delivered
     assert prefix.endswith(expected)
-    assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide]")
+    assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide;")
     assert "Load them only to access their resources." not in prefix
 
 
@@ -398,10 +397,11 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     assert "- `optional`: optional guide" in skill_lines
     assert "(preloaded" not in directory.content and "has resources:" not in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
-    assert "Resources, if needed:" not in directory.content
+    assert "resources if needed:" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
-    preloads = {part.content.splitlines()[0]: part for part in delivered
-                if (part.name or "").startswith("preload-skill-")}
-    assert set(preloads) == {"[Begin preload skill: guide]", "[Begin preload skill: second]"}
-    assert preloads["[Begin preload skill: guide]"].content.endswith("[End preload skill: guide]")
-    assert preloads["[Begin preload skill: second]"].content.endswith("[End preload skill: second]")
+    preloads = [part.content for part in delivered if (part.name or "").startswith("preload-skill-")]
+    assert len(preloads) == 2
+    for skill_id in ("guide", "second"):
+        header = f'[Begin preload skill: {skill_id}; resources if needed: load_skill(id="{skill_id}"), path optional]'
+        block, = [content for content in preloads if content.startswith(header + "\n\n")]
+        assert block.endswith(f"[End preload skill: {skill_id}]")
