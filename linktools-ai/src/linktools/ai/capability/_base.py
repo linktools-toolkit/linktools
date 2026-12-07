@@ -3,7 +3,6 @@
 
 """Shared instructions for SDK capabilities; callers own tool selection."""
 
-from collections.abc import Mapping, Set
 from dataclasses import replace
 from typing import TypeVar
 
@@ -12,7 +11,7 @@ from pydantic_ai.messages import InstructionPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext
 
-from ._tool_prompt import ToolPrompt
+from ._tool_prompt import ToolPrompt, ToolUsage
 
 _DepsT = TypeVar("_DepsT")
 _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
@@ -21,21 +20,13 @@ _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
 class BaseCapability(AbstractCapability[_DepsT]):
     """A native capability that can describe its tools on its own or in Runtime."""
 
-    def get_tool_usage(self) -> Mapping[str, str]:
-        """Return short notes keyed by the exact registered tool ID."""
-        return {}
-
-    def _tool_directory(self) -> tuple[str, str] | None:
-        """Return the available directory and its usage note when this capability has one."""
+    def get_tool_usage(self) -> ToolUsage | None:
+        """Return model-facing tool guidance, or None if this capability has none."""
         return None
-
-    def contribute_tool_usage(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> None:
-        """Contribute descriptions without changing any capability state."""
-        prompt.add_tool_usage(self.get_tool_usage(), available=available, directory=self._tool_directory())
 
     def get_instructions(self) -> AgentInstructions[_DepsT]:
         prompt = ToolPrompt()
-        self.contribute_tool_usage(prompt)
+        prompt.collect(self)
         if text := prompt.render():
             return InstructionPart(content=text, name=_STANDALONE_TOOL_USAGE)
         return None

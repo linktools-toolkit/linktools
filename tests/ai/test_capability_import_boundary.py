@@ -13,13 +13,13 @@ from linktools.ai import AgentContext as RootContext
 from linktools.ai.capability import AgentContext, ToolCallRetry, ToolPrompt, ToolUsage, tool_metadata
 class Notes:
     def get_tool_usage(self):
-        return {"read_evidence": "Use the returned ID."}
+        return ToolUsage(title="Evidence", tools={"read_evidence": "Use the returned ID."})
 
 prompt = ToolPrompt()
 assert prompt.render() is None
 notes = Notes()
 prompt.collect(notes, available={"read_evidence"})
-assert prompt.render() == "## How to call\\n- `read_evidence`: Use the returned ID."
+assert prompt.render() == "## Tool usage\\n\\n### Evidence\\n\\n**Tools**\\n- `read_evidence`: Use the returned ID."
 assert ToolUsage is not None
 assert AgentContext is RootContext
 assert str(ToolCallRetry("try again")) == "try again"

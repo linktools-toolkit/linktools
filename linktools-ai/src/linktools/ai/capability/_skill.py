@@ -21,6 +21,7 @@ from ..core import JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
 from ._base import BaseCapability
+from ._tool_prompt import ToolUsage
 from ._context import AgentContext
 from ._resource_path import SKILL_DECLARATION_FILES
 from ._skill_source import (
@@ -157,22 +158,29 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def _tool_directory(self) -> tuple[str, str] | None:
+    def get_tool_usage(self) -> ToolUsage | None:
         if not self._skills and not self._preload_skills and self._discover is None:
-            return
-        lines = ["## Available skills"]
+            return None
         choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
-        for item in sorted(choices.values(), key=lambda item: item.id):
-            label = f"- `{item.id}`"
-            if item.id in self._preload_skills:
-                label += " (preloaded)"
-            if item.spec.description:
-                label += f": {item.spec.description}"
-            lines.append(label)
-        usage = "- Skills: call `load_skill` with the exact `id`. If unsure, call `list_skills`."
+        entries = {
+            item.id: (
+                f"(preloaded) {item.spec.description or ''}".strip()
+                if item.id in self._preload_skills else item.spec.description or ""
+            )
+            for item in choices.values()
+        }
+        load = "Pass the exact skill ID as `id`; copy the resource path exactly when needed."
         if self._preload_skills:
-            usage += " Preloaded skills are already active. Load them only to access their resources."
-        return "\n".join(lines), usage
+            load += " Preloaded skills are already active. Load them only to access their resources."
+        return ToolUsage(
+            title="Available skills",
+            description="Skills provide reusable instructions and resources.",
+            entries=entries,
+            tools={
+                "list_skills": "Find current skill IDs when you do not know the exact ID.",
+                "load_skill": load,
+            },
+        )
 
     def get_instructions(self) -> AgentInstructions[AgentContext[object]]:
         instructions = super().get_instructions()

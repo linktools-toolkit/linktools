@@ -77,16 +77,23 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 ## Capability-owned tool guidance
 
 An agent-scoped capability can extend `BaseCapability` and implement
-`get_tool_usage()` alongside its tools and ordinary instructions. Return a
-mapping from registered tool IDs to short usage notes. Register the capability normally: there is no
+`get_tool_usage()` alongside its tools and ordinary instructions. Return a `ToolUsage` section with a title, optional description and directory,
+and short usage notes keyed by the exact registered tool names. Register the capability normally: there is no
 prompt argument or Feature configuration key for notes.
 
 ```python
+from linktools.ai.capability import BaseCapability, ToolUsage
+
+
 class EvidenceCapability(BaseCapability):
     id = "evidence"
 
-    def get_tool_usage(self) -> dict[str, str]:
-        return {"read_evidence": "Use the exact evidence ID from the evidence list."}
+    def get_tool_usage(self) -> ToolUsage:
+        return ToolUsage(
+            title="Evidence",
+            description="Read the evidence and its attached materials.",
+            tools={"read_evidence": "Use the exact evidence ID from the evidence list."},
+        )
 
 
 evidence = EvidenceCapability()
@@ -96,7 +103,9 @@ features.capability(evidence, scope="agent")
 
 Without Runtime, the native Agent receives the capability's notes unchanged.
 Runtime includes notes from eager capabilities only for selected, immediately
-available tools. Extend the native `get_instructions()` via `super()` for
+available tools, and omits sections with no visible tool notes. Use `entries`
+for callable IDs and their descriptions, as in the Skill and Subagent directories.
+Put tool-specific guidance in `tools` so it can be filtered. Extend the native `get_instructions()` via `super()` for
 ordinary instructions; these remain separate from tool notes. Built-in SDK
 capabilities share this base without moving their ownership or lifecycle into it. Skill and Subagent share the same prompt assembly; preloaded
 Skill bodies remain separate. This does not change tool schemas. Keep parameter and result

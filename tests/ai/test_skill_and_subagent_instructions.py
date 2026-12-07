@@ -89,7 +89,7 @@ async def test_skill_catalog_defers_instruction_bodies_until_requested() -> None
     guide = capability.get_instructions()
     assert isinstance(guide, InstructionPart)
     instructions = guide.content
-    assert "## Available skills" in instructions
+    assert "### Available skills" in instructions
     assert "load_skill" in instructions
     assert "added or edited" not in instructions
     assert instructions.index("- `a`") < instructions.index("- `z`")
@@ -146,7 +146,7 @@ def test_tool_prompt_can_be_shared_without_runtime() -> None:
     assert skills.get_instructions() is not None and agents.get_instructions() is not None
     rendered = prompt.render()
     assert rendered is not None
-    assert rendered.count("## How to call") == 1
+    assert rendered.count("## Tool usage") == 1
     assert "- `guide`" in rendered and "- `reviewer`: Review evidence." in rendered
     assert "unloaded text" not in rendered
     assert rendered == prompt.render()

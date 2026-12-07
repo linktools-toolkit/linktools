@@ -194,7 +194,7 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     expected = "\n\n".join(f"[Begin preload skill: {group}/guide]\n\n{body}\n\n[End preload skill: {group}/guide]" for group in ("a", "b"))
     prefix, = delivered
     assert prefix.endswith(expected)
-    assert prefix.index("## Available skills") < prefix.index("[Begin preload skill: a/guide]")
+    assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide]")
     assert "Preloaded skills are already active." in prefix
 
 
@@ -316,13 +316,20 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     def not_admitted(_ctx) -> str:
         return "not visible to this Agent"
 
+    from linktools.ai.capability import ToolUsage
+
     class ExampleCapability(BaseCapability[object]):
         id = "example-guidance"
         defer_loading = deferred
 
-        def get_tool_usage(self) -> dict[str, str]:
-            return {"example_lookup": "Use after selecting an example.",
-                    "not_admitted": "Do not expose this note."}
+        def get_tool_usage(self) -> ToolUsage:
+            return ToolUsage(
+                title="Examples",
+                description="Find a matching example.",
+                entries={"example": "An available example."},
+                tools={"example_lookup": "Use after selecting an example.",
+                       "not_admitted": "Do not expose this note."},
+            )
 
     features = _features(store, provider, preload=("guide", "second"), subagents=("reviewer",),
                          tools=("example_lookup",))
@@ -339,17 +346,21 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     finally:
         await store.close()
 
-    directory, = [part for part in delivered if "## Available skills" in part.content or
-                  "## Available subagents" in part.content]
-    assert "## Available skills" in directory.content and "## Available subagents" in directory.content
+    directory, = [part for part in delivered if "### Available skills" in part.content or
+                  "### Available subagents" in part.content]
+    assert "### Available skills" in directory.content and "### Available subagents" in directory.content
     assert "- `reviewer`: Review the evidence." in directory.content
-    assert sum("## How to call" in part.content for part in delivered) == 1
-    entries, guidance = directory.content.split("## How to call\n")
-    for name in ("list_skills", "load_skill", "list_subagents", "delegate_task"):
-        assert f"`{name}`" not in entries and f"`{name}`" in guidance
-    assert ("- `example_lookup`: Use after selecting an example." in guidance) is not deferred
-    assert "example_lookup" not in entries and all("not_admitted" not in part.content for part in delivered)
-    assert "- `guide` (preloaded)" in directory.content and "- `optional`" in directory.content
+    assert sum("## Tool usage" in part.content for part in delivered) == 1
+    skills, subagents = directory.content.split("### Available subagents")
+    for section, names in ((skills, ("list_skills", "load_skill")),
+                           (subagents, ("list_subagents", "delegate_task"))):
+        entries, _, guidance = section.partition("**Tools**")
+        for name in names:
+            assert f"`{name}`" not in entries and f"- `{name}`:" in guidance
+    assert ("### Examples\n\nFind a matching example." in directory.content) is not deferred
+    assert ("- `example_lookup`: Use after selecting an example." in directory.content) is not deferred
+    assert all("not_admitted" not in part.content for part in delivered)
+    assert "- `guide`: (preloaded)" in directory.content and "- `optional`" in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
     preloads = {part.content.splitlines()[0]: part for part in delivered

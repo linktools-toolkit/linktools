@@ -10,7 +10,7 @@ from pydantic_ai.messages import InstructionPart, ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.tools import RunContext
 
-from linktools.ai.capability import BaseCapability, ToolPrompt, ToolPromptCapability
+from linktools.ai.capability import BaseCapability, ToolPrompt, ToolPromptCapability, ToolUsage
 
 
 class _Evidence(BaseCapability[object]):
@@ -28,9 +28,14 @@ class _Evidence(BaseCapability[object]):
                     existing, "Evidence-specific instruction.")
         return (guidance, *ordinary) if guidance is not None else ordinary
 
-    def get_tool_usage(self) -> dict[str, str]:
-        return {"read_evidence": "Use the returned evidence ID.",
-                "save_evidence": "Keep the conclusion short."}
+    def get_tool_usage(self) -> ToolUsage:
+        return ToolUsage(
+            title="Evidence",
+            description="Work with evidence already linked to this audit.",
+            entries={"primary": "Primary evidence collection."},
+            tools={"read_evidence": "Use the returned evidence ID.",
+                   "save_evidence": "Keep the conclusion short."},
+        )
 
 
 @pytest.mark.asyncio
@@ -53,11 +58,14 @@ async def test_base_capability_preserves_native_instructions(selected):
     assert any(part.content == "Existing static instruction." and part.name == "existing" for part in seen)
     assert any(part.content == "Existing dynamic instruction." for part in seen)
     assert any(part.content == "Evidence-specific instruction." for part in seen)
-    guides = [part.content for part in seen if "## How to call" in part.content]
+    guides = [part.content for part in seen if "## Tool usage" in part.content]
     if selected == set():
         assert guides == []
     else:
         guide, = guides
+        assert guide.startswith("## Tool usage\n\n### Evidence\n\nWork with evidence")
+        assert "- `primary`: Primary evidence collection." in guide
+        assert "**Tools**" in guide
         assert "- `read_evidence`: Use the returned evidence ID." in guide
         assert ("- `save_evidence`: Keep the conclusion short." in guide) is (selected is None)
     assert "save_evidence" in str(original.get_instructions())
@@ -91,7 +99,7 @@ async def test_built_in_capability_directories_share_a_prompt_but_not_preload_bo
     assert "Available subagents" in str(delegates.get_instructions())
     assert (await Agent(FunctionModel(provider), capabilities=capabilities)
             .run("go")).output == "done"
-    guide, = [part.content for part in seen if "## How to call" in part.content]
+    guide, = [part.content for part in seen if "## Tool usage" in part.content]
     assert "Available skills" in guide and "Available subagents" in guide and "GUIDE BODY" not in guide
     preload, = [part.content for part in seen if part.content.startswith("[Begin preload skill: guide]")]
     assert preload.endswith("[End preload skill: guide]") and "GUIDE BODY" in preload

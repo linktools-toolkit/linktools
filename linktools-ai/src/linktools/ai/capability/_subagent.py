@@ -14,6 +14,7 @@ from ..core import JsonValue, validate_user_prompt
 from ..errors import AIError, ErrorCode
 from ..spec import SubagentRef
 from ._base import BaseCapability
+from ._tool_prompt import ToolUsage
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
@@ -186,18 +187,22 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def _tool_directory(self) -> tuple[str, str] | None:
-        if not self._refs:
-            return
-        lines = ["## Available subagents"]
-        usage = "- Subagents: call `delegate_task` with the exact `id`. If unsure, call `list_subagents`."
+    def get_tool_usage(self) -> ToolUsage | None:
+        if not self._refs and self._default_ref is None:
+            return None
+        delegate = "Pass the exact subagent ID as `id`."
         if self._default_ref is not None:
-            usage += " Omit `id` to delegate using this Agent's configuration."
-        lines.extend(
-            f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
-            for ref in self._refs
+            delegate += " Omit `id` to delegate using this Agent's configuration."
+        return ToolUsage(
+            title="Available subagents",
+            description="Delegate when another Agent is better suited to the task.",
+            entries={ref.id: self._subagent_description(ref.id) if ref.id in self._descriptions else ""
+                     for ref in self._refs},
+            tools={
+                "delegate_task": delegate,
+                **({"list_subagents": "Find subagent IDs when you do not know the exact ID."} if self._refs else {}),
+            },
         )
-        return "\n".join(lines), usage
 
     async def list_subagents(self) -> "list[dict[str, str]]":
         return [
