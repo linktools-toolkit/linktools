@@ -13,7 +13,7 @@ from typing import Protocol, cast
 
 from linktools.core import environ
 
-from ..core import Page, CorrelationData, TaskStatus, canonical_sha256
+from ..core import Page, CorrelationData, TERMINAL_TASK_STATUSES, TaskStatus, canonical_sha256
 from ..core.defaults import DEFAULTS
 from ..observe import MetricMeasurement, MetricRecorder, Observation
 from ._event import TaskEvent, TaskEventType
@@ -26,14 +26,6 @@ _PROJECTED_CACHE_SIZE = 4096
 _MAX_ACTIVE_PROJECTIONS = 128
 _PRESSURE_WARNING_INTERVAL_SECONDS = 30.0
 _CLOSE_GRACE_SECONDS = DEFAULTS["stream"]["close_timeout_seconds"]
-_TERMINAL = frozenset(
-    {
-        TaskStatus.SUCCEEDED,
-        TaskStatus.FAILED,
-        TaskStatus.BLOCKED,
-        TaskStatus.CANCELLED,
-    }
-)
 
 
 class _TaskMetricRepository(Protocol):
@@ -253,7 +245,7 @@ class _TaskMetricProjector:
             terminal is None
             or terminal.graph_id != graph_id
             or terminal.node_id is not None
-            or terminal.status not in _TERMINAL
+            or terminal.status not in TERMINAL_TASK_STATUSES
         ):
             return None
         correlation: CorrelationData = {}
@@ -348,7 +340,7 @@ class _TaskMetricProjector:
             elif attempt.execution_id is None:
                 attempt.execution_id = event.execution_id
             return
-        if event.status not in _TERMINAL:
+        if event.status not in TERMINAL_TASK_STATUSES:
             return
         attempt = attempts.get(key)
         if attempt is None:

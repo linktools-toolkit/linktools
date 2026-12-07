@@ -877,6 +877,22 @@ class StateCommands:
         )
         return _require_durable_record(outcome)
 
+    async def mark_parked_graph_deferred_ready(
+        self, expected_execution: ExecutionRecord, *, graph: _GraphDeferredWait, graph_id: str, node_id: str,
+    ) -> bool:
+        """Read the parked node's fence and retain it as a settlement precondition."""
+        from ..task import TaskStatus
+
+        states = await graph.task_repository.get_node_states(graph_id, (node_id,), tenant_id=self._tenant_id)
+        if len(states) != 1 or states[0].execution_id != expected_execution.execution_id:
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        node = states[0]
+        if node.status is not TaskStatus.WAITING:
+            return False
+        return await self._mark_canonical_graph_deferred_ready(
+            expected_execution, graph=graph, _queued_task=(graph_id, node_id, node.fence),
+        )
+
     async def _mark_canonical_graph_deferred_ready(
         self, expected_execution: ExecutionRecord, *, graph: _GraphDeferredWait,
         _queued_task: tuple[str, str, int] | None = None,

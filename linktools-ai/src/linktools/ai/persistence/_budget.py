@@ -295,10 +295,7 @@ class BudgetRepositoryImpl(RepositoryBase):
         members = tuple(dict.fromkeys((turn_store, self._store)))
         return await self.retry_admission(lambda: group.mutate(members, guarded))
 
-    async def admit_model(self, scope_id: str, request_id: str) -> BudgetUsage:
-        return await self._admit_model(scope_id, request_id)
-
-    async def _admit_model(
+    async def admit_model(
         self, scope_id: str, request_id: str, *,
         turn_authority: tuple[StateStore, Callable[[StateTransaction], Awaitable[None]]] | None = None,
     ) -> BudgetUsage:
@@ -462,10 +459,7 @@ class BudgetRepositoryImpl(RepositoryBase):
             return (await self._scope_record(transaction, scope_id))[1]
         return await self._store.read(read)
 
-    async def admit_tool(self, scope_id: str, call_id: str) -> BudgetUsage:
-        return await self._admit_tool(scope_id, call_id)
-
-    async def _admit_tool(
+    async def admit_tool(
         self, scope_id: str, call_id: str, *,
         turn_authority: tuple[StateStore, Callable[[StateTransaction], Awaitable[None]]] | None = None,
     ) -> BudgetUsage:

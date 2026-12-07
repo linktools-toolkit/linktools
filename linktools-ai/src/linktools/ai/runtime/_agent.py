@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Generic, TypeVar
 from pydantic import BaseModel
 from linktools.types import MISSING, MissingType
 from ..session import SessionContext
-from ..core import ExecutionMode, RunBudget, JsonValue, Page, Principal, ThinkingValue
+from ..core import ExecutionMode, RunBudget, JsonValue, Page, Principal, ThinkingValue, validate_agent_id
 from ..observe import WaitResult
 from ..errors import AIError, ErrorCode
 from ..execution import Execution
@@ -19,7 +19,8 @@ from ..observe.stream import validate_wait
 from ..execution import ExecutionInputContext
 from ..model import ModelBinding, UserPromptInput, validate_user_input
 from ..execution import ExecutionResult, ExecutionTreeEvent
-from ..session import SessionHistoryItem, SessionTurn, SessionView
+from ..session import (CloseSessionRequest, CreateSessionRequest, ForkSessionRequest,
+                       SessionHistoryItem, SessionTurn, SessionView, UpdateSessionRequest)
 
 if TYPE_CHECKING:
     from .agent_execution import AgentExecutionPort
@@ -298,9 +299,12 @@ class Session(Generic[AppT]):
             return agent.session(new_session_id, principal=actor) if forked else None
         if expected_revision is not None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "expected_revision"})
-        await self._runtime._fork_session(
-            agent.id, self.session_id, new_session_id, principal=actor,
-            idempotency_key=idempotency_key, cwd=cwd,
+        await sessions.fork(
+            agent.id, self.session_id,
+            ForkSessionRequest(
+                self._runtime._resolve_principal(actor), new_session_id,
+                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key, cwd,
+            ),
         )
         return agent.session(new_session_id, principal=actor)
 
@@ -327,9 +331,13 @@ class Session(Generic[AppT]):
             )
         if replace_cwd:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "replace_cwd"})
-        return await self._runtime._update_session(
-            self.agent_id, self.session_id, expected_revision=expected_revision,
-            metadata=metadata, principal=actor, idempotency_key=idempotency_key, cwd=cwd,
+        return await sessions.update(
+            self.agent_id, self.session_id,
+            UpdateSessionRequest(
+                self._runtime._resolve_principal(actor), expected_revision,
+                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
+                metadata, cwd,
+            ),
         )
 
     async def close(
@@ -357,9 +365,13 @@ class Session(Generic[AppT]):
             )
         if expected_revision is not None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "expected_revision"})
-        return await self._runtime._close_session(
-            self.session_id, principal=actor, idempotency_key=idempotency_key, force=force,
-            wait_timeout_seconds=wait_timeout_seconds,
+        return await sessions.close(
+            self.session_id,
+            CloseSessionRequest(
+                self._runtime._resolve_principal(actor),
+                secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
+                force, wait_timeout_seconds,
+            ),
         )
 
 
@@ -563,21 +575,20 @@ class Agent(Generic[AppT]):
     ) -> "Session[AppT] | _NativeSession[AppT, _NativeTurnResult]":
         sessions = self._runtime.sessions
         if sessions._uses_turn_sessions:
-            from ..session import CreateSessionRequest
-
             return await sessions.create(CreateSessionRequest(
                 self._runtime._resolve_principal(principal), session_id,
                 secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
                 cwd, {} if metadata is None else metadata,
             ))
-        await self._runtime._create_session_for_agent(
-            self.id,
-            session_id,
-            principal=principal,
-            cwd=cwd,
-            metadata=metadata,
-            idempotency_key=idempotency_key,
-        )
+        validate_agent_id(self.id)
+        values = dict(metadata or {})
+        if any(key.startswith("linktools.ai.") for key in values):
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        await sessions.create(self.id, CreateSessionRequest(
+            self._runtime._resolve_principal(principal), session_id,
+            secrets.token_urlsafe(32) if idempotency_key is None else idempotency_key,
+            cwd, values,
+        ))
         return self.session(session_id, principal=principal)
 
 __all__ = ["Agent", "Session"]

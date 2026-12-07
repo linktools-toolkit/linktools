@@ -8,13 +8,13 @@ from copy import deepcopy
 from typing import Generic, TypeVar
 from types import MappingProxyType
 
-from pydantic_ai.capabilities import AbstractCapability
 
 from ..core import ImmutableJsonMapping, JsonValue, Principal, PromptLimits
 from ..errors import AIError, ErrorCode
 from ..model import ReferencedContent
 from ..spec import CapabilityRef, parse_mcp_tool_selector
 from ..model.messages import decode_user_content_item, encode_user_content_item
+from ._base import BaseCapability
 from ._context import AgentContext
 
 AppT = TypeVar("AppT")
@@ -31,7 +31,7 @@ class ReferencedInputResult:
     data: bytes
 
 
-class ReferencedInputsCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
+class ReferencedInputsCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
     """Bind an authorized input reader through an Agent's durable id/revision.
 
     Register with ``scope='agent'``. Each callback must authorize the original

@@ -5,8 +5,8 @@
 from types import MappingProxyType
 from typing import Generic, TypeVar, TYPE_CHECKING
 
-from pydantic_ai.capabilities import AbstractCapability
 
+from ._base import BaseCapability
 from ._context import AgentContext
 from ..errors import AIError, ErrorCode
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 AppT = TypeVar("AppT")
 
 
-class ToolResultsCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
+class ToolResultsCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
     """Project successful live tool results through their execution owner.
 
     Register with ``scope='agent'`` to bind the behavior by id and revision.

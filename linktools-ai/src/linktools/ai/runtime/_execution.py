@@ -319,7 +319,7 @@ class _ExecutionRuntimeBridge:
         self.pending_cancel_promote: Callable[[str], Awaitable[None]] | None = None
         self.child_topology: Callable[[str, int, str | None], None] | None = None
 
-    def bind(self, runtime_port: _ExecutionRuntimePort) -> None:
+    def attach_runtime(self, runtime_port: _ExecutionRuntimePort) -> None:
         if self._port is not None:
             raise RuntimeError("execution runtime bridge is already bound")
         self._port = runtime_port

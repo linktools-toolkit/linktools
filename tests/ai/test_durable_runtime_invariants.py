@@ -548,7 +548,7 @@ async def test_execution_wait_rechecks_after_local_worker_quiescence(after_wait:
     authorization = Authorization()
     service = _result_service(state, authorization=authorization)
     bridge = _ExecutionRuntimeBridge()
-    bridge.bind(Waiter())  # type: ignore[arg-type]
+    bridge.attach_runtime(Waiter())  # type: ignore[arg-type]
     service._runtime_bridge = bridge
 
     class LiveBroker:

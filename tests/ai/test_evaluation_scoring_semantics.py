@@ -528,24 +528,30 @@ async def test_new_human_decision_rejects_native_cancellation_before_reconciliat
                 assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
 
             repository = type(persistence_454.task.tasks)
-            original_header = repository.get_header
+            original_inspection = repository.inspect_graph_state
             current_task = asyncio.current_task()
-            seen = False
 
-            async def disappear(store, graph_id, **kwargs):
-                nonlocal seen
+            async def disappear_state(store, graph_id, **kwargs):
                 if graph_id == scorer_graph_id and asyncio.current_task() is current_task:
-                    if seen:
-                        return None
-                    seen = True
-                return await original_header(store, graph_id, **kwargs)
+                    return None
+                return await original_inspection(store, graph_id, **kwargs)
 
             with monkeypatch.context() as patch:
-                patch.setattr(repository, "get_header", disappear)
-                with pytest.raises(AIError) as denied:
+                patch.setattr(repository, "inspect_graph_state", disappear_state)
+                with pytest.raises(AIError) as missing:
                     await run.submit_human_score(request)
-                assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
+                assert missing.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
+            original_header = repository.get_header
+            header_reads = 0
+
+            async def count_header(store, graph_id, **kwargs):
+                nonlocal header_reads
+                if graph_id == scorer_graph_id and asyncio.current_task() is current_task:
+                    header_reads += 1
+                return await original_header(store, graph_id, **kwargs)
+
+            monkeypatch.setattr(repository, "get_header", count_header)
             original_graph = repository.get_graph
             original_state = repository.graph_state
 
@@ -562,6 +568,7 @@ async def test_new_human_decision_rejects_native_cancellation_before_reconciliat
             with pytest.raises(AIError) as raised:
                 await run.submit_human_score(request)
             assert raised.value.code is ErrorCode.TASK_NOT_READY
+            assert header_reads == 1
             record = await persistence_454.evaluation.records.get(experiment_id, tenant_id=PRINCIPAL.tenant_id)
             assert not record.human_decisions
 

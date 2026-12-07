@@ -13,7 +13,7 @@ from ...core import (
     Principal,
     ResourceKind,
     ResourceRef,
-    TaskStatus,
+    TERMINAL_TASK_STATUSES,
     validate_page_limit,
 )
 from ...errors import AIError, ErrorCode
@@ -28,7 +28,6 @@ from ...persistence.contracts import EvaluationRepository
 if TYPE_CHECKING:
     from ...inputs import InputCaptures
 
-_TERMINAL = frozenset({TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED})
 
 
 def require_evaluation_content(record: EvaluationRecord, *, now: datetime) -> None:
@@ -87,7 +86,7 @@ class EvaluationRetention:
                 outcome = await self._cancel_submission(record, intent, principal,
                     f"evaluation-expire:{record.experiment_id}:{intent.slot_id}")
                 record = await repository.settle_intent(record.experiment_id, intent.slot_id,
-                    confirmed=outcome.admitted, released=outcome.status in _TERMINAL)
+                    confirmed=outcome.admitted, released=outcome.status in TERMINAL_TASK_STATUSES)
             if any(not intent.released for intent in record.intents):
                 blocked.append(record.experiment_id)
                 continue

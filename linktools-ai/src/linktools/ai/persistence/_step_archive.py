@@ -1338,7 +1338,7 @@ class StateStepArchive(AgentRunStore):
                 execution_id=execution_id, roots=roots, archive=combined,
                 source_archive=await self._history.content_archive())
 
-    def bind_native_run_store(self, native: SqlStepStore) -> None:
+    def attach_native_step_store(self, native: SqlStepStore) -> None:
         if (type(native) is SqlStepStore and isinstance(self._store, SqlStateStore)
                 and native.storage_context.engine is self._store.context.engine
                 and native.store_key == SqlStepStore.scope_key(
@@ -1349,8 +1349,8 @@ class StateStepArchive(AgentRunStore):
             # Only lifecycle projections consume the bound writer's receipts.
             # Run-only readers resolve their source directly in the SQL JOIN.
             if self._native_runs is not None:
-                self._native_runs.bind(native)
-            self._native_events.bind(native)
+                self._native_runs.attach_native_store(native)
+            self._native_events.attach_native_store(native)
 
     def can_share_native_start(self, native: object) -> bool:
         return self._native_events is not None and self._native_events.accepts(native)

@@ -37,7 +37,8 @@ class _InlineLoader:
         return (SkillDefinition(SkillSpec("inline", "INLINE_RULE")),)
 
 
-def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=False, retained=True):
+def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=False, retained=True,
+              subagents=(), tools=()):
     features = RuntimeFeatures("preload-skills", workspace_factory=None,
                                filter=(lambda agent, item: item.kind != "skill") if filtered else None)
     assets = features.capability(AssetCapability(store))
@@ -47,7 +48,7 @@ def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=Fals
         features.capability(TraceCapability())
         features.capability(native_checkpoint())
     features.model("default", _Models(_UsageFunctionModel(model)))
-    features.agent("default", allow_tools=(), allow_subagents=(), allow_skills=allowed, preload_skills=preload)
+    features.agent("default", allow_tools=tools, allow_subagents=subagents, allow_skills=allowed, preload_skills=preload)
     return features
 
 
@@ -459,8 +460,11 @@ async def test_model_uses_qualified_skill_ids_instead_of_shared_authoring_name(t
     await store.put(AssetKey("skill", "right/guide/SKILL.md"), right)
 
     async def provider(messages, info):
-        assert "[Begin preload skill: left/guide]\n\nUse the left-hand procedure.\n\n[End preload skill: left/guide]" in info.instructions
-        assert "[Begin preload skill: right/guide]" not in info.instructions
+        assert (
+            '[Begin preload skill: left/guide; resources if needed: load_skill(id="left/guide"), path optional]\n\n'
+            "Use the left-hand procedure.\n\n[End preload skill: left/guide]"
+        ) in info.instructions
+        assert "[Begin preload skill: right/guide" not in info.instructions
         assert "name: guide" not in info.instructions
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:

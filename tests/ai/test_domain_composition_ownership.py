@@ -12,6 +12,7 @@ from linktools.ai.evaluation import (
     StartEvaluationRequest,
 )
 from linktools.ai.evaluation.engine import Evaluations
+from linktools.ai.observe import MetricRecorder, Metrics
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime
 from linktools.ai.task import Task
@@ -102,3 +103,35 @@ async def test_runtime_close_retries_after_external_evaluation_releases_engine()
             assert engine.persistence.ready
         await runtime.close()
         assert not engine.persistence.ready
+
+
+@pytest.mark.asyncio
+async def test_rejected_task_binding_does_not_open_a_metric_recorder() -> None:
+    class TrackingMetrics:
+        def __init__(self) -> None:
+            self.dataset = Metrics.in_memory()
+            self.recorders: list[MetricRecorder] = []
+
+        def recorder(self) -> MetricRecorder:
+            recorder = self.dataset.recorder()
+            self.recorders.append(recorder)
+            return recorder
+
+    # The built-in Agent task contract requires the Agent's execution port.
+    invalid = Task.from_runner(
+        "missing-agent-port", object(),
+        contract={"version": 1, "type": "agent", "effect_policy": "none",
+                  "output_contract": {"kind": "json"}, "reconcile": False},
+    )
+    metrics = TrackingMetrics()
+    async with Runtime.open("domains", storage=PersistenceStorage.in_memory(), metrics=metrics) as runtime:
+        with pytest.raises(AIError) as caught:
+            await runtime.tasks.bind(invalid)
+        assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
+        assert not metrics.recorders
+
+        engine = await runtime.tasks.bind(Task("echo", echo, effect_policy="none"))
+        assert len(metrics.recorders) == 1
+        assert engine.metrics.status().accepting
+
+    assert not metrics.recorders[0].status().accepting

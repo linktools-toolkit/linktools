@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from linktools.core import environ
-from pydantic import ValidationError
 from pydantic_ai.capabilities import (
     AbstractCapability,
     AgentNode,
@@ -21,14 +20,7 @@ from pydantic_ai.capabilities import (
     CapabilityOrdering,
     WrapModelRequestHandler,
 )
-from pydantic_ai.exceptions import (
-    ConcurrencyLimitExceeded,
-    FallbackExceptionGroup,
-    ContentFilterError,
-    RunCancelled,
-    UnexpectedModelBehavior,
-    UserError,
-)
+from pydantic_ai.exceptions import FallbackExceptionGroup, RunCancelled
 from pydantic_ai.messages import FinalResultEvent, FinishReason, ModelMessage, ModelResponse, ModelResponseState, ModelResponseStreamEvent
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.wrapper import WrapperModel
@@ -37,19 +29,21 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimits, UsageLimitExceeded
 
-from ..capability import AgentContext, SkillCapability
+from ..capability import AgentContext
 from ._trace_capture import record_http_bodies_enabled
 from ..core import ExecutionEventType, JsonValue
-from ..errors import AIError, ErrorCode, ErrorDiagnostics
+from ..errors import AIError, ErrorCode
 from ..model import (
-    ModelClientRequest, ModelClientRequestRecorder, ModelStreamAttempt, model_binding_error,
-    model_request_error as project_model_request_error,
+    ModelClientRequest, ModelClientRequestRecorder, ModelStreamAttempt,
 )
 from ..observe import MetricMeasurement, MetricRecorder, Observation
 from ._budget import RunBudgetContext
+from ._model_request_errors import (
+    failed_attempt_usage, fallback_error, model_error_cancelled, model_error_code, model_request_error,
+)
 from ..observe.journal import ModelRequestFact, ModelRequestJournal, await_request_handoff
 from ..model import project_model_response_attempts
-from ..model.messages import model_response_usage, model_attempts_usage, model_attempts_details
+from ..model.messages import model_response_usage
 from ..observe.service import (
     bind_metric_execution_context,
     metric_correlation,
@@ -419,11 +413,12 @@ class _ModelMetricProjection:
         response: ModelResponse | None,
         status: str,
         error_code: str | None,
-        measurements: tuple[MetricMeasurement, ...],
+        usage: RequestUsage | RunUsage | None,
     ) -> Observation | None:
         if self._recorder is None:
             return
         try:
+            measurements = self.usage_measurements(usage) if usage is not None else ()
             selected_model_id = str(model.model_id)
             selected_model_system = str(model.system)
             selected_model_name = str(model.model_name)
@@ -520,6 +515,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         model_boundary: Callable[[Model], Awaitable[Model]] | None = None,
         before_first_model_dispatch: Callable[[], Awaitable[None]] | None = None,
         budget: RunBudgetContext | None = None,
+        request_wrapped_by: tuple[type[AbstractCapability[Any]], ...] = (),
     ) -> None:
         self.id = "linktools.ai.model-observation"
         self._metrics = _ModelMetricProjection(
@@ -549,6 +545,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         self._client_recorders: dict[int, ModelClientRequestRecorder] = {}
         self._provider_errors: dict[int, Exception] = {}
         self._pending_model_failure: Callable[[Sequence[ModelMessage]], Awaitable[None]] | None = None
+        self._request_wrapped_by = request_wrapped_by
         self._request_wrappers: tuple[AbstractCapability[Any], ...] = ()
         self._model_request_context: tuple[int, RunUsage, UsageLimits | None, str | None] | None = None
 
@@ -560,7 +557,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         def collect(capability: AbstractCapability[Any]) -> None:
             cls = type(capability)
             ordering = capability.get_ordering()
-            if (not isinstance(capability, (ModelObservationCapability, SkillCapability))
+            if (not isinstance(capability, (ModelObservationCapability, *self._request_wrapped_by))
                     and ordering is not None and ordering.position == "innermost"
                     and cls.wrap_model_request is not AbstractCapability.wrap_model_request):
                 wrappers.append(capability)
@@ -575,7 +572,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         # An inner handler can return a response without invoking the provider.
         # Explicit edges preserve its observation through native recomposition.
         return CapabilityOrdering(
-            position="innermost", wraps=self._request_wrappers, wrapped_by=(SkillCapability,),
+            position="innermost", wraps=self._request_wrappers, wrapped_by=self._request_wrapped_by,
         )
 
     async def wrap_node_run(
@@ -681,7 +678,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             # here, then hide its type so SDK cannot count it a second time.
             if isinstance(error, FallbackExceptionGroup):
                 if request_sequence not in self._provider_errors:
-                    usage = _failed_attempt_usage(error)
+                    usage = failed_attempt_usage(error)
                     if usage is not None:
                         run_usage.incr(usage)
                     if usage_limits is not None:
@@ -757,7 +754,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 "started_at": attempt.started_at.isoformat(),
                 "finished_at": None if attempt.finished_at is None else attempt.finished_at.isoformat(),
                 "duration_ns": attempt.duration_ns,
-                "error_code": None if attempt.error is None else _model_error_code(attempt.error),
+                "error_code": None if attempt.error is None else model_error_code(attempt.error),
                 "error_type": None if attempt.error is None else (
                     f"{type(attempt.error).__module__}.{type(attempt.error).__qualname__}"),
                 "usage": _event_usage(None, usage=attempt.usage),
@@ -793,7 +790,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                         selected_model,
                         status="CANCELLED",
                         response=None,
-                        error_code=_model_error_code(error),
+                        error_code=model_error_code(error),
                         usage=None,
                         phase="cancelled",
                     )
@@ -801,14 +798,14 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                         raise asyncio.CancelledError from error
                     raise
                 except Exception as error:
-                    cancelled = _model_error_cancelled(error)
+                    cancelled = model_error_cancelled(error)
                     interrupted = await self._complete_request(
                         fact,
                         run_context,
                         selected_model,
                         status="CANCELLED" if cancelled else "FAILED",
                         response=None,
-                        error_code=_model_error_code(error),
+                        error_code=model_error_code(error),
                         usage=None,
                         phase="cancelled" if cancelled else "failed",
                     )
@@ -831,7 +828,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                                 or partial.state != "interrupted" or partial.run_id != ctx.run_id
                                 or partial.conversation_id != ctx.conversation_id):
                                 partial = None
-                            usage = _failed_attempt_usage(provider_error)
+                            usage = failed_attempt_usage(provider_error)
                             if partial is not None:
                                 partial = project_model_response_attempts(
                                     partial, content_omission_reason=client_recorder.body_omission_reason,
@@ -855,7 +852,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                                     observed_error = exceeded
                             interrupted = await self._complete_request(
                                 fact, run_context, selected_model, status="FAILED", response=partial,
-                                error_code=_model_error_code(observed_error), usage=usage, phase="failed",
+                                error_code=model_error_code(observed_error), usage=usage, phase="failed",
                                 usage_includes_unreturned=True,
                             )
                             if interrupted:
@@ -877,10 +874,10 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     )
                 except asyncio.CancelledError:
                     provider_error = self._provider_errors.get(model_request_seq)
-                    failed = provider_error is not None and not _model_error_cancelled(provider_error)
+                    failed = provider_error is not None and not model_error_cancelled(provider_error)
                     prepared_model = self._prepared_models.get(model_request_seq)
                     observed_response = prepared_model is not None and prepared_model.response_observed
-                    if failed and (_fallback_error(provider_error) is not None or observed_response):
+                    if failed and (fallback_error(provider_error) is not None or observed_response):
                         # SDK commits the interrupted continuation after cancelling
                         # this wrapper. Finish this same fact at its public node boundary.
                         defer_failed_request(provider_error)
@@ -892,8 +889,8 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                         selected_model,
                         status="FAILED" if failed else "CANCELLED",
                         response=None,
-                        error_code=None if provider_error is None else _model_error_code(provider_error),
-                        usage=_failed_attempt_usage(provider_error),
+                        error_code=None if provider_error is None else model_error_code(provider_error),
+                        usage=failed_attempt_usage(provider_error),
                         phase="failed" if failed else "cancelled",
                     )
                     raise
@@ -904,7 +901,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                         selected_model,
                         status="CANCELLED",
                         response=None,
-                        error_code=_model_error_code(error),
+                        error_code=model_error_code(error),
                         usage=None,
                         phase="cancelled",
                     )
@@ -913,14 +910,14 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     raise
                 except Exception as error:
                     provider_error = self._provider_errors.get(model_request_seq, error)
-                    cancelled = _model_error_cancelled(provider_error)
+                    cancelled = model_error_cancelled(provider_error)
                     prepared_model = self._prepared_models.get(model_request_seq)
                     observed_response = prepared_model is not None and prepared_model.response_observed
                     safe_error = model_request_error(
                         provider_error, content_omission_reason=client_recorder.body_omission_reason, fact=fact,
                         stream_attempts=client_recorder.stream_attempts,
                     )
-                    if not cancelled and (_fallback_error(provider_error) is not None or observed_response):
+                    if not cancelled and (fallback_error(provider_error) is not None or observed_response):
                         # SDK priming may propagate the provider error directly instead
                         # of cancelling this wrapper. History is still finalized at the node boundary.
                         defer_failed_request(provider_error)
@@ -932,8 +929,8 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                         selected_model,
                         status="CANCELLED" if cancelled else "FAILED",
                         response=None,
-                        error_code=_model_error_code(safe_error),
-                        usage=_failed_attempt_usage(error),
+                        error_code=model_error_code(safe_error),
+                        usage=failed_attempt_usage(error),
                         phase="cancelled" if cancelled else "failed",
                     )
                     if interrupted:
@@ -1062,7 +1059,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     model,
                     status="CANCELLED",
                     response=None,
-                    error_code=_model_error_code(error),
+                    error_code=model_error_code(error),
                     usage=None,
                     phase="cancelled",
                     client_requests=client_requests,
@@ -1071,14 +1068,14 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     raise asyncio.CancelledError from error
                 raise
             except Exception as error:
-                cancelled = _model_error_cancelled(error)
+                cancelled = model_error_cancelled(error)
                 interrupted = await self._complete_request(
                     fact,
                     ctx.deps,
                     model,
                     status="CANCELLED" if cancelled else "FAILED",
                     response=None,
-                    error_code=_model_error_code(error),
+                    error_code=model_error_code(error),
                     usage=None,
                     phase="cancelled" if cancelled else "failed",
                     client_requests=client_requests,
@@ -1106,13 +1103,11 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             status = "SUCCEEDED"
             error_code = None
             usage = model_response_usage(response)
-            measurements = self._metrics.usage_measurements(model_response_usage(response))
         else:
             exception = error if isinstance(error, Exception) else None
-            error_code = None if exception is None else _model_error_code(exception)
+            error_code = None if exception is None else model_error_code(exception)
             status = "CANCELLED" if phase == "cancelled" else "FAILED"
-            usage = _failed_attempt_usage(error)
-            measurements = self._metrics.usage_measurements(usage) if usage is not None else ()
+            usage = failed_attempt_usage(error)
         self._finish_request(
             fact,
             model,
@@ -1129,7 +1124,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             response=response if phase == "completed" else None,
             status=status,
             error_code=error_code,
-            measurements=measurements,
+            usage=usage,
         )
 
         async def handoff() -> None:
@@ -1264,7 +1259,6 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             usage,
             client_requests=client_requests,
         )
-        measurements = self._metrics.usage_measurements(usage) if usage is not None else ()
         observation = self._metrics.capture(
             run_context,
             finished,
@@ -1272,7 +1266,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             response=response,
             status=status,
             error_code=error_code,
-            measurements=measurements,
+            usage=usage,
         )
 
         async def handoff() -> None:
@@ -1389,96 +1383,7 @@ def _event_usage(
     }
 
 
-def _fallback_error(error: BaseException) -> FallbackExceptionGroup | None:
-    """Find native attempts retained by an explicit SDK exception cause."""
-    seen: set[int] = set()
-    while id(error) not in seen:
-        seen.add(id(error))
-        if isinstance(error, FallbackExceptionGroup):
-            return error
-        if error.__cause__ is None:
-            return None
-        error = error.__cause__
-    return None
-
-
-def _failed_attempt_usage(error: BaseException | None) -> RequestUsage | None:
-    group = _fallback_error(error) if error is not None else None
-    return model_attempts_usage(getattr(group, "attempts", None)) if group is not None else None
-
-
-def model_request_error(
-    error: Exception, *, content_omission_reason: str | None, fact: ModelRequestFact | None = None,
-    stream_attempts: tuple[ModelStreamAttempt, ...] | None = None,
-) -> Exception:
-    """Apply request retention without attributing consumer errors to transport."""
-    if isinstance(error, RunCancelled):
-        return error
-    group = _fallback_error(error)
-    if content_omission_reason is None and group is None and not stream_attempts:
-        return error
-    details: dict[str, JsonValue] = {}
-    attempts = getattr(group, "attempts", None)
-    if attempts is not None:
-        details["failed_attempts"] = model_attempts_details(
-            attempts, content_omission_reason=content_omission_reason,
-        )
-        if fact is not None:
-            details["model_request_seq"] = fact.model_request_seq
-            details["purpose"] = fact.purpose
-    if stream_attempts:
-        details["stream_attempt_seq"] = stream_attempts[-1].stream_attempt_seq
-        details["stream_attempt_count"] = len(stream_attempts)
-        if fact is not None:
-            details["model_request_seq"] = fact.model_request_seq
-    return project_model_request_error(
-        error, content_omission_reason=content_omission_reason,
-        code=ErrorCode(_model_error_code(error)), safe_details=details,
-    )
-
-
-def _fallback_provider_only(error: BaseException) -> bool:
-    if isinstance(error, FallbackExceptionGroup):
-        return all(_fallback_provider_only(child) for child in error.exceptions)
-    return isinstance(error, Exception) and model_binding_error(
-        error, diagnostics=ErrorDiagnostics.from_exception(error, content_omission_reason="classification_only"),
-    ) is not None
-
-
-def _model_error_cancelled(error: BaseException) -> bool:
-    return isinstance(error, (asyncio.CancelledError, RunCancelled)) or (
-        isinstance(error, AIError) and error.code is ErrorCode.EXECUTION_CANCELLED
-    )
-
-
-def _model_error_code(error: Exception) -> str:
-    if isinstance(error, AIError):
-        return error.code.value
-    if isinstance(error, FallbackExceptionGroup) and _fallback_provider_only(error):
-        return ErrorCode.MODEL_API_ERROR.value
-    if isinstance(error, UsageLimitExceeded):
-        return ErrorCode.EXECUTION_USAGE_LIMIT_EXCEEDED.value
-    if isinstance(error, RunCancelled):
-        return ErrorCode.EXECUTION_CANCELLED.value
-    if isinstance(error, ConcurrencyLimitExceeded):
-        return ErrorCode.EXECUTION_CONCURRENCY_LIMIT_EXCEEDED.value
-    if isinstance(error, ContentFilterError):
-        return ErrorCode.MODEL_CONTENT_FILTERED.value
-    provider_error = model_binding_error(
-        error, diagnostics=ErrorDiagnostics.from_exception(error, content_omission_reason="classification_only"),
-    )
-    if provider_error is not None:
-        return provider_error.code.value
-    if isinstance(error, UnexpectedModelBehavior):
-        return ErrorCode.MODEL_RESPONSE_INVALID.value
-    if isinstance(error, ValidationError):
-        return ErrorCode.OUTPUT_VALIDATION_FAILED.value
-    if isinstance(error, UserError):
-        return ErrorCode.INTERNAL_ERROR.value
-    return ErrorCode.INTERNAL_ERROR.value
-
-
 __all__ = [
     "PreparedRequestModel", "ModelInteractionRecorder", "ModelObservationCapability",
-    "ModelRequestEventSink", "model_request_error",
+    "ModelRequestEventSink",
 ]

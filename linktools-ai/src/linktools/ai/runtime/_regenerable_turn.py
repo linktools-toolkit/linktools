@@ -1122,7 +1122,7 @@ class _RegenerableTurnRunner:
                         safe_details={"recovery_stage": "binding", "reason": "checkpoint_policy_changed"},
                     )
                 native_step = None if self._prepare_step is None else await self._prepare_step(binding, key, generation + 1)
-            split = (native_step[0].store._canonical_split_source
+            split = (native_step[0].store.canonical_split_source
                      if native_step is not None and isinstance(native_step[0].store, RuntimeStepStore) else None)
             if (split_recovery is None) != (split is None):
                 raise AIError(
@@ -1927,7 +1927,7 @@ class _RegenerableTurnRunner:
     ) -> _AdmittedTurn | None:
         """Called by the session owner with authorized identity and execution binding."""
         native_step = None if self._prepare_step is None else await self._prepare_step(binding, key, 1)
-        split = (native_step[0].store._canonical_split_source
+        split = (native_step[0].store.canonical_split_source
                  if native_step is not None and isinstance(native_step[0].store, RuntimeStepStore) else None)
         if split is not None and (budget is not None or planning or mode != "run"):
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
@@ -2352,7 +2352,7 @@ class _RegenerableTurnRunner:
                         )
                     capability, tools = turn.native_step
                     if turn.split_source is not None and (
-                        turn.generation != 1 or tools._split_approval_ref is None
+                        turn.generation != 1 or tools.split_approval_ref is None
                         or len(outcome.approvals) != 1 or outcome.calls or any(outcome.metadata.values())
                     ):
                         raise AIError(
@@ -2362,10 +2362,7 @@ class _RegenerableTurnRunner:
                     if not isinstance(capability.store, RuntimeStepStore):
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     checkpoint_id = capability.store.require_interrupted_checkpoint()
-                    committed = await self._publish_deferred(
-                        turn, checkpoint_id, tools, outcome,
-                        split_source=capability.store._canonical_split_source,
-                    )
+                    committed = await self._publish_deferred(turn, checkpoint_id, tools, outcome)
                     if committed:
                         self._publish(turn.key.session_id, {
                             "type": "waiting", "turn_id": turn.key.turn_id, "turn_no": turn.number,

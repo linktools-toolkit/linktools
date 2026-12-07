@@ -119,8 +119,11 @@ async def test_skill_preload_prefix_is_stable_until_bound_content_changes(monkey
     assert first["messages"] != same["messages"]
     assert same["messages"] == changed["messages"]
     system = json.dumps(first["system"])
-    assert system.index("## Available skills") < system.index("## Preloaded skill instructions")
-    assert system.index("[Begin preload skill: guide]") < system.index("PINNED_RULE_A") < system.index("[End preload skill: guide]")
+    assert system.index("### Available skills") < system.index("[Begin preload skill:")
+    assert "- `guide`" in system
+    assert "(preloaded" not in system
+    assert "Load them only to access their resources." not in system
+    assert system.index("[Begin preload skill: guide;") < system.index("PINNED_RULE_A") < system.index("[End preload skill: guide]")
     assert "PINNED_RULE_A" in json.dumps(first["system"])
     assert "PINNED_RULE_A" not in json.dumps(changed["system"])
     assert "PINNED_RULE_B" in json.dumps(changed["system"])

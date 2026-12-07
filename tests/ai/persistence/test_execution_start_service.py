@@ -174,7 +174,7 @@ def _service(
         kwargs["operation_ids"] = operation_ids
     runtime_bridge = _ExecutionRuntimeBridge()
     if backend is not None:
-        runtime_bridge.bind(backend)
+        runtime_bridge.attach_runtime(backend)
     return DefaultExecutionService(
         state.execution,
         state.object_store(PersistenceDomain.EXECUTION),

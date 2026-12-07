@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """Runtime-scoped session management declaration."""
 
-from pydantic_ai.capabilities import AbstractCapability
 
+from ._base import BaseCapability
 from ._context import AgentContext
 from ..errors import AIError, ErrorCode
 
 
-class SessionCapability(AbstractCapability[AgentContext[object]]):
+class SessionCapability(BaseCapability[AgentContext[object]]):
     """Configure the default session owner using Runtime's storage resources.
 
     One explicit declaration replaces the default. Disabling session management

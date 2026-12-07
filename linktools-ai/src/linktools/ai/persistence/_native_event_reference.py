@@ -71,7 +71,7 @@ class NativeEventReferences:
             "ai_state_facts", "ai_step_events", "ai_step_runs",
         ))
 
-    def bind(self, native: SqlStepStore) -> None:
+    def attach_native_store(self, native: SqlStepStore) -> None:
         if (native.storage_context.engine is self._state.context.engine
                 and native.store_key == self._store_key):
             if self._native is not None and self._native is not native:

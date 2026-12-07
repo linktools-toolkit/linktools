@@ -7,13 +7,14 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from pydantic import JsonValue as PydanticJsonValue
-from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..core import JsonValue, validate_user_prompt
 from ..errors import AIError, ErrorCode
 from ..spec import SubagentRef
+from ._base import BaseCapability
+from ._tool_prompt import ToolUsage
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
@@ -36,7 +37,7 @@ class SubagentDelegate(Protocol):
     ) -> "dict[str, JsonValue]": ...
 
 
-class SubagentCapability(AbstractCapability[AgentContext[object]]):
+class SubagentCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
         refs: "Sequence[SubagentRef]",
@@ -186,31 +187,37 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def get_instructions(self) -> str | None:
-        if not self._refs:
+    def get_tool_usage(self) -> ToolUsage | None:
+        if not self._refs and self._default_ref is None:
             return None
-        lines = [
-            "The following subagents are available for delegated tasks.",
-            "Use `delegate_task` when a listed subagent is better suited to the task.",
-        ]
+        delegate = "Pass the exact subagent ID as `id`."
         if self._default_ref is not None:
-            lines.append("Omit `id` to delegate using this Agent's configuration.")
-        lines.extend(
-            f"- {ref.id}: {self._description(ref.id)}"
-            for ref in self._refs
+            delegate += " Omit `id` to delegate using this Agent's configuration."
+        description = "Delegate when another Agent is better suited to the task."
+        if self._refs:
+            description += "\n\n" + "\n".join(
+                f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
+                for ref in sorted(self._refs, key=lambda ref: ref.id)
+            )
+        return ToolUsage(
+            title="Available subagents",
+            description=description,
+            tools={
+                "delegate_task": delegate,
+                **({"list_subagents": "Find subagent IDs when you do not know the exact ID."} if self._refs else {}),
+            },
         )
-        return "\n".join(lines)
 
     async def list_subagents(self) -> "list[dict[str, str]]":
         return [
             {
                 "id": ref.id,
-                "description": self._description(ref.id),
+                "description": self._subagent_description(ref.id),
             }
             for ref in self._refs
         ]
 
-    def _description(self, subagent_id: str) -> str:
+    def _subagent_description(self, subagent_id: str) -> str:
         if subagent_id not in self._descriptions:
             return f"Available subagent {subagent_id}"
         description = self._descriptions[subagent_id]

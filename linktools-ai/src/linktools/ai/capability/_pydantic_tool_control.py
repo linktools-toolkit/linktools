@@ -7,7 +7,6 @@ from typing import cast
 
 from linktools.core import environ
 from pydantic_ai.capabilities import (
-    AbstractCapability,
     CapabilityOrdering,
     RawToolArgs,
     ValidatedToolArgs,
@@ -19,6 +18,7 @@ from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.tools import ToolDefinition
 
 from ..core import JsonValue
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 
@@ -26,7 +26,7 @@ _OWNS_PYDANTIC_TOOL_CONTROL = True
 _logger = environ.get_logger("ai.capability.pydantic_tool_control")
 
 
-class PydanticToolControlCapability(AbstractCapability[AgentContext[object]]):
+class PydanticToolControlCapability(BaseCapability[AgentContext[object]]):
     """Convert LinkTools tool feedback at the native SDK's outer boundary.
 
     Add once when composing a standalone Pydantic Agent with LinkTools tools.

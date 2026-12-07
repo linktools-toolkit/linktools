@@ -32,7 +32,7 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence import _evaluation_repository as repository_module
 from linktools.ai.persistence._evaluation_records import EvaluationCaseRecord
 from linktools.ai.storage import ObjectRef, ObjectStat
-from linktools.ai.task import Task, TaskGraphState
+from linktools.ai.task import Task, TaskGraphInspection
 
 from .test_evaluation_consumers import (
     CONTEXT, EVALUATION_COMPLETION_TIMEOUT_SECONDS, PRINCIPAL, echo, exact, rule_scorer,
@@ -88,13 +88,16 @@ async def test_current_pages_hydrate_only_the_manifest_window(
         await evaluations.close()
         owner = evaluations
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
-        state, inspect = owner._read_graph, owner._history.inspect_execution
+        state, inspect = owner._engine_owner.inspect, owner._history.inspect_execution
         graph_reads: list[str] = []
         execution_reads: list[str] = []
 
-        async def read_graph(graph_id: str, *, principal: Principal) -> TaskGraphState:
+        async def read_graph(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            assert require_existing
             graph_reads.append(graph_id)
-            return await state(graph_id, principal=principal)
+            return await state(graph_id, principal=principal, require_existing=require_existing)
 
         async def read_execution(execution_id: str, *, principal: Principal, include_usage: bool = True) -> ExecutionInfo:
             execution_reads.append(execution_id)
@@ -105,7 +108,11 @@ async def test_current_pages_hydrate_only_the_manifest_window(
         ) -> ObjectStat:
             pytest.fail("current pages must not write an object or snapshot")
 
-        monkeypatch.setattr(owner, "_read_graph", read_graph)
+        async def no_full_graph(*_args: object, **_kwargs: object) -> None:
+            pytest.fail("current pages must not hydrate full graphs")
+
+        monkeypatch.setattr(owner, "_read_graph", no_full_graph)
+        monkeypatch.setattr(owner._engine_owner, "inspect", read_graph)
         monkeypatch.setattr(owner._history, "inspect_execution", read_execution)
         monkeypatch.setattr(owner._objects, "put", no_object_write)
         cursor = None
@@ -139,17 +146,20 @@ async def test_current_reads_reload_native_recovery_state_without_updating_evalu
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         first = await run.current_trials(limit=1)
         original = first.items[0]
-        state, inspect = owner._read_graph, owner._history.inspect_execution
+        state, inspect = owner._engine_owner.inspect, owner._history.inspect_execution
 
-        async def recovering_graph(graph_id: str, *, principal: Principal) -> TaskGraphState:
-            value = await state(graph_id, principal=principal)
+        async def recovering_graph(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            value = await state(graph_id, principal=principal, require_existing=require_existing)
+            assert value is not None
             return replace(value, status=TaskStatus.RECOVERY_REQUIRED, event_seq=value.event_seq + 1)
 
         async def recovering_execution(execution_id: str, *, principal: Principal, include_usage: bool = True) -> ExecutionInfo:
             value = await inspect(execution_id, principal=principal, include_usage=include_usage)
             return replace(value, status=ExecutionStatus.RECOVERY_REQUIRED, event_seq=value.event_seq + 1)
 
-        monkeypatch.setattr(owner, "_read_graph", recovering_graph)
+        monkeypatch.setattr(owner._engine_owner, "inspect", recovering_graph)
         monkeypatch.setattr(owner._history, "inspect_execution", recovering_execution)
         refreshed = (await run.current_trials(limit=1)).items[0]
         direct = await run.read_trial(original.trial.trial_id)
@@ -175,12 +185,16 @@ async def test_current_cursor_survives_mutable_revision_and_reads_new_native_sta
         first = await run.current_trials(limit=1)
         after = await repository.close_reservation_gate(run.experiment_id, budget=True)
         assert after.revision > before.revision and after.manifest_digest == before.manifest_digest
-        state = evaluations._read_graph
+        state = evaluations._engine_owner.inspect
 
-        async def recovering(graph_id: str, *, principal: Principal) -> TaskGraphState:
-            return replace(await state(graph_id, principal=principal), status=TaskStatus.RECOVERY_REQUIRED)
+        async def recovering(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            value = await state(graph_id, principal=principal, require_existing=require_existing)
+            assert value is not None
+            return replace(value, status=TaskStatus.RECOVERY_REQUIRED)
 
-        monkeypatch.setattr(evaluations, "_read_graph", recovering)
+        monkeypatch.setattr(evaluations._engine_owner, "inspect", recovering)
         following = await run.current_trials(cursor=first.next_cursor, limit=1)
         assert following.items[0].trial.trial_id == before.manifest.trials[1].trial_id
         assert following.items[0].graph_status is TaskStatus.RECOVERY_REQUIRED
@@ -245,14 +259,17 @@ async def test_rescore_current_pages_use_only_selected_source_trials(
             trial_ids=(plans[2].trial_id, plans[0].trial_id)))
         await evaluations.close()
         selected = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
-        state = evaluations._read_graph
+        state = evaluations._engine_owner.inspect
         reads: list[str] = []
 
-        async def read_graph(graph_id: str, *, principal: Principal) -> TaskGraphState:
+        async def read_graph(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            assert require_existing
             reads.append(graph_id)
-            return await state(graph_id, principal=principal)
+            return await state(graph_id, principal=principal, require_existing=require_existing)
 
-        monkeypatch.setattr(evaluations, "_read_graph", read_graph)
+        monkeypatch.setattr(evaluations._engine_owner, "inspect", read_graph)
         policy.calls.clear()
         first = await run.current_trials(limit=1)
         assert reads == [first.items[0].graph_ref.graph_id]
@@ -293,14 +310,17 @@ async def test_direct_trial_and_case_reads_do_not_scan_pages_or_case_content(
         for name in ("current_trials", "list_cases", "_build_snapshot"):
             monkeypatch.setattr(owner, name, no_scan)
         monkeypatch.setattr(storage.evaluation.records, "get_cases", no_scan)
-        state = owner._read_graph
+        state = owner._engine_owner.inspect
         reads: list[str] = []
 
-        async def selected_graph(graph_id: str, *, principal: Principal) -> TaskGraphState:
+        async def selected_graph(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            assert require_existing
             reads.append(graph_id)
-            return await state(graph_id, principal=principal)
+            return await state(graph_id, principal=principal, require_existing=require_existing)
 
-        monkeypatch.setattr(owner, "_read_graph", selected_graph)
+        monkeypatch.setattr(owner._engine_owner, "inspect", selected_graph)
         with _sql_writes(storage) as writes:
             trial = await run.read_trial(plan.trial_id)
             assert trial == await owner.read_trial(run.experiment_id, plan.trial_id, principal=PRINCIPAL)
@@ -328,12 +348,16 @@ async def test_current_reads_preserve_frozen_trial_and_score_pages(
         frozen_scores = await run.scores(limit=1)
         assert await report_count(storage) == 2
         current = await run.current_trials(limit=1)
-        state = evaluations._read_graph
+        state = evaluations._engine_owner.inspect
 
-        async def recovering(graph_id: str, *, principal: Principal) -> TaskGraphState:
-            return replace(await state(graph_id, principal=principal), status=TaskStatus.RECOVERY_REQUIRED)
+        async def recovering(
+            graph_id: str, *, principal: Principal, require_existing: bool = False,
+        ) -> TaskGraphInspection | None:
+            value = await state(graph_id, principal=principal, require_existing=require_existing)
+            assert value is not None
+            return replace(value, status=TaskStatus.RECOVERY_REQUIRED)
 
-        monkeypatch.setattr(evaluations, "_read_graph", recovering)
+        monkeypatch.setattr(evaluations._engine_owner, "inspect", recovering)
         live = await run.current_trials(cursor=current.next_cursor, limit=1)
         frozen = await run.trials(cursor=frozen_trials.next_cursor, limit=2)
         scores = await run.scores(cursor=frozen_scores.next_cursor, limit=2)

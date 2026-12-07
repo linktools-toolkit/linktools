@@ -44,8 +44,8 @@ async def test_evaluation_borrows_root_and_exact_definition_view() -> None:
     async with TaskEngine.open(storage=PersistenceStorage.in_memory(), namespace="borrow-count") as engine:
         view = engine.with_definitions()
         other = engine.with_definitions()
-        first = view.bind_evaluation()
-        second = view.bind_evaluation()
+        first = view.borrow_for_evaluation()
+        second = view.borrow_for_evaluation()
         for producer in (engine, view):
             with pytest.raises(AIError) as error:
                 await producer.close()

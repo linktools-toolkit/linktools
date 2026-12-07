@@ -6,18 +6,19 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from pydantic_ai.capabilities import CombinedCapability, PrefixTools
+from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, PrefixTools
 from pydantic_ai_harness.step_persistence import InMemoryStepStore, RunRecord, StepPersistence
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
-from linktools.ai.capability import AssetCapability
+from linktools.ai.capability import AssetCapability, FileSystemCapability
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import StorageOverlay
+from linktools.ai.workspace import Workspace
 
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import RuntimeUsageModels, model_features
@@ -99,12 +100,14 @@ async def test_resolution_is_inspection_only_and_cannot_transfer_asset_ownership
         await assets.close()
 
 
-async def test_owned_asset_declaration_rejects_second_runtime_without_closing_first() -> None:
+@pytest.mark.parametrize("wrap_again", (False, True))
+async def test_owned_asset_store_rejects_second_runtime_without_closing_first(wrap_again: bool) -> None:
     assets = _assets()
     features = _features(AssetCapability(assets))
+    second_features = _features(AssetCapability(assets)) if wrap_again else features
     async with Runtime.open("first", storage=PersistenceStorage.in_memory(), features=features) as first:
         with pytest.raises(AIError, match="already belongs"):
-            async with Runtime.open("second", storage=PersistenceStorage.in_memory(), features=features):
+            async with Runtime.open("second", storage=PersistenceStorage.in_memory(), features=second_features):
                 pytest.fail("ownership was acquired twice")
         assert assets.ready
         assert (await first.agents.get().run("still live")).result.output == {"text": "done"}
@@ -370,6 +373,20 @@ async def test_late_asset_replacement_does_not_transfer_or_alias_open_store() ->
         await replacement.close()
 
 
+@pytest.mark.parametrize("resource", ("assets", "workspace"))
+async def test_open_runtime_cannot_remove_its_resource_declaration(resource: str, tmp_path: Path) -> None:
+    declaration = (AssetCapability(_assets()) if resource == "assets" else
+                   FileSystemCapability(Workspace.load(tmp_path)))
+    features = _features(declaration)
+    async with Runtime.open("resource-owner", storage=PersistenceStorage.in_memory(), features=features) as runtime:
+        features.capability(AbstractCapability(), id=declaration.id)
+        with pytest.raises(AIError) as error:
+            await runtime.agents.get().start("cannot replace an open resource with a capability")
+        assert error.value.safe_details["reason"] == "runtime_resource_replacement"
+        features.capability(declaration)
+        assert (await runtime.agents.get().run("original resource")).result.output == {"text": "done"}
+
+
 async def test_late_execution_buffer_replacement_is_not_silently_ignored() -> None:
     from linktools.ai.core import CommitPolicy
     from .test_execution_terminal_payload_runtime import _PayloadBuffer
@@ -385,7 +402,8 @@ async def test_late_execution_buffer_replacement_is_not_silently_ignored() -> No
         assert (await runtime.agents.get().run("same resources")).result.output == {"text": "done"}
 
 
-async def test_asset_replacement_during_initialize_cannot_change_claimed_owner() -> None:
+@pytest.mark.parametrize("remove", (False, True))
+async def test_asset_replacement_during_initialize_cannot_change_claimed_owner(remove: bool) -> None:
     entered, release = asyncio.Event(), asyncio.Event()
 
     class Backend(InMemoryAssetBackend):
@@ -401,7 +419,10 @@ async def test_asset_replacement_during_initialize_cannot_change_claimed_owner()
     opening = asyncio.create_task(runtime.__aenter__())
     try:
         await asyncio.wait_for(entered.wait(), 5)
-        features.capability(AssetCapability(replacement))
+        if remove:
+            features.capability(AbstractCapability(), id=AssetCapability.id)
+        else:
+            features.capability(AssetCapability(replacement))
         release.set()
         with pytest.raises(AIError) as error:
             await opening

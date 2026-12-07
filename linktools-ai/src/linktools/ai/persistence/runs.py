@@ -200,7 +200,7 @@ class RuntimeAgentRunStore(AgentRunStore):
                 if (isinstance(archive, StateStepArchive)
                         and isinstance(archive.state_store, SqlStateStore)
                         and archive.state_store.context.engine is store.storage_context.engine):
-                    archive.bind_native_run_store(store)
+                    archive.attach_native_step_store(store)
 
     @property
     def native_step_source(self) -> NativeStepSource | None:
@@ -251,7 +251,8 @@ class RuntimeAgentRunStore(AgentRunStore):
                 and self.trace_persistence.synchronous(run_id)
                 and self._shares_step_projection(self._archive_for_run(PersistenceDomain.TRACE, run_id)))
 
-    def _shares_graph_step_projection(self) -> bool:
+    def can_join_graph_step_projection(self) -> bool:
+        """Check that configured Trace can join a native Graph transaction."""
         archive = self._archives.get(PersistenceDomain.TRACE)
         return (isinstance(archive, StateStepArchive) and archive.can_share_native_start(self.step_store)
                 and self._shares_step_projection(archive))

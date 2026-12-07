@@ -188,7 +188,7 @@ def _service(
         )
     backend = _Launcher(state.execution.executions)
     runtime_bridge = _ExecutionRuntimeBridge()
-    runtime_bridge.bind(backend)  # type: ignore[arg-type]
+    runtime_bridge.attach_runtime(backend)  # type: ignore[arg-type]
     return DefaultExecutionService(
         state.execution,
         state.object_store(PersistenceDomain.EXECUTION),
