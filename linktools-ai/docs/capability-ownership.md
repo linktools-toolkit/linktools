@@ -76,22 +76,28 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 
 ## Capability-owned tool guidance
 
-An agent-scoped capability may implement `get_tool_usage()` (the public
-`ToolUsage` protocol) alongside its tools. Return a mapping from registered
-tool IDs to short usage notes. Register the capability normally: there is no
+An agent-scoped capability can extend `BaseCapability` and implement
+`get_tool_usage()` alongside its tools and ordinary instructions. Return a
+mapping from registered tool IDs to short usage notes. Register the capability normally: there is no
 prompt argument or Feature configuration key for notes.
 
 ```python
-class EvidenceCapability(AbstractCapability):
-    id = "evidence"
-
+class EvidenceCapability(BaseCapability):
     def get_tool_usage(self) -> dict[str, str]:
         return {"read_evidence": "Use the exact evidence ID from the evidence list."}
+
+
+evidence = EvidenceCapability(id="evidence")
+# Register read_evidence using the existing tool registration.
+features.capability(evidence, scope="agent")
 ```
 
+Without Runtime, the native Agent receives the capability's notes unchanged.
 Runtime includes notes from eager capabilities only for selected, immediately
-available tools. Notes are assembled with Skill and Subagent guidance, separate from preloaded
-Skill bodies, and do not change the tool schema. Keep parameter and result
+available tools. Use the native `instructions=` constructor or override
+`get_capability_instructions()` for ordinary instructions; these are not merged
+with tool notes. Skill and Subagent share the same prompt assembly; preloaded
+Skill bodies remain separate. This does not change tool schemas. Keep parameter and result
 contracts in tool definitions.
 
 ## Tool identity borrows a run-local association

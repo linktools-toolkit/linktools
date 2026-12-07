@@ -3,12 +3,11 @@
 """Native function-call capability for Skill definitions."""
 
 import hashlib
-from copy import copy
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 
-from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
+from pydantic_ai.capabilities import CapabilityOrdering
 from pydantic_ai.messages import (
     CapabilityInstructionSource, InstructionId, InstructionPart, ModelMessage, ModelRequest, ModelResponse, ToolReturn,
 )
@@ -21,6 +20,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from ..core import JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._resource_path import SKILL_DECLARATION_FILES
 from ._skill_source import (
@@ -42,7 +42,7 @@ from ._tool_prompt import ToolPrompt
 _PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
 
 
-class SkillCapability(AbstractCapability[AgentContext[object]]):
+class SkillCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
         skills: Sequence[SkillDefinition],
@@ -53,7 +53,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         mounted_resources: Mapping[str, SkillSourceRef] | None = None,
         preload_skills: Sequence[SkillDefinition] = (),
     ) -> None:
-        self.id = "linktools.ai.skills"
+        super().__init__(id="linktools.ai.skills")
         if not isinstance(sources, SkillSourceRegistry):
             raise TypeError("sources must be SkillSourceRegistry")
         ordered = tuple(sorted(skills, key=lambda item: item.id))
@@ -71,8 +71,6 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         self._resource_paths = None if resource_paths is None else dict(resource_paths)
         self._mounted_resources = None if mounted_resources is None else dict(mounted_resources)
         self._discover = discover
-        self._standalone_prompt: ToolPrompt | None = ToolPrompt()
-        self._add_directory(self._standalone_prompt)
 
     def get_toolset(self) -> FunctionToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -160,13 +158,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def _with_tool_prompt(self, prompt: ToolPrompt) -> "SkillCapability":
-        bound = copy(self)
-        bound._standalone_prompt = None
-        self._add_directory(prompt)
-        return bound
-
-    def _add_directory(self, prompt: ToolPrompt) -> None:
+    def _add_tool_directory(self, prompt: ToolPrompt) -> None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return
         lines = ["## Available skills"]
@@ -183,13 +175,11 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             usage += " Preloaded skills are already active. Load them only to access their resources."
         prompt.add(directory="\n".join(lines), usage=usage)
 
-    def get_instructions(self) -> str | Sequence[str | InstructionPart] | None:
-        directory = self._standalone_prompt.render() if self._standalone_prompt is not None else None
-        if not self._preload_skills:
-            return directory
-        preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
-                        for definition in self._preload_skills.values())
-        return (directory, *preload) if directory is not None else preload
+    def get_capability_instructions(self) -> Sequence[InstructionPart] | None:
+        if self._preload_skills:
+            return tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
+                         for definition in self._preload_skills.values())
+        return None
 
     def get_ordering(self) -> CapabilityOrdering | None:
         return CapabilityOrdering(position="innermost") if self._preload_skills else None

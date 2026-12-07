@@ -15,7 +15,7 @@ from pydantic_ai.tools import RunContext
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
 from linktools.ai.capability import (
-    PRELOAD_SKILL_READS_METADATA_KEY, SkillCapability, SkillDefinition,
+    PRELOAD_SKILL_READS_METADATA_KEY, BaseCapability, SkillCapability, SkillDefinition,
     SkillReadReceipt, SkillSourceRegistry,
 )
 from linktools.ai.core import ExecutionStatus
@@ -313,10 +313,10 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
         """Look up an example."""
         return "example"
 
-    class ExampleCapability(AbstractCapability[object]):
-        id = "example-guidance"
-        defer_loading = deferred
+    def not_admitted(_ctx) -> str:
+        return "not visible to this Agent"
 
+    class ExampleCapability(BaseCapability[object]):
         def get_tool_usage(self) -> dict[str, str]:
             return {"example_lookup": "Use after selecting an example.",
                     "not_admitted": "Do not expose this note."}
@@ -324,7 +324,8 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     features = _features(store, provider, preload=("guide", "second"), subagents=("reviewer",),
                          tools=("example_lookup",))
     features.tool(example_lookup)
-    features.capability(ExampleCapability(), scope="agent")
+    features.tool(not_admitted)
+    features.capability(ExampleCapability(id="example-guidance", defer_loading=deferred), scope="agent")
     features.agent("reviewer", allow_tools=(), allow_skills=(), allow_subagents=(), allow_capabilities=(), description="Review the evidence.")
     try:
         async with Persistence.open("combined-directory", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as persistence:
@@ -339,11 +340,12 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
                   "## Available subagents" in part.content]
     assert "## Available skills" in directory.content and "## Available subagents" in directory.content
     assert "- `reviewer`: Review the evidence." in directory.content
+    assert sum("## How to call" in part.content for part in delivered) == 1
     entries, guidance = directory.content.split("## How to call\n")
     for name in ("list_skills", "load_skill", "list_subagents", "delegate_task"):
         assert f"`{name}`" not in entries and f"`{name}`" in guidance
     assert ("- `example_lookup`: Use after selecting an example." in guidance) is not deferred
-    assert "example_lookup" not in entries and "not_admitted" not in directory.content
+    assert "example_lookup" not in entries and all("not_admitted" not in part.content for part in delivered)
     assert "- `guide` (preloaded)" in directory.content and "- `optional`" in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)

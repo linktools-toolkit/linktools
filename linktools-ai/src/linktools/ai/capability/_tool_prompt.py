@@ -1,6 +1,6 @@
 """Combine tool directories and usage notes before an Agent's prompt is built."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from typing import Protocol, Self, TypeVar, runtime_checkable
 
@@ -18,7 +18,7 @@ class ToolUsage(Protocol):
 
 @runtime_checkable
 class _ToolPromptSource(Protocol):
-    def _with_tool_prompt(self, prompt: "ToolPrompt") -> Self: ...
+    def _with_tool_prompt(self, prompt: "ToolPrompt", available: Set[str] | None = None) -> Self: ...
 
 
 @dataclass(slots=True)
@@ -33,6 +33,20 @@ class ToolPrompt:
             self._directories.append(directory)
         if usage:
             self._usage.append(usage)
+
+    def add_tool_usage(self, usage: Mapping[str, str], *, available: Set[str] | None = None) -> None:
+        """Render the given tool notes, filtered only by an explicit host selection."""
+        for name, note in sorted(usage.items()):
+            if (available is None or name in available) and (note := note.strip()):
+                self.add(usage=f"- `{name}`: {note}")
+
+    def collect_tool_usage(self, capability: _CapabilityT, available: Set[str]) -> _CapabilityT:
+        """Use a selected capability's notes instead of its standalone block."""
+        if isinstance(capability, _ToolPromptSource):
+            return capability._with_tool_prompt(self, available)
+        if available and isinstance(capability, ToolUsage):
+            self.add_tool_usage(capability.get_tool_usage(), available=available)
+        return capability
 
     def compose(self, capabilities: Sequence[_CapabilityT]) -> list[_CapabilityT]:
         """Collect known guides and keep the original capability instances reusable."""

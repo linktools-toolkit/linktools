@@ -87,7 +87,6 @@ from ..capability import (
     SubagentCapability,
     SubagentDelegate,
     ToolPrompt,
-    ToolUsage,
     tool_class_from_metadata,
     tool_compaction_keep_result_from_metadata,
     tool_context_dedupe_from_metadata,
@@ -1384,19 +1383,18 @@ async def _materialize_agent(
         )
     )
     selected_tools = {candidate.id: candidate for candidate in compiled_agent.selected_tools}
+    available_tools = {name for name, candidate in selected_tools.items() if not candidate.contract.get("defer_loading")}
     owned_tools: set[str] = set()
     tool_prompt = ToolPrompt()
     for candidate in compiled_agent.selected_capabilities:
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
-        if isinstance(candidate.value, ToolUsage) and not candidate.contract["defer_loading"]:
-            for name, note in sorted(candidate.value.get_tool_usage().items()):
-                tool = selected_tools.get(name)
-                if tool is not None and not tool.contract.get("defer_loading") and note.strip():
-                    tool_prompt.add(usage=f"- `{name}`: {note.strip()}")
+        capability = tool_prompt.collect_tool_usage(
+            candidate.value, available_tools if not candidate.contract["defer_loading"] else frozenset(),
+        )
         if candidate.tool_members is None:
             capabilities.append(bind_run_callbacks(
-                candidate.value, CapabilityRef("capability", candidate.id, candidate.revision), callbacks,
+                capability, CapabilityRef("capability", candidate.id, candidate.revision), callbacks,
             ))
         else:
             if scope.canonical_step is None:
@@ -1411,7 +1409,7 @@ async def _materialize_agent(
                 reserved_tool_names=scope.memory_tool_names, manage_approval=True,
             )
             capabilities.append(_RegisteredCapability(
-                candidate.value, toolset, id=candidate.id,
+                capability, toolset, id=candidate.id,
                 defer_loading=bool(candidate.contract["defer_loading"]),
             ))
 

@@ -3,18 +3,17 @@
 """Vendor-neutral Subagent discovery and delegation capability."""
 
 import json
-from copy import copy
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol
 
 from pydantic import JsonValue as PydanticJsonValue
-from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..core import JsonValue, validate_user_prompt
 from ..errors import AIError, ErrorCode
 from ..spec import SubagentRef
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
@@ -38,7 +37,7 @@ class SubagentDelegate(Protocol):
     ) -> "dict[str, JsonValue]": ...
 
 
-class SubagentCapability(AbstractCapability[AgentContext[object]]):
+class SubagentCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
         refs: "Sequence[SubagentRef]",
@@ -50,7 +49,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
     ) -> None:
-        self.id = SUBAGENT_CAPABILITY_ID
+        super().__init__(id=SUBAGENT_CAPABILITY_ID)
         ordered = tuple(sorted(refs, key=lambda item: item.id))
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
@@ -69,8 +68,6 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         self._delegate = delegate
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
-        self._standalone_prompt: ToolPrompt | None = ToolPrompt()
-        self._add_directory(self._standalone_prompt)
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -190,16 +187,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def get_instructions(self) -> str | None:
-        return self._standalone_prompt.render() if self._standalone_prompt is not None else None
-
-    def _with_tool_prompt(self, prompt: ToolPrompt) -> "SubagentCapability":
-        bound = copy(self)
-        bound._standalone_prompt = None
-        self._add_directory(prompt)
-        return bound
-
-    def _add_directory(self, prompt: ToolPrompt) -> None:
+    def _add_tool_directory(self, prompt: ToolPrompt) -> None:
         if not self._refs:
             return
         lines = ["## Available subagents"]
@@ -207,7 +195,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         if self._default_ref is not None:
             usage += " Omit `id` to delegate using this Agent's configuration."
         lines.extend(
-            f"- `{ref.id}`: {self._description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
+            f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
             for ref in self._refs
         )
         prompt.add(directory="\n".join(lines), usage=usage)
@@ -216,12 +204,12 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         return [
             {
                 "id": ref.id,
-                "description": self._description(ref.id),
+                "description": self._subagent_description(ref.id),
             }
             for ref in self._refs
         ]
 
-    def _description(self, subagent_id: str) -> str:
+    def _subagent_description(self, subagent_id: str) -> str:
         if subagent_id not in self._descriptions:
             return f"Available subagent {subagent_id}"
         description = self._descriptions[subagent_id]
