@@ -1649,6 +1649,8 @@ async def _materialize_agent(
         before_first_model_dispatch=scope.before_first_model_dispatch,
         budget=scope.budget,
         request_wrapped_by=(SkillCapability,),
+        # The Session staging limit applies after transport capture.
+        allow_http_bodies=not scope.stage_session_trace,
     )
     model_observation = (
         ModelObservationCapability(None, **model_observation_kwargs)

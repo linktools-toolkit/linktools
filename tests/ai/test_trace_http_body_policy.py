@@ -216,6 +216,6 @@ async def test_session_trace_staging_disables_transport_bodies_for_agent_and_com
         assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
 
     assert dispatched == [("compaction", False), ("agent", False)]
-    assert bindings == [True] + [False] * (len(seed_prompts) + 1)
+    assert bindings == [True] * (len(seed_prompts) + 2)
     assert starts == ["host.trace"] * (len(seed_prompts) + 2)
     assert declared.record_http_bodies

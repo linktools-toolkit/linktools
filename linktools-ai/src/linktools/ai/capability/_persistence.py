@@ -61,7 +61,7 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
 
     @property
     def record_http_bodies(self) -> bool:
-        """Whether supported HTTP attempts retain their unredacted wire bodies."""
+        """Whether the declaration opts into retaining supported HTTP wire bodies."""
         return self._record_http_bodies
 
     @property
@@ -75,14 +75,6 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
             return self
         resolved = copy(self)
         resolved._commit = commit
-        return resolved
-
-    def without_http_bodies(self) -> TraceCapability[AppT]:
-        """Suppress transport bodies without modifying the reusable declaration."""
-        if not self._record_http_bodies:
-            return self
-        resolved = copy(self)
-        resolved._record_http_bodies = False
         return resolved
 
     def bind(

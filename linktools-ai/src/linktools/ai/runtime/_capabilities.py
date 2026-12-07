@@ -253,8 +253,7 @@ async def compose_platform_capabilities(
                 return None
             trace_bound = True
             if stage_session_trace:
-                # Transport capture would buffer full HTTP bodies before the observer limit.
-                return capability.without_http_bodies().bind(TraceService(persistence, canonical_lifecycle=True))
+                return capability.bind(TraceService(persistence, canonical_lifecycle=True))
             if isinstance(run_store, RuntimeAgentRunStore):
                 run_store.trace_persistence.configure(
                     agent_run_id, buffer=capability.commit.buffer,
@@ -308,6 +307,7 @@ async def compose_platform_capabilities(
             request_recorder=model_request_recorder,
             projection_sink=persistence.remember_context_projection,
             budget=budget,
+            allow_http_bodies=not stage_session_trace,
         )
     )
     _logger.debug(
