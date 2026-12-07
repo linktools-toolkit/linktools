@@ -10,7 +10,9 @@ def test_lightweight_tool_contracts_do_not_import_capability_implementations() -
     code = """
 import sys
 from linktools.ai import AgentContext as RootContext
-from linktools.ai.capability import AgentContext, ToolCallRetry, tool_metadata
+from linktools.ai.capability import AgentContext, ToolCallRetry, ToolPrompt, ToolUsage, tool_metadata
+assert ToolPrompt().render() is None
+assert ToolUsage is not None
 assert AgentContext is RootContext
 assert str(ToolCallRetry("try again")) == "try again"
 assert tool_metadata() == {}

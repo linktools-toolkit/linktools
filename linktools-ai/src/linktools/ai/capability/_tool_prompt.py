@@ -2,11 +2,9 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, Self, TypeVar, runtime_checkable
+from typing import Protocol, Self, TypeVar, runtime_checkable
 
-from pydantic_ai.capabilities import AbstractCapability
-
-_CapabilityT = TypeVar("_CapabilityT", bound=AbstractCapability[Any])
+_CapabilityT = TypeVar("_CapabilityT")
 
 
 @runtime_checkable
