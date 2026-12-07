@@ -191,11 +191,42 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     assert [receipt.skill.id for receipt in receipts] == ["a/guide", "b/guide"]
     assert len({receipt.content_digest for receipt in receipts}) == 2
 
-    expected = "\n\n".join(f"[Begin preload skill: {group}/guide]\n\n{body}\n\n[End preload skill: {group}/guide]" for group in ("a", "b"))
+    expected = "\n\n".join(
+        f"[Begin preload skill: {group}/guide]\n\n"
+        f'If you need a resource mentioned here, call `load_skill(id="{group}/guide")` to list resources, '
+        f"or pass its exact `path` if known.\n\n{body}\n\n[End preload skill: {group}/guide]"
+        for group in ("a", "b")
+    )
     prefix, = delivered
     assert prefix.endswith(expected)
     assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide]")
     assert "Load them only to access their resources." not in prefix
+
+
+@pytest.mark.asyncio
+async def test_native_resume_keeps_the_attested_preload_without_the_resource_hint():
+    import hashlib
+
+    from pydantic_ai.models import ModelRequestParameters
+
+    definition = SkillDefinition(SkillSpec("guide", "PINNED_RULE"))
+    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=(definition,))
+    block = "[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]"
+    request = ModelRequest.user_text_prompt("go", instructions=block)
+    request.metadata = {
+        PRELOAD_SKILL_READS_METADATA_KEY: [skill._root_receipt(definition, content=block).to_payload()],
+        "linktools.preload_skill_prefix_digest": hashlib.sha256(block.encode()).hexdigest(),
+    }
+    suspended = ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume")
+
+    async def provider(messages, info):
+        assert info.instructions == block
+        return ModelResponse(parts=[TextPart("done")])
+
+    model = skill.get_wrapper_model(_UsageFunctionModel(provider))
+    await model.request([request, suspended], None, ModelRequestParameters(
+        instruction_parts=[InstructionPart(content=block)],
+    ))
 
 
 @pytest.mark.asyncio
@@ -301,7 +332,6 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     await store.put(AssetKey("skill", "guide/reference.txt"), b"Reference content")
     await store.put(AssetKey("skill", "second/SKILL.md"), _declaration("second", "SECOND_PRELOAD"))
     await store.put(AssetKey("skill", "optional/SKILL.md"), _declaration("optional", "NOT_PRELOADED"))
-    await store.put(AssetKey("skill", "optional/reference.txt"), b"Optional reference")
     delivered = []
 
     async def provider(messages, info):
@@ -363,11 +393,12 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     assert ("- `example_lookup`: Use after selecting an example." in directory.content) is not deferred
     assert all("not_admitted" not in part.content for part in delivered)
     skill_lines = [line for line in skills.splitlines() if line.startswith("- `")]
-    assert "- `guide`: (preloaded; has resources: use `load_skill(id)` if needed)" in skill_lines
-    assert "- `second`: (preloaded)" in skill_lines
+    assert "- `guide`" in skill_lines
+    assert "- `second`" in skill_lines
     assert "- `optional`: optional guide" in skill_lines
-    assert directory.content.count("has resources:") == 1
+    assert "(preloaded" not in directory.content and "has resources:" not in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
+    assert "If you need a resource mentioned here" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
     preloads = {part.content.splitlines()[0]: part for part in delivered
                 if (part.name or "").startswith("preload-skill-")}

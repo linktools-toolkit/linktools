@@ -3,6 +3,7 @@
 """Native function-call capability for Skill definitions."""
 
 import hashlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
@@ -17,7 +18,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from ..core import DEFAULT_DISCOVERY_POLICY, JsonValue
+from ..core import JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
 from ._base import BaseCapability
@@ -161,20 +162,11 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
     def get_tool_usage(self) -> ToolUsage | None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
-        current = {item.id: item for item in self._skills}
-        choices = {**current, **self._preload_skills}
+        choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
         description = "Skills provide reusable instructions and resources."
         lines = []
         for item in sorted(choices.values(), key=lambda item: item.id):
             detail = item.spec.description or ""
-            if item.id in self._preload_skills:
-                # The pinned instructions do not represent the current resource catalog.
-                live = current.get(item.id)
-                has_resources = live is not None and live.source_ref is not None and any(
-                    not DEFAULT_DISCOVERY_POLICY.ignores(resource.path) for resource in live.source_ref.resources
-                )
-                marker = "(preloaded; has resources: use `load_skill(id)` if needed)" if has_resources else "(preloaded)"
-                detail = f"{marker} {detail}".strip()
             label = f"- `{item.id}`"
             lines.append(f"{label}: {detail}" if detail else label)
         if lines:
@@ -234,11 +226,15 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         receipts = [self._root_receipt(definition, content=text).to_payload() for definition, text in expected]
         if parts is None or flattened:
             original = current.instructions or ""
-            if (
-                previous == receipts
-                and metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest()
-            ):
-                return
+            if metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest():
+                if previous == receipts:
+                    return
+                # An in-flight provider continuation must reuse its already-attested prompt.
+                if resumed and previous == [
+                    self._root_receipt(definition, content=_preload_model_text(definition, resource_hint=False)).to_payload()
+                    for definition in definitions
+                ]:
+                    return
             if resumed and _PRELOAD_PREFIX_DIGEST_KEY not in metadata and previous is not None:
                 # Retained legacy requests already attest the old body, but cannot establish new provenance.
                 legacy_texts = [definition.model_content.strip() for definition in definitions]
@@ -411,9 +407,16 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         return result
 
 
-def _preload_model_text(definition: SkillDefinition) -> str:
+def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool = True) -> str:
     body = SkillSpecCodec().instruction_text(definition.spec)
-    return f"[Begin preload skill: {definition.id}]\n\n{body}\n\n[End preload skill: {definition.id}]"
+    hint = ""
+    if resource_hint:
+        skill_id = json.dumps(definition.id, ensure_ascii=False)
+        hint = (
+            f"If you need a resource mentioned here, call `load_skill(id={skill_id})` to list resources, "
+            "or pass its exact `path` if known.\n\n"
+        )
+    return f"[Begin preload skill: {definition.id}]\n\n{hint}{body}\n\n[End preload skill: {definition.id}]"
 
 
 def _preload_part_name(skill_id: str) -> str:
