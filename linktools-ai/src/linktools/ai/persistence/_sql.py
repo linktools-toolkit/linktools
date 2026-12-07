@@ -1299,10 +1299,6 @@ class SqlStateStore:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         self._turn_scope = scope
 
-    def _require_runtime_turn_scope(self, scope: "TurnScopeIdentity") -> None:
-        if self._turn_scope is None or scope != self._turn_scope:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-
     def _turn_transaction(self) -> "_SqlTransaction":
         active = active_state_scope()
         if active is None or not isinstance(active.record_reader, _SqlGroupTransaction):

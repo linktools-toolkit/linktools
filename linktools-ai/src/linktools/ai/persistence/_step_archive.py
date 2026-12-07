@@ -3424,8 +3424,8 @@ class StateStepArchive(AgentRunStore):
         *,
         execution_id: str | None = None,
         execution_guard: tuple[ExecutionControlRecord | ExecutionRecord, StoredRecord] | None = None,
-    ) -> int | None:
-        """Materialize and return its exact position; legacy overrides may return None."""
+    ) -> int:
+        """Materialize and return its exact position in the checkpoint stream."""
         require_no_run_history_lock(
             "StateStepArchive.materialize_checkpoint_in_transaction"
         )

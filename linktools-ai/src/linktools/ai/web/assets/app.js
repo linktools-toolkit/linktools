@@ -644,7 +644,7 @@ function watchOrdinarySession(id) {
     if(frame.type==='thinking_completed'){
       const part=turn.liveParts.find(part=>part.kind==='thinking' && part.modelKey===frame.model_key
         && part.attempt===frame.attempt && part.index===frame.part_index);
-      const durationMs=frame.duration_ms ?? frame.elapsed_ms;
+      const durationMs=frame.duration_ms;
       if(!part || !Number.isSafeInteger(durationMs) || durationMs<0)return;
       part.done=true;part.elapsedMs=durationMs;
       const node=[...$('conversation').children].find(row=>row.dataset.turn===turn.turn_id);

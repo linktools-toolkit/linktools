@@ -46,9 +46,11 @@ async def test_result_page_rejects_interleaved_expansion_and_stale_cursor(
         run = await engine.start(graph, principal=_PRINCIPAL, idempotency_key="page-expansion")
         try:
             await asyncio.wait_for(entered.wait(), timeout=10)
+            repo = persistence.task.tasks
+            # Settle the graph projection before taking the pre-expansion cursor.
+            await repo.scheduler_state(graph.graph_id, tenant_id=_PRINCIPAL.tenant_id)
             prior_page = await run.results(limit=1)
             assert prior_page.next_cursor is not None
-            repo = persistence.task.tasks
             original = repo.get_node_states
 
             async def read_and_expand(graph_id: str, node_ids: tuple[str, ...], *, tenant_id: str):

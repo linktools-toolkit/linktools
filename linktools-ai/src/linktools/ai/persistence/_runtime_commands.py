@@ -4643,7 +4643,7 @@ class StateCommands:
                     sequence = await archive.materialize_checkpoint_in_transaction(
                         group.transaction(archive.state_store), conversation_agent_run, prepared[0],
                     )
-                    final_cursor = await self._pin_conversation_cursor(archive, final_cursor, prepared[0], sequence)
+                    final_cursor = self._pin_conversation_cursor(final_cursor, prepared[0], sequence)
                 final_session, turn_commit = await self._conversation.commit_pending_turn_in_transaction(
                     conversation_transaction, expected=expected_session, execution_id=execution.execution_id,
                     next_cursor=final_cursor, start_message_index=start, end_message_index=end,
@@ -4733,21 +4733,25 @@ class StateCommands:
             if capability_prefix is not None:
                 await capability_prefix.abort()
 
-    async def _pin_conversation_cursor(
-        self, archive: StateStepArchive, cursor: ConversationCursor,
-        prepared: PreparedAgentRunCheckpoint, sequence: int | None,
+    @staticmethod
+    def _pin_conversation_cursor(
+        cursor: ConversationCursor, prepared: PreparedAgentRunCheckpoint, sequence: int,
     ) -> ConversationCursor:
-        if sequence is None:
-            sequence = await archive.latest_checkpoint_sequence(agent_run_id=cursor.agent_run_id)
-            stored = await archive.checkpoint_at_sequence(
-                agent_run_id=cursor.agent_run_id, checkpoint_sequence=sequence,
-            )
-            if stored != prepared.stored:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "runtime_commit", "reason": "pinned_conversation_cursor_checkpoint_differs"},
-                )
         return replace(cursor, checkpoint_sequence=sequence, projection_digest=prepared.stored.projection_digest)
+
+    async def _readback_conversation_cursor(
+        self, archive: StateStepArchive, cursor: ConversationCursor, prepared: PreparedAgentRunCheckpoint,
+    ) -> ConversationCursor:
+        sequence = await archive.latest_checkpoint_sequence(agent_run_id=cursor.agent_run_id)
+        stored = await archive.checkpoint_at_sequence(
+            agent_run_id=cursor.agent_run_id, checkpoint_sequence=sequence,
+        )
+        if stored != prepared.stored:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "runtime_commit", "reason": "pinned_conversation_cursor_checkpoint_differs"},
+            )
+        return self._pin_conversation_cursor(cursor, prepared, sequence)
 
     async def _confirm_conversation_context(
         self, archive: StateStepArchive, cursor: ConversationCursor, prepared: PreparedAgentRunCheckpoint,
@@ -5630,8 +5634,8 @@ class StateCommands:
                                 conversation_agent_run,
                                 prepared_conversation[0],
                             )
-                            next_cursor = await self._pin_conversation_cursor(
-                                self._conversation_run_store, next_cursor, prepared_conversation[0], sequence,
+                            next_cursor = self._pin_conversation_cursor(
+                                next_cursor, prepared_conversation[0], sequence,
                             )
                             session = await self._conversation.get_in_transaction(
                                 conversation_transaction,
@@ -5921,8 +5925,8 @@ class StateCommands:
                     conversation_agent_run,
                     prepared_conversation[0],
                 )
-                next_cursor = await self._pin_conversation_cursor(
-                    self._conversation_run_store, next_cursor, prepared_conversation[0], sequence,
+                next_cursor = self._pin_conversation_cursor(
+                    next_cursor, prepared_conversation[0], sequence,
                 )
                 session = await self._conversation.get_in_transaction(
                     conversation_transaction,
@@ -5976,8 +5980,8 @@ class StateCommands:
                     conversation_agent_run,
                     prepared_conversation,
                 )
-                next_cursor = await self._pin_conversation_cursor(
-                    self._conversation_run_store, next_cursor, prepared_conversation[0], None,
+                next_cursor = await self._readback_conversation_cursor(
+                    self._conversation_run_store, next_cursor, prepared_conversation[0],
                 )
 
                 async def commit_conversation_state(
@@ -6872,8 +6876,8 @@ class StateCommands:
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_archive_missing"},
                     )
-                next_cursor = await self._pin_conversation_cursor(
-                    archive, next_cursor, prepared_conversation_checkpoint, None,
+                next_cursor = await self._readback_conversation_cursor(
+                    archive, next_cursor, prepared_conversation_checkpoint,
                 )
             if conversation_agent_run is not None and (
                 next_cursor is None or session.continuation != next_cursor
