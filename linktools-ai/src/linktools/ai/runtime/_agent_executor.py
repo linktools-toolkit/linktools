@@ -869,7 +869,11 @@ class AgentExecutor:
                 replace(
                     scope,
                     workspace_backend=session,
-                    context=replace(scope.context, command_jobs=session if isinstance(session, SupportsCommandJobs) else None),
+                    context=replace(
+                        scope.context,
+                        command_jobs=session if isinstance(session, SupportsCommandJobs) else None,
+                        file_tools=session,
+                    ),
                     skill_resource_paths=resource_paths,
                     response_fixture=response_fixture,
                 ),
@@ -1557,11 +1561,11 @@ async def _materialize_agent(
             result_callbacks=callbacks,
         )
 
-    def bind_workspace(
+    def configure_workspace(
         capability: AbstractCapability[AgentContext[object]],
     ) -> AbstractCapability[AgentContext[object]] | None:
         if isinstance(capability, WrapperCapability):
-            wrapped = capability.wrapped.visit_and_replace(bind_workspace)
+            wrapped = capability.wrapped.visit_and_replace(configure_workspace)
             if wrapped is None:
                 return None
             if wrapped is capability.wrapped:
@@ -1577,9 +1581,9 @@ async def _materialize_agent(
                               safe_details={"reason": "workspace_command_jobs_required"})
             return capability.for_runtime(selected, wrap_toolset=wrap_workspace_toolset)
         if isinstance(capability, FileSystemCapability):
-            return capability.bind(
+            return capability.for_runtime(
                 [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=workspace_backend, limits=workspace_limits,
+                limits=workspace_limits,
                 model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
             )
@@ -1587,7 +1591,7 @@ async def _materialize_agent(
 
     bound_runtime_capabilities = tuple(
         bound for template in runtime_capabilities
-        if (bound := template.visit_and_replace(bind_workspace)) is not None
+        if (bound := template.visit_and_replace(configure_workspace)) is not None
     )
     for capability in bound_runtime_capabilities:
         tool_prompt.collect(capability, available=available_tools)

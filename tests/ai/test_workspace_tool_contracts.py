@@ -64,7 +64,7 @@ async def test_workspace_missing_read_is_model_retry(tmp_path: Path) -> None:
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="does not exist"):
-            await toolset.tools["read_file"].function("missing.txt")  # type: ignore[attr-defined]
+            await toolset.tools["read_file"].function(None, "missing.txt")  # type: ignore[attr-defined]
     finally:
         await session.close()
 
@@ -83,7 +83,7 @@ async def test_workspace_invalid_read_window_explains_correction(tmp_path: Path)
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="non-negative offset"):
-            await toolset.tools["read_file"].function(  # type: ignore[attr-defined]
+            await toolset.tools["read_file"].function(None,   # type: ignore[attr-defined]
                 "note.txt",
                 offset=-1,
             )
@@ -105,7 +105,7 @@ async def test_workspace_invalid_utf8_edit_explains_text_boundary(tmp_path: Path
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="valid UTF-8 text"):
-            await toolset.tools["write_file"].function(  # type: ignore[attr-defined]
+            await toolset.tools["write_file"].function(None,   # type: ignore[attr-defined]
                 "binary.txt",
                 "new",
                 old_text="old",
@@ -128,7 +128,7 @@ async def test_workspace_edit_miss_explains_unique_match_requirement(tmp_path: P
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="matches exactly once"):
-            await toolset.tools["write_file"].function(  # type: ignore[attr-defined]
+            await toolset.tools["write_file"].function(None,   # type: ignore[attr-defined]
                 "note.txt",
                 "after",
                 old_text="missing",
@@ -153,7 +153,7 @@ async def test_workspace_unknown_attachment_type_requires_model_support(tmp_path
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="does not support this file type"):
-            await toolset.tools["read_file"].function(  # type: ignore[attr-defined]
+            await toolset.tools["read_file"].function(None,   # type: ignore[attr-defined]
                 ["evidence.unknown"], as_file=True
             )
     finally:
@@ -187,7 +187,7 @@ async def test_workspace_pre_effect_write_failure_is_model_retry(tmp_path: Path)
         )[0]
         toolset = capability.get_toolset()
         with pytest.raises(ToolCallRetry, match="invalid|directory"):
-            await toolset.tools["write_file"].function(  # type: ignore[attr-defined]
+            await toolset.tools["write_file"].function(None,   # type: ignore[attr-defined]
                 "blocked/report.txt",
                 "report",
             )

@@ -184,7 +184,7 @@ async def test_bound_workspace_enforces_its_policy_without_a_runtime(tmp_path):
         return ModelResponse(parts=[TextPart("done")])
 
     try:
-        cap = FileSystemCapability(workspace).bind(("write_file",), backend=session)
+        cap = FileSystemCapability(workspace).for_backend(("write_file",), backend=session)
         shell_cap = ShellCapability.for_backend(("run_command",), backend=session, policy=workspace.policy.tool_permissions)
         backend = session
         agent = Agent(model=FunctionModel(respond), tools=[business_echo],

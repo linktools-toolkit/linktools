@@ -321,7 +321,7 @@ async def test_selected_file_tool_accepts_narrow_backend_without_widening_author
     workspace = Workspace.load(tmp_path, policy=WorkspacePolicy(
         tool_permissions=ToolPermissionPolicy(default="deny" if denied else "allow"),
     ))
-    capability = FileSystemCapability(workspace).bind(("list_files",), backend=ListingBackend())
+    capability = FileSystemCapability(workspace).for_backend(("list_files",), backend=ListingBackend())
     result = await Agent(FunctionModel(model), capabilities=[
         PydanticToolControlCapability(), capability,
     ]).run("list the directory")

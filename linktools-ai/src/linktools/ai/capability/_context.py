@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from ..execution import ExecutionInputContext
     from ..spec import CapabilityRef
-    from ..workspace import SupportsCommandJobs
+    from ..workspace import SupportsCommandJobs, SupportsFileTools
     from ._tool_identity import ToolCallIdentity
     from ._persistence import TraceCapability
 
@@ -60,6 +60,7 @@ class AgentContext(Generic[AppT]):
     selected_capabilities: "tuple[CapabilityRef, ...]" = ()
     memory_store: "MemoryStore | None" = field(default=None, repr=False, compare=False)
     command_jobs: "SupportsCommandJobs | None" = field(default=None, repr=False, compare=False)
+    file_tools: "SupportsFileTools | None" = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.deadline_at is not None and (

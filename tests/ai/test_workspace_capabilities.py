@@ -411,7 +411,7 @@ async def test_workspace_capability_uses_the_caller_owned_session(tmp_path: Path
     toolset = capability.get_toolset()
 
     assert len(sandbox.sessions) == 1
-    await toolset.tools["read_file"].function("sample.txt")  # type: ignore[attr-defined]
+    await toolset.tools["read_file"].function(None, "sample.txt")  # type: ignore[attr-defined]
     assert [name for name, _, _ in sandbox.sessions[0].calls] == ["read_text"]
     await toolset.__aexit__(None, None, None)
     await sandbox.sessions[0].close()
@@ -486,7 +486,7 @@ async def test_custom_sandbox_does_not_fallback_to_host_filesystem(tmp_path: Pat
     )[0]
     run_toolset = capability.get_toolset()
 
-    await run_toolset.tools["write_file"].function("host.txt", "content")  # type: ignore[attr-defined]
+    await run_toolset.tools["write_file"].function(None, "host.txt", "content")  # type: ignore[attr-defined]
     assert not (tmp_path / "host.txt").exists()
     assert sandbox.sessions[0].calls == [
         ("write_file", ("host.txt", "content"), {"old_text": None, "expected_hash": None})
