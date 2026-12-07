@@ -158,7 +158,7 @@ async def _graph_recovery(
             ))
         for lease in leases:
             if lease.node_id == "live" and live_status is not None:
-                await runtime._state.task.tasks.create_execution(
+                await runtime._state.task.tasks.bind_execution(
                     lease, tenant_id="default", execution_id="execution-live",
                 )
                 if live_status is TaskStatus.WAITING:
