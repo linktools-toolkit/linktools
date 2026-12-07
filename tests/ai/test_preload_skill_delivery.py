@@ -325,8 +325,7 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
         def get_tool_usage(self) -> ToolUsage:
             return ToolUsage(
                 title="Examples",
-                description="Find a matching example.",
-                entries={"example": "An available example."},
+                description="Find a matching example.\n\n- `example`: An available example.",
                 tools={"example_lookup": "Use after selecting an example.",
                        "not_admitted": "Do not expose this note."},
             )

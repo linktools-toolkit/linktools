@@ -77,7 +77,7 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 ## Capability-owned tool guidance
 
 An agent-scoped capability can extend `BaseCapability` and implement
-`get_tool_usage()` alongside its tools and ordinary instructions. Return a `ToolUsage` section with a title, optional description and directory,
+`get_tool_usage()` alongside its tools and ordinary instructions. Return a `ToolUsage` section with a title, an optional multi-line description,
 and short usage notes keyed by the exact registered tool names. Register the capability normally: there is no
 prompt argument or Feature configuration key for notes.
 
@@ -103,8 +103,8 @@ features.capability(evidence, scope="agent")
 
 Without Runtime, the native Agent receives the capability's notes unchanged.
 Runtime includes notes from eager capabilities only for selected, immediately
-available tools, and omits sections with no visible tool notes. Use `entries`
-for callable IDs and their descriptions, as in the Skill and Subagent directories.
+available tools, and omits sections with no visible tool notes. Put any directory of callable IDs and their descriptions in `description`, as
+Skill and Subagent do.
 Put tool-specific guidance in `tools` so it can be filtered. Extend the native `get_instructions()` via `super()` for
 ordinary instructions; these remain separate from tool notes. Built-in SDK
 capabilities share this base without moving their ownership or lifecycle into it. Skill and Subagent share the same prompt assembly; preloaded

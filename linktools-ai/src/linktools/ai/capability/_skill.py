@@ -162,20 +162,22 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
         choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
-        entries = {
-            item.id: (
-                f"(preloaded) {item.spec.description or ''}".strip()
-                if item.id in self._preload_skills else item.spec.description or ""
-            )
-            for item in choices.values()
-        }
+        description = "Skills provide reusable instructions and resources."
+        lines = []
+        for item in sorted(choices.values(), key=lambda item: item.id):
+            detail = item.spec.description or ""
+            if item.id in self._preload_skills:
+                detail = f"(preloaded) {detail}".strip()
+            label = f"- `{item.id}`"
+            lines.append(f"{label}: {detail}" if detail else label)
+        if lines:
+            description += "\n\n" + "\n".join(lines)
         load = "Pass the exact skill ID as `id`; copy the resource path exactly when needed."
         if self._preload_skills:
             load += " Preloaded skills are already active. Load them only to access their resources."
         return ToolUsage(
             title="Available skills",
-            description="Skills provide reusable instructions and resources.",
-            entries=entries,
+            description=description,
             tools={
                 "list_skills": "Find current skill IDs when you do not know the exact ID.",
                 "load_skill": load,

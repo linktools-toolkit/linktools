@@ -31,8 +31,7 @@ class _Evidence(BaseCapability[object]):
     def get_tool_usage(self) -> ToolUsage:
         return ToolUsage(
             title="Evidence",
-            description="Work with evidence already linked to this audit.",
-            entries={"primary": "Primary evidence collection."},
+            description="Work with evidence already linked to this audit.\n\n- `primary`: Primary evidence collection.",
             tools={"read_evidence": "Use the returned evidence ID.",
                    "save_evidence": "Keep the conclusion short."},
         )

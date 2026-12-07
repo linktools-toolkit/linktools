@@ -10,12 +10,11 @@ from typing import Protocol, runtime_checkable
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ToolUsage:
-    """One capability section. Tools use registered names; entries use callable IDs."""
+    """One capability section. Tool notes use exact registered names."""
 
     title: str
     description: str = ""
     tools: Mapping[str, str] = field(default_factory=dict)
-    entries: Mapping[str, str] = field(default_factory=dict)
 
 
 @runtime_checkable
@@ -45,11 +44,6 @@ class ToolPrompt:
         parts = [f"### {usage.title}"]
         if description := usage.description.strip():
             parts.append(description)
-        if usage.entries:
-            parts.append("\n".join(
-                f"- `{id}`: {value}" if value else f"- `{id}`"
-                for id, value in sorted(usage.entries.items())
-            ))
         parts.append("**Tools**\n" + "\n".join(tools))
         self._sections.append("\n\n".join(parts))
 

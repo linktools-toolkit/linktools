@@ -193,11 +193,15 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         delegate = "Pass the exact subagent ID as `id`."
         if self._default_ref is not None:
             delegate += " Omit `id` to delegate using this Agent's configuration."
+        description = "Delegate when another Agent is better suited to the task."
+        if self._refs:
+            description += "\n\n" + "\n".join(
+                f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
+                for ref in sorted(self._refs, key=lambda ref: ref.id)
+            )
         return ToolUsage(
             title="Available subagents",
-            description="Delegate when another Agent is better suited to the task.",
-            entries={ref.id: self._subagent_description(ref.id) if ref.id in self._descriptions else ""
-                     for ref in self._refs},
+            description=description,
             tools={
                 "delegate_task": delegate,
                 **({"list_subagents": "Find subagent IDs when you do not know the exact ID."} if self._refs else {}),
