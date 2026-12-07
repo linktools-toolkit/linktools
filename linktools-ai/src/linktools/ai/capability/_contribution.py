@@ -21,7 +21,7 @@ from ..spec import (
     capability_ref_payload,
 )
 from ._context import AgentContext
-from ._skill import SkillDefinition
+from ._skill_source import SkillDefinition
 from ._tool_metadata import durable_tool_metadata, validate_tool_metadata
 from ._tool_results import ToolResultsCapability
 

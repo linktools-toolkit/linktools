@@ -27,6 +27,7 @@ from ..workspace import (
     Workspace,
     WorkspacePolicy,
 )
+from ._base import BaseCapability
 from ._context import AgentContext
 from ._workspace_policy import workspace_policy_toolset
 from ._tool_signal import ToolCallFailed, ToolCallRetry
@@ -533,7 +534,7 @@ class _FileSystemToolset(FunctionToolset[AgentContext[object]]):
 
 
 
-class FileSystemCapability(AbstractCapability[AgentContext[object]]):
+class FileSystemCapability(BaseCapability[AgentContext[object]]):
     """Expose selected tools through a caller-owned sandbox backend.
 
     Native bindings enforce the Workspace tool policy. Runtime supplies its own

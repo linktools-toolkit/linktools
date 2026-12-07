@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Vendor-neutral Skill definition and function-call capability."""
+"""Native function-call capability for Skill definitions."""
 
 import hashlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from typing import Any
 
-from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
+from pydantic_ai.capabilities import AgentInstructions, CapabilityOrdering
 from pydantic_ai.messages import (
     CapabilityInstructionSource, InstructionId, InstructionPart, ModelMessage, ModelRequest, ModelResponse, ToolReturn,
 )
@@ -21,9 +21,12 @@ from pydantic_ai.toolsets import FunctionToolset
 from ..core import JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
+from ._base import BaseCapability
+from ._tool_prompt import ToolUsage
 from ._context import AgentContext
 from ._resource_path import SKILL_DECLARATION_FILES
 from ._skill_source import (
+    SkillDefinition,
     SkillLocation,
     SkillReadReceipt,
     SKILL_READ_METADATA_KEY,
@@ -40,60 +43,7 @@ from ._tool_metadata import _registered_preview, tool_metadata
 _PRELOAD_PREFIX_DIGEST_KEY = "linktools.preload_skill_prefix_digest"
 
 
-@dataclass(frozen=True, slots=True)
-class SkillDefinition:
-    spec: SkillSpec
-    source_ref: "SkillSourceRef | None" = None
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.spec, SkillSpec):
-            raise TypeError("spec must be SkillSpec")
-        if self.source_ref is not None and not isinstance(self.source_ref, SkillSourceRef):
-            raise TypeError("source_ref must be SkillSourceRef or None")
-
-    @property
-    def id(self) -> str:
-        return self.spec.id
-
-    @property
-    def model_content(self) -> str:
-        return SkillSpecCodec().model_content(self.spec)
-
-    @property
-    def contract(self) -> "dict[str, JsonValue]":
-        contract = SkillSpecCodec().to_wire_payload(self.spec)
-        if self.source_ref is not None:
-            contract["source"] = self.source_ref.to_payload()
-        return contract
-
-    @classmethod
-    def from_contract(cls, contract: Mapping[str, object]) -> "SkillDefinition":
-        source = contract.get("source")
-        try:
-            specification = SkillSpecCodec().from_payload(
-                {key: value for key, value in contract.items() if key != "source"}
-            )
-        except AIError as error:
-            if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
-                raise
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "skill_restore", "reason": "skill_spec_decode_failed"},
-            ) from error
-        source_ref: SkillSourceRef | None
-        if source is None:
-            source_ref = None
-        elif isinstance(source, Mapping):
-            source_ref = SkillSourceRef.from_payload(source)
-        else:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "skill_restore", "reason": "skill_source_not_object"},
-            )
-        return cls(specification, source_ref)
-
-
-class SkillCapability(AbstractCapability[AgentContext[object]]):
+class SkillCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
         skills: Sequence[SkillDefinition],
@@ -138,7 +88,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             """List available skills. Each item has a Skill ID, description, and preload status.
 
             Copy `id` exactly into load_skill. If `preloaded` is true, the instructions
-            are already in context; call load_skill only if you need its resources.
+            are already in context.
             """
             return await self.list_skills()
 
@@ -209,25 +159,38 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def get_instructions(self) -> str | Sequence[str | InstructionPart] | None:
+    def get_tool_usage(self) -> ToolUsage | None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
-        lines = [
-            "## Available skills (`id`: description)",
-            "Call `load_skill` directly when the exact Skill ID is known; otherwise use `list_skills`.",
-        ]
-        if self._discover is not None:
-            lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
-        lines.extend(
-            f"- `{item.id}`{' (preloaded)' if item.id in self._preload_skills else ''}: {_skill_description(item.spec)}"
-            for item in sorted({item.id: item for item in self._skills + tuple(self._preload_skills.values())}.values(),
-                               key=lambda item: item.id)
+        choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
+        description = "Skills provide reusable instructions and resources."
+        lines = []
+        for item in sorted(choices.values(), key=lambda item: item.id):
+            detail = item.spec.description or ""
+            label = f"- `{item.id}`"
+            lines.append(f"{label}: {detail}" if detail else label)
+        if lines:
+            description += "\n\n" + "\n".join(lines)
+        return ToolUsage(
+            title="Available skills",
+            description=description,
+            tools={
+                "list_skills": "Find current skill IDs when you do not know the exact ID.",
+                "load_skill": "Pass the exact skill ID as `id`; copy the resource path exactly when needed.",
+            },
         )
+
+    def get_instructions(self) -> AgentInstructions[AgentContext[object]]:
+        instructions = super().get_instructions()
         if not self._preload_skills:
-            return "\n".join(lines)
-        lines.extend(("", "## Preloaded skill instructions", "Already active. Load a preloaded skill only to access its resources."))
-        return ("\n".join(lines), *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
-                             for definition in self._preload_skills.values()))
+            return instructions
+        preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
+                        for definition in self._preload_skills.values())
+        if instructions is None:
+            return preload
+        if isinstance(instructions, Sequence) and not isinstance(instructions, str):
+            return (*instructions, *preload)
+        return (instructions, *preload)
 
     def get_ordering(self) -> CapabilityOrdering | None:
         return CapabilityOrdering(position="innermost") if self._preload_skills else None
@@ -263,11 +226,15 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         receipts = [self._root_receipt(definition, content=text).to_payload() for definition, text in expected]
         if parts is None or flattened:
             original = current.instructions or ""
-            if (
-                previous == receipts
-                and metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest()
-            ):
-                return
+            if metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest():
+                if previous == receipts:
+                    return
+                # An in-flight provider continuation must reuse its already-attested prompt.
+                if resumed and previous == [
+                    self._root_receipt(definition, content=_preload_model_text(definition, resource_hint=False)).to_payload()
+                    for definition in definitions
+                ]:
+                    return
             if resumed and _PRELOAD_PREFIX_DIGEST_KEY not in metadata and previous is not None:
                 # Retained legacy requests already attest the old body, but cannot establish new provenance.
                 legacy_texts = [definition.model_content.strip() for definition in definitions]
@@ -440,9 +407,13 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         return result
 
 
-def _preload_model_text(definition: SkillDefinition) -> str:
+def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool = True) -> str:
     body = SkillSpecCodec().instruction_text(definition.spec)
-    return f"[Begin preload skill: {definition.id}]\n\n{body}\n\n[End preload skill: {definition.id}]"
+    begin = f"Begin preload skill: {definition.id}"
+    if resource_hint:
+        skill_id = json.dumps(definition.id, ensure_ascii=False)
+        begin += f"; resources if needed: load_skill(id={skill_id}), path optional"
+    return f"[{begin}]\n\n{body}\n\n[End preload skill: {definition.id}]"
 
 
 def _preload_part_name(skill_id: str) -> str:

@@ -79,6 +79,14 @@ class RuntimeMetricsFlushResult:
     status: RuntimeMetricsStatus
 
 
+def disabled_metric_status() -> MetricRecorderStatus:
+    return MetricRecorderStatus(False, False, 0, 0, 0, 0, 0, 0)
+
+
+async def _flush_disabled(*, timeout_seconds: float) -> MetricFlushResult:
+    return MetricFlushResult(True, disabled_metric_status())
+
+
 class MetricsControl:
     """Inspect and flush a producer without acquiring its recording lifetime."""
 
@@ -89,6 +97,11 @@ class MetricsControl:
     ) -> None:
         self._status = status
         self._flush = flush
+
+    @classmethod
+    def disabled(cls) -> MetricsControl:
+        """Return a control for a producer with recording disabled."""
+        return cls(disabled_metric_status, _flush_disabled)
 
     def status(self) -> MetricRecorderStatus:
         return self._status()

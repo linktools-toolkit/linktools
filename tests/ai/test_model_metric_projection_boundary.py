@@ -71,7 +71,7 @@ class _Budget:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("external", (False, True), ids=("ordinary", "external-compaction"))
-@pytest.mark.parametrize("mode", ("none", "accept", "false", "error", "cancel", "capture-reject"))
+@pytest.mark.parametrize("mode", ("none", "accept", "false", "error", "cancel", "capture-reject", "measurement-reject"))
 async def test_projection_preserves_request_authority_and_handoff_order(
     monkeypatch: pytest.MonkeyPatch, external: bool, mode: str,
 ) -> None:
@@ -107,6 +107,13 @@ async def test_projection_preserves_request_authority_and_handoff_order(
             raise ValueError("invalid optional metric projection")
         monkeypatch.setattr(boundary, "Observation", reject_observation)
 
+    if mode in {"none", "measurement-reject"}:
+        def reject_measurement(*args: object, **kwargs: object) -> object:
+            if mode == "none":
+                pytest.fail("disabled metrics attempted usage projection")
+            raise ValueError("invalid optional metric measurement")
+        monkeypatch.setattr(boundary._ModelMetricProjection, "usage_measurements", reject_measurement)
+
     model = TestModel()
     context, request_context = _context(model)
     response = ModelResponse(
@@ -138,7 +145,7 @@ async def test_projection_preserves_request_authority_and_handoff_order(
         await run()
 
     assert order == ["capture", "history", "event"] + (
-        [] if mode in {"none", "capture-reject"} else ["record"]
+        [] if mode in {"none", "capture-reject", "measurement-reject"} else ["record"]
     )
     assert history.includes == [metric is not None, metric is not None]
     fact = history.completed
@@ -155,7 +162,7 @@ async def test_projection_preserves_request_authority_and_handoff_order(
         assert budget.identities == []  # External dispatch is budgeted by its owner, not this callback.
     else:
         assert budget.identities == [fact.observation_id]
-    if metric is not None and mode != "capture-reject":
+    if metric is not None and mode not in {"capture-reject", "measurement-reject"}:
         assert len(metric.observations) == 1
         observation = metric.observations[0]
         assert observation.observation_id == fact.observation_id

@@ -14,10 +14,8 @@ from linktools.ai.observe import Metrics, Observation
 from linktools.ai.observe._memory import InMemoryMetricStore
 from linktools.ai.observe.service import MetricsService
 from linktools.ai.runtime._agent_executor import _execution_error
-from linktools.ai.runtime._metric_capability import (
-    ModelObservationCapability,
-    _model_error_code,
-)
+from linktools.ai.runtime._metric_capability import ModelObservationCapability
+from linktools.ai.runtime._model_request_errors import model_error_code
 from pydantic_ai import RunContext
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, RunCancelled
 from pydantic_ai.messages import ModelResponse
@@ -120,13 +118,13 @@ async def test_provider_transport_failures_keep_execution_and_observation_codes(
 
 def test_model_metric_preserves_runtime_ai_error_code() -> None:
     assert (
-        _model_error_code(AIError(ErrorCode.STORAGE_UNAVAILABLE))
+        model_error_code(AIError(ErrorCode.STORAGE_UNAVAILABLE))
         == ErrorCode.STORAGE_UNAVAILABLE.value
     )
 
 
 def test_model_metric_unknown_error_matches_runtime_internal_error() -> None:
-    assert _model_error_code(RuntimeError("provider wrapper bug")) == ErrorCode.INTERNAL_ERROR.value
+    assert model_error_code(RuntimeError("provider wrapper bug")) == ErrorCode.INTERNAL_ERROR.value
 
 
 @pytest.mark.asyncio

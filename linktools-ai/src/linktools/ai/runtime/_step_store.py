@@ -16,7 +16,7 @@ from pydantic_ai_harness.step_persistence import (
 )
 
 from ._tool import RuntimeToolOperationBridge, ToolOperationBridge
-from ..core import ToolOperationStatus, deterministic_id
+from ..core import deterministic_id
 from ..errors import AIError, ErrorCode
 from ..model.messages import iter_native_checkpoint_messages, native_checkpoint_messages
 from ..observe.turn_diagnostics import turn_phase
@@ -84,11 +84,8 @@ class RuntimeStepStore:
             raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Step and its write authority require one SQL transaction")
         if run_id != key.turn_id:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if split_source is not None and (
-            split_source._turns is not turn_store or split_source._store is not state_store
-            or split_source._context is not native.storage_context
-        ):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        if split_source is not None:
+            split_source.require_wiring(turn_store, state_store, native)
 
         async def guard(transaction):
             if split_source is None:
@@ -135,21 +132,11 @@ class RuntimeStepStore:
                 native.confirm_prepared_step(receipt)
             elif resume_source is not None:
                 if store._split_resume_approval is not None:
-                    pending = store._split_resume_approval[2]
-                    observed = tool_operations._effect_receipts.get(pending.tool_call_id)
-                    settled = None if observed is None else observed.value
-                    if (settled is None or (settled.tool_operation_id, settled.owner, settled.fence,
-                                           settled.producer_generation)
-                            != (pending.tool_operation_id, tool_operations._owner, pending.fence + 1, generation)
-                            or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
-                        raise AIError(
-                            ErrorCode.TOOL_EFFECT_UNKNOWN,
-                            safe_details={"phase": "tool_checkpoint_resume", "reason": "settled_receipt_missing_or_mismatched"},
-                        )
+                    tool_operations.require_settled_split_approval(store._split_resume_approval[2], generation=generation)
                 receipt = await split_source.commit_resumed_checkpoint(prepared, source=resume_source)
                 store._split_resume_source = None
                 store._split_resume_approval = None
-                tool_operations._split_approved_operation = None
+                tool_operations.finish_split_resume()
             else:
                 # Split source owns initial adoption and cache confirmation.
                 receipt = await split_source.commit_step(prepared, key=key, generation=generation)
@@ -157,7 +144,7 @@ class RuntimeStepStore:
                 store._interrupted_checkpoint = snapshot.idempotency_key
             return receipt
 
-        def resuming_approval():
+        def resuming_approval(tenant_id: str):
             approved, source = store._split_resume_approval, store._split_resume_source
             if approved is None:
                 return None
@@ -166,8 +153,8 @@ class RuntimeStepStore:
             checkpoint, approval, pending = approved
 
             async def claim(transaction, request):
-                return await split_source._claim_resuming_approved_leaf(
-                    transaction, source, checkpoint=checkpoint, tenant_id=tool_operations._tenant_id,
+                return await split_source.claim_resuming_approved_leaf(
+                    transaction, source, checkpoint=checkpoint, tenant_id=tenant_id,
                     approval=approval, pending=pending, request=request,
                 )
 
@@ -189,6 +176,11 @@ class RuntimeStepStore:
         """Bind live retry accounting to a preassembled canonical turn store."""
         if self._canonical_turn_boundary:
             self._output_retries_used = read_count
+
+    @property
+    def canonical_split_source(self) -> "_CanonicalSplitStep | None":
+        """The split topology selected for this turn at assembly."""
+        return self._canonical_split_source
 
     def canonical_context_checkpoint(self) -> SqlStepStore | None:
         return self._store if self._canonical_turn_boundary and isinstance(self._store, SqlStepStore) else None
@@ -230,7 +222,6 @@ class RuntimeStepStore:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if split_approval is not None and (
             split_proof is None or split_proof.pin.waiting is None or split_proof.pin.waiting.kind != "approval"
-            or split_approval[0].tools is not self._tool_operations._repository
             or split_approval[2].tool_operation_id != split_proof.pin.waiting.operation_id
         ):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -240,29 +231,19 @@ class RuntimeStepStore:
                 ErrorCode.STORAGE_RECOVERY_REQUIRED,
                 safe_details={"phase": "session_step_resume", "reason": "resume_run_missing_or_mismatched"},
             )
+        async def require_live_target() -> None:
+            await self._canonical_split_source.require_resume_lease(key, generation=generation)
+
+        self._tool_operations.prepare_split_resume(
+            settled_only=settled_only,
+            approval=None if split_approval is None else (split_approval[0].tools, split_approval[2]),
+            require_active=None if split_approval is None else require_live_target,
+        )
         self._resume_run = existing
         self._resume_generation = generation
         self._resume_step_base = snapshot.step_index
         self._split_resume_source = split_proof
         self._split_resume_approval = split_approval
-        self._tool_operations._settled_split_resume = settled_only
-        if split_approval is not None:
-            pending = split_approval[2]
-            if self._tool_operations._split_approval_ref != pending.capability_ref:
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-            self._tool_operations._split_approved_operation = pending
-            self._tool_operations._operation_ids[pending.tool_call_id] = pending.tool_operation_id
-
-            async def require_live_target() -> None:
-                if await self._canonical_split_source._turns.split_target_lease(
-                    key, generation=generation, cancelling=False, expired=False,
-                ) is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "session_step_resume", "reason": "split_target_lease_not_confirmed"},
-                    )
-
-            self._tool_operations._require_active = require_live_target
         self._tool_operations.confirm_native_run(existing)
 
     def _resume_event(self, event: StepEvent) -> StepEvent:

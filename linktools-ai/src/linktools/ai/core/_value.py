@@ -183,6 +183,11 @@ class TaskStatus(str, Enum):
     BLOCKED = "BLOCKED"
 
 
+TERMINAL_TASK_STATUSES = frozenset({
+    TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.BLOCKED,
+})
+
+
 class ApprovalStatus(str, Enum):
     __str__ = str.__str__
     __format__ = str.__format__
@@ -306,7 +311,7 @@ __all__ = [
     "ExecutionDeltaType", "ExecutionEventType", "ExecutionLineageKind", "ExecutionMode",
     "ExecutionStatus", "ExternalCallStatus",
     "IdempotencyStatus", "OperationKind", "OperationStatus", "Page", "Principal",
-    "PrincipalKind", "ResourceKind", "SessionStatus", "StopReason", "TaskStatus",
+    "PrincipalKind", "ResourceKind", "SessionStatus", "StopReason", "TaskStatus", "TERMINAL_TASK_STATUSES",
     "ThinkingEffort", "ThinkingValue", "ToolOperationStatus",
     "normalize_execution_mode", "normalize_thinking", "normalize_tool_effects", "ToolEffects",
 ]

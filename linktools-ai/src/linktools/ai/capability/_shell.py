@@ -7,11 +7,11 @@ from copy import copy
 from typing import Any, TypeVar
 
 from pydantic_ai import Tool
-from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..errors import AIError, ErrorCode
 from ..workspace import SupportsCommandJobs, ToolPermissionPolicy, WorkspaceOperationRejected
+from ._base import BaseCapability
 from ._tool_metadata import _registered_preview, tool_metadata
 from ._tool_signal import ToolCallRetry
 from ._workspace_policy import workspace_policy_toolset
@@ -154,7 +154,7 @@ class _ShellTools:
         )
 
 
-class ShellCapability(AbstractCapability[Any]):
+class ShellCapability(BaseCapability[Any]):
     """Expose command tools; the supplied native workspace remains the sole owner."""
 
     id = "runtime.shell"

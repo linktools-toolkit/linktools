@@ -74,6 +74,43 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 | Compaction / repository instructions | Current rules and explicit compaction policy feed execution | Context projection and model-request hooks remain separate from provider identity and raw history | Execution owns requests, usage, budgets and retained history; Asset owns source rules | Clarify capability projection separately from authoritative model facts; no observation-layer dependency on an SDK producer |
 | Metrics / Evaluation / Task | Metrics is independently usable; Evaluation declares Task targets; Task owns DAG declarations | Evaluation reuses Task; an Agent node calls the original Agent producer | Each producer owns its recorder; Task owns scheduling/graph recovery; Persistence owns shared transactions | Optional metrics cannot change execution truth; ordinary Task and Evaluation must not activate an Agent producer |
 
+## Capability-owned tool guidance
+
+An agent-scoped capability can extend `BaseCapability` and implement
+`get_tool_usage()` alongside its tools and ordinary instructions. Return a `ToolUsage` section with a title, an optional multi-line description,
+and short usage notes keyed by the exact registered tool names. Register the capability normally: there is no
+prompt argument or Feature configuration key for notes.
+
+```python
+from linktools.ai.capability import BaseCapability, ToolUsage
+
+
+class EvidenceCapability(BaseCapability):
+    id = "evidence"
+
+    def get_tool_usage(self) -> ToolUsage:
+        return ToolUsage(
+            title="Evidence",
+            description="Read the evidence and its attached materials.",
+            tools={"read_evidence": "Use the exact evidence ID from the evidence list."},
+        )
+
+
+evidence = EvidenceCapability()
+# Register read_evidence using the existing tool registration.
+features.capability(evidence, scope="agent")
+```
+
+Without Runtime, the native Agent receives the capability's notes unchanged.
+Runtime includes notes from eager capabilities only for selected, immediately
+available tools, and omits sections with no visible tool notes. Put any directory of callable IDs and their descriptions in `description`, as
+Skill and Subagent do.
+Put tool-specific guidance in `tools` so it can be filtered. Extend the native `get_instructions()` via `super()` for
+ordinary instructions; these remain separate from tool notes. Built-in SDK
+capabilities share this base without moving their ownership or lifecycle into it. Skill and Subagent share the same prompt assembly; preloaded
+Skill bodies remain separate. This does not change tool schemas. Keep parameter and result
+contracts in tool definitions.
+
 ## Tool identity borrows a run-local association
 
 The execution recorder associates accepted tool calls with model request
@@ -123,6 +160,27 @@ cancellation, for ordinary and externally dispatched requests),
 (prepared-input publication, completion handoff and distinct output retries).
 These obligations concern request truth; they do not turn optional metrics into
 a recovery authority or imply that every backend has been verified.
+
+## Inspecting task state from an evaluation
+
+Use the task owner for task state. An evaluation owns trial selection, score
+rules, and report publication; it does not decide whether a graph exists or
+whether the caller may read it.
+
+| Evaluation read | State it needs | Boundary to preserve |
+| --- | --- | --- |
+| Report preview | Trial outcomes, scorer status and sequence, authorized evidence and usage | Preview does not publish a report. The scorer usage pass uses lightweight inspection; trial/evidence paths retain full graph reads where their contracts require them. |
+| Human score submission | Distinguish a graph not yet published from a graph already present and settled | Preserve prepublication scoring, authorization, and concurrent settlement. Do not turn absence into successful readback. |
+| Current trial list | Graph status and the subject execution identity | The current strict read denies a missing graph without asking host policy about a fabricated resource. Optional inspection can ask host policy when no graph exists. Do not interchange these paths merely because their projections agree for an existing graph. |
+| Evidence or recovery | Authoritative definitions, bindings, and retained outcomes as required | Keep the full read when callers actually consume these fields. Recovery authorization does not replace the producer's admitted execution identity. |
+
+In both SQLite layouts, a one-trial list decoded two node definitions, while
+optional inspection decoded none and returned the same existing graph state.
+That comparison does not make the substitution valid: a test policy that
+rejects inspection of an absent graph distinguishes the two read paths.
+Any lower-cost strict read must keep the Task domain responsible for
+authorization and preserve missing, denied, and existing-resource behavior.
+Do not duplicate the authorization check in Evaluation.
 
 ## Public calls exercised by the program
 

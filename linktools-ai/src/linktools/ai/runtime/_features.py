@@ -295,7 +295,8 @@ class RuntimeFeatures(Generic[AppT]):
         policy, outside durable Agent bindings. They must not defer loading.
         For agent-scoped SDK Capability declarations on checkpointed Sessions,
         tools lists registered tool revisions. Change the capability revision
-        when membership changes.
+        when membership changes. Agent capabilities can provide model-facing
+        tool notes through their own `get_tool_usage()` method.
         """
         if not isinstance(capability, AbstractCapability):
             raise TypeError("capability must be an AbstractCapability")

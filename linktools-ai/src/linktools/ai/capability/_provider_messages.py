@@ -7,18 +7,18 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Generic, TypeVar
 
-from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext
 
+from ._base import BaseCapability
 from ._context import AgentContext
 
 
 AppT = TypeVar("AppT")
 
 
-class ProviderMessagesCapability(AbstractCapability[AgentContext[AppT]], Generic[AppT]):
+class ProviderMessagesCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
     """Project provider messages without rewriting the admitted transcript.
 
     Register this as a revisioned Agent-scoped capability. The trusted host

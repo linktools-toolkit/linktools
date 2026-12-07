@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic_ai.messages import InstructionPart
 
 from linktools.ai.agent import (
     AgentBindingContract,
@@ -312,9 +313,9 @@ async def test_skill_markdown_metadata_round_trips_without_changing_instructions
         SkillSourceRegistry(),
     )
     instructions = capability.get_instructions()
-    assert instructions is not None
-    assert "Do the review." not in instructions
-    assert "author: Mei" not in instructions
+    assert isinstance(instructions, InstructionPart)
+    assert "Do the review." not in instructions.content
+    assert "author: Mei" not in instructions.content
     root = await capability.load_skill(definition.id)
     assert root["instructions"] == definition.model_content
 

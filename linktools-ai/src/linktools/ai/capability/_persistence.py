@@ -19,13 +19,14 @@ from pydantic_ai.tools import ToolDefinition
 
 from ..core import CommitPolicy, DEFAULT_TRACE_BATCH_SIZE, DEFAULT_TRACE_FLUSH_INTERVAL
 from ..errors import AIError, ErrorCode
+from ._base import BaseCapability
 from ._context import AgentContext
 
 
 AppT = TypeVar("AppT")
 
 
-class TraceCapability(AbstractCapability[AgentContext[AppT]]):
+class TraceCapability(BaseCapability[AgentContext[AppT]]):
     """Retain model, transcript and tool evidence without enabling recovery.
 
     Runtime supplies defaults for omitted batch timing. A standalone declaration

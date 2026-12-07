@@ -44,17 +44,23 @@ async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
     tmp_path: Path, sink: str, expected: ExecutionStatus, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from linktools.ai.persistence.runs import ModelInteractionStateStepArchive
+    from linktools.ai.runtime._lossy_session_trace import LossySessionTrace, SessionTraceBatch
     from linktools.ai.runtime._trace_capture import ModelInteractionCapture
 
-    trace_committed = asyncio.Event()
+    trace_commit: asyncio.Queue[Exception | None] = asyncio.Queue()
     if sink == "healthy":
-        write_trace = ModelInteractionStateStepArchive.write_lossy_trace
+        append = LossySessionTrace._append
 
-        async def write_then_signal(self, stores, write):
-            await write_trace(self, stores, write)
-            trace_committed.set()
+        async def observe_commit(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
+            try:
+                await append(archive, batch)
+            except Exception as error:
+                trace_commit.put_nowait(error)
+                raise
+            else:
+                trace_commit.put_nowait(None)
 
-        monkeypatch.setattr(ModelInteractionStateStepArchive, "write_lossy_trace", write_then_signal)
+        monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(observe_commit))
 
     captures = 0
     prepare = ModelInteractionCapture.prepare_model_interaction
@@ -144,9 +150,10 @@ async def test_session_trace_sink_cannot_hold_or_fail_authoritative_turn(
                     page = await runtime.history.turn_session("chat", principal=principal)
                     assert page["timeline"]["items"] == [terminal.view]
                     if sink == "healthy":
-                        # Polling with a SQLite reader can contend with this
-                        # intentionally nonwaiting optional writer.
-                        await asyncio.wait_for(trace_committed.wait(), 5)
+                        # Polling the rollback-journal file can block the no-wait writer's commit.
+                        error = await asyncio.wait_for(trace_commit.get(), 5)
+                        if error is not None:
+                            raise error
                         traces = await runtime.history.turn_trace("chat", turn.key.turn_id, principal=principal)
                         assert [(item.payload["kind"], item.payload["status"]) for item in traces.items] == [
                             ("MODEL_REQUEST", "STARTED"), ("MODEL_RESPONSE", "SUCCEEDED"),

@@ -4,7 +4,7 @@
 
 from collections.abc import Iterable, Mapping
 
-from ..core import TaskStatus
+from ..core import TERMINAL_TASK_STATUSES, TaskStatus
 from ..errors import AIError, ErrorCode
 from ..task import TaskGraphView, TaskNode, TaskNodeView
 from ._task_summary import _TaskSummary
@@ -67,12 +67,7 @@ def _apply_graph_cancellation(
         statuses = set(node_statuses)
         if (
             all(
-                status in {
-                    TaskStatus.SUCCEEDED,
-                    TaskStatus.FAILED,
-                    TaskStatus.BLOCKED,
-                    TaskStatus.CANCELLED,
-                }
+                status in TERMINAL_TASK_STATUSES
                 for status in statuses
             )
             and TaskStatus.CANCELLED in statuses

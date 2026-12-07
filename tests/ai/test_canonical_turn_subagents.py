@@ -312,6 +312,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         assert created.status_code == 201, created.text
         async with _events(app) as frames:
             stage = "subscribe"
+            last_frame_type = None
+            tool_statuses = []
             try:
                 async with asyncio.timeout(10):
                     snapshot = await frames.get()
@@ -332,11 +334,11 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     else:
                         release.set()
                     stage = "terminal event"
-                    tool_statuses = []
                     while True:
                         frame = await frames.get()
                         if frame.get("turn_id") != turn_id:
                             continue
+                        last_frame_type = frame["type"]
                         if frame["type"] == "tool" and frame["item"]["key"] == f"tool:{_DELEGATE_CALL}":
                             tool_statuses.append(frame["item"]["status"])
                             assert "delegate_result" not in frame["item"]
@@ -356,7 +358,11 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                     elif not ordinary:
                         assert tool_statuses == ["RUNNING", "FAILED" if child_failure else "SUCCEEDED"]
             except TimeoutError:
-                pytest.fail(f"native delegation timed out at {stage}", pytrace=False)
+                pytest.fail(
+                    f"native delegation timed out at {stage}; "
+                    f"callbacks={calls!r}, last_frame={last_frame_type!r}, tool_statuses={tool_statuses!r}",
+                    pytrace=False,
+                )
             finally:
                 release.set()
         if ordinary:

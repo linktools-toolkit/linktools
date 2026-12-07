@@ -399,6 +399,7 @@ class RuntimeToolOperationBridge:
         budget_scope_id: str | None = None,
         pending_tools: PendingToolOperations | None = None,
         operation_ids: Mapping[str, str] | None = None,
+        split_approval_ref: CapabilityRef | None = None,
         recording: "AgentRecording | None" = None,
         read_execution: "Callable[[], Awaitable[Observed[ExecutionRecord] | None]] | None" = None,
     ) -> None:
@@ -421,6 +422,7 @@ class RuntimeToolOperationBridge:
         self._budget_scope_id = budget_scope_id
         self._canonical_budget = None
         self._pending_tools = pending_tools
+        self._split_approval_ref = split_approval_ref
         if pending_tools is not None and (budget_scope_id is not None or recovery_agent_run_id is not None):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if budget_scope_id is not None and (terminal_commands is None or producer_generation is None):
@@ -482,8 +484,56 @@ class RuntimeToolOperationBridge:
 
     _settled_split_resume = False
     _split_approved_operation: ToolOperationRecord | None = None
-    _split_approval_ref: CapabilityRef | None = None
     _split_approval_args: tuple[str, str, bool, dict[str, Any]] | None = None
+
+    @property
+    def split_approval_ref(self) -> CapabilityRef | None:
+        """The admitted tool identity for the split-store approval route."""
+        return self._split_approval_ref
+
+    def prepare_split_resume(
+        self, *, settled_only: bool, approval: tuple[ToolStateRepository, ToolOperationRecord] | None,
+        require_active: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        """Bind a proven split-store checkpoint before its tool boundary executes."""
+        if approval is not None:
+            repository, pending = approval
+            if repository is not self._repository or self._split_approval_ref != pending.capability_ref:
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+            self._split_approved_operation = pending
+            self._operation_ids[pending.tool_call_id] = pending.tool_operation_id
+            self._require_active = require_active
+        self._settled_split_resume = settled_only
+
+    def require_settled_split_approval(self, pending: ToolOperationRecord, *, generation: int) -> None:
+        """Require the recovered approval's exact terminal effect before publication."""
+        observed = self._effect_receipts.get(pending.tool_call_id)
+        settled = None if observed is None else observed.value
+        if (settled is None
+                or (settled.tool_operation_id, settled.owner, settled.fence, settled.producer_generation)
+                != (pending.tool_operation_id, self._owner, pending.fence + 1, generation)
+                or settled.status not in (ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED)):
+            raise AIError(
+                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                safe_details={"phase": "tool_checkpoint_resume", "reason": "settled_receipt_missing_or_mismatched"},
+            )
+
+    def finish_split_resume(self) -> None:
+        """Stop accepting the recovered approval after checkpoint publication."""
+        self._split_approved_operation = None
+
+    def require_split_tool_approval(
+        self, *, call_id: str | None, name: str, tool_def: ToolDefinition, approved: bool,
+    ) -> ToolOperationRecord | None:
+        if not self._settled_split_resume and self._split_approval_ref is None:
+            return None
+        pending = self._split_approved_operation
+        if (pending is None or not approved
+                or (call_id, name) != (pending.tool_call_id, pending.tool_name)
+                or tool_capability_ref(tool_def) != pending.capability_ref):
+            # A later model-proposed call never acquires this approval.
+            raise AIError(ErrorCode.EXECUTION_NOT_READY)
+        return pending
 
     def _capture_split_approval(self, call: ToolCallPart, tool_def: ToolDefinition, args: dict[str, Any]) -> None:
         from ..capability import tool_effect_policy_from_metadata
@@ -515,7 +565,7 @@ class RuntimeToolOperationBridge:
         self, native: SqlStepStore, *, state_store: "StateStore", key: "SessionTurnKey", generation: int,
         guard: Callable[["StateTransaction"], Awaitable[None]],
         prepare_event: Callable[[StepEvent], StepEvent],
-        resuming_approval: Callable[[], tuple["StateStore", Callable[..., Awaitable[Observed[ToolOperationRecord]]]]
+        resuming_approval: Callable[[str], tuple["StateStore", Callable[..., Awaitable[Observed[ToolOperationRecord]]]]
                                     | None] | None = None,
     ) -> None:
         """Bind leaf ownership to an admitted canonical turn, not an Execution producer."""
@@ -548,7 +598,7 @@ class RuntimeToolOperationBridge:
             admitted_scope = self._budget_scope_id
             budget_receipt = uuid4().hex if budget is not None else None
             participants = members
-            approved = None if resuming_approval is None else resuming_approval()
+            approved = None if resuming_approval is None else resuming_approval(self._tenant_id)
             if approved is not None:
                 approval_store, _ = approved
                 if budget is not None or approval_store.storage_group is not group:

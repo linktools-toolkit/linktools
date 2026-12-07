@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Vendor-neutral Skill package resource sources."""
+"""Vendor-neutral Skill definitions and package resource sources."""
 
 import asyncio
 from collections.abc import Mapping, Sequence
@@ -16,7 +16,7 @@ from ..core import (
     validate_logical_id,
 )
 from ..errors import AIError, ErrorCode
-from ..spec import CapabilityRef
+from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
 from ._resource_path import SKILL_DECLARATION_FILES, require_resource_path
 
 @dataclass(frozen=True, slots=True)
@@ -406,7 +406,60 @@ def _require_resource_path(path: str) -> str:
         ) from error
 
 
-__all__ = [
+@dataclass(frozen=True, slots=True)
+class SkillDefinition:
+    spec: SkillSpec
+    source_ref: "SkillSourceRef | None" = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.spec, SkillSpec):
+            raise TypeError("spec must be SkillSpec")
+        if self.source_ref is not None and not isinstance(self.source_ref, SkillSourceRef):
+            raise TypeError("source_ref must be SkillSourceRef or None")
+
+    @property
+    def id(self) -> str:
+        return self.spec.id
+
+    @property
+    def model_content(self) -> str:
+        return SkillSpecCodec().model_content(self.spec)
+
+    @property
+    def contract(self) -> "dict[str, JsonValue]":
+        contract = SkillSpecCodec().to_wire_payload(self.spec)
+        if self.source_ref is not None:
+            contract["source"] = self.source_ref.to_payload()
+        return contract
+
+    @classmethod
+    def from_contract(cls, contract: Mapping[str, object]) -> "SkillDefinition":
+        source = contract.get("source")
+        try:
+            specification = SkillSpecCodec().from_payload(
+                {key: value for key, value in contract.items() if key != "source"}
+            )
+        except AIError as error:
+            if error.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED:
+                raise
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_restore", "reason": "skill_spec_decode_failed"},
+            ) from error
+        source_ref: SkillSourceRef | None
+        if source is None:
+            source_ref = None
+        elif isinstance(source, Mapping):
+            source_ref = SkillSourceRef.from_payload(source)
+        else:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "skill_restore", "reason": "skill_source_not_object"},
+            )
+        return cls(specification, source_ref)
+
+
+__all__ = ["SkillDefinition", 
     "AssetSkillSource",
     "SkillLocation",
     "SkillSource",

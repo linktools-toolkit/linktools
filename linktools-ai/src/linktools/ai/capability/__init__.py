@@ -8,6 +8,7 @@ from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._context import AgentContext
 from ._tool_signal import ToolCallFailed, ToolCallRetry
+from ._tool_prompt import ToolPrompt, ToolUsage
 from ._tool_metadata import (
     ToolClass,
     ToolEffectPolicy,
@@ -33,6 +34,7 @@ from ._tool_metadata import (
 )
 
 if TYPE_CHECKING:
+    from ._base import BaseCapability, ToolPromptCapability
     from ._persistence import TraceCapability
     from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
     from ._tool_results import ToolResultsCapability
@@ -49,8 +51,9 @@ if TYPE_CHECKING:
     )
     from ._contribution import CapabilityContribution
     from ._loading import CapabilityLoadContext, CapabilityLoadEntry, CapabilityLoader
-    from ._skill import SkillCapability, SkillDefinition
+    from ._skill import SkillCapability
     from ._skill_source import (
+        SkillDefinition,
         AssetSkillSource,
         SkillLocation,
         SkillSource,
@@ -77,6 +80,8 @@ if TYPE_CHECKING:
     from ._session import SessionCapability
 
 __all__ = [
+    "BaseCapability",
+    "ToolPromptCapability",
     "MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability", "ProviderMessagesCapability",
     "SessionCapability",
     "MemoryCapability",
@@ -90,6 +95,8 @@ __all__ = [
     "ShellCapability",
     "ToolClass",
     "ToolEffectPolicy",
+    "ToolPrompt",
+    "ToolUsage",
     "is_tool_class",
     "is_tool_effect_policy",
     "AgentContext",
@@ -146,6 +153,8 @@ __all__ = [
 ]
 
 _EXPORT_MODULES = {
+    "BaseCapability": "._base",
+    "ToolPromptCapability": "._base",
     "TraceCapability": "._persistence",
     "ToolResponseFixture": "._tool_responses",
     "ToolResponsesCapability": "._tool_responses",
@@ -169,7 +178,7 @@ _EXPORT_MODULES = {
     "CapabilityLoadEntry": "._loading",
     "CapabilityLoader": "._loading",
     "SkillCapability": "._skill",
-    "SkillDefinition": "._skill",
+    "SkillDefinition": "._skill_source",
     "AssetSkillSource": "._skill_source",
     "SkillLocation": "._skill_source",
     "SkillSource": "._skill_source",

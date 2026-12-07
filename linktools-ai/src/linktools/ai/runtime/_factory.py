@@ -26,7 +26,6 @@ from ..capability import (
     AssetSkillSource,
     CapabilityContribution,
     SkillSourceRegistry,
-    tool_class_from_metadata,
 )
 from ._step_capability import _StepPersistenceCapability
 from ._lifecycle import _RuntimeCloseCoordinator
@@ -54,10 +53,9 @@ from ..core import (
 )
 from ..errors import AIError, ErrorCode
 from ..session import SessionPendingExecutionLookup
-from ..observe import MetricRecorderProvider
+from ..observe import MetricRecorderProvider, MetricsControl
 from ..spec import (
     AgentSpec,
-    CapabilityRef,
     RuleInstructionResolver,
     RepositoryInstructionResolver,
     RepositoryInstructions,
@@ -105,7 +103,7 @@ from ..capability import ToolResponseFixture
 from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
-from ..persistence.commands import graph_task_repository
+from ..persistence.commands import graph_deferred_wait, graph_task_repository
 from ..persistence.repositories import BudgetRepositoryImpl, ExecutionRepositoryImpl, ToolRepositoryImpl
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.runs import StagingAgentRunStore, StateStepArchive
@@ -132,7 +130,7 @@ class _RuntimeComponents:
     close_callback: Callable[[], Awaitable[None]]
     handoff_callback: Callable[[], Awaitable[None]] | None
     tree_streamer: ExecutionTreeStreamer
-    metric_control: MetricsService | None
+    metric_control: MetricsControl
     binding_resolver: _AgentBindingResolver
     history: object
     native_turn_read: _NativeTurnRead | None
@@ -216,6 +214,7 @@ async def compose_runtime_components(
     authorization: AuthorizationPolicy | None = None,
     lifecycle: "_AgentLifecycle | None" = None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None = None,
+    metric_dimensions: Mapping[str, str] | None = None,
 ) -> _RuntimeComponents:
     """Open host resources and resolve declarations when they are used."""
     if not isinstance(persistence, Persistence) or not persistence.ready:
@@ -313,10 +312,13 @@ async def compose_runtime_components(
             current = None if source is None else await source.resolve()
             if current is not None:
                 selected_workspace = current.workspace
-                if (selected_workspace is not None and (workspace is None
-                        or selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy)
+                selected_assets = _resolution_asset_readers(current)
+                if ((selected_workspace is None) != (workspace is None)
+                        or (selected_workspace is not None and workspace is not None
+                            and (selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy))
                         or current.workspace_factory is not workspace_factory
-                        or any(asset_sources.get(key) is not reader for key, reader in _resolution_asset_readers(current).items())
+                        or asset_sources.keys() != selected_assets.keys()
+                        or any(asset_sources[key] is not reader for key, reader in selected_assets.items())
                         or current.execution_commit.buffer is not execution_commit.buffer
                         or current.execution_commit.mode != execution_commit.mode):
                     raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
@@ -491,6 +493,7 @@ async def compose_runtime_components(
             output_preview_field=output_preview_field,
             tool_responses=tool_responses,
             wake_graph=wake_graph,
+            metric_dimensions=metric_dimensions,
         )
         _logger.info("runtime feature source opened: group=%s", None if captured is None else captured.group_id)
         return replace(components, defaults={} if captured is None else captured.defaults)
@@ -668,6 +671,7 @@ async def _build_local_components(
     output_preview_field: str | None,
     tool_responses: ToolResponseFixture | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
+    metric_dimensions: Mapping[str, str] | None,
 ) -> _RuntimeComponents:
     metric_buffer: MetricsService | None = None
     backend: LocalExecutionBackend | None = None
@@ -725,6 +729,8 @@ async def _build_local_components(
             history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
         metric_buffer = None if metrics is None else MetricsService(metrics)
         lifecycle.metric_buffer = metric_buffer
+        if metric_buffer is not None:
+            metric_buffer.configure_runtime_dimensions(metric_dimensions or {})
         runtime_bridge.pending_turns.bind_coordination(state.pending_turn_coordination)
         stream_cache = (state.turn_stream
                         if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
@@ -1007,39 +1013,10 @@ async def _build_local_components(
 
                 from ._canonical_split_step import _CanonicalSplitStep
 
-                compiled = binding.compiled_agent
-                candidates = compiled.selected_tools
-                business = False
-                tool_kind = None
-                if len(candidates) == 1 and native.capture_frontier:
-                    candidate = candidates[0]
-                    contract = candidate.contract
-                    metadata = contract.get("metadata")
-                    business = (tuple(compiled.spec.allow_tools) == (candidate.id,)
-                                and isinstance(metadata, Mapping)
-                                and tool_class_from_metadata(metadata) == "business"
-                                and not contract.get("defer_loading", False)
-                                and candidate.materialize_tool().prepare is None)
-                    tool_kind = contract.get("kind", "function")
-                approval_profile = business and tool_kind == "unapproved"
-                settled_profile = business and settled_split and generation >= 2 and tool_kind in (
-                    "function", "unapproved",
+                split_approval_ref = _CanonicalSplitStep.approval_tool(
+                    binding, policy, capture_frontier=native.capture_frontier,
+                    generation=generation, settled=settled_split,
                 )
-                if ((candidates and not (approval_profile or settled_profile))
-                        or (settled_split and not settled_profile)
-                        or compiled.selected_skills or compiled.selected_mcp
-                        or compiled.selected_subagents or compiled.selected_capabilities
-                        or binding.output_binding.mode != "text"
-                        or policy.durable_trace or policy.memory_scope is not None
-                        or any(type(leaf) not in (StepPersistence, _StepPersistenceCapability)
-                               for item in policy.capabilities for leaf in runtime_feature_leaves(item))):
-                    raise AIError(
-                        ErrorCode.STORAGE_CAPABILITY_MISSING,
-                        "Ordinary sessions with tools require Conversation, Step and tool receipts in one SQL transaction. "
-                        "Cross-store Step supports only text sessions without tools or with one fixed approval tool.",
-                    )
-                if approval_profile:
-                    split_approval_ref = CapabilityRef("tool", candidate.id, candidate.revision)
                 selected_store = split_sql_source
                 if (native.store.storage_context is not selected_store.context
                         or not native.store.backup_supported):
@@ -1052,8 +1029,8 @@ async def _build_local_components(
                 namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
                 binding_digest=binding.binding_digest, owner=secrets.token_hex(16),
                 background_tasks=set(), fresh_execution=generation == 1,
+                split_approval_ref=split_approval_ref,
             )
-            tools._split_approval_ref = split_approval_ref
             store = RuntimeStepStore.for_canonical_turn(
                 native.store, tools, turn_store=turn_store, state_store=selected_store,
                 key=key, generation=generation, run_id=key.turn_id, split_source=split_source,
@@ -1085,10 +1062,10 @@ async def _build_local_components(
             authority = turn_state, guard
             return RunBudgetContext(
                 budget_repository, scope, key.turn_id, key.turn_id, _turn_generation=generation,
-                _guarded_admit_model=lambda request_id: budget_repository._admit_model(
+                _guarded_admit_model=lambda request_id: budget_repository.admit_model(
                     scope, request_id, turn_authority=authority,
                 ),
-                _guarded_admit_tool=lambda call_id: budget_repository._admit_tool(
+                _guarded_admit_tool=lambda call_id: budget_repository.admit_tool(
                     scope, call_id, turn_authority=authority,
                 ),
             )
@@ -1263,7 +1240,7 @@ async def _build_local_components(
             async def resolve_graph_cancel_link(record: ExecutionRecord, principal: Principal | None):
                 if not record.requires_task_invocation_capture or record.session_id is not None:
                     return None
-                linked = await state.session_turns._linked_graph_turn(record.execution_id)
+                linked = await state.session_turns.linked_graph_turn(record.execution_id)
                 if linked is None:
                     return None
                 key, generation = linked
@@ -1278,7 +1255,7 @@ async def _build_local_components(
             backend._resolve_graph_cancel_link = resolve_graph_cancel_link
 
             async def has_graph_execution_link(execution_id: str) -> bool:
-                return await state.session_turns._linked_graph_turn(execution_id) is not None
+                return await state.session_turns.linked_graph_turn(execution_id) is not None
 
             backend._has_graph_execution_link = has_graph_execution_link
 
@@ -1398,26 +1375,22 @@ async def _build_local_components(
         backend.bind_recovery_relaunch_guard(TaskRecoveryGuard(state, input_captures))
         if state.session_turns is not None:
             def graph_wait_proof(record, turns, key, generation, turn, lease):
-                from ..persistence.graph_turns import GraphDeferredWait
-                from ..persistence import SqlStepStore
                 from ._regenerable_turn import _TURN_BYTES
 
-                task_repository, step_store = graph_task_repository(state.task.tasks), run_store.step_store
-                if task_repository is None or type(step_store) is not SqlStepStore:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                return GraphDeferredWait(
-                    turns, key, generation, step_store,
-                    agent_conversation_id(namespace=namespace, tenant_id=tenant_id, execution_id=record.execution_id),
-                    turn["result_json"]["checkpoint_id"], task_repository, lease, _TURN_BYTES,
+                return graph_deferred_wait(
+                    turns, key, generation,
+                    step_store=run_store.step_store, task_repository=state.task.tasks, task_lease=lease,
+                    step_conversation_id=agent_conversation_id(
+                        namespace=namespace, tenant_id=tenant_id, execution_id=record.execution_id,
+                    ),
+                    checkpoint_id=turn["result_json"]["checkpoint_id"], max_bytes=_TURN_BYTES,
                 )
 
             async def queue_deferred_graph(record: ExecutionRecord) -> bool:
-                from ..task import TaskStatus
-
                 if not record.requires_task_invocation_capture or record.session_id is not None:
                     return False
                 turns = state.session_turns
-                link = await turns._linked_graph_turn(record.execution_id)
+                link = await turns.linked_graph_turn(record.execution_id)
                 if link is None:
                     return False
                 key, generation = link
@@ -1439,15 +1412,7 @@ async def _build_local_components(
                         await wake_graph(graph_id, tenant_id)
                     return True
                 proof = graph_wait_proof(record, turns, key, generation, turn, None)
-                node_states = await proof.task_repository.get_node_states(graph_id, (node.node_id,), tenant_id=tenant_id)
-                if len(node_states) != 1 or node_states[0].execution_id != record.execution_id:
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                task = node_states[0]
-                if task.status is not TaskStatus.WAITING:
-                    return True
-                queued = await backend._runtime_commands._mark_canonical_graph_deferred_ready(
-                    record, graph=proof, _queued_task=(graph_id, node.node_id, task.fence),
-                )
+                queued = await backend.queue_parked_graph_turn(record, graph=proof, graph_id=graph_id, node_id=node.node_id)
                 if queued and wake_graph is not None:
                     await wake_graph(graph_id, tenant_id)
                 return True
@@ -1603,7 +1568,8 @@ async def _build_local_components(
         handoff_callback=(lifecycle.handoff if all(state.plan.route(domain).retention is StorageRetentionMode.DURABLE
                     for domain in (PersistenceDomain.EXECUTION, PersistenceDomain.CHECKPOINT)) else None),
         tree_streamer=tree_streamer,
-        metric_control=metric_buffer,
+        metric_control=(MetricsControl.disabled() if metric_buffer is None
+                        else MetricsControl(metric_buffer.status, metric_buffer.flush)),
         binding_resolver=binding_resolver,
         history=history,
         native_turn_read=native_turn_read,

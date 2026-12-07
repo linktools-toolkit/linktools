@@ -13,6 +13,7 @@ from ..core import (
     JsonValue,
     Principal,
     CorrelationData,
+    TERMINAL_TASK_STATUSES,
     TaskStatus,
     canonical_sha256,
     canonical_json_bytes,
@@ -127,12 +128,7 @@ class TaskDependencyState:
     execution_id: "str | None" = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.status not in {
-            TaskStatus.SUCCEEDED,
-            TaskStatus.FAILED,
-            TaskStatus.BLOCKED,
-            TaskStatus.CANCELLED,
-        }:
+        if self.status not in TERMINAL_TASK_STATUSES:
             raise ValueError("task dependency state must be terminal")
         if self.execution_id is not None and (
             self.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}
