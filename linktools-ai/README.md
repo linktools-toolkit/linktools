@@ -6,8 +6,8 @@
 Runtime.open(namespace, storage=..., features=...)
     -> owned Persistence: namespace, tenant and storage
     -> optional Agent features: Agent / Session / Execution / Recovery
-    -> await runtime.tasks.bind(*definitions): TaskEngine
-    -> await runtime.evaluations.bind(engine): Evaluations
+    -> await runtime.tasks.create(*definitions): TaskEngine
+    -> await runtime.evaluations.create(engine): Evaluations
     -> runtime.history: retained readback
 ```
 
@@ -40,8 +40,8 @@ from linktools.ai.evaluation.engine import Evaluations, EvaluationRun
 
 The domain roots expose definitions and value contracts without loading execution
 infrastructure. The `engine` subpackages own execution over borrowed persistence;
-ordinary applications continue using `runtime.tasks.bind` and
-`runtime.evaluations.bind` without an additional context or wrapper.
+ordinary applications continue using `runtime.tasks.create` and
+`runtime.evaluations.create` without an additional context or wrapper.
 
 ## Application capability filtering
 
@@ -222,7 +222,7 @@ boundaries](docs/runtime-capabilities.md#optional-execution-persistence).
 
 See [Task graph authoring](docs/task-graphs.md) for typed JSON results, conditional branches, batch expansion, collection, and submission-time diagnostics.
 
-Use `await runtime.evaluations.bind(engine)` to evaluate Tasks, Agent-backed Tasks, and native TaskGraphs with retained evidence, rule/model/human scorers, rescoring, and paired reports. See the [evaluation guide](docs/evaluation.md) for an offline end-to-end example and the capture, comparison, authorization, and retention contracts.
+Use `await runtime.evaluations.create(engine)` to evaluate Tasks, Agent-backed Tasks, and native TaskGraphs with retained evidence, rule/model/human scorers, rescoring, and paired reports. See the [evaluation guide](docs/evaluation.md) for an offline end-to-end example and the capture, comparison, authorization, and retention contracts.
 
 ## 1. Run a workspace
 
@@ -1474,7 +1474,7 @@ Attachment delivery evidence is available through `runtime.history.attachment_fa
 
 ### Agent-backed Task graphs
 
-Bind Agent-backed Task definitions through `Task.from_agent` and `runtime.tasks.bind`, and put prompt,
+Configure Agent-backed Task definitions through `Task.from_agent` and `runtime.tasks.create`, and put prompt,
 parameters, and Workspace paths in `AgentTaskInput`:
 
 ```python
@@ -1486,7 +1486,7 @@ graph = TaskGraph(
     "draft-1",
     (TaskNode("draft", task=task, input=AgentTaskInput("Say hello.")),),
 )
-engine = await runtime.tasks.bind(task)
+engine = await runtime.tasks.create(task)
 run = await engine.start(graph, idempotency_key="draft-1")
 await run.wait()
 result = await run.result("draft")

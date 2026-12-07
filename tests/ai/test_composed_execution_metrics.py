@@ -52,9 +52,9 @@ async def test_task_only_runtime_settles_graph_and_closes_owned_scopes_with_metr
     ) as persistence, TaskEngine.open(
         target, persistence=persistence, metrics=metrics,
     ) as external, Runtime.open(persistence=persistence, metrics=metrics) as runtime:
-        engine = await runtime.tasks.bind(target, scorer, blocking)
-        evaluations = await runtime.evaluations.bind(engine)
-        external_evaluations = await runtime.evaluations.bind(external)
+        engine = await runtime.tasks.create(target, scorer, blocking)
+        evaluations = await runtime.evaluations.create(engine)
+        external_evaluations = await runtime.evaluations.create(external)
         try:
             dataset = await evaluations.publish_dataset(
                 DatasetSpec(DatasetRef("samples", 1), cases=(
@@ -110,8 +110,8 @@ async def test_settled_evaluation_close_error_survives_task_close_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with Runtime.open("composed-retry", storage=PersistenceStorage.in_memory()) as runtime:
-        engine = await runtime.tasks.bind()
-        evaluations = await runtime.evaluations.bind(engine)
+        engine = await runtime.tasks.create()
+        evaluations = await runtime.evaluations.create(engine)
         close_evaluations = evaluations.close
         cleanup_error = ValueError("evaluation cleanup reported a terminal failure")
 

@@ -114,7 +114,7 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
             return context.prompt
 
         task = Task.from_agent('parallel.worker', runtime.agents.get('worker'), build_input=build_input)
-        run = await (await runtime.tasks.bind(task)).start(TaskGraph('parallel', (
+        run = await (await runtime.tasks.create(task)).start(TaskGraph('parallel', (
             TaskNode('worker', task=task, input=AgentTaskInput('Read three independent pages.')),
         )), principal=principal, idempotency_key='once')
         outcome = await run.wait(timeout_seconds=30)

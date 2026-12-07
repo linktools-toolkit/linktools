@@ -120,7 +120,7 @@ async def test_source_first_rule_admission_survives_deleted_head_before_context(
                     assert record.input_context is None and record.repository_instructions == reference
                     if outcome == "failure":
                         assert record.status is ExecutionStatus.STARTED and record.result is None
-                    engine = await runtime.tasks.bind()
+                    engine = await runtime.tasks.create()
                     for policy in ("captured", "clean"):
                         captured = await engine.inputs.capture_input(execution.execution_id, CaptureInputRequest(
                             principal, "capture-" + policy, context_policy=policy))

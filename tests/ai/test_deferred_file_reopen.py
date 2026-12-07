@@ -98,7 +98,7 @@ async def test_completed_file_return_survives_deferred_reopen(tmp_path: Path, ch
     storage = PersistenceStorage.from_root(tmp_path / 'state')
     async with Runtime.open('deferred-file', features=features(), storage=storage) as runtime:
         task = Task.from_agent('reader', runtime.agents.get('reader'), build_input=build_input)
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         try:
             run = await engine.start(TaskGraph('graph', (TaskNode('reader', task=task, input=AgentTaskInput('fixed')),)),
                                      principal=principal, idempotency_key='fixed')
@@ -122,7 +122,7 @@ async def test_completed_file_return_survives_deferred_reopen(tmp_path: Path, ch
         path.write_text('{}', encoding='utf-8')
     async with Runtime.open('deferred-file', features=features(), storage=storage) as runtime:
         task = Task.from_agent('reader', runtime.agents.get('reader'), build_input=build_input)
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         try:
             await engine.recover_pending(principal=principal)
             await runtime.approvals.decide(execution_id, ApprovalDecisionRequest(

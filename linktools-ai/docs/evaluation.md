@@ -4,7 +4,7 @@ Evaluation runs existing Tasks, Agent-backed Tasks, and native TaskGraphs.
 For standalone use, `Evaluations.open(namespace=..., storage=..., definitions=...)`
 opens and closes its own TaskEngine and storage. `Evaluations.open(engine)`
 borrows an existing engine. To compose with an open Runtime, use
-`await runtime.evaluations.bind(engine)`; Runtime closes the evaluation and
+`await runtime.evaluations.create(engine)`; Runtime closes the evaluation and
 any engine it owns. Dataset, scoring, evidence and report values live in
 `linktools.ai.evaluation`; orchestration lives in `linktools.ai.evaluation.engine`.
 
@@ -484,8 +484,8 @@ agent_judge = Task.from_agent("example.judge", runtime.agents.get("judge"))
 agent_candidate = CandidateSpec("answer", task=agent_target.ref)
 model_scorer = ScorerSpec("judge", agent_judge.ref, (dimension,),
                          rubric={"criterion": "Answer matches the reference"})
-engine = await runtime.tasks.bind(agent_target, agent_judge)
-evaluations = await runtime.evaluations.bind(engine)
+engine = await runtime.tasks.create(agent_target, agent_judge)
+evaluations = await runtime.evaluations.create(engine)
 ...
 ```
 

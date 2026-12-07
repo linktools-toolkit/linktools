@@ -386,7 +386,7 @@ finally:
 # telemetry implements MetricRecorderProvider over an already-open host client.
 async with Runtime.open("app", storage=storage, features=features,
                         metrics=telemetry) as runtime:
-    tasks = await runtime.tasks.bind(*definitions)
+    tasks = await runtime.tasks.create(*definitions)
 ```
 
 The provider contract is `recorder() -> MetricRecorder`, with no arguments.

@@ -37,9 +37,9 @@ async def main():
         reply = await runtime.agents.get().run("hello")
         assert reply.result.status.value == "SUCCEEDED"
         assert task_module not in sys.modules and evaluation_module not in sys.modules
-        engine = await runtime.tasks.bind()
+        engine = await runtime.tasks.create()
         assert task_module in sys.modules and evaluation_module not in sys.modules
-        evaluations = await runtime.evaluations.bind(engine)
+        evaluations = await runtime.evaluations.create(engine)
         assert evaluation_module in sys.modules
     assert evaluations.closed
 

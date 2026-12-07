@@ -123,7 +123,7 @@ async def test_terminal_capture_failure_quiescence_finishes_dependency_hold_rele
             async with Runtime.open("capture-hold-release", storage=storage,
                                     features=model_features(models, _agents())) as runtime:
                 source_group = runtime._state.execution.executions.state_store.storage_group
-                engine = await runtime.tasks.bind(Task.from_agent("capture.agent", runtime.agents.get()))
+                engine = await runtime.tasks.create(Task.from_agent("capture.agent", runtime.agents.get()))
                 capture_state = engine.persistence.task.tasks.state_store
                 original_publish = capture_module.publish_capture_record
                 release_entered, release_allowed = asyncio.Event(), asyncio.Event()

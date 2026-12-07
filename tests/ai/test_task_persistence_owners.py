@@ -160,7 +160,7 @@ async def test_owned_runtime_waits_for_independent_task_borrower() -> None:
 
     runtime = Runtime.open("owned-task", storage=PersistenceStorage.in_memory())
     await runtime.__aenter__()
-    bound = await runtime.tasks.bind()
+    bound = await runtime.tasks.create()
     persistence = bound.persistence
     independent = TaskEngine(persistence=persistence)
     try:

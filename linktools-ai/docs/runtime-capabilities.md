@@ -191,7 +191,7 @@ dataset. Supply it once to Runtime for its bound producers:
 async with Runtime.open("app", storage=storage,
     features=group, metrics=metrics,
 ) as runtime:
-    engine = await runtime.tasks.bind(*tasks)
+    engine = await runtime.tasks.create(*tasks)
     ...
 ```
 

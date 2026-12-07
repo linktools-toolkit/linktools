@@ -32,10 +32,10 @@ async def test_evaluation_borrowers_keep_engine_and_shared_storage_open(
             async with Runtime.open(persistence=persistence) if compose else TaskEngine.open(
                 persistence=persistence,
             ) as scope:
-                engine = await scope.tasks.bind() if compose else scope
+                engine = await scope.tasks.create() if compose else scope
                 async with Evaluations.open(engine) as first:
                     if compose:
-                        second = await scope.evaluations.bind(engine)
+                        second = await scope.evaluations.create(engine)
                         await second.close()
                     else:
                         async with Evaluations.open(engine):
@@ -95,7 +95,7 @@ async def test_standalone_evaluation_runs_and_reopens_without_runtime(
 @pytest.mark.asyncio
 async def test_runtime_close_retries_after_external_evaluation_releases_engine() -> None:
     async with Runtime.open("domains", storage=PersistenceStorage.in_memory()) as runtime:
-        engine = await runtime.tasks.bind()
+        engine = await runtime.tasks.create()
         async with Evaluations.open(engine):
             with pytest.raises(AIError) as caught:
                 await runtime.close()
@@ -126,11 +126,11 @@ async def test_rejected_task_binding_does_not_open_a_metric_recorder() -> None:
     metrics = TrackingMetrics()
     async with Runtime.open("domains", storage=PersistenceStorage.in_memory(), metrics=metrics) as runtime:
         with pytest.raises(AIError) as caught:
-            await runtime.tasks.bind(invalid)
+            await runtime.tasks.create(invalid)
         assert caught.value.code is ErrorCode.REQUEST_FIELD_INVALID
         assert not metrics.recorders
 
-        engine = await runtime.tasks.bind(Task("echo", echo, effect_policy="none"))
+        engine = await runtime.tasks.create(Task("echo", echo, effect_policy="none"))
         assert len(metrics.recorders) == 1
         assert engine.metrics.status().accepting
 

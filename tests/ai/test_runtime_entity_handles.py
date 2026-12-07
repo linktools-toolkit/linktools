@@ -160,7 +160,7 @@ async def test_task_execution_handle_keeps_graph_cancellation(agent_node: bool) 
         task = Task.from_agent("blocked", runtime.agents.get()) if agent_node else Task(
             "blocked", blocked_task, effect_policy="none",
         )
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         graph = await engine.start(TaskGraph("graph", (
             TaskNode("node", task=task, input=AgentTaskInput("wait") if agent_node else {}),
         )), principal=actor, idempotency_key="start")
