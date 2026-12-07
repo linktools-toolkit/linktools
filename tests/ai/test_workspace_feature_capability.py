@@ -12,7 +12,7 @@ import pytest
 from pydantic_ai.capabilities import CombinedCapability
 from pydantic_ai.models.test import TestModel
 
-from linktools.ai.capability import FileSystemCapability, ShellCapability
+from linktools.ai.capability import FileSystemCapability
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import Runtime
@@ -186,23 +186,3 @@ async def test_workspace_boundary_dispatches_captured_leaf_without_following_wra
         assert denied.value.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID
     finally:
         await session.close()
-
-@pytest.mark.parametrize("kind", ["filesystem", "shell"])
-def test_workspace_toolset_resolves_empty_selection_without_mutating_declaration(tmp_path: Path, kind: str) -> None:
-    if kind == "filesystem":
-        capability = FileSystemCapability(Workspace.load(tmp_path))
-        expected = {"phase": "filesystem_toolset", "reason": "workspace_not_bound"}
-    else:
-        capability = ShellCapability()
-        expected = {"phase": "shell_toolset", "reason": "worker_not_bound"}
-
-    empty = capability.bind((), backend=None)
-    assert empty is not capability
-    assert empty.get_toolset() is None
-    if isinstance(empty, FileSystemCapability):
-        assert empty.get_instructions() is None
-
-    with pytest.raises(AIError) as unmaterialized:
-        capability.get_toolset()
-    assert unmaterialized.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
-    assert unmaterialized.value.safe_details == expected

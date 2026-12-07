@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from copy import copy
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, TypeVar, cast
@@ -541,12 +542,13 @@ class FileSystemCapability(BaseCapability[AgentContext[object]]):
     """
 
     id: str | None = "runtime.filesystem"
-    _unmaterialized_toolset_error = ("filesystem_toolset", "workspace_not_bound")
 
     def __init__(self, workspace: Workspace) -> None:
         if not isinstance(workspace, Workspace):
             raise TypeError("workspace must be Workspace")
         self._workspace = workspace
+        self._bound = False
+        self._toolset: AbstractToolset[AgentContext[object]] | None = None
 
     @property
     def workspace(self) -> Workspace:
@@ -584,20 +586,31 @@ class FileSystemCapability(BaseCapability[AgentContext[object]]):
             raise ValueError(f"unknown workspace tools: {tuple(sorted(unknown))}")
         if selected and backend is None:
             raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
-        if not selected:
-            return self._with_run_toolset(None)
-        toolset = _FileSystemToolset(
-            tuple(item.name for item in filesystem_tool_declarations() if item.name in selected),
-            backend, self.workspace.policy, selected_limits, model_binding=model_binding,
-            bounded_previews=bounded_previews,
-        )
-        if wrap_toolset is None:
-            return self._with_run_toolset(workspace_policy_toolset(toolset, self.workspace.policy.tool_permissions))
-        return self._with_run_toolset(wrap_toolset(toolset))
+        bound = copy(self)
+        bound._bound = True
+        bound._toolset = None
+        if selected:
+            toolset = _FileSystemToolset(
+                tuple(item.name for item in filesystem_tool_declarations() if item.name in selected),
+                backend, self.workspace.policy, selected_limits, model_binding=model_binding,
+                bounded_previews=bounded_previews,
+            )
+            policy = self.workspace.policy.tool_permissions
+            if wrap_toolset is not None:
+                bound._toolset = wrap_toolset(toolset)
+            else:
+                bound._toolset = workspace_policy_toolset(toolset, policy)
+        return bound
 
     def get_instructions(self) -> InstructionPart | None:
-        return _WORKSPACE_INSTRUCTIONS if self._run_toolset is not None else None
+        return _WORKSPACE_INSTRUCTIONS if self._bound and self._toolset is not None else None
 
+    def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
+        if not self._bound:
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "filesystem_toolset", "reason": "workspace_not_bound",
+            })
+        return self._toolset
 
 
 def _filesystem_tool_definitions(workspace: Workspace) -> tuple[Tool[Any], ...]:

@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""Shared tool guidance and toolset attachment for native SDK capabilities."""
+"""Shared instructions for SDK capabilities; callers own tool selection."""
 
 from collections.abc import Mapping, Set
-from copy import copy
 from dataclasses import replace
-from typing import Self, TypeVar
+from typing import TypeVar
 
 from pydantic_ai.capabilities import AbstractCapability, AgentInstructions
 from pydantic_ai.messages import InstructionPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext
-from pydantic_ai.toolsets import AbstractToolset
-
-from ..errors import AIError, ErrorCode
 
 from ._tool_prompt import ToolPrompt
 
@@ -23,23 +19,7 @@ _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
 
 
 class BaseCapability(AbstractCapability[_DepsT]):
-    """A native capability that works standalone or in Runtime."""
-
-    _run_toolset: AbstractToolset[_DepsT] | None = None
-    _unmaterialized_toolset_error: tuple[str, str] | None = None
-
-    def _with_run_toolset(self, toolset: AbstractToolset[_DepsT] | None) -> Self:
-        """Attach selected tools without mutating the reusable declaration."""
-        capability = copy(self)
-        capability._run_toolset = toolset
-        capability._unmaterialized_toolset_error = None
-        return capability
-
-    def get_toolset(self) -> AbstractToolset[_DepsT] | None:
-        if self._unmaterialized_toolset_error is not None:
-            phase, reason = self._unmaterialized_toolset_error
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={"phase": phase, "reason": reason})
-        return self._run_toolset
+    """A native capability that can describe its tools on its own or in Runtime."""
 
     def get_tool_usage(self) -> Mapping[str, str]:
         """Return short notes keyed by the exact registered tool ID."""
