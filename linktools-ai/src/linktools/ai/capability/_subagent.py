@@ -44,6 +44,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
         _default_ref: SubagentRef | None = None,
+        _include_directory: bool = True,
         _wrap_toolset: Callable[
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
@@ -67,6 +68,7 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         self._delegate = delegate
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
+        self._include_directory = _include_directory
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -187,19 +189,21 @@ class SubagentCapability(AbstractCapability[AgentContext[object]]):
         return None
 
     def get_instructions(self) -> str | None:
+        parts = self.directory_instructions() if self._include_directory else None
+        return "\n\n".join(parts) if parts else None
+
+    def directory_instructions(self) -> tuple[str, str] | None:
         if not self._refs:
             return None
-        lines = [
-            "The following subagents are available for delegated tasks.",
-            "Use `delegate_task` when a listed subagent is better suited to the task.",
-        ]
+        lines = ["## Available subagents"]
+        usage = "- Subagents: call `delegate_task` with the exact `id`. If unsure, call `list_subagents`."
         if self._default_ref is not None:
-            lines.append("Omit `id` to delegate using this Agent's configuration.")
+            usage += " Omit `id` to delegate using this Agent's configuration."
         lines.extend(
-            f"- {ref.id}: {self._description(ref.id)}"
+            f"- `{ref.id}`: {self._description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
             for ref in self._refs
         )
-        return "\n".join(lines)
+        return "\n".join(lines), usage
 
     async def list_subagents(self) -> "list[dict[str, str]]":
         return [

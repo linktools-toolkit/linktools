@@ -37,7 +37,8 @@ class _InlineLoader:
         return (SkillDefinition(SkillSpec("inline", "INLINE_RULE")),)
 
 
-def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=False, retained=True):
+def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=False, retained=True,
+              subagents=(), tools=()):
     features = RuntimeFeatures("preload-skills", workspace_factory=None,
                                filter=(lambda agent, item: item.kind != "skill") if filtered else None)
     assets = features.capability(AssetCapability(store))
@@ -47,7 +48,7 @@ def _features(store, model, *, preload=("guide",), allowed=("*",), filtered=Fals
         features.capability(TraceCapability())
         features.capability(native_checkpoint())
     features.model("default", _Models(_UsageFunctionModel(model)))
-    features.agent("default", allow_tools=(), allow_subagents=(), allow_skills=allowed, preload_skills=preload)
+    features.agent("default", allow_tools=tools, allow_subagents=subagents, allow_skills=allowed, preload_skills=preload)
     return features
 
 

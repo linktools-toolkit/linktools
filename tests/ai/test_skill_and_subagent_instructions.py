@@ -87,10 +87,11 @@ async def test_skill_catalog_defers_instruction_bodies_until_requested() -> None
     )
     instructions = capability.get_instructions()
     assert instructions is not None
-    assert "Available skills (`id`:" in instructions
+    assert "## Available skills" in instructions
     assert "load_skill" in instructions
     assert "added or edited" not in instructions
-    assert instructions.index("- `a`:") < instructions.index("- `z`:")
+    assert instructions.index("- `a`") < instructions.index("- `z`")
+    assert "Available skill a" not in instructions
     assert "a-content" not in instructions
     assert "z-content" not in instructions
     assert (await capability.load_skill("a"))["instructions"] == "a-content"
@@ -121,6 +122,6 @@ def test_subagent_capability_hook_exposes_delegation_instructions(available: boo
     if available:
         assert instructions is not None
         assert "delegate_task" in instructions
-        assert "- reviewer: Review the proposed changes" in instructions
+        assert "- `reviewer`: Review the proposed changes" in instructions
     else:
         assert instructions is None

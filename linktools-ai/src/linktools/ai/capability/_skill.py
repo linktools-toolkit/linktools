@@ -50,6 +50,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         discover: Callable[[], Awaitable[Sequence[SkillDefinition]]] | None = None,
         mounted_resources: Mapping[str, SkillSourceRef] | None = None,
         preload_skills: Sequence[SkillDefinition] = (),
+        _include_directory: bool = True,
     ) -> None:
         self.id = "linktools.ai.skills"
         if not isinstance(sources, SkillSourceRegistry):
@@ -69,6 +70,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         self._resource_paths = None if resource_paths is None else dict(resource_paths)
         self._mounted_resources = None if mounted_resources is None else dict(mounted_resources)
         self._discover = discover
+        self._include_directory = _include_directory
 
     def get_toolset(self) -> FunctionToolset[AgentContext[object]]:
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
@@ -156,25 +158,31 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
     def get_serialization_name(cls) -> str | None:
         return None
 
-    def get_instructions(self) -> str | Sequence[str | InstructionPart] | None:
+    def directory_instructions(self) -> tuple[str, str] | None:
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
-        lines = [
-            "## Available skills (`id`: description)",
-            "Call `load_skill` directly when the exact Skill ID is known; otherwise use `list_skills`.",
-        ]
-        if self._discover is not None:
-            lines.append("Call `list_skills` to discover current skills, including skills added or edited during this run.")
-        lines.extend(
-            f"- `{item.id}`{' (preloaded)' if item.id in self._preload_skills else ''}: {_skill_description(item.spec)}"
-            for item in sorted({item.id: item for item in self._skills + tuple(self._preload_skills.values())}.values(),
-                               key=lambda item: item.id)
-        )
+        lines = ["## Available skills"]
+        choices = {item.id: item for item in self._skills + tuple(self._preload_skills.values())}
+        for item in sorted(choices.values(), key=lambda item: item.id):
+            label = f"- `{item.id}`"
+            if item.id in self._preload_skills:
+                label += " (preloaded)"
+            if item.spec.description:
+                label += f": {item.spec.description}"
+            lines.append(label)
+        usage = "- Skills: call `load_skill` with the exact `id`. If unsure, call `list_skills`."
+        if self._preload_skills:
+            usage += " Preloaded skills are already active. Load them only to access their resources."
+        return "\n".join(lines), usage
+
+    def get_instructions(self) -> str | Sequence[str | InstructionPart] | None:
+        parts = self.directory_instructions() if self._include_directory else None
+        directory = "\n\n".join(parts) if parts else None
         if not self._preload_skills:
-            return "\n".join(lines)
-        lines.extend(("", "## Preloaded skill instructions", "Already active. Load a preloaded skill only to access its resources."))
-        return ("\n".join(lines), *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
-                             for definition in self._preload_skills.values()))
+            return directory
+        preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
+                        for definition in self._preload_skills.values())
+        return (directory, *preload) if directory is not None else preload
 
     def get_ordering(self) -> CapabilityOrdering | None:
         return CapabilityOrdering(position="innermost") if self._preload_skills else None

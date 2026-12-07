@@ -1383,9 +1383,17 @@ async def _materialize_agent(
     )
     selected_tools = {candidate.id: candidate for candidate in compiled_agent.selected_tools}
     owned_tools: set[str] = set()
+    registered_guidance: list[str] = []
     for candidate in compiled_agent.selected_capabilities:
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
+        config = candidate.contract.get("config")
+        tool_notes = config.get("tool_usage") if isinstance(config, Mapping) else None
+        if isinstance(tool_notes, Mapping) and not candidate.contract["defer_loading"]:
+            for name, note in tool_notes.items():
+                tool = selected_tools.get(name)
+                if tool is not None and not tool.contract.get("defer_loading") and isinstance(note, str) and note.strip():
+                    registered_guidance.append(f"- `{name}`: {note.strip()}")
         if candidate.tool_members is None:
             capabilities.append(bind_run_callbacks(
                 candidate.value, CapabilityRef("capability", candidate.id, candidate.revision), callbacks,
@@ -1407,6 +1415,8 @@ async def _materialize_agent(
                 defer_loading=bool(candidate.contract["defer_loading"]),
             ))
 
+    capability_directory: list[tuple[str, str]] = []
+
     async def current_skills() -> tuple[SkillDefinition, ...]:
         current = compiled_agent if current_agent is None else await current_agent(compiled_agent)
         return current.skill_definitions
@@ -1420,6 +1430,7 @@ async def _materialize_agent(
             resource_paths=scope.skill_resource_paths,
             discover=None if current_agent is None else current_skills,
             preload_skills=scope.preload_skills,
+            _include_directory=False,
             mounted_resources={
                 skill.id: skill.source_ref
                 for skill in initial_skills
@@ -1427,6 +1438,8 @@ async def _materialize_agent(
             },
         )
         capabilities.append(skill_capability)
+        if skill_directory := skill_capability.directory_instructions():
+            capability_directory.append(skill_directory)
 
     if any(tool_class_from_metadata(_bound_tool_metadata(candidate)) != "shell"
            for candidate in compiled_agent.selected_tools if candidate.id in workspace_names) and scope.workspace is None:
@@ -1521,10 +1534,14 @@ async def _materialize_agent(
 
         if delegate is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        capabilities.append(SubagentCapability(
+        subagent_capability = SubagentCapability(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
             _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
-        ))
+            _include_directory=False,
+        )
+        capabilities.append(subagent_capability)
+        if subagent_directory := subagent_capability.directory_instructions():
+            capability_directory.append(subagent_directory)
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
@@ -1699,6 +1716,10 @@ async def _materialize_agent(
     runtime_instructions: list[Any] = []
     if base_instructions:
         runtime_instructions.append(base_instructions)
+    if capability_directory or registered_guidance:
+        sections, usage = zip(*capability_directory, strict=True) if capability_directory else ((), ())
+        guidance = "\n".join((*usage, *registered_guidance))
+        runtime_instructions.append("\n\n".join((*sections, "## How to call\n" + guidance)))
     agent = PydanticAgent(
         model,
         name=compiled_agent.spec.id,

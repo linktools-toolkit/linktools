@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai import Agent, RetryModelRequest
-from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
+from pydantic_ai.capabilities import AbstractCapability, Capability, CapabilityOrdering
 from pydantic_ai.capabilities.abstract import WrapModelRequestHandler
 from pydantic_ai.messages import InstructionPart, ModelRequest, ModelResponse, TextPart
 from pydantic_ai.models import ModelRequestContext
@@ -194,7 +194,8 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     expected = "\n\n".join(f"[Begin preload skill: {group}/guide]\n\n{body}\n\n[End preload skill: {group}/guide]" for group in ("a", "b"))
     prefix, = delivered
     assert prefix.endswith(expected)
-    assert prefix.index("## Available skills") < prefix.index("## Preloaded skill instructions")
+    assert prefix.index("## Available skills") < prefix.index("[Begin preload skill: a/guide]")
+    assert "Preloaded skills are already active." in prefix
 
 
 @pytest.mark.asyncio
@@ -288,3 +289,61 @@ async def test_direct_result_with_preloaded_skill_does_not_claim_delivery(tmp_pa
                 assert provider_calls == []
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path: Path):
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "FIRST_PRELOAD"))
+    await store.put(AssetKey("skill", "second/SKILL.md"), _declaration("second", "SECOND_PRELOAD"))
+    await store.put(AssetKey("skill", "optional/SKILL.md"), _declaration("optional", "NOT_PRELOADED"))
+    delivered = []
+
+    async def provider(messages, info):
+        delivered.extend(info.model_request_parameters.instruction_parts or ())
+        tools = {tool.name: tool for tool in info.function_tools}
+        assert {"list_skills", "load_skill", "list_subagents", "delegate_task", "example_lookup"} <= tools.keys()
+        assert tools["example_lookup"].description == "Look up an example."
+        return ModelResponse(parts=[TextPart("done")])
+
+    def example_lookup(_ctx) -> str:
+        """Look up an example."""
+        return "example"
+
+    features = _features(store, provider, preload=("guide", "second"), subagents=("reviewer",),
+                         tools=("example_lookup",))
+    features.tool(example_lookup)
+    features.capability(
+        Capability(id="example-guidance"), scope="agent",
+        config={"tool_usage": {"example_lookup": "Use after selecting an example.",
+                               "not_admitted": "Do not expose this note."}},
+    )
+    features.agent("reviewer", allow_tools=(), allow_skills=(), allow_subagents=(), allow_capabilities=(), description="Review the evidence.")
+    try:
+        async with Persistence.open("combined-directory", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as persistence:
+            async with Runtime.open(persistence=persistence, features=features) as runtime:
+                execution = await runtime.agents.get().start("go")
+                result = (await execution.wait(timeout_seconds=15)).result
+                assert result.status is ExecutionStatus.SUCCEEDED, result
+    finally:
+        await store.close()
+
+    directory, = [part for part in delivered if "## Available skills" in part.content or
+                  "## Available subagents" in part.content]
+    assert "## Available skills" in directory.content and "## Available subagents" in directory.content
+    assert "- `reviewer`: Review the evidence." in directory.content
+    entries, guidance = directory.content.split("## How to call\n")
+    for name in ("list_skills", "load_skill", "list_subagents", "delegate_task"):
+        assert f"`{name}`" not in entries and f"`{name}`" in guidance
+    assert "- `example_lookup`: Use after selecting an example." in guidance
+    assert "example_lookup" not in entries and "not_admitted" not in directory.content
+    assert "- `guide` (preloaded)" in directory.content and "- `optional`" in directory.content
+    assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
+    assert all("NOT_PRELOADED" not in part.content for part in delivered)
+    preloads = {part.content.splitlines()[0]: part for part in delivered
+                if (part.name or "").startswith("preload-skill-")}
+    assert set(preloads) == {"[Begin preload skill: guide]", "[Begin preload skill: second]"}
+    assert preloads["[Begin preload skill: guide]"].content.endswith("[End preload skill: guide]")
+    assert preloads["[Begin preload skill: second]"].content.endswith("[End preload skill: second]")

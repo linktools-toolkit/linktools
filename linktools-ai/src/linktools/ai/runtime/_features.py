@@ -295,7 +295,9 @@ class RuntimeFeatures(Generic[AppT]):
         policy, outside durable Agent bindings. They must not defer loading.
         For agent-scoped SDK Capability declarations on checkpointed Sessions,
         tools lists registered tool revisions. Change the capability revision
-        when membership changes.
+        when membership changes. Eager Agent capabilities can supply short
+        notes as `config["tool_usage"] = {tool_name: note}`. Notes for selected
+        eager tools join built-in tool guidance without changing tool schemas.
         """
         if not isinstance(capability, AbstractCapability):
             raise TypeError("capability must be an AbstractCapability")
