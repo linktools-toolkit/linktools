@@ -442,7 +442,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
 
 def _preload_model_text(definition: SkillDefinition) -> str:
     body = SkillSpecCodec().instruction_text(definition.spec)
-    return f"[Begin skill: {definition.id}]\n\n{body}\n\n[End skill: {definition.id}]"
+    return f"[Begin preload skill: {definition.id}]\n\n{body}\n\n[End preload skill: {definition.id}]"
 
 
 def _preload_part_name(skill_id: str) -> str:

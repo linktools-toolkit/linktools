@@ -459,8 +459,8 @@ async def test_model_uses_qualified_skill_ids_instead_of_shared_authoring_name(t
     await store.put(AssetKey("skill", "right/guide/SKILL.md"), right)
 
     async def provider(messages, info):
-        assert "[Begin skill: left/guide]\n\nUse the left-hand procedure.\n\n[End skill: left/guide]" in info.instructions
-        assert "[Begin skill: right/guide]" not in info.instructions
+        assert "[Begin preload skill: left/guide]\n\nUse the left-hand procedure.\n\n[End preload skill: left/guide]" in info.instructions
+        assert "[Begin preload skill: right/guide]" not in info.instructions
         assert "name: guide" not in info.instructions
         returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
         if not returns:

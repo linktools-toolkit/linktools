@@ -142,7 +142,7 @@ async def test_standalone_preload_wrapper_validates_nonstream_request_before_pro
 
     from pydantic_ai.models import ModelRequestParameters
     model = skill.get_wrapper_model(_UsageFunctionModel(provider))
-    message = ModelRequest.user_text_prompt("go", instructions="[Begin skill: guide]\n\nPINNED_RULE\n\n[End skill: guide]")
+    message = ModelRequest.user_text_prompt("go", instructions="[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]")
     with pytest.raises(AIError) as removed:
         await model.request([message], None, ModelRequestParameters(instruction_parts=[]))
     assert removed.value.code is ErrorCode.BINDING_CONFLICT
@@ -188,7 +188,7 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     assert [receipt.skill.id for receipt in receipts] == ["a/guide", "b/guide"]
     assert len({receipt.content_digest for receipt in receipts}) == 2
 
-    expected = "\n\n".join(f"[Begin skill: {group}/guide]\n\n{body}\n\n[End skill: {group}/guide]" for group in ("a", "b"))
+    expected = "\n\n".join(f"[Begin preload skill: {group}/guide]\n\n{body}\n\n[End preload skill: {group}/guide]" for group in ("a", "b"))
     prefix, = delivered
     assert prefix.endswith(expected)
     assert prefix.index("## Available skills") < prefix.index("## Preloaded skill instructions")
@@ -232,7 +232,7 @@ async def test_quoted_complete_skill_block_does_not_create_preload_receipt(resum
         sent.append(info.instructions)
         return ModelResponse(parts=[TextPart("done")])
 
-    quote = "Documentation example, not an active Skill:\n\n[Begin skill: guide]\n\nPINNED_RULE\n\n[End skill: guide]"
+    quote = "Documentation example, not an active Skill:\n\n[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]"
     request = ModelRequest.user_text_prompt("go", instructions=quote)
     messages = [request]
     parts = None
