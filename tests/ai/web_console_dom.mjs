@@ -547,7 +547,7 @@ if(process.argv[3]==='session-published-turn') {
   assert.equal(thoughtCards()[0],liveThought);
   assert.equal(liveThought.open,true);
   assert.ok(liveThought.className.split(' ').includes('process-running'),'an interleaved part does not complete the first one');
-  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,elapsed_ms:15});
+  emitTurn({type:'thinking_completed',...live,attempt:2,part_index:0,duration_ms:15});
   assert.equal(liveThought.className.split(' ').includes('process-running'),false);
   assert.equal(liveThought.elapsedNode.textContent,'15 ms');
   emitTurn({type:'delta',...live,attempt:2,delta_kind:'text',part_index:2,text:'**Native preview'});
@@ -1417,7 +1417,7 @@ if(process.argv[3]==='tools') {
   let paintQueued=false;globalThis.requestAnimationFrame=()=>{paintQueued=true;return -1;};
   globalThis.cancelAnimationFrame=id=>{if(id!==-1)cancel(id);};
   delta('thinking','1.4.1.1',{text:' span'},'final-thinking-tail');
-  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0,thinking_elapsed_ms:999});
+  event('ASSISTANT_PART_COMPLETED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,part_index:1,duration_ms:0});
   event('MODEL_ATTEMPT_FINISHED',{agent_run_seq:1,model_request_seq:4,stream_attempt_seq:1,status:'SUCCEEDED'});
   await until('last thinking timing is queued',()=>paintQueued);
   assert.doesNotMatch(previousLive.textContent,/Final thinking span/);

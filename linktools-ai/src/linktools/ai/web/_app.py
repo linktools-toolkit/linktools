@@ -195,11 +195,9 @@ def _chat_frame(item: ExecutionTreeEvent) -> _ExecutionFrame | None:
         return None
     source = event.payload
     if event.event_type == "ASSISTANT_PART_COMPLETED":
-        elapsed = source.get("duration_ms", source.get("thinking_elapsed_ms"))
+        elapsed = source.get("duration_ms")
         if source.get("part_type") != "thinking" or type(elapsed) is not int or elapsed < 0:
             return None
-        if "duration_ms" not in source:
-            source = {**source, "duration_ms": elapsed}
     kind = _CHAT_DELTA_EVENTS.get(event.event_type)
     if kind:
         text = source.get("text")
