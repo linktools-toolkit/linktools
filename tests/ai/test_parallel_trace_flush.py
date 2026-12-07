@@ -3,13 +3,13 @@
 """Public-API reproduction of parallel tool results crossing a Trace flush."""
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from linktools.ai.capability import AgentContext, TraceCapability
-from linktools.ai.core import CommitPolicy, Principal, TaskStatus
+from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability
+from linktools.ai.core import CommitPolicy, Principal, TaskStatus, canonical_sha256
 from linktools.ai.inputs import AgentTaskInput
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -48,12 +48,14 @@ class LatencyBuffer(InMemoryCacheBackend):
 
 class FlushBeforeTools(AbstractCapability):
     def __init__(self, first_ready: asyncio.Event, first_returned: asyncio.Event,
-                 third_ready: asyncio.Event, second_started: asyncio.Event) -> None:
+                 third_ready: asyncio.Event, second_started: asyncio.Event,
+                 assert_visible: Callable[[ToolCallIdentity, int, str], Awaitable[None]]) -> None:
         self.first_ready, self.first_returned = first_ready, first_returned
         self.third_ready, self.second_started = third_ready, second_started
+        self.assert_visible = assert_visible
 
     async def before_tool_execute(
-        self, ctx: "RunContext[None]", *, call: "ToolCallPart",
+        self, ctx: "RunContext[AgentContext[None]]", *, call: "ToolCallPart",
         tool_def: "ToolDefinition", args: "ValidatedToolArgs",
     ) -> "ValidatedToolArgs":
         if tool_def.name != 'read_synthetic':
@@ -64,7 +66,9 @@ class FlushBeforeTools(AbstractCapability):
             self.second_started.set()
         elif args['label'] == 'third':
             await asyncio.wait_for(self.first_ready.wait(), 10)
+        identity = ToolCallIdentity.from_context(ctx)
         await TraceCapability.for_context(ctx).flush()
+        await self.assert_visible(identity, ctx.run_step, canonical_sha256(call.args_as_dict()))
         if args['label'] == 'first':
             self.first_ready.set()
         if args['label'] == 'third':
@@ -97,6 +101,22 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
         calls.append(label)
         return {'label': label, 'text': 'Synthetic page'}
 
+    async def assert_visible(identity: ToolCallIdentity, step_index: int, arguments_digest: str) -> None:
+        assert identity.agent_run_seq is not None
+        assert identity.model_request_seq is not None
+        page = await runtime.executions.history(
+            identity.execution_id, principal=identity.principal,
+            agent_run_seq=identity.agent_run_seq, model_request_seq=identity.model_request_seq,
+            step_index=step_index, tool_call_id=identity.tool_call_id, include_content=True,
+        )
+        matched = [
+            row for row in page.items
+            if row.execution_id == identity.execution_id and row.item_kind == 'tool_call'
+            and row.tool_name == identity.tool_name and row.status in {None, 'STARTED'}
+        ]
+        assert len(matched) == 1
+        assert canonical_sha256(matched[0].content) == arguments_digest
+
     features = RuntimeFeatures('parallel-trace-flush', defaults={"execution": {"retain_history": True}})
     features.model('offline', ModelBinding(stream))
     features.agent('worker', model='offline', allow_tools=('read_synthetic',))
@@ -105,7 +125,10 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
     features.capability(TraceCapability(commit=CommitPolicy.batch(
         buffer=LatencyBuffer(max_bytes=2**22), batch_size=128, flush_interval=3)
         if buffered else CommitPolicy.sync()))
-    features.capability(FlushBeforeTools(first_ready, first_returned, third_ready, second_started), id='public-flush-hook')
+    features.capability(
+        FlushBeforeTools(first_ready, first_returned, third_ready, second_started, assert_visible),
+        id='public-flush-hook',
+    )
     async with Runtime.open('parallel-trace-flush', features=features,
             storage=PersistenceStorage.from_root(tmp_path / 'runtime')) as runtime:
         principal = Principal('analyst', runtime.tenant_id)
