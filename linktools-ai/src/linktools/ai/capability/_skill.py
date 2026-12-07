@@ -213,7 +213,7 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
         if not self._skills and not self._preload_skills and self._discover is None:
             return None
         lines = [
-            "Available skills (`id`: description):",
+            "## Available skills (`id`: description)",
             "Call `load_skill` directly when the exact Skill ID is known; otherwise use `list_skills`.",
         ]
         if self._discover is not None:
@@ -223,10 +223,10 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
             for item in sorted({item.id: item for item in self._skills + tuple(self._preload_skills.values())}.values(),
                                key=lambda item: item.id)
         )
-        directory = "\n".join(lines)
         if not self._preload_skills:
-            return directory
-        return (directory, *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
+            return "\n".join(lines)
+        lines.extend(("", "## Preloaded skill instructions", "Already active. Load a preloaded skill only to access its resources."))
+        return ("\n".join(lines), *(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
                              for definition in self._preload_skills.values()))
 
     def get_ordering(self) -> CapabilityOrdering | None:
@@ -441,7 +441,8 @@ class SkillCapability(AbstractCapability[AgentContext[object]]):
 
 
 def _preload_model_text(definition: SkillDefinition) -> str:
-    return f"Skill ID: `{definition.id}`\n\n{SkillSpecCodec().instruction_text(definition.spec)}".strip()
+    body = SkillSpecCodec().instruction_text(definition.spec)
+    return f"[Begin skill: {definition.id}]\n\n{body}\n\n[End skill: {definition.id}]"
 
 
 def _preload_part_name(skill_id: str) -> str:

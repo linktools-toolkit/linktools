@@ -142,7 +142,7 @@ async def test_standalone_preload_wrapper_validates_nonstream_request_before_pro
 
     from pydantic_ai.models import ModelRequestParameters
     model = skill.get_wrapper_model(_UsageFunctionModel(provider))
-    message = ModelRequest.user_text_prompt("go", instructions="Skill ID: `guide`\n\nPINNED_RULE")
+    message = ModelRequest.user_text_prompt("go", instructions="[Begin skill: guide]\n\nPINNED_RULE\n\n[End skill: guide]")
     with pytest.raises(AIError) as removed:
         await model.request([message], None, ModelRequestParameters(instruction_parts=[]))
     assert removed.value.code is ErrorCode.BINDING_CONFLICT
@@ -158,7 +158,8 @@ async def test_standalone_preload_wrapper_validates_nonstream_request_before_pro
 async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool):
     from pydantic_ai.models import ModelRequestParameters
 
-    definitions = tuple(SkillDefinition(SkillSpec(f"{group}/guide", "SAME_RULE")) for group in ("a", "b"))
+    body = "# Rules\nSAME_RULE\n## Examples\nNested heading."
+    definitions = tuple(SkillDefinition(SkillSpec(f"{group}/guide", body)) for group in ("a", "b"))
     skill = SkillCapability((), SkillSourceRegistry(), preload_skills=definitions)
     delivered = []
 
@@ -167,12 +168,12 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
         return ModelResponse(parts=[TextPart("done")])
 
     model = skill.get_wrapper_model(_UsageFunctionModel(provider))
-    request = ModelRequest.user_text_prompt("go", instructions="SAME_RULE")
+    request = ModelRequest.user_text_prompt("go", instructions=body)
     messages = [request]
     parts = None
     if resumed:
         messages.append(ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume"))
-        parts = [InstructionPart(content="SAME_RULE")]
+        parts = [InstructionPart(content=body)]
     with pytest.raises(AIError) as error:
         await model.request(messages, None, ModelRequestParameters(instruction_parts=parts))
     assert error.value.code is ErrorCode.BINDING_CONFLICT
@@ -186,6 +187,11 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     receipts = [SkillReadReceipt.from_payload(item) for item in original.metadata[PRELOAD_SKILL_READS_METADATA_KEY]]
     assert [receipt.skill.id for receipt in receipts] == ["a/guide", "b/guide"]
     assert len({receipt.content_digest for receipt in receipts}) == 2
+
+    expected = "\n\n".join(f"[Begin skill: {group}/guide]\n\n{body}\n\n[End skill: {group}/guide]" for group in ("a", "b"))
+    prefix, = delivered
+    assert prefix.endswith(expected)
+    assert prefix.index("## Available skills") < prefix.index("## Preloaded skill instructions")
 
 
 @pytest.mark.asyncio
@@ -226,7 +232,7 @@ async def test_quoted_complete_skill_block_does_not_create_preload_receipt(resum
         sent.append(info.instructions)
         return ModelResponse(parts=[TextPart("done")])
 
-    quote = "Documentation example, not an active Skill:\n\nSkill ID: `guide`\n\nPINNED_RULE"
+    quote = "Documentation example, not an active Skill:\n\n[Begin skill: guide]\n\nPINNED_RULE\n\n[End skill: guide]"
     request = ModelRequest.user_text_prompt("go", instructions=quote)
     messages = [request]
     parts = None
