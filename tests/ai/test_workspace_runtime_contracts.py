@@ -21,12 +21,15 @@ from linktools.ai.runtime import RuntimeFeatures
 
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage
-from linktools.ai.core import ExecutionContext, TenantAuthorizationPolicy
+from linktools.ai.core import ExecutionContext, Principal, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.capability import MemoryCapability
+from linktools.ai.capability import AgentContext, MemoryCapability
 from linktools.ai.memory import PersistentMemoryStore
 from linktools.ai.storage import StorageOverlay
 from linktools.ai.workspace import Workspace
+from pydantic_ai import Agent
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai_harness.memory import Memory
 
 
@@ -72,20 +75,41 @@ async def test_memory_capability_is_harness_owned_over_runtime_storage() -> None
             execution_id="execution",
             memory_scope="workspace",
         )
-        capability = MemoryCapability().bind(
+        capability = MemoryCapability().for_tools(
             (
                 "delete_memory",
                 "read_memory",
                 "search_memory",
                 "write_memory",
             ),
-            store=store,
         )
 
         assert isinstance(capability, Memory)
         assert capability.id == "linktools.ai.memory"
         assert capability.inject_memory is False
-        assert capability.store is not store
+        def respond(messages, info):
+            assert "write_memory" in {tool.name for tool in info.function_tools}
+            if len(messages) == 1:
+                return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "remember via harness"})])
+            return ModelResponse(parts=[TextPart("done")])
+
+        agent = Agent(FunctionModel(respond), capabilities=[capability])
+        await agent.run(
+            "Save a note.",
+            deps=AgentContext(
+                app=None,
+                principal=Principal("tester", "tenant", "service"),
+                namespace="memory-capability",
+                session_id=None,
+                execution_id="execution",
+                session_metadata={},
+                memory_scope="workspace",
+                memory_store=store,
+            ),
+        )
+        saved = await store.read("memory/MEMORY.md", max_chars=100)
+        assert saved is not None
+        assert saved.content.strip() == "remember via harness"
     finally:
         await state.close()
 
