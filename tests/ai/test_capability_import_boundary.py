@@ -11,7 +11,15 @@ def test_lightweight_tool_contracts_do_not_import_capability_implementations() -
 import sys
 from linktools.ai import AgentContext as RootContext
 from linktools.ai.capability import AgentContext, ToolCallRetry, ToolPrompt, ToolUsage, tool_metadata
-assert ToolPrompt().render() is None
+class Notes:
+    def get_tool_usage(self):
+        return {"read_evidence": "Use the returned ID."}
+
+prompt = ToolPrompt()
+assert prompt.render() is None
+notes = Notes()
+assert prompt.bind(notes, available={"read_evidence"}) is notes
+assert prompt.render() == "## How to call\\n- `read_evidence`: Use the returned ID."
 assert ToolUsage is not None
 assert AgentContext is RootContext
 assert str(ToolCallRetry("try again")) == "try again"

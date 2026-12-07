@@ -1,7 +1,11 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """Shared instructions for SDK capabilities; callers own tool selection."""
 
-from collections.abc import Mapping
-from typing import TypeVar
+from collections.abc import Mapping, Set
+from copy import copy
+from typing import Self, TypeVar
 
 from pydantic_ai.capabilities import AbstractCapability, AgentInstructions
 
@@ -22,6 +26,17 @@ class BaseCapability(AbstractCapability[_DepsT]):
     def _tool_directory(self) -> tuple[str, str] | None:
         """Return the available directory and its usage note when this capability has one."""
         return None
+
+    def bind_tool_prompt(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> Self:
+        """Contribute to a shared prompt without changing this reusable capability."""
+        directory = self._tool_directory()
+        usage = self.get_tool_usage()
+        if directory is None and not usage:
+            return self
+        prompt.add_tool_usage(usage, available=available, directory=directory)
+        bound = copy(self)
+        bound._tool_prompt_collected = True
+        return bound
 
     def get_instructions(self) -> AgentInstructions[_DepsT]:
         if self._tool_prompt_collected:

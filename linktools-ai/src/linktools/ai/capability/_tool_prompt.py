@@ -1,9 +1,13 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """Combine tool directories and usage notes before an Agent's prompt is built."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping, Sequence, Set
-from copy import copy
 from dataclasses import dataclass, field
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import Protocol, Self, TypeVar, runtime_checkable
 
 _CapabilityT = TypeVar("_CapabilityT")
 
@@ -15,6 +19,11 @@ class ToolUsage(Protocol):
     def get_tool_usage(self) -> Mapping[str, str]:
         """Return `tool_id -> usage note`, without restating tool schemas."""
         ...
+
+
+@runtime_checkable
+class _BindableToolPrompt(Protocol):
+    def bind_tool_prompt(self, prompt: ToolPrompt, *, available: Set[str] | None = None) -> Self: ...
 
 
 @dataclass(slots=True)
@@ -43,21 +52,10 @@ class ToolPrompt:
 
     def bind(self, capability: _CapabilityT, *, available: Set[str] | None = None) -> _CapabilityT:
         """Collect one capability's guidance; no selection means no filter."""
-        if not isinstance(capability, ToolUsage):
-            return capability
-        # Keep plain prompt rendering independent of the native capability stack.
-        from ._base import BaseCapability
-
-        usage = capability.get_tool_usage()
-        if isinstance(capability, BaseCapability):
-            directory = capability._tool_directory()
-            if directory is not None or usage:
-                self.add_tool_usage(usage, available=available, directory=directory)
-                bound = copy(capability)
-                bound._tool_prompt_collected = True
-                return bound
-        elif usage:
-            self.add_tool_usage(usage, available=available)
+        if isinstance(capability, _BindableToolPrompt):
+            return capability.bind_tool_prompt(self, available=available)
+        if isinstance(capability, ToolUsage):
+            self.add_tool_usage(capability.get_tool_usage(), available=available)
         return capability
 
     def compose(self, capabilities: Sequence[_CapabilityT]) -> list[_CapabilityT]:

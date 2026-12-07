@@ -1,3 +1,6 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
 """Native capabilities share tool guidance without an inheritance-order contract."""
 
 import pytest
@@ -83,7 +86,6 @@ async def test_built_in_capability_directories_share_a_prompt_but_not_preload_bo
     assert "Available skills" in guide and "Available subagents" in guide and "GUIDE BODY" not in guide
     preload, = [part.content for part in seen if part.content.startswith("[Begin preload skill: guide]")]
     assert preload.endswith("[End preload skill: guide]") and "GUIDE BODY" in preload
-
 
 
 def test_exported_capabilities_share_base_without_copying_lifecycle_owners():
