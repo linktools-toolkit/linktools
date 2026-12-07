@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai import Agent, RetryModelRequest
-from pydantic_ai.capabilities import AbstractCapability, Capability, CapabilityOrdering
+from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering
 from pydantic_ai.capabilities.abstract import WrapModelRequestHandler
 from pydantic_ai.messages import InstructionPart, ModelRequest, ModelResponse, TextPart
 from pydantic_ai.models import ModelRequestContext
@@ -292,7 +292,8 @@ async def test_direct_result_with_preloaded_skill_does_not_claim_delivery(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path: Path):
+@pytest.mark.parametrize("deferred", [False, True])
+async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path: Path, deferred: bool):
     backend = InMemoryAssetBackend()
     store = AssetStore(StorageOverlay(backend, writer=backend))
     await store.initialize()
@@ -312,14 +313,18 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
         """Look up an example."""
         return "example"
 
+    class ExampleCapability(AbstractCapability[object]):
+        id = "example-guidance"
+        defer_loading = deferred
+
+        def get_tool_usage(self) -> dict[str, str]:
+            return {"example_lookup": "Use after selecting an example.",
+                    "not_admitted": "Do not expose this note."}
+
     features = _features(store, provider, preload=("guide", "second"), subagents=("reviewer",),
                          tools=("example_lookup",))
     features.tool(example_lookup)
-    features.capability(
-        Capability(id="example-guidance"), scope="agent",
-        config={"tool_usage": {"example_lookup": "Use after selecting an example.",
-                               "not_admitted": "Do not expose this note."}},
-    )
+    features.capability(ExampleCapability(), scope="agent")
     features.agent("reviewer", allow_tools=(), allow_skills=(), allow_subagents=(), allow_capabilities=(), description="Review the evidence.")
     try:
         async with Persistence.open("combined-directory", storage=PersistenceStorage.sqlite(tmp_path / "runtime.db")) as persistence:
@@ -337,7 +342,7 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     entries, guidance = directory.content.split("## How to call\n")
     for name in ("list_skills", "load_skill", "list_subagents", "delegate_task"):
         assert f"`{name}`" not in entries and f"`{name}`" in guidance
-    assert "- `example_lookup`: Use after selecting an example." in guidance
+    assert ("- `example_lookup`: Use after selecting an example." in guidance) is not deferred
     assert "example_lookup" not in entries and "not_admitted" not in directory.content
     assert "- `guide` (preloaded)" in directory.content and "- `optional`" in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content

@@ -74,6 +74,26 @@ existing owners and the boundary to retain, rather than prescribing file moves.
 | Compaction / repository instructions | Current rules and explicit compaction policy feed execution | Context projection and model-request hooks remain separate from provider identity and raw history | Execution owns requests, usage, budgets and retained history; Asset owns source rules | Clarify capability projection separately from authoritative model facts; no observation-layer dependency on an SDK producer |
 | Metrics / Evaluation / Task | Metrics is independently usable; Evaluation declares Task targets; Task owns DAG declarations | Evaluation reuses Task; an Agent node calls the original Agent producer | Each producer owns its recorder; Task owns scheduling/graph recovery; Persistence owns shared transactions | Optional metrics cannot change execution truth; ordinary Task and Evaluation must not activate an Agent producer |
 
+## Capability-owned tool guidance
+
+An agent-scoped capability may implement `get_tool_usage()` (the public
+`ToolUsage` protocol) alongside its tools. Return a mapping from registered
+tool IDs to short usage notes. Register the capability normally: there is no
+prompt argument or Feature configuration key for notes.
+
+```python
+class EvidenceCapability(AbstractCapability):
+    id = "evidence"
+
+    def get_tool_usage(self) -> dict[str, str]:
+        return {"read_evidence": "Use the exact evidence ID from the evidence list."}
+```
+
+Runtime includes notes from eager capabilities only for selected, immediately
+available tools. Notes are assembled with Skill and Subagent guidance, separate from preloaded
+Skill bodies, and do not change the tool schema. Keep parameter and result
+contracts in tool definitions.
+
 ## Tool identity borrows a run-local association
 
 The execution recorder associates accepted tool calls with model request

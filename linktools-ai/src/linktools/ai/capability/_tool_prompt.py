@@ -1,12 +1,21 @@
 """Combine tool directories and usage notes before an Agent's prompt is built."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Self, TypeVar, runtime_checkable
 
 from pydantic_ai.capabilities import AbstractCapability
 
 _CapabilityT = TypeVar("_CapabilityT", bound=AbstractCapability[Any])
+
+
+@runtime_checkable
+class ToolUsage(Protocol):
+    """Optional capability method for usage notes on its registered tools."""
+
+    def get_tool_usage(self) -> Mapping[str, str]:
+        """Return `tool_id -> usage note`, without restating tool schemas."""
+        ...
 
 
 @runtime_checkable
@@ -41,4 +50,4 @@ class ToolPrompt:
         return "\n\n".join(parts) if parts else None
 
 
-__all__ = ["ToolPrompt"]
+__all__ = ["ToolPrompt", "ToolUsage"]
