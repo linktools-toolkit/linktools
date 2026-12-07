@@ -193,8 +193,8 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
 
     expected = "\n\n".join(
         f"[Begin preload skill: {group}/guide]\n\n"
-        f'If you need a resource mentioned here, call `load_skill(id="{group}/guide")` to list resources, '
-        f"or pass its exact `path` if known.\n\n{body}\n\n[End preload skill: {group}/guide]"
+        f'Resources, if needed: `load_skill(id="{group}/guide")` (optional `path`).\n\n'
+        f"{body}\n\n[End preload skill: {group}/guide]"
         for group in ("a", "b")
     )
     prefix, = delivered
@@ -398,7 +398,7 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     assert "- `optional`: optional guide" in skill_lines
     assert "(preloaded" not in directory.content and "has resources:" not in directory.content
     assert "FIRST_PRELOAD" not in directory.content and "SECOND_PRELOAD" not in directory.content
-    assert "If you need a resource mentioned here" not in directory.content
+    assert "Resources, if needed:" not in directory.content
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
     preloads = {part.content.splitlines()[0]: part for part in delivered
                 if (part.name or "").startswith("preload-skill-")}

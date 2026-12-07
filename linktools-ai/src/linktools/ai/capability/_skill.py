@@ -412,10 +412,7 @@ def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool = Tr
     hint = ""
     if resource_hint:
         skill_id = json.dumps(definition.id, ensure_ascii=False)
-        hint = (
-            f"If you need a resource mentioned here, call `load_skill(id={skill_id})` to list resources, "
-            "or pass its exact `path` if known.\n\n"
-        )
+        hint = f"Resources, if needed: `load_skill(id={skill_id})` (optional `path`).\n\n"
     return f"[Begin preload skill: {definition.id}]\n\n{hint}{body}\n\n[End preload skill: {definition.id}]"
 
 
