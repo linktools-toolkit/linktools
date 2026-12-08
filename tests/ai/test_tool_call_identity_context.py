@@ -65,7 +65,7 @@ def test_identity_without_trace_keeps_admitted_fields_and_no_invented_sequence()
     assert failure.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
     with pytest.raises(FrozenInstanceError):
         identity.tool_call_id = "changed"
-    assert deps.tool_call is None and deps.trace is None
+    assert deps.tool_call is None
 
 
 def test_native_trace_requires_run_service_for_registered_capability() -> None:
@@ -79,11 +79,30 @@ def test_native_trace_requires_run_service_for_registered_capability() -> None:
         CustomTrace.for_context(ctx)
     assert failure.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
 
-    trace = TraceRun(declaration.commit, AbstractCapability())
+    trace = TraceRun(declaration.commit, AbstractCapability(), _declaration_type=CustomTrace)
     services = deps.services.with_service(TRACE_RUNS, {declaration.id: trace})
     ctx = replace(ctx, deps=replace(deps, services=services))
     assert CustomTrace.for_context(ctx) is trace
-    assert ctx.deps.trace is None
+    with pytest.raises(AIError) as absent:
+        CustomTrace.for_context(ctx.deps)
+    assert absent.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+
+
+def test_trace_run_cannot_be_resolved_as_another_declaration_with_same_id() -> None:
+    class OtherTrace(TraceCapability):
+        id = TraceCapability.id
+
+    declaration = TraceCapability()
+    trace = TraceRun(declaration.commit, AbstractCapability())
+    deps = _deps()
+    deps = replace(deps, services=deps.services.with_service(TRACE_RUNS, {declaration.id: trace}))
+    native = _native(deps)
+    ordinary = replace(deps, tool_call=ToolCallIdentity.from_context(native))
+
+    for ctx in (native, ordinary):
+        with pytest.raises(AIError) as failure:
+            OtherTrace.for_context(ctx)
+        assert failure.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
 
 
 @pytest.mark.parametrize("field", ["run_id", "tool_call_id", "tool_name"])
@@ -119,21 +138,25 @@ async def test_parallel_native_calls_keep_their_own_identity() -> None:
         1: "call-1", 2: "call-2",
     }
     assert {identity.agent_run_id for identity in identities.values()} == {"parallel-run"}
-    assert deps.tool_call is None and deps.trace is None
+    assert deps.tool_call is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True])
 async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: bool) -> None:
-    capability = TraceCapability()
-    trace = TraceRun(capability.commit, AbstractCapability())
+    class CustomTrace(TraceCapability):
+        id = "test.trace"
+
+    trace_type = CustomTrace if asynchronous else TraceCapability
+    capability = trace_type()
+    trace = TraceRun(capability.commit, AbstractCapability(), _declaration_type=trace_type)
     deps = _deps()
     deps = replace(deps, services=deps.services.with_service(TRACE_RUNS, {capability.id: trace}))
     received = []
 
     def capture(ctx: AgentContext[None], value: int) -> str:
         assert ctx is not deps
-        assert ctx.trace is trace
+        assert trace_type.for_context(ctx) is trace
         assert ctx.tool_call is not None
         assert ctx.tool_call.tool_call_id == f"call-{value}"
         assert ctx.tool_call.agent_run_id == "adapter-run"
@@ -153,7 +176,7 @@ async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: 
     result = await agent.run("run both", deps=deps, run_id="adapter-run")
     assert result.output == "done"
     assert len(received) == 2 and received[0] is not received[1]
-    assert deps.tool_call is None and deps.trace is None
+    assert deps.tool_call is None
 
 
 @pytest.mark.asyncio

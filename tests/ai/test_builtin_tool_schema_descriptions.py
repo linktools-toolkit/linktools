@@ -21,7 +21,7 @@ def test_builtin_tool_schemas_describe_each_parameter():
     preview = _FileSystemToolset(
         ("read_file", "list_files"), None, WorkspacePolicy(), PromptLimits(), bounded_previews=True,
     )
-    subagents = SubagentCapability((), _unused_delegate).get_toolset()
+    subagents = SubagentCapability((), _unused_delegate, allow_files=True).get_toolset()
     skills = SkillCapability((), SkillSourceRegistry()).get_toolset()
     planning = HarnessPlanning.for_store_resolver(lambda _: pytest.fail("schema inspection must not open the plan store"))
     definitions = (

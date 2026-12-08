@@ -40,16 +40,19 @@ class SubagentDelegate(Protocol):
 class SubagentCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
-        refs: "Sequence[SubagentRef]",
-        delegate: SubagentDelegate,
+        refs: "Sequence[SubagentRef]" = (),
+        delegate: SubagentDelegate | None = None,
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
+        allow_files: bool = False,
         _default_ref: SubagentRef | None = None,
         _wrap_toolset: Callable[
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
     ) -> None:
-        self.id = SUBAGENT_CAPABILITY_ID
+        self.id = "runtime.subagents" if delegate is None else SUBAGENT_CAPABILITY_ID
+        if delegate is None and (refs or descriptions or _default_ref is not None or _wrap_toolset is not None):
+            raise TypeError("configured subagent targets require a delegate")
         ordered = tuple(sorted(refs, key=lambda item: item.id))
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
@@ -66,10 +69,35 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         self._by_id = {item.id: item for item in ordered}
         self._descriptions = metadata
         self._delegate = delegate
+        if not isinstance(allow_files, bool):
+            raise TypeError("allow_files must be bool")
+        self._allow_files = allow_files
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
 
-    def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
+    @property
+    def is_runtime_declaration(self) -> bool:
+        """Whether this capability provides host configuration rather than its own delegate."""
+        return self._delegate is None
+
+    def for_runtime(
+        self, refs: Sequence[SubagentRef], delegate: SubagentDelegate, *,
+        descriptions: Mapping[str, str | None], default_ref: SubagentRef,
+        wrap_toolset: Callable[
+            ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
+        ] | None,
+    ) -> "SubagentCapability":
+        """Attach Runtime's admitted subagents and dispatcher without mutating the declaration."""
+        if not self.is_runtime_declaration:
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+        return SubagentCapability(
+            refs, delegate, descriptions, allow_files=self._allow_files,
+            _default_ref=default_ref, _wrap_toolset=wrap_toolset,
+        )
+
+    def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
+        if self.is_runtime_declaration:
+            return None
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
 
         @toolset.tool(
@@ -84,24 +112,10 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             """List available subagents. Copy a returned id into delegate_task."""
             return await self.list_subagents()
 
-        async def delegate_task(
-            ctx: PydanticRunContext[AgentContext[object]],
-            task: str,
-            id: str | None = None,
-            files: tuple[str, ...] = (),
+        async def invoke(
+            ctx: PydanticRunContext[AgentContext[object]], task: str, id: str | None,
+            files: tuple[str, ...] | None = None,
         ) -> dict[str, PydanticJsonValue]:
-            """Delegate one task and an explicit file subset to a subagent.
-
-            An optional data object contains confirmed fields recorded by that subagent,
-            even if the execution failed. An absent data member means no data was reported
-            for this outcome. Null (for data or for a field) means unavailable, not empty.
-            Treat execution status and formal output separately from the recorded fields.
-
-            Args:
-                id: Exact target subagent ID, not its display name or a task ID. Use it directly if known; otherwise call list_subagents. Omit to inherit this Agent's configuration.
-                task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
-                files: Workspace-relative paths of files to transfer, not references. Omit if none.
-            """
             if not ctx.tool_call_id:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                     "phase": "subagent_invocation", "reason": "tool_call_id_missing",
@@ -110,7 +124,30 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                 id, task, files=files, invocation_id=ctx.tool_call_id,
             )
 
-        if self._default_ref is None:
+        async def delegate_task(
+            ctx: PydanticRunContext[AgentContext[object]],
+            task: str,
+            id: str | None = None,
+            files: tuple[str, ...] = (),
+        ) -> dict[str, PydanticJsonValue]:
+            return await invoke(ctx, task, id, files)
+
+        if not self._allow_files:
+            if self._default_ref is None:
+                async def delegate_named_without_files(
+                    ctx: PydanticRunContext[AgentContext[object]], id: str, task: str,
+                ) -> dict[str, PydanticJsonValue]:
+                    return await invoke(ctx, task, id)
+
+                tool = delegate_named_without_files
+            else:
+                async def delegate_without_files(
+                    ctx: PydanticRunContext[AgentContext[object]], task: str, id: str | None = None,
+                ) -> dict[str, PydanticJsonValue]:
+                    return await invoke(ctx, task, id)
+
+                tool = delegate_without_files
+        elif self._default_ref is None:
             async def delegate_named_task(
                 ctx: PydanticRunContext[AgentContext[object]],
                 id: str,
@@ -119,22 +156,40 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ) -> dict[str, PydanticJsonValue]:
                 return await delegate_task(ctx, task, id, files)
 
-            delegate_named_task.__doc__ = (delegate_task.__doc__ or "").replace(
-                " Omit to inherit this Agent's configuration.", "",
-            )
-            toolset.add_function(
-                delegate_named_task, name="delegate_task",
-                metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
-            )
+            tool = delegate_named_task
         else:
-            toolset.add_function(
-                delegate_task, metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
-            )
+            tool = delegate_task
+
+        id_description = (
+            "Exact target subagent ID, not its display name or a task ID. Use it directly if known;"
+            " otherwise call list_subagents."
+        )
+        if self._default_ref is not None:
+            id_description += " Omit to inherit this Agent's configuration."
+        doc = [
+            ("Delegate one task and an explicit file subset to a subagent."
+             if self._allow_files else "Delegate one task to a subagent."),
+            "",
+            "An optional data object contains confirmed fields recorded by that subagent,",
+            "even if the execution failed. An absent data member means no data was reported",
+            "for this outcome. Null (for data or for a field) means unavailable, not empty.",
+            "Treat execution status and formal output separately from the recorded fields.",
+            "",
+            "Args:",
+            f"    id: {id_description}",
+            "    task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.",
+        ]
+        if self._allow_files:
+            doc.append("    files: Workspace-relative paths of files to transfer, not references. Omit if none.")
+        tool.__doc__ = "\n".join(doc)
+        toolset.add_function(
+            tool, name="delegate_task", metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
+        )
 
         return toolset if self._wrap_toolset is None else self._wrap_toolset(self, toolset)
 
     async def invoke_delegate_tool(
-        self, subagent_id: str | None, task: str, *, files: Sequence[str],
+        self, subagent_id: str | None, task: str, *, files: Sequence[str] | None = None,
         invocation_id: str, delegate: SubagentDelegate | None = None,
     ) -> dict[str, PydanticJsonValue]:
         try:
@@ -172,6 +227,8 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                         "and retry."
                     )
                 elif field == "files":
+                    if error.safe_details.get("reason") == "files_not_supported":
+                        raise ToolCallRetry("files: This delegation does not accept files. Omit files and retry.") from error
                     index = error.safe_details.get("input_index")
                     location = f"files[{index}]" if type(index) is int and index >= 0 else "files"
                     message = (
@@ -230,7 +287,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         subagent_id: str | None,
         task: str,
         *,
-        files: Sequence[str] = (),
+        files: Sequence[str] | None = None,
         invocation_id: str,
         _delegate: SubagentDelegate | None = None,
     ) -> "dict[str, JsonValue]":
@@ -254,6 +311,13 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "subagent_invocation", "reason": "invocation_id_missing_or_invalid",
             })
+        if files is None:
+            files = ()
+        elif not self._allow_files:
+            raise AIError(
+                ErrorCode.REQUEST_FIELD_INVALID,
+                safe_details={"field": "files", "reason": "files_not_supported"},
+            )
         if not isinstance(files, Sequence) or isinstance(
             files,
             (str, bytes, bytearray),
@@ -275,7 +339,10 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                 ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                 safe_details={"subagent_id": subagent_id},
             )
-        result = await (self._delegate if _delegate is None else _delegate)(
+        delegate = self._delegate if _delegate is None else _delegate
+        if delegate is None:
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        result = await delegate(
             ref,
             task.strip(),
             files=paths,

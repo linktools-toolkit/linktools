@@ -424,15 +424,14 @@ chunks and same-filesystem staging, still requiring O(N) IO and temporary disk.
 ## Tool selection and behavior contracts
 
 * Workspace tools use behavior revision 1 for the current unpublished contract.
-* `attach_files(paths=[...])` becomes `read_file(path=[...])`; explicit whole-text
-  attachment becomes `read_file(path=..., as_file=True)`.
-* `find_files("*.png")` becomes `list_files(include_glob="**/*.png")` for its old
-  recursive basename intent. Old search `*.py` recursive intent likewise becomes
-  `**/*.py`; directory prefixes must be rebased to the supplied path.
-* Removed tool names are not aliases and are not automatically remapped in permission
-  selectors. Use `write_file(path, content=new_text, old_text=old_text)` for exact
-  replacement only where the caller already grants the broader write permission.
-  Bounded host APIs include `read_text`, `inspect_file`, `list_files`, and `search_text`.
+* To attach complete files, use `read_file(path=[...])`. For a whole text file,
+  pass `as_file=True`.
+* To list PNG files recursively, use `list_files(include_glob="**/*.png")`.
+  Directory prefixes are relative to the supplied path.
+* Permission selectors use current tool names only. Use
+  `write_file(path, content=new_text, old_text=old_text)` for exact replacement
+  only where the caller already grants the broader write permission. Bounded host
+  APIs include `read_text`, `inspect_file`, `list_files`, and `search_text`.
 * Captured `attach_files` source/IDs and original messages are never rewritten.
 
 ## Extension example

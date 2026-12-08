@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from linktools.cli import CommandParser
     from linktools.ai.model import ModelBinding
     from linktools.ai.core import JsonValue
-    from linktools.ai.runtime import Runtime
+    from linktools.ai.runtime import Runtime, RuntimeFeatures
     from linktools.ai.persistence import PersistenceStorage
 
 MODEL_APIS = ("openai", "openai-responses", "anthropic")
@@ -255,6 +255,7 @@ async def _open_local_runtime(
     *,
     model: "ModelBinding",
     status: "Mapping[str, object] | None" = None,
+    configure_features: "Callable[[RuntimeFeatures[object]], None] | None" = None,
 ) -> "AsyncIterator[LocalRuntime]":
     from linktools.ai.capability import (
         AssetCapability, FileSystemCapability, MemoryCapability,
@@ -281,6 +282,8 @@ async def _open_local_runtime(
     features.capability(MemoryCapability())
     features.capability(SessionCapability(checkpoints=True))
     features.capability(TraceCapability())
+    if configure_features is not None:
+        configure_features(features)
     metrics = await _local_metrics(workspace)
     async with Runtime.open(
         "default", storage=_local_runtime_storage(workspace), features=features, metrics=metrics,
@@ -301,7 +304,8 @@ async def _open_local_runtime(
 
 
 def run_local(
-    args: Namespace, execute: "Callable[[LocalRuntime], Awaitable[int]]",
+    args: Namespace, execute: "Callable[[LocalRuntime], Awaitable[int]]", *,
+    configure_features: "Callable[[RuntimeFeatures[object]], None] | None" = None,
 ) -> int:
     """Run a command while owning its Runtime and local resource lifetime."""
     async def run() -> int:
@@ -309,7 +313,7 @@ def run_local(
         options = _ModelOptions.load(workspace, args)
         model = options.create_model_binding()
         async with _open_local_runtime(
-            workspace, model=model, status=options.status(model),
+            workspace, model=model, status=options.status(model), configure_features=configure_features,
         ) as local:
             return await execute(local)
 

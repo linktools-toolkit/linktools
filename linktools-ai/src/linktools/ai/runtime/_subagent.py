@@ -265,7 +265,7 @@ class SubagentDispatcher:
                 )
 
             return await capability.invoke_delegate_tool(
-                args.get("id"), args["task"], files=args.get("files", ()),
+                args.get("id"), args["task"], files=args.get("files"),
                 invocation_id=call.tool_call_id, delegate=launch,
             )
 

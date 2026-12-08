@@ -43,6 +43,48 @@ async def test_local_console_does_not_enable_phase_logging_from_workspace(tmp_pa
         assert defaults["execution"] == {"retain_history": True, "checkpoints": True}
 
 
+def test_web_explicitly_registers_subagent_file_transfer(monkeypatch, tmp_path: Path) -> None:
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("starlette")
+
+    import asyncio
+    from linktools.ai.capability import SubagentCapability
+    from linktools.commands.ai import web
+
+    workspace = Workspace.initialize(tmp_path)
+    args = web_command.create_parser().parse_args(["--model-api", "openai", "--model", "fixture"])
+    binding = _ModelOptions.load(workspace, args).create_model_binding()
+
+    def capture(args, execute, *, configure_features):
+        async def check():
+            async with _open_local_runtime(workspace, model=binding, configure_features=configure_features) as local:
+                source = local.runtime.features
+                assert source is not None
+                resolution = await source.resolve()
+                [declaration] = [
+                    item.value for item in resolution.contributions if isinstance(item.value, SubagentCapability)
+                ]
+                assert declaration.is_runtime_declaration
+                assert declaration.get_toolset() is None
+                assert "subagent" not in resolution.defaults
+                # Resolve the advertised contract with the host's declaration.
+                from linktools.ai.spec import SubagentRef
+
+                async def delegate(*args, **kwargs):
+                    pytest.fail("schema inspection must not invoke the subagent")
+
+                ref = SubagentRef("agent", "fixture")
+                capability = declaration.for_runtime((ref,), delegate, descriptions={}, default_ref=ref, wrap_toolset=None)
+                tool = capability.get_toolset().tools["delegate_task"]
+                assert "files" in tool.tool_def.parameters_json_schema["properties"]
+
+        asyncio.run(check())
+        return 0
+
+    monkeypatch.setattr(web, "run_local", capture)
+    assert web_command.run(args) == 0
+
+
 @pytest.mark.parametrize("command,arguments", [(run_command, ["hello"]), (acp_command, []), (web_command, [])])
 @pytest.mark.parametrize("api,prefix", [("openai", "OPENAI"), ("openai-responses", "OPENAI"),
                                        ("anthropic", "ANTHROPIC")])

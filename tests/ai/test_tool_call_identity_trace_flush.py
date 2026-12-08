@@ -7,6 +7,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 
 from linktools.ai.capability import AgentContext, TraceCapability, TraceRun
 from linktools.ai.core import CommitPolicy
+from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import InMemoryCacheBackend
@@ -44,10 +45,11 @@ async def test_tool_identity_and_explicit_trace_frontier(tmp_path, monkeypatch, 
         assert identity.tool_call_id == "call-1" and identity.tool_name == "inspect_call"
         assert identity.model_request_seq == (None if mode == "none" else 1)
         if mode == "none":
-            assert ctx.trace is None
+            with pytest.raises(AIError) as missing:
+                TraceCapability.for_context(ctx)
+            assert missing.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
         else:
-            trace = ctx.trace
-            assert trace is not None
+            trace = TraceCapability.for_context(ctx)
             archive = runtime._run_store.read_store(PersistenceDomain.TRACE)
             before = await archive.list_events(agent_run_id=identity.agent_run_id)
             start = len(statements)
@@ -221,3 +223,48 @@ async def test_public_trace_flush_does_not_report_source_failure_as_visibility(t
         assert all(task.done() for task in owner._background_tasks)
         await group.close()
         await group.context.close()
+
+
+@pytest.mark.asyncio
+async def test_native_hook_and_ordinary_tool_resolve_wrapped_trace_run() -> None:
+    from pydantic_ai.capabilities import WrapperCapability
+    from pydantic_ai.tools import RunContext
+
+    traces: dict[str, TraceRun[None] | ErrorCode] = {}
+    requests = 0
+
+    class WrappedTrace(WrapperCapability):
+        async def before_run(self, ctx: RunContext[AgentContext[None]]) -> None:
+            try:
+                traces["native"] = TraceCapability.for_context(ctx)
+            except AIError as error:
+                traces["native"] = error.code
+            await super().before_run(ctx)
+
+    async def inspect_call(ctx: AgentContext[None]) -> str:
+        traces["ordinary"] = TraceCapability.for_context(ctx)
+        return "done"
+
+    async def model(messages, info):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            return ModelResponse(parts=[ToolCallPart("inspect_call", {}, tool_call_id="call-1")])
+        return ModelResponse(parts=[TextPart("finished")])
+
+    features = RuntimeFeatures("wrapped-trace-context")
+    features.capability(WrappedTrace(TraceCapability(), id="test.wrap-trace"))
+    features.tool(inspect_call, effect_policy="none")
+    features.agent("default", model="default", allow_tools=("inspect_call",))
+
+    async with (
+        Persistence.open("wrapped-trace-context", storage=PersistenceStorage.in_memory()) as persistence,
+        Runtime.open(persistence=persistence, features=model_features(
+            _FeatureModels(_FeatureFunctionModel(model)), features,
+        ), metrics=None) as runtime,
+    ):
+        execution = await runtime.agents.get().start("call inspect_call")
+        assert (await execution.wait(timeout_seconds=10)).result.output == {"text": "finished"}
+
+    assert isinstance(traces["ordinary"], TraceRun)
+    assert traces["native"] is traces["ordinary"]
