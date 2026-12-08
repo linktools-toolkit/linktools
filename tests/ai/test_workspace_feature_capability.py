@@ -14,7 +14,9 @@ from pydantic_ai.capabilities import CombinedCapability
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.test import TestModel
 
-from linktools.ai.capability import AgentContext, FileSystemCapability
+from linktools.ai.capability import (
+    COMMAND_JOBS, FILE_TOOLS, AgentContext, AgentServices, FileSystemCapability, ShellCapability,
+)
 from linktools.ai.core import Principal, PromptLimits
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.errors import AIError, ErrorCode
@@ -79,7 +81,7 @@ async def test_filesystem_capability_uses_each_invocation_backend(tmp_path: Path
             deps=AgentContext(
                 app=None, principal=Principal("test", "tenant", "service"),
                 namespace="workspace", session_id=None, execution_id=path.name,
-                session_metadata={}, file_tools=session,
+                session_metadata={}, services=AgentServices().with_service(FILE_TOOLS, session),
             ),
         ) for path, session in zip(paths, sessions)))
         for path, result in zip(paths, results):
@@ -205,3 +207,32 @@ async def test_workspace_boundary_dispatches_captured_leaf_without_following_wra
         assert denied.value.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [(), ("list_files",), ("run_command",), ("list_files", "run_command")])
+async def test_workspace_runtime_registers_only_selected_services(tmp_path: Path, selected: tuple[str, ...]) -> None:
+    observed = []
+
+    async def probe(ctx: AgentContext[None]) -> str:
+        files = ctx.services.get(FILE_TOOLS)
+        commands = ctx.services.get(COMMAND_JOBS)
+        observed.append((files is not None, commands is not None, files is commands))
+        return "done"
+
+    features = RuntimeFeatures("workspace-services")
+    features.capability(FileSystemCapability(Workspace.load(tmp_path)), scope="runtime")
+    features.capability(ShellCapability(), scope="runtime")
+    features.tool(probe, effect_policy="none")
+    features.agent("default", allow_tools=("probe", *selected))
+    models = _FeatureModels(TestModel(call_tools=["probe"]))
+    async with (
+        Persistence.open("workspace-services", storage=PersistenceStorage.in_memory()) as persistence,
+        Runtime.open(persistence=persistence, features=model_features(models, features)) as runtime,
+    ):
+        outcome = await runtime.agents.get().run("check selected services", timeout_seconds=10)
+        assert outcome.result.status.value == "SUCCEEDED"
+
+    files = "list_files" in selected
+    commands = "run_command" in selected
+    assert observed == [(files, commands, files == commands)]

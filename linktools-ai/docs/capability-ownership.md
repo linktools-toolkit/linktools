@@ -308,7 +308,8 @@ path. Each seed and its receipt commit atomically; retrying a partial seed uses
 the original receipts and does not undo later writes or deletions. Imported
 executions use isolated scopes; recovery retains the admitted principal and
 scope. For standalone use, the host supplies a custom Harness store through
-`AgentContext.memory_store` and selects tools with `MemoryCapability().for_tools(...)`.
+`AgentContext.services` with `AgentServices().with_service(MEMORY_STORE, store)`
+and selects tools with `MemoryCapability().for_tools(...)`.
 Implementing only read/write does not provide consistent capture support.
 
 Persistence owns record CAS, transaction boundaries and the operation ledger.

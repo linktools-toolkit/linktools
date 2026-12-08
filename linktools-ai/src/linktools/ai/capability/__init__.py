@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from linktools.lazy import lazy_exports as _lazy_exports
 
 from ._context import AgentContext
+from ._services import AgentServices, ServiceKey
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_prompt import ToolPrompt, ToolUsage
 from ._tool_metadata import (
@@ -35,7 +36,7 @@ from ._tool_metadata import (
 
 if TYPE_CHECKING:
     from ._base import BaseCapability, ToolPromptCapability
-    from ._persistence import TraceCapability, TraceRun
+    from ._persistence import TRACE_RUNS, TraceCapability, TraceRun
     from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
     from ._tool_results import ToolResultsCapability
     from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
@@ -68,15 +69,16 @@ if TYPE_CHECKING:
     )
     from ._subagent import SUBAGENT_CAPABILITY_ID, SubagentCapability, SubagentDelegate
     from ._pydantic_tool_control import PydanticToolControlCapability
-    from ._shell import ShellCapability
+    from ._shell import COMMAND_JOBS, ShellCapability
     from ._filesystem import (
+        FILE_TOOLS,
         FileSystemCapability,
         FileSystemToolDeclaration,
         filesystem_capabilities,
         filesystem_tool_declarations,
     )
     from ..spec import mcp_server_selector, mcp_tool_selector
-    from ._memory import MemoryCapability
+    from ._memory import MEMORY_STORE, MemoryCapability
     from ._session import SessionCapability
 
 __all__ = [
@@ -101,6 +103,12 @@ __all__ = [
     "is_tool_class",
     "is_tool_effect_policy",
     "AgentContext",
+    "AgentServices",
+    "ServiceKey",
+    "FILE_TOOLS",
+    "COMMAND_JOBS",
+    "MEMORY_STORE",
+    "TRACE_RUNS",
     "ToolCallIdentity",
     "AgentDeclarationLoader",
     "capture_contributions",
@@ -154,6 +162,10 @@ __all__ = [
 ]
 
 _EXPORT_MODULES = {
+    "FILE_TOOLS": "._filesystem",
+    "COMMAND_JOBS": "._shell",
+    "MEMORY_STORE": "._memory",
+    "TRACE_RUNS": "._persistence",
     "BaseCapability": "._base",
     "ToolPromptCapability": "._base",
     "TraceCapability": "._persistence",

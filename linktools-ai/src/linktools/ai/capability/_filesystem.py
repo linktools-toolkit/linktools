@@ -29,10 +29,13 @@ from ..workspace import (
 )
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 from ._workspace_policy import workspace_policy_toolset
 from ._tool_prompt import ToolUsage
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_effect_policy_from_metadata, tool_metadata, tool_path_fields_from_metadata
+
+FILE_TOOLS: ServiceKey[SupportsFileTools] = ServiceKey("file_tools")
 
 _ResultT = TypeVar("_ResultT")
 _ORDINARY_FILE_RESULT_BYTES = 4096
@@ -198,10 +201,9 @@ class _FileSystemToolSurface:
         self._model_binding = model_binding
 
     def _require_backend(self, ctx: RunContext[AgentContext[object]]) -> SupportsFileTools:
-        backend = self._backend if self._backend is not None else ctx.deps.file_tools
-        if backend is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
-        return backend
+        if self._backend is not None:
+            return self._backend
+        return BaseCapability.require_service(ctx, FILE_TOOLS, code=ErrorCode.SANDBOX_SESSION_CLOSED)
 
     @staticmethod
     async def _call(
@@ -805,6 +807,7 @@ def _filesystem_tool_rejected(
 
 
 __all__ = [
+    "FILE_TOOLS",
     "FileSystemCapability",
     "FileSystemToolDeclaration",
     "filesystem_tool_declarations",

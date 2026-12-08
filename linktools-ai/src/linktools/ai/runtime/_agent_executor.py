@@ -73,6 +73,10 @@ from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_val
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
     AgentContext,
+    COMMAND_JOBS,
+    FILE_TOOLS,
+    MEMORY_STORE,
+    TRACE_RUNS,
     CapabilityContribution,
     RunCallbacks,
     RunCallbackScope,
@@ -554,7 +558,8 @@ class AgentExecutor:
                     "phase": "agent_memory_attach", "reason": "canonical_memory_store_missing",
                 })
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
-            context = replace(context, memory_scope=memory_scope, memory_store=memory_store)
+            context = replace(context, memory_scope=memory_scope,
+                              services=context.services.with_service(MEMORY_STORE, memory_store))
         await store.initialize()
         try:
             outcome = await self.execute(_AgentRunScope(
@@ -869,11 +874,6 @@ class AgentExecutor:
                 replace(
                     scope,
                     workspace_backend=session,
-                    context=replace(
-                        scope.context,
-                        command_jobs=session if isinstance(session, SupportsCommandJobs) else None,
-                        file_tools=session,
-                    ),
                     skill_resource_paths=resource_paths,
                     response_fixture=response_fixture,
                 ),
@@ -1545,6 +1545,7 @@ async def _materialize_agent(
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
+    services = scope.context.services
     workspace_limits = scope.limits
     workspace_bounded_previews = scope.regenerable
 
@@ -1565,6 +1566,7 @@ async def _materialize_agent(
     def configure_workspace(
         capability: AbstractCapability[AgentContext[object]],
     ) -> AbstractCapability[AgentContext[object]] | None:
+        nonlocal services
         if isinstance(capability, WrapperCapability):
             wrapped = capability.wrapped.visit_and_replace(configure_workspace)
             if wrapped is None:
@@ -1577,14 +1579,19 @@ async def _materialize_agent(
         if isinstance(capability, ShellCapability):
             names = {tool.name for tool in capability.tool_definitions()}
             selected = [name for name in workspace_names if name in names]
-            if selected and not isinstance(workspace_backend, SupportsCommandJobs):
-                raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
-                              safe_details={"reason": "workspace_command_jobs_required"})
+            if selected:
+                if not isinstance(workspace_backend, SupportsCommandJobs):
+                    raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
+                                  safe_details={"reason": "workspace_command_jobs_required"})
+                services = services.with_service(COMMAND_JOBS, workspace_backend)
             return capability.for_runtime(selected, wrap_toolset=wrap_workspace_toolset)
         if isinstance(capability, FileSystemCapability):
             names = {tool.name for tool in capability.tool_definitions()}
+            selected = [name for name in workspace_names if name in names]
+            if selected and workspace_backend is not None:
+                services = services.with_service(FILE_TOOLS, workspace_backend)
             return capability.for_runtime(
-                [name for name in workspace_names if name in names],
+                selected,
                 limits=workspace_limits,
                 model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
@@ -1663,7 +1670,7 @@ async def _materialize_agent(
                                 if scope.replace_history_system_prompt else scope.history)
     runtime_policy = scope.session_feature_policy or _runtime_feature_policy(compiled_agent.runtime_contributions)
     if (scope.context.memory_scope is not None and scope.memory_tool_names
-            and scope.context.memory_store is None):
+            and services.get(MEMORY_STORE) is None):
         raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
     platform, trace_runs = await compose_platform_capabilities(
         runtime_capabilities=bound_runtime_capabilities,
@@ -1752,7 +1759,9 @@ async def _materialize_agent(
     )
     if collect_recorder is not None:
         collect_recorder(run_recorder)
-    context = replace(scope.context, trace_runs=trace_runs) if trace_runs else scope.context
+    if trace_runs:
+        services = services.with_service(TRACE_RUNS, trace_runs)
+    context = replace(scope.context, services=services) if services is not scope.context.services else scope.context
     return agent, (_RunCapabilities(capabilities),), context
 
 

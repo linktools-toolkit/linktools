@@ -7,6 +7,7 @@ from linktools.ai.model import create_model_binding
 from ._runtime_test_helpers import workspace_features
 
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from ._runtime_test_helpers import FileToolsStub
@@ -16,13 +17,18 @@ from pydantic_ai.tools import Tool
 from linktools.ai.agent import AgentCompiler
 from linktools.ai.asset import AssetStore, DirectoryAssetBackend, PrefixAssetPathAdapter
 from linktools.ai.capability import (
+    AgentContext,
+    AgentServices,
     CapabilityContribution,
+    FILE_TOOLS,
+    FileSystemCapability,
     ToolCallFailed,
     tool_argument_preview_field,
     tool_class_from_metadata,
     filesystem_capabilities,
     filesystem_tool_declarations,
 )
+from linktools.ai.core import Principal, PromptLimits
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.errors import AIError, ErrorCode
 
@@ -416,6 +422,34 @@ async def test_workspace_capability_uses_the_caller_owned_session(tmp_path: Path
     await toolset.__aexit__(None, None, None)
     await sandbox.sessions[0].close()
     assert [session.closed for session in sandbox.sessions] == [1]
+
+
+@pytest.mark.asyncio
+async def test_runtime_filesystem_toolset_borrows_context_service(tmp_path: Path) -> None:
+    workspace = Workspace.load(tmp_path)
+    session = _RecordingSession()
+    toolset = FileSystemCapability(workspace).for_runtime(
+        ("read_file",),
+        limits=PromptLimits(),
+        model_binding=None,
+        bounded_previews=False,
+        wrap_toolset=lambda toolset: toolset,
+    ).get_toolset()
+    assert toolset is not None
+    deps = AgentContext(
+        app=None, principal=Principal("operator", "tenant"), namespace="filesystem-context",
+        session_id=None, execution_id="execution", session_metadata={},
+        services=AgentServices().with_service(FILE_TOOLS, session),
+    )
+    context = RunContext(deps=deps, model=TestModel(), usage=RunUsage(), run_id="run")
+    tools = await toolset.get_tools(context)
+    await toolset.call_tool("read_file", {"path": "sample.txt"}, context, tools["read_file"])
+    assert [(name, args) for name, args, _ in session.calls] == [("read_text", ("sample.txt",))]
+
+    missing = replace(context, deps=replace(deps, services=AgentServices()))
+    with pytest.raises(AIError) as raised:
+        await toolset.call_tool("read_file", {"path": "missing.txt"}, missing, tools["read_file"])
+    assert raised.value.code is ErrorCode.SANDBOX_SESSION_CLOSED
 
 
 @pytest.mark.parametrize(

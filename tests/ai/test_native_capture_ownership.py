@@ -8,7 +8,7 @@ import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import ToolDefinition
 
-from linktools.ai.capability import TraceCapability, TraceRun
+from linktools.ai.capability import TRACE_RUNS, AgentServices, TraceCapability, TraceRun
 from pydantic_ai_harness.step_persistence import StepPersistence
 from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
@@ -32,7 +32,7 @@ async def test_reused_trace_declaration_keeps_interleaved_tool_durations_per_run
         capture = AgentRunCapture(recorder=recorder, agent_id="agent", agent_run_id=identity)
         handle = TraceRun(declaration.commit, TraceService(capture))
         ctx = SimpleNamespace(
-            deps=SimpleNamespace(trace_runs={declaration.id: handle}),
+            deps=SimpleNamespace(services=AgentServices().with_service(TRACE_RUNS, {declaration.id: handle})),
             messages=[], conversation_id=identity, run_step=1,
         )
         await declaration.before_run(ctx)

@@ -32,7 +32,7 @@ from pydantic_ai.tools import (
 
 from ..asset import AssetStoreReader
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, SubagentRef
-from ..capability import AgentContext, SubagentDelegate
+from ..capability import MEMORY_STORE, AgentContext, AgentServices, SubagentDelegate
 from ..spec import CapabilityRef, RepositoryInstructionResolver, RepositoryInstructions
 from ..workspace import (
     Workspace,
@@ -6065,6 +6065,9 @@ class LocalExecutionBackend:
                         safe_details={"phase": "execution_run", "reason": "text_input_materialized_as_nontext"},
                     )
                 original_input = replace(original_input, payload=StoredPayload.inline_text(prompt))
+            services = AgentServices()
+            if memory is not None:
+                services = services.with_service(MEMORY_STORE, memory)
             public_context = AgentContext(
                 app=self._app,
                 principal=request.principal,
@@ -6073,7 +6076,7 @@ class LocalExecutionBackend:
                 execution_id=current.execution_id,
                 session_metadata=session_metadata,
                 memory_scope=current.memory_scope,
-                memory_store=memory if selected_memory else None,
+                services=services,
                 correlation=current.correlation,
                 deadline_at=None if request.budget is None else request.budget.deadline_at,
                 root_execution_id=current.root_execution_id,

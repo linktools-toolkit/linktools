@@ -118,3 +118,26 @@ def test_exported_capabilities_share_base_without_copying_lifecycle_owners():
     prompt = ToolPrompt()
     prompt.collect(native)
     assert not prompt.has_contributions and prompt.render() is None
+
+
+def test_capability_owned_services_are_typed_and_do_not_mutate_other_scopes():
+    from types import SimpleNamespace
+    from linktools.ai.capability import AgentServices, ServiceKey
+    from linktools.ai.errors import AIError, ErrorCode
+
+    service = ServiceKey[int]("counter")
+    other_owner = ServiceKey[str]("counter")
+    empty = AgentServices()
+    first = empty.with_service(service, 3)
+    second = first.with_service(other_owner, "ready").with_service(service, 5)
+
+    assert empty.get(service) is None
+    assert first.get(service) == 3
+    assert first.get(other_owner) is None
+    ctx = SimpleNamespace(deps=SimpleNamespace(services=second))
+    assert BaseCapability.require_service(ctx, service) == 5
+    assert BaseCapability.require_service(ctx, other_owner) == "ready"
+    with pytest.raises(AIError) as missing:
+        BaseCapability.require_service(SimpleNamespace(deps=SimpleNamespace(services=empty)), service)
+    assert missing.value.code == ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert missing.value.safe_details == {"service": "counter"}

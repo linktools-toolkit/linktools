@@ -79,7 +79,7 @@ class _ObservedTrace(TraceCapability):
 
     async def before_run(self, ctx: RunContext) -> None:
         self.events.append((ctx.deps.execution_id, "trace"))
-        self.runs[ctx.deps.execution_id] = (self, ctx.deps.trace_runs[self.id])
+        self.runs[ctx.deps.execution_id] = (self, self._run(ctx))
         await super().before_run(ctx)
 
 

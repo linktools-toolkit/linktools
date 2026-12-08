@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 from copy import copy
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 
 from pydantic_ai.capabilities import (
     AbstractCapability,
@@ -22,6 +22,7 @@ from ..core import CommitPolicy, DEFAULT_TRACE_BATCH_SIZE, DEFAULT_TRACE_FLUSH_I
 from ..errors import AIError, ErrorCode
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 
 
 AppT = TypeVar("AppT")
@@ -47,6 +48,9 @@ class TraceRun(Generic[AppT]):
                 "phase": "checkpoint_persistence", "reason": "checkpoint_flush_not_bound",
             })
         await self._flush()
+
+
+TRACE_RUNS: ServiceKey[Mapping[str | int, TraceRun[object]]] = ServiceKey("trace_runs")
 
 
 class TraceCapability(BaseCapability[AgentContext[AppT]]):
@@ -108,12 +112,13 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
 
     def _run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
         key = self.id if self.id is not None else id(self)
-        trace = ctx.deps.trace_runs.get(key)
+        runs = ctx.deps.services.get(TRACE_RUNS)
+        trace = runs.get(key) if runs is not None else None
         if trace is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "checkpoint_persistence", "reason": "checkpoint_service_not_bound",
             })
-        return trace
+        return cast(TraceRun[AppT], trace)
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost")
@@ -173,4 +178,4 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         )
 
 
-__all__ = ["TraceCapability", "TraceRun"]
+__all__ = ["TRACE_RUNS", "TraceCapability", "TraceRun"]

@@ -16,6 +16,7 @@ from ..core import validate_memory_scope
 from ..errors import AIError, ErrorCode
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 from ._tool_metadata import _registered_preview, tool_metadata
 from ._tool_signal import ToolCallRetry
 
@@ -26,6 +27,8 @@ _MEMORY_TOOLS: dict[str, tuple[Mapping[str, object], str | None]] = {
     "search_memory": (tool_metadata(tool_class="memory", effect_policy="none", plan_safe=True, compaction_keep_result=True), None),
     "write_memory": (tool_metadata(tool_class="memory", effect_policy="replay_safe", compaction_keep_result=True), "file"),
 }
+
+MEMORY_STORE: ServiceKey[MemoryStore] = ServiceKey("memory_store")
 
 
 class MemoryCapability(BaseCapability[AgentContext[object]]):
@@ -67,12 +70,9 @@ class MemoryCapability(BaseCapability[AgentContext[object]]):
 
 
 def _resolve_store(ctx: RunContext[AgentContext[object]]) -> MemoryStore:
-    store = ctx.deps.memory_store
-    if store is None:
-        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
-            "phase": "memory_toolset", "reason": "memory_store_missing",
-        })
-    return store
+    return MemoryCapability.require_service(
+        ctx, MEMORY_STORE, safe_details={"phase": "memory_toolset", "reason": "memory_store_missing"},
+    )
 
 
 def _validate_memory_content(ctx: RunContext[AgentContext[object]], content: str, **_kwargs: object) -> None:
@@ -117,4 +117,4 @@ def _memory(selected: tuple[str, ...]) -> _SelectedMemory:
                         guidance=guidance, selected_tool_names=selected, id="linktools.ai.memory")
 
 
-__all__ = ["MemoryCapability"]
+__all__ = ["MEMORY_STORE", "MemoryCapability"]

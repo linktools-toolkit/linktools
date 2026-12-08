@@ -15,10 +15,13 @@ from ..errors import AIError, ErrorCode
 from ..workspace import SupportsCommandJobs, ToolPermissionPolicy, WorkspaceOperationRejected
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 from ._tool_metadata import _registered_preview, tool_metadata
 from ._tool_prompt import ToolUsage
 from ._tool_signal import ToolCallRetry
 from ._workspace_policy import workspace_policy_toolset
+
+COMMAND_JOBS: ServiceKey[SupportsCommandJobs] = ServiceKey("command_jobs")
 
 _ResultT = TypeVar("_ResultT")
 _TOOL_NAMES = ("check_command", "run_command", "start_command", "stop_command")
@@ -38,10 +41,9 @@ class _ShellTools:
         self.backend = backend
 
     def _require_backend(self, ctx: RunContext[AgentContext[object]]) -> SupportsCommandJobs:
-        backend = self.backend if self.backend is not None else ctx.deps.command_jobs
-        if backend is None:
-            raise AIError(ErrorCode.SANDBOX_UNAVAILABLE)
-        return backend
+        if self.backend is not None:
+            return self.backend
+        return BaseCapability.require_service(ctx, COMMAND_JOBS, code=ErrorCode.SANDBOX_UNAVAILABLE)
 
     async def _call(
         self, operation: Awaitable[_ResultT], *, name: str, rejected_codes: frozenset[ErrorCode],
@@ -239,4 +241,4 @@ def _tools(backend: SupportsCommandJobs | None, names: Sequence[str], *, preview
     ) for name in names)
 
 
-__all__ = ["ShellCapability"]
+__all__ = ["COMMAND_JOBS", "ShellCapability"]

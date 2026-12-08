@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from linktools.ai.capability import AgentContext, ShellCapability
+from linktools.ai.capability import AgentContext, AgentServices, COMMAND_JOBS, ShellCapability
 from linktools.ai.core import Principal, PromptLimits
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime._compaction import (
@@ -70,17 +70,21 @@ async def test_runtime_shell_toolset_borrows_each_context_backend() -> None:
     assert toolset is not None
     deps = AgentContext(
         app=None, principal=Principal("operator", "tenant"), namespace="shell-context",
-        session_id=None, execution_id="first", session_metadata={}, command_jobs=first,
+        session_id=None, execution_id="first", session_metadata={},
+        services=AgentServices().with_service(COMMAND_JOBS, first),
     )
     for selected, command in (
         (deps, "echo first"),
-        (replace(deps, execution_id="second", command_jobs=second), "echo second"),
+        (
+            replace(deps, execution_id="second", services=AgentServices().with_service(COMMAND_JOBS, second)),
+            "echo second",
+        ),
     ):
         context = replace(_context(), deps=selected)
         tools = await toolset.get_tools(context)
         assert await toolset.call_tool("run_command", {"command": command}, context, tools["run_command"]) == "ok"
 
-    context = replace(_context(), deps=replace(deps, command_jobs=None))
+    context = replace(_context(), deps=replace(deps, services=AgentServices()))
     tools = await toolset.get_tools(context)
     with pytest.raises(AIError) as exc:
         await toolset.call_tool("run_command", {"command": "echo denied"}, context, tools["run_command"])

@@ -14,7 +14,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import RunContext
 from pydantic_ai.usage import RunUsage
 
-from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability, TraceRun
+from linktools.ai.capability import TRACE_RUNS, AgentContext, ToolCallIdentity, TraceCapability, TraceRun
 from linktools.ai.core import Principal
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe.journal import ModelRequestJournal
@@ -68,6 +68,24 @@ def test_identity_without_trace_keeps_admitted_fields_and_no_invented_sequence()
     assert deps.tool_call is None and deps.trace is None
 
 
+def test_native_trace_requires_run_service_for_registered_capability() -> None:
+    class CustomTrace(TraceCapability):
+        id = "test.trace"
+
+    declaration = CustomTrace()
+    deps = _deps()
+    ctx = replace(_native(deps), capabilities={declaration.id: declaration})
+    with pytest.raises(AIError) as failure:
+        CustomTrace.for_context(ctx)
+    assert failure.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+
+    trace = TraceRun(declaration.commit, AbstractCapability())
+    services = deps.services.with_service(TRACE_RUNS, {declaration.id: trace})
+    ctx = replace(ctx, deps=replace(deps, services=services))
+    assert CustomTrace.for_context(ctx) is trace
+    assert ctx.deps.trace is None
+
+
 @pytest.mark.parametrize("field", ["run_id", "tool_call_id", "tool_name"])
 def test_identity_requires_native_call_boundary(field: str) -> None:
     with pytest.raises(AIError) as failure:
@@ -109,7 +127,8 @@ async def test_parallel_native_calls_keep_their_own_identity() -> None:
 async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: bool) -> None:
     capability = TraceCapability()
     trace = TraceRun(capability.commit, AbstractCapability())
-    deps = replace(_deps(), trace_runs={capability.id: trace})
+    deps = _deps()
+    deps = replace(deps, services=deps.services.with_service(TRACE_RUNS, {capability.id: trace}))
     received = []
 
     def capture(ctx: AgentContext[None], value: int) -> str:

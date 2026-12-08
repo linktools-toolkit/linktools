@@ -20,7 +20,9 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai_harness.memory import InMemoryStore, MemoryFile
 
-from linktools.ai.capability import AgentContext, MemoryCapability, PydanticToolControlCapability, ToolCallRetry
+from linktools.ai.capability import (
+    MEMORY_STORE, AgentContext, AgentServices, MemoryCapability, PydanticToolControlCapability, ToolCallRetry,
+)
 from linktools.ai.core import Principal
 from linktools.ai.errors import AIError, ErrorCode
 
@@ -30,7 +32,8 @@ from ._runtime_test_helpers import is_tool_retry, tool_run_context
 def _memory_context(store: InMemoryStore, execution_id: str = "run") -> AgentContext[None]:
     return AgentContext(
         app=None, principal=Principal("tester", "tenant", "service"), namespace="memory-tests",
-        session_id=None, execution_id=execution_id, session_metadata={}, memory_scope="default", memory_store=store,
+        session_id=None, execution_id=execution_id, session_metadata={}, memory_scope="default",
+        services=AgentServices().with_service(MEMORY_STORE, store),
     )
 
 
@@ -56,6 +59,22 @@ async def test_memory_tools_isolate_stores_for_each_run() -> None:
     for store, content in ((first, "first"), (second, "second")):
         saved = await store.read("memory/MEMORY.md", max_chars=65536)
         assert saved is not None and saved.content.strip() == content
+
+
+@pytest.mark.asyncio
+async def test_selected_memory_tool_without_store_reports_missing_dependency() -> None:
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "note"}, tool_call_id="write")])
+
+    agent = Agent(FunctionModel(respond), capabilities=[MemoryCapability().for_tools(("write_memory",))])
+    context = replace(_memory_context(InMemoryStore()), services=AgentServices())
+
+    with pytest.raises(AIError) as raised:
+        await agent.run("Save a note", deps=context)
+
+    assert raised.value.code == ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert raised.value.safe_details["phase"] == "memory_toolset"
+    assert raised.value.safe_details["reason"] == "memory_store_missing"
 
 
 @pytest.mark.asyncio

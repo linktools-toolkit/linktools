@@ -23,7 +23,7 @@ from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage
 from linktools.ai.core import ExecutionContext, Principal, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.capability import AgentContext, MemoryCapability
+from linktools.ai.capability import MEMORY_STORE, AgentContext, AgentServices, MemoryCapability
 from linktools.ai.memory import PersistentMemoryStore
 from linktools.ai.storage import StorageOverlay
 from linktools.ai.workspace import Workspace
@@ -104,7 +104,7 @@ async def test_memory_capability_is_harness_owned_over_runtime_storage() -> None
                 execution_id="execution",
                 session_metadata={},
                 memory_scope="workspace",
-                memory_store=store,
+                services=AgentServices().with_service(MEMORY_STORE, store),
             ),
         )
         saved = await store.read("memory/MEMORY.md", max_chars=100)
