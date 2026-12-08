@@ -155,6 +155,41 @@ async def test_source_confirmation_does_not_wait_for_ack_or_lose_new_confirmed_t
 
 
 @pytest.mark.asyncio
+async def test_ack_preserves_prefix_order_and_excludes_unconfirmed_tail() -> None:
+    backend = _Buffer(max_bytes=1024 * 1024)
+    backend.ack_release.clear()
+    owner = _ExecutionPayloadBuffer(backend)
+    capture = _capture()
+    execution_id = capture.execution.execution_id
+    for revision in range(1, 7):
+        await owner.append(replace(capture, execution=replace(capture.execution, revision=revision)))
+    _, ids = await owner.read(execution_id)
+    prefix, tail = ids[:4], ids[4:]
+    assert len(prefix) == 4 and len(tail) == 2
+    with pytest.raises(AIError) as duplicate:
+        owner.confirm(execution_id, (*prefix, prefix[-1]))
+    assert duplicate.value.code == ErrorCode.STORAGE_INTEGRITY_ERROR
+    with pytest.raises(AIError) as unknown:
+        owner.confirm(execution_id, (*prefix, "unknown-entry"))
+    assert unknown.value.code == ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert not backend.acks
+
+    owner.confirm(execution_id, prefix)
+    await asyncio.wait_for(backend.ack_started.wait(), 1)
+    backend.ack_release.set()
+    with pytest.raises(AIError) as retained:
+        await owner.flush_cleanup(execution_id)
+    assert retained.value.code == ErrorCode.STORAGE_RECOVERY_REQUIRED
+    assert [batch for _, batch in backend.acks] == [prefix]
+    _, pending = await owner.read(execution_id, seal=True)
+    assert pending == tail
+
+    owner.confirm(execution_id, (*prefix, *tail))
+    await owner.close()
+    assert [batch for _, batch in backend.acks] == [prefix, tail]
+
+
+@pytest.mark.asyncio
 async def test_cleanup_failure_retries_only_ack_and_retains_canonical_confirmation() -> None:
     backend = _Buffer(max_bytes=1024 * 1024)
     backend.fail_ack = True

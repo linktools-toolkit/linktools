@@ -373,8 +373,9 @@ class _ExecutionPayloadBuffer:
         scope = self._scopes.get(execution_id)
         if scope is None:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
-        selected = tuple(entry for entry in scope.entries if entry.id in ids)
-        if (len(set(ids)) != len(ids) or set(ids) - scope.confirmed - {entry.id for entry in selected}
+        confirmed_ids = set(ids)
+        selected = tuple(entry for entry in scope.entries if entry.id in confirmed_ids)
+        if (len(confirmed_ids) != len(ids) or confirmed_ids - scope.confirmed - {entry.id for entry in selected}
                 or any(not entry.admitted for entry in selected)):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -382,7 +383,7 @@ class _ExecutionPayloadBuffer:
             )
         for entry in selected:
             entry.settled = True
-        scope.confirmed.update(ids)
+        scope.confirmed.update(confirmed_ids)
         if selected:
             self._schedule_cleanup(execution_id, scope)
 
@@ -455,8 +456,9 @@ class _ExecutionPayloadBuffer:
                     )
                 )
                 return
+            acked_ids = set(ids)
             async with scope.lock:
-                scope.entries[:] = [entry for entry in scope.entries if entry.id not in ids]
+                scope.entries[:] = [entry for entry in scope.entries if entry.id not in acked_ids]
                 scope.cleanup_failure = None
 
     async def release(self, execution_id: str) -> None:
