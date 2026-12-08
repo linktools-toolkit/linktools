@@ -110,6 +110,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     features = RuntimeFeatures(name, defaults={
         "execution": {"retain_history": True},
         "session": {"phase_logging": True},
+        "subagent": {"files": True},
     })
     parent_model = _model("parent", parent)
     if inherit:
@@ -126,10 +127,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     storage = PersistenceStorage.from_root(tmp_path / "runtime")
 
     @asynccontextmanager
-    async def open_host():
+    async def open_host(configuration=features):
         async with (
             Persistence.open(name, storage=storage) as state,
-            Runtime.open(persistence=state, features=features,
+            Runtime.open(persistence=state, features=configuration,
                          authorization=_HostAuthorization()) as runtime,
         ):
             app = create_app(runtime=runtime, local_workspace=True)
@@ -186,7 +187,9 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     attachment.unlink()
     child_rule.write_text("CHANGED-CHILD-RULE", encoding="utf-8")
     request_key = canonical_sha256({"kind": "subagent", "parent_execution_id": turn_id, "invocation_id": invocation})
-    async with open_host() as (state, runtime, http):
+    # The original call included a file; a new host policy only applies to fresh calls.
+    recovered_features = features.with_defaults({**features.defaults, "subagent": {"files": False}})
+    async with open_host(recovered_features) as (state, runtime, http):
         turns = state.session_turns
         tenant_id = runtime.tenant_id
         initial = await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant_id)

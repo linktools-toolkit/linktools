@@ -24,6 +24,9 @@ DEFAULTS: Final = {
     "session": {
         "phase_logging": False,
     },
+    "subagent": {
+        "files": False,
+    },
     "stream": {
         "close_timeout_seconds": 5.0,
         "live_buffer_max_bytes": 1024 * 1024,

@@ -44,6 +44,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         delegate: SubagentDelegate,
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
+        allow_files: bool = False,
         _default_ref: SubagentRef | None = None,
         _wrap_toolset: Callable[
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
@@ -66,6 +67,9 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         self._by_id = {item.id: item for item in ordered}
         self._descriptions = metadata
         self._delegate = delegate
+        if not isinstance(allow_files, bool):
+            raise TypeError("allow_files must be bool")
+        self._allow_files = allow_files
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
 
@@ -83,6 +87,18 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         ) -> list[dict[str, str]]:
             """List available subagents. Copy a returned id into delegate_task."""
             return await self.list_subagents()
+
+        async def invoke(
+            ctx: PydanticRunContext[AgentContext[object]], task: str, id: str | None,
+            files: tuple[str, ...] | None = None,
+        ) -> dict[str, PydanticJsonValue]:
+            if not ctx.tool_call_id:
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                    "phase": "subagent_invocation", "reason": "tool_call_id_missing",
+                })
+            return await self.invoke_delegate_tool(
+                id, task, files=files, invocation_id=ctx.tool_call_id,
+            )
 
         async def delegate_task(
             ctx: PydanticRunContext[AgentContext[object]],
@@ -102,15 +118,31 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                 task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
                 files: Workspace-relative paths of files to transfer, not references. Omit if none.
             """
-            if not ctx.tool_call_id:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
-                    "phase": "subagent_invocation", "reason": "tool_call_id_missing",
-                })
-            return await self.invoke_delegate_tool(
-                id, task, files=files, invocation_id=ctx.tool_call_id,
-            )
+            return await invoke(ctx, task, id, files)
 
+        metadata = tool_metadata(compaction_keep_result=True, base=_registered_preview("id"))
+        description = delegate_task.__doc__ or ""
         if self._default_ref is None:
+            description = description.replace(" Omit to inherit this Agent's configuration.", "")
+        if not self._allow_files:
+            description = description.replace(
+                "Delegate one task and an explicit file subset to a subagent.", "Delegate one task to a subagent.",
+            ).replace("                files: Workspace-relative paths of files to transfer, not references. Omit if none.\n", "")
+
+            if self._default_ref is None:
+                async def delegate_without_files(
+                    ctx: PydanticRunContext[AgentContext[object]], id: str, task: str,
+                ) -> dict[str, PydanticJsonValue]:
+                    return await invoke(ctx, task, id)
+            else:
+                async def delegate_without_files(
+                    ctx: PydanticRunContext[AgentContext[object]], task: str, id: str | None = None,
+                ) -> dict[str, PydanticJsonValue]:
+                    return await invoke(ctx, task, id)
+
+            delegate_without_files.__doc__ = description
+            toolset.add_function(delegate_without_files, name="delegate_task", metadata=metadata)
+        elif self._default_ref is None:
             async def delegate_named_task(
                 ctx: PydanticRunContext[AgentContext[object]],
                 id: str,
@@ -119,22 +151,15 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ) -> dict[str, PydanticJsonValue]:
                 return await delegate_task(ctx, task, id, files)
 
-            delegate_named_task.__doc__ = (delegate_task.__doc__ or "").replace(
-                " Omit to inherit this Agent's configuration.", "",
-            )
-            toolset.add_function(
-                delegate_named_task, name="delegate_task",
-                metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
-            )
+            delegate_named_task.__doc__ = description
+            toolset.add_function(delegate_named_task, name="delegate_task", metadata=metadata)
         else:
-            toolset.add_function(
-                delegate_task, metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
-            )
+            toolset.add_function(delegate_task, metadata=metadata)
 
         return toolset if self._wrap_toolset is None else self._wrap_toolset(self, toolset)
 
     async def invoke_delegate_tool(
-        self, subagent_id: str | None, task: str, *, files: Sequence[str],
+        self, subagent_id: str | None, task: str, *, files: Sequence[str] | None = None,
         invocation_id: str, delegate: SubagentDelegate | None = None,
     ) -> dict[str, PydanticJsonValue]:
         try:
@@ -172,6 +197,8 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                         "and retry."
                     )
                 elif field == "files":
+                    if error.safe_details.get("reason") == "files_not_supported":
+                        raise ToolCallRetry("files: This delegation does not accept files. Omit files and retry.") from error
                     index = error.safe_details.get("input_index")
                     location = f"files[{index}]" if type(index) is int and index >= 0 else "files"
                     message = (
@@ -230,7 +257,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         subagent_id: str | None,
         task: str,
         *,
-        files: Sequence[str] = (),
+        files: Sequence[str] | None = None,
         invocation_id: str,
         _delegate: SubagentDelegate | None = None,
     ) -> "dict[str, JsonValue]":
@@ -254,6 +281,13 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "subagent_invocation", "reason": "invocation_id_missing_or_invalid",
             })
+        if files is None:
+            files = ()
+        elif not self._allow_files:
+            raise AIError(
+                ErrorCode.REQUEST_FIELD_INVALID,
+                safe_details={"field": "files", "reason": "files_not_supported"},
+            )
         if not isinstance(files, Sequence) or isinstance(
             files,
             (str, bytes, bytearray),

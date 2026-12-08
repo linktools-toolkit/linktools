@@ -26,7 +26,7 @@ from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.spec import AgentUsageLimits
 
-from ._runtime_test_helpers import configure_execution
+from ._runtime_test_helpers import configure_execution, is_tool_retry
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, _wait_for_committed
 
 
@@ -88,26 +88,31 @@ def _model(role, fn):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit,child_failure",
-    ((False, False, False, False, False, False, False, False), (True, False, False, False, False, False, False, False),
-     (True, False, False, True, False, False, False, False), (False, True, False, False, False, False, False, False),
-     (False, True, True, False, False, False, False, False), (True, False, False, True, True, False, False, False),
-     (True, False, False, True, True, True, False, False), (True, False, False, True, False, True, False, False),
-     (False, False, False, False, False, False, True, False),
-     (False, False, False, False, False, False, False, True),
-     (False, True, True, False, False, False, True, True),
-     (False, True, True, False, False, False, False, "model-request-limit"),
-     (False, True, True, False, False, False, False, "duplicate-dispatch"),
-     (False, True, True, False, False, False, False, "format-exhausted")),
+    "cancel,trace,recover,wrapped_cancel,ordinary,bare_cancel,inherit,child_failure,files_disabled",
+    ((False, False, False, False, False, False, False, False, False),
+     (True, False, False, False, False, False, False, False, False),
+     (True, False, False, True, False, False, False, False, False),
+     (False, True, False, False, False, False, False, False, False),
+     (False, True, True, False, False, False, False, False, False),
+     (True, False, False, True, True, False, False, False, False),
+     (True, False, False, True, True, True, False, False, False),
+     (True, False, False, True, False, True, False, False, False),
+     (False, False, False, False, False, False, True, False, False),
+     (False, False, False, False, False, False, False, True, False),
+     (False, True, True, False, False, False, True, True, False),
+     (False, True, True, False, False, False, False, 'model-request-limit', False),
+     (False, True, True, False, False, False, False, 'duplicate-dispatch', False),
+     (False, True, True, False, False, False, False, 'format-exhausted', False),
+     (False, True, True, False, False, False, False, False, True)),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
          "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit",
          "child-failure", "child-failure-replay",
          "model-request-limit-replay", "duplicate-dispatch-replay",
-         "format-exhausted-replay"),
+         "format-exhausted-replay", "files-disabled-replay"),
 )
 async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool, trace: bool, recover: bool, wrapped_cancel: bool,
-    ordinary: bool, bare_cancel: bool, inherit: bool, child_failure: bool | str,
+    ordinary: bool, bare_cancel: bool, inherit: bool, child_failure: bool | str, files_disabled: bool,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -206,6 +211,14 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 return await child(messages, info)
         calls.append("parent model")
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
+        if files_disabled and calls == ["parent model", "parent model"]:
+            [retry] = [part for part in results if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid-files"
+            assert "files" in str(retry.content)
+            assert not child_ids
+            return ModelResponse(parts=[ToolCallPart(
+                "delegate_task", {"task": _CHILD_TASK, "id": "reviewer"}, tool_call_id=_DELEGATE_CALL,
+            )])
         if results:
             [result] = results
             assert result.tool_call_id == _DELEGATE_CALL
@@ -230,21 +243,29 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         schema = tool.parameters_json_schema
         assert set(schema["required"]) == {"task"}
         properties = schema["properties"]
-        assert set(properties) == {"id", "task", "files"}
+        assert set(properties) == ({"id", "task"} if files_disabled else {"id", "task", "files"})
         assert "list_subagents" in properties["id"]["description"]
         assert "inherit" in properties["id"]["description"]
         assert "references" in properties["task"]["description"]
-        assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
-        assert "not references" in properties["files"]["description"]
+        if not files_disabled:
+            assert properties["files"]["type"] == "array" and properties["files"]["default"] == []
+            assert "not references" in properties["files"]["description"]
         if ordinary:
             return ModelResponse(parts=[ToolCallPart("ordinary_effect", {}, tool_call_id="ordinary-call")])
         args = {"task": _CHILD_TASK}
         if not inherit:
             args["id"] = "reviewer"
+        if files_disabled:
+            return ModelResponse(parts=[ToolCallPart(
+                "delegate_task", {**args, "files": []}, tool_call_id="invalid-files",
+            )])
         return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=_DELEGATE_CALL)])
 
     name = "canonical-web-subagent"
-    features = RuntimeFeatures(name, defaults={"execution": {"retain_history": True}})
+    defaults = {"execution": {"retain_history": True}}
+    if not files_disabled:
+        defaults["subagent"] = {"files": True}
+    features = RuntimeFeatures(name, defaults=defaults)
     features.model("parent", _model("parent", parent))
     features.model("child", _model("child", child))
     configure_execution(features, retain_history=True)
@@ -268,7 +289,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     storage = PersistenceStorage.from_root(tmp_path)
     params = {"session_id": _SESSION}
     payload = {"prompt": "Use the reviewer to inspect fixture A", "request_id": "turn-once"}
-    expected_calls = ["parent model", "child model", "child tool"]
+    expected_calls = ["parent model", *(["parent model"] if files_disabled else []), "child model", "child tool"]
     if not cancel:
         if child_failure != "model-request-limit":
             expected_calls += ["child model"]

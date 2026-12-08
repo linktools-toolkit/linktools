@@ -708,6 +708,7 @@ async def test_subagent_attachments_extend_but_do_not_refresh_parent_pin_or_sess
         return ModelResponse(parts=[TextPart("child done")])
 
     features = workspace_features("child-attachment", workspace=Workspace.load(tmp_path))
+    features = features.with_defaults({"subagent": {"files": True}})
     configure_execution(features, retain_history=True)
     features.agent("reader", model="default", allow_tools=(), allow_subagents=("child",))
     features.agent("child", model="default", allow_tools=(), allow_subagents=())

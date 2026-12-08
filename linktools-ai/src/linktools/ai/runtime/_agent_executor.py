@@ -310,6 +310,7 @@ class AgentExecutor:
         canonical_memory_store: Callable[[str, str, str], MemoryStore] | None = None,
         output_preview_field: str | None = None,
         model_output_retry: ModelOutputRetryPolicy = ModelOutputRetryPolicy(),
+        subagent_files: bool = False,
     ) -> None:
         if not isinstance(skill_sources, SkillSourceRegistry):
             raise TypeError("skill_sources must be SkillSourceRegistry")
@@ -324,6 +325,7 @@ class AgentExecutor:
         self._canonical_memory_store = canonical_memory_store
         self._output_preview_field = output_preview_field
         self._model_output_retry = model_output_retry
+        self._subagent_files = subagent_files
 
     async def capture_preload_skills(self, binding: AgentBinding) -> tuple[Mapping[str, JsonValue], ...]:
         """Capture preload roots inside the admitted Agent's configured scope.
@@ -991,6 +993,7 @@ class AgentExecutor:
                         model_journal=model_journal,
                         output_preview_field=self._output_preview_field,
                         model_output_retry=self._model_output_retry,
+                        subagent_files=self._subagent_files,
                     )
                     if scope.thinking is not None:
                         capabilities = (*capabilities, _thinking_capability(scope.thinking))
@@ -1308,6 +1311,7 @@ async def _materialize_agent(
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[object]]],
     model_journal: ModelRequestJournal,
     model_output_retry: ModelOutputRetryPolicy,
+    subagent_files: bool = False,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]] | None = None,
     asset_sources: Mapping[str, AssetStoreReader] | None = None,
     collect_recorder: Callable[[AgentRunRecorder], None] | None = None,
@@ -1538,6 +1542,7 @@ async def _materialize_agent(
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         subagent_capability = SubagentCapability(
             scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
+            allow_files=subagent_files,
             _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
         )
         tool_prompt.collect(subagent_capability)

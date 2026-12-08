@@ -80,7 +80,7 @@ class Command(BaseCommand):
             # letting the base CLI translate a replayed KeyboardInterrupt.
             return 128 + signal.SIGINT if server.interrupted else 0
 
-        return run_local(args, serve)
+        return run_local(args, serve, subagent_files=True)
 
 
 command = Command()

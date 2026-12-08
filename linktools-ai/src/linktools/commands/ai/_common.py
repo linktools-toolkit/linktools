@@ -255,6 +255,7 @@ async def _open_local_runtime(
     *,
     model: "ModelBinding",
     status: "Mapping[str, object] | None" = None,
+    subagent_files: bool = False,
 ) -> "AsyncIterator[LocalRuntime]":
     from linktools.ai.capability import (
         AssetCapability, FileSystemCapability, MemoryCapability,
@@ -273,7 +274,10 @@ async def _open_local_runtime(
                 raise AIError(ErrorCode.AUTHORIZATION_DENIED)
             await super().authorize(principal, action, resource)
 
-    features = RuntimeFeatures("workspace", defaults={"execution": {"retain_history": True, "checkpoints": True}})
+    features = RuntimeFeatures("workspace", defaults={
+        "execution": {"retain_history": True, "checkpoints": True},
+        "subagent": {"files": subagent_files},
+    })
     features.model("default", model)
     features.capability(AssetCapability(_local_runtime_assets(workspace)))
     features.capability(FileSystemCapability(workspace))
@@ -301,7 +305,7 @@ async def _open_local_runtime(
 
 
 def run_local(
-    args: Namespace, execute: "Callable[[LocalRuntime], Awaitable[int]]",
+    args: Namespace, execute: "Callable[[LocalRuntime], Awaitable[int]]", *, subagent_files: bool = False,
 ) -> int:
     """Run a command while owning its Runtime and local resource lifetime."""
     async def run() -> int:
@@ -309,7 +313,7 @@ def run_local(
         options = _ModelOptions.load(workspace, args)
         model = options.create_model_binding()
         async with _open_local_runtime(
-            workspace, model=model, status=options.status(model),
+            workspace, model=model, status=options.status(model), subagent_files=subagent_files,
         ) as local:
             return await execute(local)
 
