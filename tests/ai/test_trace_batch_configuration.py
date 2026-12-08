@@ -97,6 +97,7 @@ async def test_runtime_binds_trace_batch_options_before_model_work(options, expe
 
     buffer = InMemoryCacheBackend(max_bytes=65536)
     feature = TraceCapability(commit=CommitPolicy.batch(buffer=buffer, **options))
+    declaration = vars(feature).copy()
     storage = PersistenceStorage.in_memory()
     async with Persistence.open('trace-options', storage=storage) as persistence_98, Runtime.open(persistence=persistence_98, features=model_features(_FeatureModels(_FeatureFunctionModel(model)), _features(feature))) as runtime:
         execution = await runtime.agents.get().start("question")
@@ -107,7 +108,7 @@ async def test_runtime_binds_trace_batch_options_before_model_work(options, expe
             assert offsets[0].observation_batch_size == expected[0]
             assert offsets[0].observation_flush_interval == expected[1]
             assert all(value is buffer for value in runtime._run_store.trace_persistence._caches.values())
-            assert feature._service is None
+            assert vars(feature) == declaration
         finally:
             release.set()
         await execution.wait(timeout_seconds=5)

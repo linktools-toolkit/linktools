@@ -8,7 +8,7 @@ import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import ToolDefinition
 
-from linktools.ai.capability import TraceCapability
+from linktools.ai.capability import TraceCapability, TraceRun
 from pydantic_ai_harness.step_persistence import StepPersistence
 from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
@@ -30,18 +30,21 @@ async def test_reused_trace_declaration_keeps_interleaved_tool_durations_per_run
     for identity in ("first", "second"):
         recorder = AgentRunRecorder(store, execution_id=identity, agent_run_id=identity)
         capture = AgentRunCapture(recorder=recorder, agent_id="agent", agent_run_id=identity)
-        ctx = SimpleNamespace(messages=[], conversation_id=identity, run_step=1)
-        bound = declaration.bind(TraceService(capture))
-        await bound.before_run(ctx)
-        contexts.append((recorder, ctx, bound))
+        handle = TraceRun(declaration.commit, TraceService(capture))
+        ctx = SimpleNamespace(
+            deps=SimpleNamespace(trace_runs={declaration.id: handle}),
+            messages=[], conversation_id=identity, run_step=1,
+        )
+        await declaration.before_run(ctx)
+        contexts.append((recorder, ctx))
     clock = iter((10, 20, 30, 50))
     monkeypatch.setattr(_persistence_services, "monotonic_ns", lambda: next(clock))
     call = ToolCallPart("tool", {}, tool_call_id="same-provider-id")
     tool = ToolDefinition(name="tool")
-    for recorder, ctx, bound in contexts:
-        await bound.before_tool_execute(ctx, call=call, tool_def=tool, args={})
-    for recorder, ctx, bound in contexts:
-        assert await bound.after_tool_execute(ctx, call=call, tool_def=tool, args={}, result="done") == "done"
+    for recorder, ctx in contexts:
+        await declaration.before_tool_execute(ctx, call=call, tool_def=tool, args={})
+    for recorder, ctx in contexts:
+        assert await declaration.after_tool_execute(ctx, call=call, tool_def=tool, args={}, result="done") == "done"
         await recorder.record_tool_result_boundary(ToolReturnPart("tool", "done", tool_call_id=call.tool_call_id), 1)
     durations = []
     for identity in ("first", "second"):

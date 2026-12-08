@@ -15,7 +15,7 @@ from pydantic_ai.run import AgentRunResult
 from pydantic_ai.tools import RunContext
 
 from linktools.ai.core import ExecutionStatus
-from linktools.ai.capability import TraceCapability
+from linktools.ai.capability import TraceCapability, TraceRun
 from pydantic_ai_harness.step_persistence import StepPersistence
 from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
@@ -43,7 +43,7 @@ class _ObservedWrapper(WrapperCapability):
 @pytest.mark.parametrize("nested", (False, True))
 async def test_wrapped_features_keep_native_order_and_isolate_concurrent_runs(nested: bool) -> None:
     events: list[tuple[str, str, str]] = []
-    trace = TraceCapability()
+    trace = _ObservedTrace()
     inner = _ObservedWrapper(trace, label="inner", events=events)
     tree = (_ObservedWrapper(CombinedCapability([inner, native_checkpoint()]),
                              id="wrapped.features", label="outer", events=events) if nested else inner)
@@ -63,19 +63,23 @@ async def test_wrapped_features_keep_native_order_and_isolate_concurrent_runs(ne
             transcript = await execution.transcript(include_content=True)
             assert [item.text for item in transcript.items] == [f"input {index}", "done"]
     assert inner.wrapped is trace
-    assert trace._service is None
+    assert set(trace.runs) == {execution.execution_id for execution in executions}
+    assert len({id(handle) for _, handle in trace.runs.values()}) == len(executions)
+    assert all(declaration is trace for declaration, _ in trace.runs.values())
 
 
 @dataclass(kw_only=True, eq=False)
 class _ObservedTrace(TraceCapability):
     events: list[tuple[str, str]] = field(default_factory=list)
     id: str | None = "runtime.trace"
+    runs: dict[str, tuple[TraceCapability, TraceRun]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         super().__init__()
 
     async def before_run(self, ctx: RunContext) -> None:
         self.events.append((ctx.deps.execution_id, "trace"))
+        self.runs[ctx.deps.execution_id] = (self, ctx.deps.trace_runs[self.id])
         await super().before_run(ctx)
 
 
@@ -105,7 +109,9 @@ async def test_bound_features_preserve_public_types_and_subclass_hooks_for_nativ
         for execution in executions:
             assert [label for owner, label in events if owner == execution.execution_id] == ["requires", "trace"]
             assert len((await execution.model_interactions()).items) == 1
-    assert trace._service is None
+    assert set(trace.runs) == {execution.execution_id for execution in executions}
+    assert len({id(handle) for _, handle in trace.runs.values()}) == len(executions)
+    assert all(declaration is trace for declaration, _ in trace.runs.values())
     assert isinstance(checkpoint, StepPersistence)
 
 

@@ -521,8 +521,9 @@ lost lease never permits two canonical terminal results.
 - For native Checkpoint and Trace ordering, use the `StepPersistence`
   and `TraceCapability` types in `requires`, `wraps` and `wrapped_by` declarations.
   Execution retention is managed internally, not a public SDK ordering target.
-  References to an original instance do not survive per-run copies, as described
-  by the native SDK ordering contract.
+  Use types rather than declaration instances: native lifecycle composition can
+  replace an instance. Trace itself keeps the declaration separate from the
+  run's `TraceRun` handle in `AgentContext`.
 - Native hook ordering, `for_agent` and `for_run` remain in effect. Instances are
   shared by default; per-run copies should retain the shared backend. Acquire
   owned resources in `wrap_run`, not `for_run`. Runtime does not close an

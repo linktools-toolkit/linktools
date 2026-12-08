@@ -135,9 +135,9 @@ async def test_agent_executor_rehydrates_deferred_results_before_pydantic(
                 all_messages=lambda: [],
             )
 
-    async def materialize(*args: object, **kwargs: object) -> object:
-        del args, kwargs
-        return _Agent(), ()
+    async def materialize(scope: _AgentRunScope, **kwargs: object) -> object:
+        del kwargs
+        return _Agent(), (), scope.context
 
     monkeypatch.setattr(agent_executor, "_materialize_agent", materialize)
 
