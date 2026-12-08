@@ -1543,6 +1543,13 @@ async def _materialize_agent(
     ) -> AbstractCapability[AgentContext[object]] | None:
         nonlocal services, subagent_declaration
         if isinstance(capability, SubagentCapability) and capability.is_runtime_declaration:
+            if subagent_declaration is not None:
+                ids = (subagent_declaration.id, capability.id)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
+                    "phase": "subagent_configuration",
+                    "reason": "multiple_subagent_declarations",
+                    "capability_ids": sorted(identity for identity in ids if identity is not None),
+                })
             subagent_declaration = capability
             return None
         if isinstance(capability, WrapperCapability):
