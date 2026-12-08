@@ -468,9 +468,9 @@ async with Runtime.open("default", storage=storage,
     result = (await runtime.agents.get("audit").run("inspect ticket SEC-123")).result
 ```
 
-Ordinary tools receive an invocation-local `ctx.tool_call` identity and, when enabled,
-`ctx.trace` for explicit source-confirmed Trace publication. Native SDK hooks use
-`ToolCallIdentity.from_context(ctx)` and `TraceCapability.for_context(ctx)`. See
+Ordinary tools receive an invocation-local `ctx.tool_call` identity; native SDK hooks
+use `ToolCallIdentity.from_context(ctx)`. Both use `TraceCapability.for_context(ctx)`
+for explicit source-confirmed Trace publication when enabled. See
 [tool invocation identity and Trace visibility](docs/tool-invocation.md) for batching,
 authorization and recovery boundaries.
 

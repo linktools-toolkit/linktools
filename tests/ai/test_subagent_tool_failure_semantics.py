@@ -516,7 +516,7 @@ async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
     from ._runtime_test_helpers import is_tool_retry
 
     delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
-    capability = SubagentCapability((SubagentRef("agent", "child"),), delegate)
+    capability = SubagentCapability((SubagentRef("agent", "child"),), delegate, allow_files=True)
     requests = 0
 
     def respond(messages, info):
@@ -542,6 +542,52 @@ async def test_subagent_tool_reports_empty_file_index_before_launch() -> None:
     assert requests == 3
     delegate.assert_awaited_once()
     assert delegate.await_args.kwargs["files"] == ("notes.txt",)
+
+
+@pytest.mark.parametrize("inherit", (False, True))
+async def test_files_disabled_removes_argument_and_rejects_it_before_delegate(inherit: bool) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    from ._runtime_test_helpers import is_tool_retry
+
+    delegate = AsyncMock(return_value={"status": "SUCCEEDED"})
+    ref = SubagentRef("agent", "child")
+    capability = SubagentCapability(
+        (ref,), delegate, _default_ref=ref if inherit else None,
+    )
+    args = {"task": "check this"} if inherit else {"id": "child", "task": "check this"}
+    with pytest.raises(ToolCallRetry, match="Omit files"):
+        await capability.invoke_delegate_tool("child", "check this", files=[], invocation_id="empty")
+    delegate.assert_not_awaited()
+    requests = 0
+
+    def respond(messages, info):
+        nonlocal requests
+        requests += 1
+        [definition] = [tool for tool in info.function_tools if tool.name == "delegate_task"]
+        schema = definition.parameters_json_schema
+        assert set(schema["properties"]) == {"id", "task"}
+        assert set(schema["required"]) == set(args)
+        assert schema["additionalProperties"] is False
+        assert "explicit file subset" not in definition.description
+        if requests == 1:
+            return ModelResponse(parts=[ToolCallPart(
+                "delegate_task", {**args, "files": ["notes.txt"]}, tool_call_id="invalid",
+            )])
+        if requests == 2:
+            [retry] = [part for part in messages[-1].parts if is_tool_retry(part)]
+            assert retry.tool_call_id == "invalid"
+            assert "files" in str(retry.content)
+            delegate.assert_not_awaited()
+            return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id="corrected")])
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(FunctionModel(respond), toolsets=[capability.get_toolset()], retries=1)
+    assert (await agent.run("Delegate a task")).output == "done"
+    assert requests == 3
+    delegate.assert_awaited_once_with(ref, "check this", files=(), invocation_id="corrected")
 
 
 @pytest.mark.parametrize("stored_id_field", ("id", "subagent_id"))

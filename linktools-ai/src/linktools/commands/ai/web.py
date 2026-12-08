@@ -11,6 +11,7 @@ from linktools.cli import BaseCommand, CommandError
 from ._common import add_local_runtime_arguments, local_turn_notices, run_local
 
 if TYPE_CHECKING:
+    from linktools.ai.runtime import RuntimeFeatures
     from linktools.cli import CommandParser
     from ._common import LocalRuntime
     from socket import socket
@@ -28,6 +29,7 @@ class Command(BaseCommand):
     def run(self, args: Namespace) -> int:
         try:
             import uvicorn
+            from linktools.ai.capability import SubagentCapability
             from linktools.ai.web import create_app
         except ModuleNotFoundError as error:
             raise CommandError("ai web requires linktools-ai[web]") from error
@@ -80,7 +82,10 @@ class Command(BaseCommand):
             # letting the base CLI translate a replayed KeyboardInterrupt.
             return 128 + signal.SIGINT if server.interrupted else 0
 
-        return run_local(args, serve)
+        def configure_features(features: "RuntimeFeatures[object]") -> None:
+            features.capability(SubagentCapability(allow_files=True))
+
+        return run_local(args, serve, configure_features=configure_features)
 
 
 command = Command()

@@ -1516,33 +1516,6 @@ async def _materialize_agent(
     tool_operations = scope.tool_operations
     budget = scope.budget
 
-    if scope.subagent_available and scope.binding.binding_contract.subagents:
-        parent_spec = scope.binding.binding_contract.agent_spec
-        native_leaf = scope.native_subagent_leaf
-        delegate = scope.subagent_delegate
-        wrap = None
-        if native_leaf is not None:
-            delegate = _require_claimed_subagent
-
-            def wrap(capability, toolset):
-                return BoundaryToolset(
-                    (toolset,), {
-                        "list_subagents": ManagedToolDescriptor("none", "none", "business"),
-                        "delegate_task": ManagedToolDescriptor("tool_operation", "non_replay_safe", "business"),
-                    }, id=capability.id, tool_operations=tool_operations, tool_metrics=tool_metrics,
-                    tool_effects=tool_effects, budget=budget, result_callbacks=callbacks,
-                    claimed_leaves={"delegate_task": native_leaf(capability)},
-                )
-
-        if delegate is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        subagent_capability = SubagentCapability(
-            scope.binding.binding_contract.subagents, delegate, scope.subagent_descriptions, _wrap_toolset=wrap,
-            _default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision),
-        )
-        tool_prompt.collect(subagent_capability)
-        capabilities.append(subagent_capability)
-
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
     services = scope.context.services
@@ -1563,12 +1536,24 @@ async def _materialize_agent(
             result_callbacks=callbacks,
         )
 
-    def configure_workspace(
+    subagent_declaration: SubagentCapability | None = None
+
+    def configure_runtime_capability(
         capability: AbstractCapability[AgentContext[object]],
     ) -> AbstractCapability[AgentContext[object]] | None:
-        nonlocal services
+        nonlocal services, subagent_declaration
+        if isinstance(capability, SubagentCapability) and capability.is_runtime_declaration:
+            if subagent_declaration is not None:
+                ids = (subagent_declaration.id, capability.id)
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
+                    "phase": "subagent_configuration",
+                    "reason": "multiple_subagent_declarations",
+                    "capability_ids": sorted(identity for identity in ids if identity is not None),
+                })
+            subagent_declaration = capability
+            return None
         if isinstance(capability, WrapperCapability):
-            wrapped = capability.wrapped.visit_and_replace(configure_workspace)
+            wrapped = capability.wrapped.visit_and_replace(configure_runtime_capability)
             if wrapped is None:
                 return None
             if wrapped is capability.wrapped:
@@ -1600,8 +1585,35 @@ async def _materialize_agent(
 
     bound_runtime_capabilities = tuple(
         bound for template in runtime_capabilities
-        if (bound := template.visit_and_replace(configure_workspace)) is not None
+        if (bound := template.visit_and_replace(configure_runtime_capability)) is not None
     )
+    if scope.subagent_available and scope.binding.binding_contract.subagents:
+        parent_spec = scope.binding.binding_contract.agent_spec
+        native_leaf = scope.native_subagent_leaf
+        delegate = scope.subagent_delegate
+        wrap = None
+        if native_leaf is not None:
+            delegate = _require_claimed_subagent
+
+            def wrap(capability, toolset):
+                return BoundaryToolset(
+                    (toolset,), {
+                        "list_subagents": ManagedToolDescriptor("none", "none", "business"),
+                        "delegate_task": ManagedToolDescriptor("tool_operation", "non_replay_safe", "business"),
+                    }, id=capability.id, tool_operations=tool_operations, tool_metrics=tool_metrics,
+                    tool_effects=tool_effects, budget=budget, result_callbacks=callbacks,
+                    claimed_leaves={"delegate_task": native_leaf(capability)},
+                )
+
+        if delegate is None:
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        subagent_capability = (subagent_declaration or SubagentCapability()).for_runtime(
+            scope.binding.binding_contract.subagents, delegate, descriptions=scope.subagent_descriptions,
+            default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision), wrap_toolset=wrap,
+        )
+        tool_prompt.collect(subagent_capability)
+        capabilities.append(subagent_capability)
+
     for capability in bound_runtime_capabilities:
         tool_prompt.collect(capability, available=available_tools)
     if tool_prompt.has_contributions:

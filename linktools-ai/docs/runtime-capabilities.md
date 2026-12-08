@@ -294,6 +294,15 @@ preserve atomic recovery and historical reads. Local SQLite initializes its own
 schema; server SQL schemas require explicit provisioning. Unselected modules do
 not write new business archives or start observation workers.
 
+### Subagent file transfer
+
+By default, `delegate_task` does not advertise or accept `files`. A host can
+enable transfers of Workspace-relative files with
+`features.capability(SubagentCapability(allow_files=True))`. The local
+`lt ai web` command explicitly enables it. Delegation
+itself is unchanged, and recovery of an already admitted call still uses its
+retained arguments rather than applying the current tool schema.
+
 ### Retry and model output recovery defaults
 
 `AgentSpec.tool_retries` and `AgentSpec.output_retries` default to `None`, as do

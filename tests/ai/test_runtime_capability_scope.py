@@ -28,9 +28,9 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.tools import ToolDefinition
 
-from linktools.ai.capability import AgentContext, CapabilityContribution
+from linktools.ai.capability import AgentContext, CapabilityContribution, SubagentCapability
 from linktools.ai.runtime import RuntimeFeatures
-from linktools.ai.spec import AgentSpec
+from linktools.ai.spec import AgentSpec, SubagentRef
 from linktools.ai.core import ExecutionStatus, JsonValue, Principal, TaskStatus, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.model._binding import _RetryingModel
@@ -302,6 +302,48 @@ async def test_runtime_capability_covers_delegated_agents_and_tool_hooks() -> No
         assert {name for _owner, name in backend.tools} == {"delegate_task", "ping"}
         assert len({context.execution_id for context in backend.runs}) == 2
         assert backend.active == 0 and backend.entered == backend.released
+
+
+@pytest.mark.parametrize("duplicate", (True, False))
+async def test_runtime_subagent_declarations_do_not_silently_override_each_other(duplicate: bool) -> None:
+    calls: list[str] = []
+    requests = 0
+    ref = SubagentRef("agent", "worker")
+
+    async def delegate(ref, task, *, files, invocation_id):
+        calls.append(task)
+        return {"output": "standalone"}
+
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal requests
+        requests += 1
+        if duplicate:
+            return ModelResponse(parts=[TextPart("unreachable after conflict")])
+        [tool] = [tool for tool in info.function_tools if tool.name == "delegate_task"]
+        assert "files" not in tool.parameters_json_schema["properties"]
+        if not calls:
+            return ModelResponse(parts=[ToolCallPart("delegate_task", {"id": ref.id, "task": "work"})])
+        return ModelResponse(parts=[TextPart("done")])
+
+    group = _group()
+    group.capability(SubagentCapability(allow_files=True))
+    other = SubagentCapability() if duplicate else SubagentCapability((ref,), delegate)
+    other.id = "host.subagent"
+    group.capability(CombinedCapability([other], id="host.bundle"))
+    async with (
+        Persistence.open("subagent-declarations", storage=PersistenceStorage.in_memory()) as persistence,
+        Runtime.open(persistence=persistence, features=model_features(_Models(_UsageFunctionModel(model)), group)) as runtime,
+    ):
+        execution = await runtime.agents.get().start("go")
+        result = (await execution.wait(timeout_seconds=5)).result
+        if duplicate:
+            assert result.error_code == ErrorCode.CAPABILITY_CONFLICT.value
+            assert result.safe_error_details["phase"] == "subagent_configuration"
+            assert result.safe_error_details["capability_ids"] == ["host.subagent", "runtime.subagents"]
+            assert requests == 0 and not calls
+        else:
+            assert result.status is ExecutionStatus.SUCCEEDED
+            assert calls == ["work"]
 
 
 @pytest.mark.parametrize("kind", ("not_capability", "deferred", "reserved", "duplicate", "combined", "container_id"))

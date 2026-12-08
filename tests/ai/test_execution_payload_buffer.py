@@ -3,7 +3,9 @@
 """Real execution bytes and exact-prefix cleanup never substitute source truth."""
 
 import asyncio
+import gc
 from dataclasses import replace
+from weakref import ref
 
 import pytest
 
@@ -169,6 +171,60 @@ async def test_cleanup_failure_retries_only_ack_and_retains_canonical_confirmati
     await owner.close()
     owner.confirm(capture.execution.execution_id, ids)
     assert len(backend.admissions) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed", [False, True])
+async def test_failed_ack_does_not_retain_backend_frames_while_awaiting_retry(typed: bool) -> None:
+    class Payload:
+        pass
+
+    payloads = []
+
+    class FailingAckBuffer(_Buffer):
+        async def ack(self, scope, ids):
+            if self.fail_ack:
+                payload = Payload()
+                payloads.append(ref(payload))
+                if typed:
+                    raise AIError(ErrorCode.STORAGE_UNAVAILABLE, operation_id="backend-ack")
+                raise OSError("ACK transport failed")
+            await super().ack(scope, ids)
+
+    backend = FailingAckBuffer(max_bytes=1024 * 1024)
+    backend.fail_ack = True
+    owner = _ExecutionPayloadBuffer(backend)
+    capture = _capture()
+    execution_id = capture.execution.execution_id
+    await owner.append(capture)
+    _, ids = await owner.read(execution_id, seal=True)
+    owner.confirm(execution_id, ids)
+
+    async def failed_cleanup() -> None:
+        with pytest.raises(AIError) as cleanup:
+            await owner.flush_cleanup(execution_id)
+        assert cleanup.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert cleanup.value.safe_details["phase"] == "execution_buffer_cleanup"
+        cause = cleanup.value.__cause__
+        assert isinstance(cause, AIError) and cause.code is ErrorCode.STORAGE_UNAVAILABLE
+        if typed:
+            assert cause.operation_id == "backend-ack"
+        else:
+            assert cause.diagnostics is not None and cause.diagnostics.exception_type == "OSError"
+
+    await failed_cleanup()
+    await asyncio.sleep(0)
+    gc.collect()
+    assert payloads and all(payload() is None for payload in payloads)
+    scope, _, _, _ = backend.admissions[0]
+    assert await backend.read_batch(scope, limit=10)
+
+    backend.fail_ack = False
+    await owner.flush_cleanup(execution_id)
+    assert await backend.read_batch(scope, limit=10) == ()
+    assert backend.acks == [(scope, ids)]
+    assert len(backend.admissions) == 1
+    await owner.close()
 
 
 @pytest.mark.asyncio

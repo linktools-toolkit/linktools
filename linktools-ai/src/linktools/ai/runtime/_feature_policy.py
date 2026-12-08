@@ -11,7 +11,7 @@ from pydantic_ai_harness.step_persistence import StepPersistence
 
 from ..capability import (
     AgentContext, AssetCapability, CapabilityContribution,
-    MemoryCapability, SessionCapability,
+    MemoryCapability, SessionCapability, SubagentCapability,
     ToolResponseFixture, ToolResponsesCapability, TraceCapability,
 )
 from ..core import CommitPolicy
@@ -88,6 +88,8 @@ def _runtime_feature_policy(
     def require_runtime_feature_scope(capability: AbstractCapability[object]) -> None:
         if isinstance(capability, CapabilityPersistence):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Persistent capabilities require runtime scope")
+        if isinstance(capability, SubagentCapability) and capability.is_runtime_declaration:
+            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID, "Subagent declarations require Runtime scope")
         if isinstance(capability, (
             StepPersistence,
             TraceCapability,
