@@ -6,6 +6,8 @@
 from dataclasses import dataclass
 from typing import Generic, TypeVar, cast
 
+from ..errors import AIError, ErrorCode
+
 _ServiceT = TypeVar("_ServiceT")
 
 
@@ -25,7 +27,11 @@ class AgentServices:
         self._values: dict[object, object] = {}
 
     def with_service(self, key: ServiceKey[_ServiceT], service: _ServiceT) -> "AgentServices":
-        """Return a scope with this service without mutating the caller's scope."""
+        """Return a new scope; registering an existing key is a conflict."""
+        if key in self._values:
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
+                "service": key.name, "reason": "service_already_registered",
+            })
         services = AgentServices()
         services._values.update(self._values)
         services._values[key] = service

@@ -129,15 +129,30 @@ def test_capability_owned_services_are_typed_and_do_not_mutate_other_scopes():
     other_owner = ServiceKey[str]("counter")
     empty = AgentServices()
     first = empty.with_service(service, 3)
-    second = first.with_service(other_owner, "ready").with_service(service, 5)
+    second = first.with_service(other_owner, "ready")
 
     assert empty.get(service) is None
     assert first.get(service) == 3
     assert first.get(other_owner) is None
     ctx = SimpleNamespace(deps=SimpleNamespace(services=second))
-    assert BaseCapability.require_service(ctx, service) == 5
+    assert BaseCapability.require_service(ctx, service) == 3
     assert BaseCapability.require_service(ctx, other_owner) == "ready"
     with pytest.raises(AIError) as missing:
         BaseCapability.require_service(SimpleNamespace(deps=SimpleNamespace(services=empty)), service)
     assert missing.value.code == ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
     assert missing.value.safe_details == {"service": "counter"}
+
+
+def test_agent_services_rejects_duplicate_registration_without_overwriting():
+    from linktools.ai.capability import AgentServices, ServiceKey
+    from linktools.ai.errors import AIError, ErrorCode
+
+    key = ServiceKey[int]("counter")
+    services = AgentServices().with_service(key, 3)
+
+    with pytest.raises(AIError) as conflict:
+        services.with_service(key, 5)
+
+    assert conflict.value.code == ErrorCode.CAPABILITY_CONFLICT
+    assert conflict.value.safe_details == {"service": "counter", "reason": "service_already_registered"}
+    assert services.get(key) == 3

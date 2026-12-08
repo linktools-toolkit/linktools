@@ -27,8 +27,9 @@ _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
 class BaseCapability(AbstractCapability[_DepsT]):
     """A native capability that can describe its tools on its own or in Runtime."""
 
-    @staticmethod
+    @classmethod
     def require_service(
+        cls,
         ctx: RunContext[AgentContext[_AppT]],
         key: ServiceKey[_ServiceT],
         *,
