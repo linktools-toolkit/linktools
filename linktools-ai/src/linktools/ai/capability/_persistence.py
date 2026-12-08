@@ -103,8 +103,14 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         return resolved
 
     @classmethod
-    def for_context(cls, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
-        """Get the run handle for this Trace declaration from the native SDK context."""
+    def for_context(
+        cls, ctx: AgentContext[AppT] | PydanticRunContext[AgentContext[AppT]],
+    ) -> TraceRun[AppT]:
+        """Resolve the active run handle for this Trace declaration."""
+        if isinstance(ctx, AgentContext):
+            if ctx.tool_call is None or cls.id is None:
+                raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
+            return cls._require_run(ctx, cls.id, missing=ErrorCode.CAPABILITY_REQUIRED_MISSING)
         capability = ctx.capabilities.get(cls.id)
         if not isinstance(capability, cls):
             raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
@@ -112,10 +118,17 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
 
     def _run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
         key = self.id if self.id is not None else id(self)
-        runs = ctx.deps.services.get(TRACE_RUNS)
+        return self._require_run(ctx.deps, key)
+
+    @classmethod
+    def _require_run(
+        cls, deps: AgentContext[AppT], key: str | int, *,
+        missing: ErrorCode = ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+    ) -> TraceRun[AppT]:
+        runs = deps.services.get(TRACE_RUNS)
         trace = runs.get(key) if runs is not None else None
         if trace is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+            raise AIError(missing, safe_details={
                 "phase": "checkpoint_persistence", "reason": "checkpoint_service_not_bound",
             })
         return cast(TraceRun[AppT], trace)

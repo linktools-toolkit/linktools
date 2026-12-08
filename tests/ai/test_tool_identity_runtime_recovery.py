@@ -32,7 +32,7 @@ async def test_nested_tool_identity_matches_durable_ancestry_and_independent_sou
 
     async def inspect_call(ctx: AgentContext[None]) -> str:
         identity = ctx.tool_call
-        assert identity is not None and ctx.trace is not None
+        assert identity is not None
         assert identity.principal == principal
         assert identity.agent_id == "child"
         assert identity.tool_call_id == "leaf-call"
@@ -40,7 +40,7 @@ async def test_nested_tool_identity_matches_durable_ancestry_and_independent_sou
         async with Persistence.open("nested-identity", storage=PersistenceStorage.sqlite(path), tenant_id="tenant") as reader:
             archive = reader.run_store.read_store(PersistenceDomain.TRACE)
             assert not await archive.list_events(agent_run_id=identity.agent_run_id)
-            await ctx.trace.flush()
+            await TraceCapability.for_context(ctx).flush()
             events = await archive.list_events(agent_run_id=identity.agent_run_id)
             assert any(event.tool_call_id == identity.tool_call_id and event.metadata.get("linktools.ai.model_request_seq") == str(identity.model_request_seq) for event in events)
             record = await reader.execution.executions.get(identity.execution_id, tenant_id="tenant")
@@ -101,7 +101,7 @@ root, stage, mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 principal = Principal('original-actor', 'tenant', 'service')
 async def inspect_call(ctx: AgentContext[None]) -> str:
     identity = ctx.tool_call
-    assert identity is not None and ctx.trace is not None
+    assert identity is not None
     assert identity.principal == principal
     assert identity.tool_call_id == ('before-crash' if stage == 'create' else 'after-restart')
     assert identity.model_request_seq is not None
@@ -109,7 +109,7 @@ async def inspect_call(ctx: AgentContext[None]) -> str:
         archive = reader.run_store.read_store(PersistenceDomain.TRACE)
         before = await archive.list_events(agent_run_id=identity.agent_run_id)
         assert not any(event.tool_call_id == identity.tool_call_id for event in before)
-        await ctx.trace.flush()
+        await TraceCapability.for_context(ctx).flush()
         events = await archive.list_events(agent_run_id=identity.agent_run_id)
         assert any(event.tool_call_id == identity.tool_call_id and event.metadata.get('linktools.ai.model_request_seq') == str(identity.model_request_seq) for event in events)
         execution = await reader.execution.executions.get(identity.execution_id, tenant_id='tenant')

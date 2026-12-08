@@ -538,13 +538,7 @@ def _tool_context(ctx: PydanticRunContext[AgentContext[object]]) -> AgentContext
     if ctx.run_id is None or ctx.tool_call_id is None or ctx.tool_name is None:
         return ctx.deps
 
-    from ..capability import TraceCapability
-
-    trace = (
-        TraceCapability.for_context(ctx)
-        if isinstance(ctx.capabilities.get(TraceCapability.id), TraceCapability) else None
-    )
-    return replace(ctx.deps, tool_call=ToolCallIdentity.from_context(ctx), trace=trace)
+    return replace(ctx.deps, tool_call=ToolCallIdentity.from_context(ctx))
 
 
 def _adapt_tool(function: Callable[..., object], *, name: str, sequential: bool) -> Tool:

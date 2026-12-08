@@ -4,11 +4,11 @@
 An ordinary `RuntimeFeatures.tool` receives an invocation-local `AgentContext`.
 Its `tool_call` is an immutable `ToolCallIdentity` containing the admitted principal,
 namespace, execution ancestry, session, agent and run sequence, plus the native
-run ID, tool-call ID/name and retry count. It does not query history. These two
-invocation fields, `tool_call` and `trace`, are absent outside a bound tool call.
-Native SDK tools and capability hooks can instead use
-`ToolCallIdentity.from_context(ctx)` and `TraceCapability.for_context(ctx)`. Both
-Trace entry points provide a `TraceRun` handle for the original run, distinct
+run ID, tool-call ID/name and retry count. It does not query history. The
+`tool_call` identity is absent outside a bound tool call. Native SDK tools and
+capability hooks use `ToolCallIdentity.from_context(ctx)`.
+`TraceCapability.for_context(ctx)` accepts the ordinary tool context and the
+native SDK context. It resolves a `TraceRun` handle for the original run, distinct
 from the reusable `TraceCapability` declaration. Import `TraceRun` from
 `linktools.ai.capability` for handle annotations. The handle exposes the
 effective `commit` policy and `flush()`; configure observation on the
@@ -20,8 +20,7 @@ and `retry` are not substitutes. Identity is correlation data, not a grant of
 authority: application authorization still checks the admitted principal and
 relevant resource policy.
 
-`await context.trace.flush()` (ordinary tools) or
-`await TraceCapability.for_context(ctx).flush()` (native hooks) explicitly publishes
+`await TraceCapability.for_context(ctx).flush()` explicitly publishes
 the current run's already-captured Trace frontier. Successful return means the
 source archive has confirmed publication, not merely that a write buffer accepted
 data. A transient route without a source archive rejects this operation. Other

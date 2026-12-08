@@ -25,16 +25,12 @@ identities, and hot-path I/O against the corresponding baseline.
 
 ## Trace access boundary
 
-The Trace service map owns the handles for the active execution. Ordinary tools
-receive a projected default handle on `AgentContext.trace` today; native
-Pydantic AI hooks resolve their own declaration through
-`TraceCapability.for_context`. The ordinary-tool projection is not a second
-Trace service and does not own the handle's lifetime.
-
-Before changing the public accessor, verify ordinary and native callers,
-custom declaration IDs, disabled Trace, staged versus durable flush, concurrent
-runs, and reopen/recovery. Keep the public accessor decision separate from the
-internal service scope. Execution facts such as the original input, memory
+The Trace service map holds the handles for the active execution.
+`TraceCapability.for_context(ctx)` resolves the selected declaration in ordinary
+tools and native Pydantic AI hooks without storing a Trace field on
+`AgentContext`. Ordinary access needs a bound tool call; native access checks
+the registered capability. A registered staged handle cannot flush until its
+publication dependency is available. Execution facts such as the original input, memory
 scope, and admitted capability references are not service registrations.
 
 ## Retiring tools

@@ -170,7 +170,6 @@ async def test_session_trace_staging_disables_transport_bodies_for_agent_and_com
             starts.append(self)
             handle = self._run(ctx)
             selected.append(handle)
-            assert ctx.deps.trace is None
             if wrapped:
                 with pytest.raises(AIError) as hidden:
                     self.for_context(ctx)

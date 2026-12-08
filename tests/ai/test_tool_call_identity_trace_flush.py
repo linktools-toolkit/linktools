@@ -7,6 +7,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 
 from linktools.ai.capability import AgentContext, TraceCapability, TraceRun
 from linktools.ai.core import CommitPolicy
+from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import InMemoryCacheBackend
@@ -44,10 +45,11 @@ async def test_tool_identity_and_explicit_trace_frontier(tmp_path, monkeypatch, 
         assert identity.tool_call_id == "call-1" and identity.tool_name == "inspect_call"
         assert identity.model_request_seq == (None if mode == "none" else 1)
         if mode == "none":
-            assert ctx.trace is None
+            with pytest.raises(AIError) as missing:
+                TraceCapability.for_context(ctx)
+            assert missing.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
         else:
-            trace = ctx.trace
-            assert trace is not None
+            trace = TraceCapability.for_context(ctx)
             archive = runtime._run_store.read_store(PersistenceDomain.TRACE)
             before = await archive.list_events(agent_run_id=identity.agent_run_id)
             start = len(statements)
