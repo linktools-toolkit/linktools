@@ -527,7 +527,7 @@ from linktools.ai.workspace import LocalWorkspaceBackend, Workspace
 project = Workspace.load("./project")
 backend = LocalWorkspaceBackend(project.root)  # Trusted host execution; no OS isolation.
 try:
-    files = FileSystemCapability(project).bind(("read_file",), backend=backend)
+    files = FileSystemCapability(project).for_backend(("read_file",), backend=backend)
     shell = ShellCapability.for_backend(("run_command",), backend=backend, policy=project.policy.tool_permissions)
     agent = Agent(model, capabilities=[PydanticToolControlCapability(), files, shell])
     result = await agent.run("Inspect the project.", workspace=backend)
