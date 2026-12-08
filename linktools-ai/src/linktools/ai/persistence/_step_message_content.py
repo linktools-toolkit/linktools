@@ -83,7 +83,8 @@ class PreparedMessagePayload:
                 raise ValueError("prepared native message payload does not match canonical bytes")
             if payload is not None:
                 raise ValueError("ordinary native message bytes must remain in the database")
-        self._set_content(identity, len(raw), compression, payload, encoded)
+        self._set_content(ContentRecord("model-message", identity, len(raw), compression, payload,
+                                        encoded if payload is None else None))
 
     @classmethod
     async def encode(
@@ -95,18 +96,29 @@ class PreparedMessagePayload:
             payload = None
         else:
             compression, payload, encoded = await archive.prepare_payload(raw)
+        content = ContentRecord("model-message", identity, len(raw), compression, payload,
+                                encoded if payload is None else None)
+        return cls._from_content(content)
+
+    @classmethod
+    async def reuse(
+        cls, raw: bytes, existing: ContentRecord, archive: "ContentArchive",
+    ) -> "PreparedMessagePayload":
+        """Keep the exact stored representation after its archive verifies the bytes and route."""
+        if type(raw) is not bytes:
+            raise TypeError("native messages require frozen bytes")
+        await archive.prepare_payload(raw, existing=existing)
+        return cls._from_content(existing)
+
+    @classmethod
+    def _from_content(cls, content: ContentRecord) -> "PreparedMessagePayload":
         result = cls.__new__(cls)
-        result._set_content(identity, len(raw), compression, payload, encoded)
+        result._set_content(content)
         return result
 
-    def _set_content(
-        self, identity: str, raw_size: int, compression: str,
-        payload: StoredPayload | None, encoded: bytes,
-    ) -> None:
-        content = ContentRecord("model-message", identity, raw_size, compression, payload,
-                                encoded if payload is None else None)
-        object.__setattr__(self, "identity", identity)
-        object.__setattr__(self, "raw_size", raw_size)
+    def _set_content(self, content: ContentRecord) -> None:
+        object.__setattr__(self, "identity", content.raw_digest)
+        object.__setattr__(self, "raw_size", content.raw_size)
         object.__setattr__(self, "content", content)
 
 

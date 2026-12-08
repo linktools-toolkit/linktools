@@ -1412,8 +1412,7 @@ class SqlStepStore:
 
     async def _reuse_message_payload(self, raw: bytes, existing: ContentRecord) -> PreparedMessagePayload:
         assert self._message_archive is not None
-        compression, payload, encoded = await self._message_archive.prepare_payload(raw, existing=existing)
-        return PreparedMessagePayload(raw, encoded=encoded, compression=compression, payload=payload)
+        return await PreparedMessagePayload.reuse(raw, existing, self._message_archive)
 
     async def prepare_message_content(
         self, messages: MessageSnapshot, *,
