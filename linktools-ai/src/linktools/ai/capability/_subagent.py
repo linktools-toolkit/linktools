@@ -106,42 +106,23 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             id: str | None = None,
             files: tuple[str, ...] = (),
         ) -> dict[str, PydanticJsonValue]:
-            """Delegate one task and an explicit file subset to a subagent.
-
-            An optional data object contains confirmed fields recorded by that subagent,
-            even if the execution failed. An absent data member means no data was reported
-            for this outcome. Null (for data or for a field) means unavailable, not empty.
-            Treat execution status and formal output separately from the recorded fields.
-
-            Args:
-                id: Exact target subagent ID, not its display name or a task ID. Use it directly if known; otherwise call list_subagents. Omit to inherit this Agent's configuration.
-                task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.
-                files: Workspace-relative paths of files to transfer, not references. Omit if none.
-            """
             return await invoke(ctx, task, id, files)
 
-        metadata = tool_metadata(compaction_keep_result=True, base=_registered_preview("id"))
-        description = delegate_task.__doc__ or ""
-        if self._default_ref is None:
-            description = description.replace(" Omit to inherit this Agent's configuration.", "")
         if not self._allow_files:
-            description = description.replace(
-                "Delegate one task and an explicit file subset to a subagent.", "Delegate one task to a subagent.",
-            ).replace("                files: Workspace-relative paths of files to transfer, not references. Omit if none.\n", "")
-
             if self._default_ref is None:
-                async def delegate_without_files(
+                async def delegate_named_without_files(
                     ctx: PydanticRunContext[AgentContext[object]], id: str, task: str,
                 ) -> dict[str, PydanticJsonValue]:
                     return await invoke(ctx, task, id)
+
+                tool = delegate_named_without_files
             else:
                 async def delegate_without_files(
                     ctx: PydanticRunContext[AgentContext[object]], task: str, id: str | None = None,
                 ) -> dict[str, PydanticJsonValue]:
                     return await invoke(ctx, task, id)
 
-            delegate_without_files.__doc__ = description
-            toolset.add_function(delegate_without_files, name="delegate_task", metadata=metadata)
+                tool = delegate_without_files
         elif self._default_ref is None:
             async def delegate_named_task(
                 ctx: PydanticRunContext[AgentContext[object]],
@@ -151,10 +132,35 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ) -> dict[str, PydanticJsonValue]:
                 return await delegate_task(ctx, task, id, files)
 
-            delegate_named_task.__doc__ = description
-            toolset.add_function(delegate_named_task, name="delegate_task", metadata=metadata)
+            tool = delegate_named_task
         else:
-            toolset.add_function(delegate_task, metadata=metadata)
+            tool = delegate_task
+
+        id_description = (
+            "Exact target subagent ID, not its display name or a task ID. Use it directly if known;"
+            " otherwise call list_subagents."
+        )
+        if self._default_ref is not None:
+            id_description += " Omit to inherit this Agent's configuration."
+        doc = [
+            ("Delegate one task and an explicit file subset to a subagent."
+             if self._allow_files else "Delegate one task to a subagent."),
+            "",
+            "An optional data object contains confirmed fields recorded by that subagent,",
+            "even if the execution failed. An absent data member means no data was reported",
+            "for this outcome. Null (for data or for a field) means unavailable, not empty.",
+            "Treat execution status and formal output separately from the recorded fields.",
+            "",
+            "Args:",
+            f"    id: {id_description}",
+            "    task: Goal, constraints, findings, and deliverable. Include references instead of pasting file contents.",
+        ]
+        if self._allow_files:
+            doc.append("    files: Workspace-relative paths of files to transfer, not references. Omit if none.")
+        tool.__doc__ = "\n".join(doc)
+        toolset.add_function(
+            tool, name="delegate_task", metadata=tool_metadata(compaction_keep_result=True, base=_registered_preview("id")),
+        )
 
         return toolset if self._wrap_toolset is None else self._wrap_toolset(self, toolset)
 
