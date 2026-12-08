@@ -79,13 +79,30 @@ def test_native_trace_requires_run_service_for_registered_capability() -> None:
         CustomTrace.for_context(ctx)
     assert failure.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
 
-    trace = TraceRun(declaration.commit, AbstractCapability())
+    trace = TraceRun(declaration.commit, AbstractCapability(), _declaration_type=CustomTrace)
     services = deps.services.with_service(TRACE_RUNS, {declaration.id: trace})
     ctx = replace(ctx, deps=replace(deps, services=services))
     assert CustomTrace.for_context(ctx) is trace
     with pytest.raises(AIError) as absent:
         CustomTrace.for_context(ctx.deps)
     assert absent.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+
+
+def test_trace_run_cannot_be_resolved_as_another_declaration_with_same_id() -> None:
+    class OtherTrace(TraceCapability):
+        id = TraceCapability.id
+
+    declaration = TraceCapability()
+    trace = TraceRun(declaration.commit, AbstractCapability())
+    deps = _deps()
+    deps = replace(deps, services=deps.services.with_service(TRACE_RUNS, {declaration.id: trace}))
+    native = _native(deps)
+    ordinary = replace(deps, tool_call=ToolCallIdentity.from_context(native))
+
+    for ctx in (native, ordinary):
+        with pytest.raises(AIError) as failure:
+            OtherTrace.for_context(ctx)
+        assert failure.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
 
 
 @pytest.mark.parametrize("field", ["run_id", "tool_call_id", "tool_name"])
@@ -132,7 +149,7 @@ async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: 
 
     trace_type = CustomTrace if asynchronous else TraceCapability
     capability = trace_type()
-    trace = TraceRun(capability.commit, AbstractCapability())
+    trace = TraceRun(capability.commit, AbstractCapability(), _declaration_type=trace_type)
     deps = _deps()
     deps = replace(deps, services=deps.services.with_service(TRACE_RUNS, {capability.id: trace}))
     received = []

@@ -261,7 +261,7 @@ async def compose_platform_capabilities(
             key = capability.id if capability.id is not None else id(capability)
             trace_runs[key] = TraceRun(
                 capability.commit, TraceService(persistence, canonical_lifecycle=stage_session_trace),
-                None if stage_session_trace else flush_trace,
+                None if stage_session_trace else flush_trace, _declaration_type=type(capability),
             )
         return capability
 

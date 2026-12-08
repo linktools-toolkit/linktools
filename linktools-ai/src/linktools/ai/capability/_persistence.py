@@ -35,6 +35,9 @@ class TraceRun(Generic[AppT]):
     commit: CommitPolicy
     _service: AbstractCapability[AgentContext[AppT]] = field(repr=False)
     _flush: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)
+    _declaration_type: type[TraceCapability[Any]] = field(
+        default_factory=lambda: TraceCapability, kw_only=True, repr=False, compare=False,
+    )
 
     async def flush(self) -> None:
         """Publish this run's captured Trace frontier to its source archive.
@@ -112,9 +115,11 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
                 raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
             return cls._require_run(ctx, cls.id, missing=ErrorCode.CAPABILITY_REQUIRED_MISSING)
         capability = ctx.capabilities.get(cls.id)
-        if not isinstance(capability, cls):
+        if isinstance(capability, cls):
+            return capability._run(ctx)
+        if cls.id is None:
             raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
-        return capability._run(ctx)
+        return cls._require_run(ctx.deps, cls.id, missing=ErrorCode.CAPABILITY_REQUIRED_MISSING)
 
     def _run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
         key = self.id if self.id is not None else id(self)
@@ -131,6 +136,8 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
             raise AIError(missing, safe_details={
                 "phase": "checkpoint_persistence", "reason": "checkpoint_service_not_bound",
             })
+        if not issubclass(trace._declaration_type, cls):
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
         return cast(TraceRun[AppT], trace)
 
     def get_ordering(self) -> CapabilityOrdering:
