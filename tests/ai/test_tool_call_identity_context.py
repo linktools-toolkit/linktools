@@ -14,7 +14,7 @@ from pydantic_ai.models.test import TestModel
 from pydantic_ai.tools import RunContext
 from pydantic_ai.usage import RunUsage
 
-from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability
+from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability, TraceRun
 from linktools.ai.core import Principal
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe.journal import ModelRequestJournal
@@ -107,9 +107,10 @@ async def test_parallel_native_calls_keep_their_own_identity() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True])
 async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: bool) -> None:
-    deps = _deps()
+    capability = TraceCapability()
+    trace = TraceRun(capability.commit, AbstractCapability())
+    deps = replace(_deps(), trace_runs={capability.id: trace})
     received = []
-    trace = TraceCapability().bind(AbstractCapability())
 
     def capture(ctx: AgentContext[None], value: int) -> str:
         assert ctx is not deps
@@ -129,7 +130,7 @@ async def test_ordinary_tool_adapter_copies_dependencies_per_call(asynchronous: 
         return capture(ctx, value)
 
     tool = RuntimeFeatures().tool(capture_async if asynchronous else capture, name="work")
-    agent = Agent(FunctionModel(_two_calls), tools=[tool], capabilities=[trace], deps_type=AgentContext)
+    agent = Agent(FunctionModel(_two_calls), tools=[tool], capabilities=[capability], deps_type=AgentContext)
     result = await agent.run("run both", deps=deps, run_id="adapter-run")
     assert result.output == "done"
     assert len(received) == 2 and received[0] is not received[1]

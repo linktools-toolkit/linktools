@@ -35,7 +35,7 @@ from ._tool_metadata import (
 
 if TYPE_CHECKING:
     from ._base import BaseCapability, ToolPromptCapability
-    from ._persistence import TraceCapability
+    from ._persistence import TraceCapability, TraceRun
     from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
     from ._tool_results import ToolResultsCapability
     from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
@@ -87,6 +87,7 @@ __all__ = [
     "MemoryCapability",
     "ToolResponseFixture",
     "TraceCapability",
+    "TraceRun",
     "ToolResponsesCapability",
     "ToolResultsCapability",
     "RunCallbacks", "RunCallbackScope", "bind_run_callbacks",
@@ -156,6 +157,7 @@ _EXPORT_MODULES = {
     "BaseCapability": "._base",
     "ToolPromptCapability": "._base",
     "TraceCapability": "._persistence",
+    "TraceRun": "._persistence",
     "ToolResponseFixture": "._tool_responses",
     "ToolResponsesCapability": "._tool_responses",
     "ToolResultsCapability": "._tool_results",

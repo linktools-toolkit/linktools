@@ -226,7 +226,7 @@ async def test_only_typed_unknown_effect_errors_are_unfinished_attempts(error: E
     capability = AgentRunCapture(
         recorder=recorder, agent_id="agent", agent_run_id="run",
     )
-    trace = TraceCapability().bind(TraceService(capability))
+    trace = TraceService(capability)
     call = ToolCallPart("echo", {}, tool_call_id="call")
     definition = ToolDefinition(name="echo")
     context = SimpleNamespace(run_step=1)

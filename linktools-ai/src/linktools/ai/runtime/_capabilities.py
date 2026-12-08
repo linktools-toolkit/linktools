@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from copy import copy
+from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from linktools.core import environ
@@ -25,7 +26,7 @@ from ._compaction import ExternalModelRequestRecorder, CompactionCapability, Com
 from ..capability import MemoryCapability, tool_effect_policy_from_metadata
 from ..capability.planning import HarnessPlanning, PlanningStore
 from ._tool_boundary import require_tool_effects
-from ..capability import RunCallbacks, RunCallbackScope, TraceCapability
+from ..capability import RunCallbacks, RunCallbackScope, TraceCapability, TraceRun
 from ._run_hooks import AgentRunCapture
 from ..spec import CapabilityRef
 from ._conversation_service import ConversationService
@@ -123,7 +124,7 @@ async def compose_platform_capabilities(
     stage_session_trace: bool = False,
     retain_history: bool = False,
     callbacks: RunCallbacks | None = None,
-) -> tuple[AbstractCapability[None], ...]:
+) -> tuple[tuple[AbstractCapability[None], ...], Mapping[str | int, TraceRun[object]]]:
     capabilities: list[AbstractCapability[None]] = []
     run_recorder = recorder or AgentRunRecorder(
         run_store,
@@ -185,10 +186,9 @@ async def compose_platform_capabilities(
         producer_guard=require_active_producer,
     )
     capabilities.append(persistence)
-    trace_bound = False
+    trace_runs: dict[str | int, TraceRun[object]] = {}
 
     def bind(capability: AbstractCapability[None]) -> AbstractCapability[None] | None:
-        nonlocal trace_bound
         if isinstance(capability, WrapperCapability):
             wrapped = capability.wrapped.visit_and_replace(bind)
             if wrapped is None:
@@ -251,17 +251,18 @@ async def compose_platform_capabilities(
         if isinstance(capability, TraceCapability):
             if not (stage_session_trace or durable_trace):
                 return None
-            trace_bound = True
-            if stage_session_trace:
-                return capability.bind(TraceService(persistence, canonical_lifecycle=True))
-            if isinstance(run_store, RuntimeAgentRunStore):
+            if not stage_session_trace and isinstance(run_store, RuntimeAgentRunStore):
                 run_store.trace_persistence.configure(
                     agent_run_id, buffer=capability.commit.buffer,
                     terminal=capability.commit.mode == "terminal",
                     batch_size=capability.commit.batch_size or DEFAULT_TRACE_BATCH_SIZE,
                     flush_interval=capability.commit.flush_interval or DEFAULT_TRACE_FLUSH_INTERVAL,
                 )
-            return capability.bind(TraceService(persistence), flush=flush_trace)
+            key = capability.id if capability.id is not None else id(capability)
+            trace_runs[key] = TraceRun(
+                capability.commit, TraceService(persistence, canonical_lifecycle=stage_session_trace),
+                None if stage_session_trace else flush_trace,
+            )
         return capability
 
     for template in runtime_capabilities:
@@ -270,9 +271,11 @@ async def compose_platform_capabilities(
             capabilities.append(bound)
     if conversation:
         capabilities.append(ConversationService(persistence))
-    if durable_trace and not trace_bound:
-        capabilities.append(TraceCapability().bind(TraceService(persistence), flush=flush_trace))
-    if callbacks is not None and (durable_trace or trace_bound):
+    if durable_trace and not trace_runs:
+        trace = TraceCapability()
+        capabilities.append(trace)
+        trace_runs[trace.id] = TraceRun(trace.commit, TraceService(persistence), flush_trace)
+    if callbacks is not None and trace_runs:
         callbacks.bind_tool_request_sequence(run_recorder.model_request_seq_for_tool_call)
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
@@ -318,7 +321,7 @@ async def compose_platform_capabilities(
         selected_memory,
         planning,
     )
-    return tuple(capabilities)
+    return tuple(capabilities), MappingProxyType(trace_runs)
 
 
 __all__ = [

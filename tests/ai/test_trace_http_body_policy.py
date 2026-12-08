@@ -149,27 +149,41 @@ async def test_runtime_policy_survives_checkpoint_and_cold_trace_read(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", (False, True))
 async def test_session_trace_staging_disables_transport_bodies_for_agent_and_compaction(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapped: bool,
 ) -> None:
     from linktools.ai.core import TenantAuthorizationPolicy
+    from linktools.ai.errors import AIError, ErrorCode
 
     class HostAuthorization(TenantAuthorizationPolicy):
         """Authorize the synthetic host's native session."""
 
     starts = []
-    bindings = []
+    selected = []
     dispatched: list[tuple[str, bool]] = []
 
     class CustomTrace(TraceCapability):
         id = "host.trace"
 
-        def bind(self, service, *, flush=None):
-            bindings.append(self.record_http_bodies)
-            return super().bind(service, flush=flush)
-
         async def before_run(self, ctx):
-            starts.append(self.id)
+            starts.append(self)
+            handle = self._run(ctx)
+            selected.append(handle)
+            assert ctx.deps.trace is None
+            if wrapped:
+                with pytest.raises(AIError) as hidden:
+                    self.for_context(ctx)
+                assert hidden.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+            else:
+                assert self.for_context(ctx) is handle
+            with pytest.raises(AIError) as missing:
+                TraceCapability.for_context(ctx)
+            assert missing.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+            if ctx.deps.session_id is not None:
+                with pytest.raises(AIError) as staged:
+                    await handle.flush()
+                assert staged.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
             await super().before_run(ctx)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -189,7 +203,7 @@ async def test_session_trace_staging_disables_transport_bodies_for_agent_and_com
     ]
     prompt = "large new question " * 3500
     declared = CustomTrace(record_http_bodies=True)
-    features.capability(WrapperCapability(declared, id="wrapped-trace"))
+    features.capability(WrapperCapability(declared, id="wrapped-trace") if wrapped else declared)
     async with Runtime.open(
         "custom-trace", storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True),
         features=model_features(models, features), authorization=HostAuthorization(),
@@ -216,6 +230,7 @@ async def test_session_trace_staging_disables_transport_bodies_for_agent_and_com
         assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
 
     assert dispatched == [("compaction", False), ("agent", False)]
-    assert bindings == [True] * (len(seed_prompts) + 2)
-    assert starts == ["host.trace"] * (len(seed_prompts) + 2)
+    assert all(item is declared for item in starts)
+    assert len(starts) == len(seed_prompts) + 2
+    assert len({id(item) for item in selected}) == len(starts)
     assert declared.record_http_bodies

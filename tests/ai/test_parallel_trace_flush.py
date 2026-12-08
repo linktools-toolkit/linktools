@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability
+from linktools.ai.capability import AgentContext, ToolCallIdentity, TraceCapability, TraceRun
 from linktools.ai.core import CommitPolicy, Principal, TaskStatus, canonical_sha256
 from linktools.ai.inputs import AgentTaskInput
 from linktools.ai.persistence import PersistenceStorage
@@ -50,7 +50,7 @@ class FlushBeforeTools(AbstractCapability):
     def __init__(self, first_ready: asyncio.Event, first_returned: asyncio.Event,
                  third_ready: asyncio.Event, second_started: asyncio.Event,
                  assert_visible: Callable[[ToolCallIdentity, int, str], Awaitable[None]],
-                 before_flush: Callable[[str, ToolCallIdentity, TraceCapability[None]], Awaitable[None]]) -> None:
+                 before_flush: Callable[[str, ToolCallIdentity, TraceRun[None]], Awaitable[None]]) -> None:
         self.first_ready, self.first_returned = first_ready, first_returned
         self.third_ready, self.second_started = third_ready, second_started
         self.assert_visible = assert_visible
@@ -87,7 +87,7 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
     calls = []
     sibling_ready, release_sibling = asyncio.Event(), asyncio.Event()
     sibling: ToolCallIdentity | None = None
-    sibling_trace: TraceCapability[None] | None = None
+    sibling_trace: TraceRun[None] | None = None
 
     async def stream(messages: "list[ModelMessage]", info: "AgentInfo") -> AsyncIterator[str | dict[int, DeltaToolCall]]:
         returned = [p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)]
@@ -121,7 +121,7 @@ async def test_parallel_tools_remain_writable_while_another_tool_flushes(tmp_pat
         return any(row.item_kind == 'tool_call' for row in page.items)
 
     async def before_flush(
-        label: str, identity: ToolCallIdentity, trace: TraceCapability[None],
+        label: str, identity: ToolCallIdentity, trace: TraceRun[None],
     ) -> None:
         nonlocal sibling, sibling_trace
         if label == 'sibling':

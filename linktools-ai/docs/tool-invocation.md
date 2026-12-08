@@ -7,7 +7,12 @@ namespace, execution ancestry, session, agent and run sequence, plus the native
 run ID, tool-call ID/name and retry count. It does not query history. These two
 invocation fields, `tool_call` and `trace`, are absent outside a bound tool call.
 Native SDK tools and capability hooks can instead use
-`ToolCallIdentity.from_context(ctx)` and `TraceCapability.for_context(ctx)`.
+`ToolCallIdentity.from_context(ctx)` and `TraceCapability.for_context(ctx)`. Both
+Trace entry points provide a `TraceRun` handle for the original run, distinct
+from the reusable `TraceCapability` declaration. Import `TraceRun` from
+`linktools.ai.capability` for handle annotations. The handle exposes the
+effective `commit` policy and `flush()`; configure observation on the
+declaration, not the handle.
 
 `model_request_seq` comes from the existing captured call provenance, including
 restored calls. It is `None` when Trace does not establish that fact; `run_step`

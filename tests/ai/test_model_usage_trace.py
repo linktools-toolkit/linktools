@@ -9,7 +9,6 @@ import pytest
 from linktools.ai.runtime._persistence_services import TraceService
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
-from linktools.ai.capability import TraceCapability
 from linktools.ai.runtime._run_hooks import (
     AgentRunCapture,
 )
@@ -141,7 +140,7 @@ def _persistence(
         journal=journal,
         interaction_recorder=run_recorder,
     )
-    capabilities = [observation, persistence, TraceCapability().bind(TraceService(persistence))]
+    capabilities = [observation, persistence, TraceService(persistence)]
     if reverse_registration:
         capabilities.reverse()
     return CombinedCapability(capabilities)
@@ -645,7 +644,7 @@ async def test_partial_output_retries_are_checkpointed_before_run_failure(
     if not trace:
         from linktools.ai.runtime._conversation_service import ConversationService
         persistence = CombinedCapability([
-            *[item for item in persistence.capabilities if not isinstance(item, TraceCapability)],
+            *[item for item in persistence.capabilities if not isinstance(item, TraceService)],
             ConversationService(capture),
         ])
     native = InMemoryStepStore()

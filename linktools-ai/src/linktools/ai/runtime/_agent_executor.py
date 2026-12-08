@@ -975,7 +975,7 @@ class AgentExecutor:
                         nonlocal recorder
                         recorder = value
 
-                    agent, capabilities = await _materialize_agent(
+                    agent, capabilities, run_context = await _materialize_agent(
                         scope,
                         collect_recorder=(
                             register_recorder if scope.capture_compacted_context or ephemeral_transcript else None
@@ -1020,7 +1020,7 @@ class AgentExecutor:
                     try:
                         final_result = await agent.run(
                             user_prompt,
-                            deps=scope.context,
+                            deps=run_context,
                             instructions=("The previous turn was interrupted. Its results were not confirmed."
                                           if scope.previous_turn_interrupted else None),
                             message_history=(
@@ -1315,6 +1315,7 @@ async def _materialize_agent(
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
     tuple[AbstractCapability[AgentContext[object]], ...],
+    AgentContext[object],
 ]:
     compiled_agent = scope.binding.compiled_agent
     if scope.output_retries_used > compiled_agent.spec.output_retries:
@@ -1664,7 +1665,7 @@ async def _materialize_agent(
     if (scope.context.memory_scope is not None and scope.memory_tool_names
             and scope.context.memory_store is None):
         raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-    platform = await compose_platform_capabilities(
+    platform, trace_runs = await compose_platform_capabilities(
         runtime_capabilities=bound_runtime_capabilities,
         retain_history=compiled_agent.retain_history,
         capability_revisions=runtime_policy.capability_revisions,
@@ -1751,7 +1752,8 @@ async def _materialize_agent(
     )
     if collect_recorder is not None:
         collect_recorder(run_recorder)
-    return agent, (_RunCapabilities(capabilities),)
+    context = replace(scope.context, trace_runs=trace_runs) if trace_runs else scope.context
+    return agent, (_RunCapabilities(capabilities),), context
 
 
 def _bound_tool_metadata(
