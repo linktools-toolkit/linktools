@@ -42,14 +42,13 @@ pytestmark = pytest.mark.asyncio
 
 
 async def test_linktools_planning_registers_only_write_plan() -> None:
-    capabilities = await compose_platform_capabilities(
+    capabilities, _ = await compose_platform_capabilities(
         agent_id="agent",
         agent_run_id="run",
         agent_run_seq=1,
         history_id=None,
         memory_scope=None,
         run_store=StagingAgentRunStore(),
-        memory_store=None,
         tool_policy=(),
         compaction_policy=CompactionPolicy(),
         limits=PromptLimits(),

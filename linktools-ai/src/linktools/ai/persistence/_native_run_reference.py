@@ -58,7 +58,7 @@ class NativeRunReferences:
         self._runs = metadata.tables["ai_step_runs"]
         self._events = metadata.tables["ai_step_events"]
 
-    def bind(self, native: "SqlStepStore") -> None:
+    def attach_native_store(self, native: "SqlStepStore") -> None:
         if (native.storage_context.engine is not self._state.context.engine
                 or native.store_key != self._store_key):
             return

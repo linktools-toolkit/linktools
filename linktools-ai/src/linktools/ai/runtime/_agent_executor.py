@@ -73,6 +73,10 @@ from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_val
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
     AgentContext,
+    COMMAND_JOBS,
+    FILE_TOOLS,
+    MEMORY_STORE,
+    TRACE_RUNS,
     CapabilityContribution,
     RunCallbacks,
     RunCallbackScope,
@@ -119,6 +123,7 @@ from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
     SupportsClose,
+    SupportsCommandJobs,
     SupportsResources,
     Workspace,
 )
@@ -231,7 +236,6 @@ class _AgentRunScope:
     output_retries_used: int = 0
     initial_attachments: tuple[Mapping[str, JsonValue], ...] = ()
     history_id: str | None = None
-    memory_store: MemoryStore | None = None
     memory_tool_names: tuple[str, ...] = ()
     stage_session_trace: bool = False
     plan_store_resolver: (
@@ -554,7 +558,8 @@ class AgentExecutor:
                     "phase": "agent_memory_attach", "reason": "canonical_memory_store_missing",
                 })
             memory_store = self._canonical_memory_store(context.principal.tenant_id, context.execution_id, memory_scope)
-            context = replace(context, memory_scope=memory_scope)
+            context = replace(context, memory_scope=memory_scope,
+                              services=context.services.with_service(MEMORY_STORE, memory_store))
         await store.initialize()
         try:
             outcome = await self.execute(_AgentRunScope(
@@ -577,7 +582,7 @@ class AgentExecutor:
                 tool_effects="read_only" if canonical_step is None else "live",
                 mode=mode, planning=planning, preload_skill_inputs=preload_skill_inputs,
                 plan_store_resolver=None if plan_store is None else lambda _ctx: plan_store,
-                memory_store=memory_store, memory_tool_names=memory_names if memory_store is not None else (),
+                memory_tool_names=memory_names if memory_store is not None else (),
                 subagent_available=native_subagent_leaf is not None,
                 native_subagent_leaf=native_subagent_leaf,
             ))
@@ -970,7 +975,7 @@ class AgentExecutor:
                         nonlocal recorder
                         recorder = value
 
-                    agent, capabilities = await _materialize_agent(
+                    agent, capabilities, run_context = await _materialize_agent(
                         scope,
                         collect_recorder=(
                             register_recorder if scope.capture_compacted_context or ephemeral_transcript else None
@@ -1015,7 +1020,7 @@ class AgentExecutor:
                     try:
                         final_result = await agent.run(
                             user_prompt,
-                            deps=scope.context,
+                            deps=run_context,
                             instructions=("The previous turn was interrupted. Its results were not confirmed."
                                           if scope.previous_turn_interrupted else None),
                             message_history=(
@@ -1310,6 +1315,7 @@ async def _materialize_agent(
 ) -> tuple[
     PydanticAgent[AgentContext[object], object],
     tuple[AbstractCapability[AgentContext[object]], ...],
+    AgentContext[object],
 ]:
     compiled_agent = scope.binding.compiled_agent
     if scope.output_retries_used > compiled_agent.spec.output_retries:
@@ -1539,6 +1545,7 @@ async def _materialize_agent(
 
     workspace_permissions = None if scope.workspace is None else scope.workspace.policy.tool_permissions
     workspace_backend = scope.workspace_backend
+    services = scope.context.services
     workspace_limits = scope.limits
     workspace_bounded_previews = scope.regenerable
 
@@ -1556,11 +1563,12 @@ async def _materialize_agent(
             result_callbacks=callbacks,
         )
 
-    def bind_workspace(
+    def configure_workspace(
         capability: AbstractCapability[AgentContext[object]],
     ) -> AbstractCapability[AgentContext[object]] | None:
+        nonlocal services
         if isinstance(capability, WrapperCapability):
-            wrapped = capability.wrapped.visit_and_replace(bind_workspace)
+            wrapped = capability.wrapped.visit_and_replace(configure_workspace)
             if wrapped is None:
                 return None
             if wrapped is capability.wrapped:
@@ -1569,14 +1577,22 @@ async def _materialize_agent(
             rebound.wrapped = wrapped
             return rebound
         if isinstance(capability, ShellCapability):
-            return capability.bind(
-                [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=workspace_backend, wrap_toolset=wrap_workspace_toolset,
-            )
+            names = {tool.name for tool in capability.tool_definitions()}
+            selected = [name for name in workspace_names if name in names]
+            if selected:
+                if not isinstance(workspace_backend, SupportsCommandJobs):
+                    raise AIError(ErrorCode.SANDBOX_UNAVAILABLE,
+                                  safe_details={"reason": "workspace_command_jobs_required"})
+                services = services.with_service(COMMAND_JOBS, workspace_backend)
+            return capability.for_runtime(selected, wrap_toolset=wrap_workspace_toolset)
         if isinstance(capability, FileSystemCapability):
-            return capability.bind(
-                [name for name in workspace_names if name in {tool.name for tool in capability.tool_definitions()}],
-                backend=workspace_backend, limits=workspace_limits,
+            names = {tool.name for tool in capability.tool_definitions()}
+            selected = [name for name in workspace_names if name in names]
+            if selected and workspace_backend is not None:
+                services = services.with_service(FILE_TOOLS, workspace_backend)
+            return capability.for_runtime(
+                selected,
+                limits=workspace_limits,
                 model_binding=compiled_agent.model, bounded_previews=workspace_bounded_previews,
                 wrap_toolset=wrap_workspace_toolset,
             )
@@ -1584,7 +1600,7 @@ async def _materialize_agent(
 
     bound_runtime_capabilities = tuple(
         bound for template in runtime_capabilities
-        if (bound := template.visit_and_replace(bind_workspace)) is not None
+        if (bound := template.visit_and_replace(configure_workspace)) is not None
     )
     for capability in bound_runtime_capabilities:
         tool_prompt.collect(capability, available=available_tools)
@@ -1641,6 +1657,8 @@ async def _materialize_agent(
         before_first_model_dispatch=scope.before_first_model_dispatch,
         budget=scope.budget,
         request_wrapped_by=(SkillCapability,),
+        # The Session staging limit applies after transport capture.
+        allow_http_bodies=not scope.stage_session_trace,
     )
     model_observation = (
         ModelObservationCapability(None, **model_observation_kwargs)
@@ -1651,7 +1669,10 @@ async def _materialize_agent(
     initial_history_count = len(without_history_system_prompts(scope.history)
                                 if scope.replace_history_system_prompt else scope.history)
     runtime_policy = scope.session_feature_policy or _runtime_feature_policy(compiled_agent.runtime_contributions)
-    platform = await compose_platform_capabilities(
+    if (scope.context.memory_scope is not None and scope.memory_tool_names
+            and services.get(MEMORY_STORE) is None):
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+    platform, trace_runs = await compose_platform_capabilities(
         runtime_capabilities=bound_runtime_capabilities,
         retain_history=compiled_agent.retain_history,
         capability_revisions=runtime_policy.capability_revisions,
@@ -1667,7 +1688,6 @@ async def _materialize_agent(
         history_id=scope.history_id,
         memory_scope=scope.context.memory_scope,
         run_store=scope.run_store,
-        memory_store=scope.memory_store,
         tool_policy=scope.memory_tool_names,
         tool_effects=scope.tool_effects,
         compaction_policy=compaction_policy,
@@ -1739,7 +1759,10 @@ async def _materialize_agent(
     )
     if collect_recorder is not None:
         collect_recorder(run_recorder)
-    return agent, (_RunCapabilities(capabilities),)
+    if trace_runs:
+        services = services.with_service(TRACE_RUNS, trace_runs)
+    context = replace(scope.context, services=services) if services is not scope.context.services else scope.context
+    return agent, (_RunCapabilities(capabilities),), context
 
 
 def _bound_tool_metadata(

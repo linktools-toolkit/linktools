@@ -19,5 +19,6 @@ class _StepPersistenceCapability(AbstractCapability[AgentContext[object]]):
         raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                       safe_details={"reason": "step_declaration_requires_runtime"})
 
-    def bind(self, store: StepStore) -> AtomicStepPersistence[AgentContext[object]]:
+    def for_store(self, store: StepStore) -> AtomicStepPersistence[AgentContext[object]]:
+        """Build the checkpoint capability borrowing the runtime-owned store."""
         return AtomicStepPersistence(id=self.id, store=store, capture_frontier=True)

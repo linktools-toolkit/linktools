@@ -135,11 +135,25 @@ async def test_registration_has_final_seed_before_domain_admission(shared_start:
     async def seed():
         return "durable-registration", timestamp
 
-    registration = StepRunRegistration(run_id="run", parent_run_id="parent", agent_name="agent",
+    async def unexpected_seed():
+        raise AssertionError("rejected producers must not supply the replay identity")
+
+    registration = StepRunRegistration(run_id="run", parent_run_id=None, agent_name=None,
                                        metadata={"value": "source"}, share_started=shared_start)
-    registration.bind_registration(seed)
+    registration.attach_producer(
+        run_id="run", parent_run_id="parent", agent_name="agent", prepare_token=seed,
+    )
+    with pytest.raises(ValueError, match="run identity changed"):
+        registration.attach_producer(
+            run_id="other", parent_run_id="parent", agent_name="agent", prepare_token=unexpected_seed,
+        )
     admitted = await registration.prepare_registration(conversation_id="conversation")
     assert admitted.registration_id == "durable-registration" and admitted.started_at == timestamp
+    assert (admitted.parent_run_id, admitted.agent_name) == ("parent", "agent")
+    with pytest.raises(ValueError, match="lineage changed"):
+        registration.attach_producer(
+            run_id="run", parent_run_id="other", agent_name="agent", prepare_token=unexpected_seed,
+        )
     if shared_start:
         native, event = await registration.prepare_started(conversation_id="conversation", step_index=0)
         assert event.timestamp == timestamp

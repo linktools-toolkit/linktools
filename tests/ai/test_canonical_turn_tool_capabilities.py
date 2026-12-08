@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Canonical SQL session turns use the existing skill and MCP tool boundaries."""
 
+import json
 from contextlib import asynccontextmanager
 
 import pytest
@@ -156,3 +157,48 @@ async def test_native_session_read_range_routes_correction_to_its_field(
         result = await turn.wait_final(timeout_seconds=10)
         assert result.status is ExecutionStatus.SUCCEEDED, result
         assert requests == 3
+
+
+@pytest.mark.asyncio
+async def test_checkpointless_session_reads_file_and_truncates_parallel_listing(tmp_path) -> None:
+    from linktools.ai.workspace import Workspace
+    from ._runtime_test_helpers import workspace_features
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "00-note.txt").write_text("the requested line\n", encoding="utf-8")
+    for index in range(80):
+        (root / f"item-{index:03d}-{'x' * 70}.txt").touch()
+
+    async def model(messages, info):
+        if not any(isinstance(part, ToolReturnPart) for part in messages[-1].parts):
+            tools = {tool.name: tool.parameters_json_schema for tool in info.function_tools}
+            assert set(tools["read_file"]["properties"]) == {"path", "offset", "limit"}
+            return ModelResponse(parts=[
+                ToolCallPart("read_file", {"path": "00-note.txt"}, "read"),
+                ToolCallPart("list_files", {"path": "."}, "list"),
+            ])
+        receipts = {
+            part.tool_call_id: part for part in messages[-1].parts if isinstance(part, ToolReturnPart)
+        }
+        assert set(receipts) == {"read", "list"}
+        assert all(receipt.outcome == "success" for receipt in receipts.values())
+        assert "the requested line" in str(receipts["read"].content)
+        listing = receipts["list"].content
+        assert "00-note.txt" in listing
+        assert listing.endswith("[truncated: narrow path or include_glob]")
+        assert len(json.dumps(listing, ensure_ascii=False).encode("utf-8")) <= 4096
+        return ModelResponse(parts=[TextPart("done")])
+
+    features = workspace_features("parallel-file-preview", workspace=Workspace.load(root))
+    features.agent("default", allow_tools=("read_file", "list_files"), allow_skills=(), allow_subagents=())
+    model_features(_Models(_UsageFunctionModel(model)), features)
+    async with _open_runtime(tmp_path / "state", features, checkpoints=False) as (_state, runtime):
+        actor = runtime.default_principal
+        await runtime.sessions.create_turn_session("session", principal=actor, idempotency_key="create")
+        turn = await runtime.sessions.start_turn(
+            "session", "Read the note and list the directory", agent="default",
+            principal=actor, idempotency_key="first",
+        )
+        result = await turn.wait_final(timeout_seconds=10)
+        assert result.status is ExecutionStatus.SUCCEEDED, result

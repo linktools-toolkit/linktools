@@ -6,16 +6,16 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from copy import copy
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, TypeVar, cast
 
 from linktools.core import environ
 from pydantic_ai import Tool
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, AgentInstructions, WrapperCapability
 from pydantic_ai.messages import BinaryContent, InstructionPart, ToolReturn, UserContent
 
+from pydantic_ai.tools import RunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
 
 from ..core import PromptLimits
@@ -29,9 +29,13 @@ from ..workspace import (
 )
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 from ._workspace_policy import workspace_policy_toolset
+from ._tool_prompt import ToolUsage
 from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_effect_policy_from_metadata, tool_metadata, tool_path_fields_from_metadata
+
+FILE_TOOLS: ServiceKey[SupportsFileTools] = ServiceKey("file_tools")
 
 _ResultT = TypeVar("_ResultT")
 _ORDINARY_FILE_RESULT_BYTES = 4096
@@ -196,10 +200,10 @@ class _FileSystemToolSurface:
         self._limits = limits
         self._model_binding = model_binding
 
-    def _require_backend(self) -> SupportsFileTools:
-        if self._backend is None:
-            raise RuntimeError("workspace sandbox backend is not open")
-        return self._backend
+    def _require_backend(self, ctx: RunContext[AgentContext[object]]) -> SupportsFileTools:
+        if self._backend is not None:
+            return self._backend
+        return BaseCapability.require_service(ctx, FILE_TOOLS, code=ErrorCode.SANDBOX_SESSION_CLOSED)
 
     @staticmethod
     async def _call(
@@ -225,6 +229,7 @@ class _FileSystemToolSurface:
 
     async def read_file(
         self,
+        ctx: RunContext[AgentContext[object]],
         path: str | list[str],
         *,
         as_file: bool = False,
@@ -244,14 +249,16 @@ class _FileSystemToolSurface:
             full_metadata: Scan one text file for SHA-256 and total lines.
         """
         return await self._call(
-            self._read_files_bounded(path, as_file=as_file, offset=offset,
+            self._read_files_bounded(ctx, path, as_file=as_file, offset=offset,
                                      limit=limit, cursor=cursor,
                                      full_metadata=full_metadata),
             name="read_file",
             rejected_codes=_READ_FILE_REJECTED_CODES,
         )
 
-    async def _read_text_preview(self, path: str, *, offset: int = 0, limit: int = 100) -> ToolReturn:
+    async def _read_text_preview(
+        self, ctx: RunContext[AgentContext[object]], path: str, *, offset: int = 0, limit: int = 100,
+    ) -> ToolReturn:
         """Read one text file with a bounded preview (up to 200 lines).
 
         Args:
@@ -267,15 +274,15 @@ class _FileSystemToolSurface:
             raise ToolCallRetry("limit: Expected 1 to 200 lines. Choose a value in that range or omit it for 100.")
         # A mandatory range makes the existing reader reject non-text after its
         # bounded probe, before it can enter the binary read path.
-        return await self.read_file(path, offset=offset, limit=limit)
+        return await self.read_file(ctx, path, offset=offset, limit=limit)
 
     async def _read_files_bounded(
-        self, path: str | list[str], *, as_file: bool, offset: int | None,
+        self, ctx: RunContext[AgentContext[object]], path: str | list[str], *, as_file: bool, offset: int | None,
         limit: int | None, cursor: str | None, full_metadata: bool,
     ) -> ToolReturn:
         try:
             return await asyncio.wait_for(
-                self._read_files(path, as_file=as_file, offset=offset, limit=limit,
+                self._read_files(ctx, path, as_file=as_file, offset=offset, limit=limit,
                                  cursor=cursor, full_metadata=full_metadata),
                 timeout=30.0,
             )
@@ -284,7 +291,7 @@ class _FileSystemToolSurface:
                           safe_details={"reason": "file_batch_timeout"}) from error
 
     async def _read_files(
-        self, path: str | list[str], *, as_file: bool, offset: int | None,
+        self, ctx: RunContext[AgentContext[object]], path: str | list[str], *, as_file: bool, offset: int | None,
         limit: int | None, cursor: str | None, full_metadata: bool,
     ) -> ToolReturn:
         batch = not isinstance(path, str)
@@ -303,7 +310,7 @@ class _FileSystemToolSurface:
         if cursor is not None and offset is not None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID,
                           safe_details={"reason": "cursor_offset_conflict"})
-        backend = self._require_backend()
+        backend = self._require_backend(ctx)
         facts = []
         probe_bytes = 0
         source_budget = self._limits.max_binary_input_bytes + 8192 * len(paths)
@@ -402,7 +409,7 @@ class _FileSystemToolSurface:
         return ToolReturn(return_value=[value, *content] if content else value)
 
     async def write_file(
-        self, path: str, content: str, *, old_text: str | None = None,
+        self, ctx: RunContext[AgentContext[object]], path: str, content: str, *, old_text: str | None = None,
         expected_hash: str | None = None,
     ) -> str:
         """Create, overwrite, or edit one file.
@@ -417,33 +424,37 @@ class _FileSystemToolSurface:
             raise ToolCallRetry("content: Expected text. Supply the full file or replacement text.")
         if old_text is not None and (not isinstance(old_text, str) or not old_text):
             raise ToolCallRetry("old_text: Expected nonempty text. Copy a unique match or omit it only to replace the whole file.")
-        backend = self._require_backend()
+        backend = self._require_backend(ctx)
         operation = backend.write_file(path, content, old_text=old_text, expected_hash=expected_hash)
         rejected_codes = _WORKSPACE_REJECTED_CODES
         if expected_hash is not None:
             rejected_codes |= {ErrorCode.STORAGE_CONFLICT}
         return await self._call(operation, name="write_file", rejected_codes=rejected_codes)
 
-    async def list_files(self, path: str = ".", include_glob: str = "*") -> str:
+    async def list_files(
+        self, ctx: RunContext[AgentContext[object]], path: str = ".", include_glob: str = "*",
+    ) -> str:
         """List names and types.
 
         Args:
             path: Workspace-relative directory; "." is the root.
             include_glob: Relative glob; "*" matches one level, "**" recurses.
         """
-        return await self._call(self._require_backend().list_files(
+        return await self._call(self._require_backend(ctx).list_files(
             path, include_glob=include_glob), name="list_files")
 
 
 
-    async def _list_files_preview(self, path: str = ".", include_glob: str = "*") -> str:
+    async def _list_files_preview(
+        self, ctx: RunContext[AgentContext[object]], path: str = ".", include_glob: str = "*",
+    ) -> str:
         """List names and types in a bounded preview; narrow the path or glob if truncated.
 
         Args:
             path: Workspace-relative directory; "." is the root.
             include_glob: Relative glob; "*" matches one level, "**" recurses.
         """
-        listing = await self.list_files(path, include_glob)
+        listing = await self.list_files(ctx, path, include_glob)
         limit = min(self._limits.max_file_output_bytes, _ORDINARY_FILE_RESULT_BYTES)
         if len(json.dumps(listing, ensure_ascii=False).encode("utf-8")) <= limit:
             return listing
@@ -463,6 +474,7 @@ class _FileSystemToolSurface:
 
     async def search_files(
         self,
+        ctx: RunContext[AgentContext[object]],
         pattern: str,
         *,
         path: str = ".",
@@ -476,7 +488,7 @@ class _FileSystemToolSurface:
             include_glob: Glob relative to the search path; omit for no filter.
         """
         return await self._call(
-            self._require_backend().search_text(
+            self._require_backend(ctx).search_text(
                 pattern,
                 path=path,
                 include_glob=include_glob,
@@ -522,11 +534,11 @@ class _FileSystemToolset(FunctionToolset[AgentContext[object]]):
                 metadata.update(_registered_preview(path_fields[0]))
             if name == "read_file" and text_surface is not None:
                 self.add_tool(Tool(
-                    text_surface._read_text_preview, takes_ctx=False, name=name, metadata=dict(metadata),
+                    text_surface._read_text_preview, takes_ctx=True, name=name, metadata=dict(metadata),
                 ))
             elif name == "list_files" and bounded_previews:
                 self.add_tool(Tool(
-                    surface._list_files_preview, takes_ctx=False, name=name, metadata=dict(metadata),
+                    surface._list_files_preview, takes_ctx=True, name=name, metadata=dict(metadata),
                 ))
             else:
                 self.add_tool(_filesystem_tool(surface, name, metadata))
@@ -537,7 +549,7 @@ class _FileSystemToolset(FunctionToolset[AgentContext[object]]):
 class FileSystemCapability(BaseCapability[AgentContext[object]]):
     """Expose selected tools through a caller-owned sandbox backend.
 
-    Native bindings enforce the Workspace tool policy. Runtime supplies its own
+    Standalone tools enforce the Workspace tool policy. Runtime supplies its own
     admitted execution boundary; both borrow, rather than close, the backend.
     """
 
@@ -547,8 +559,6 @@ class FileSystemCapability(BaseCapability[AgentContext[object]]):
         if not isinstance(workspace, Workspace):
             raise TypeError("workspace must be Workspace")
         self._workspace = workspace
-        self._bound = False
-        self._toolset: AbstractToolset[AgentContext[object]] | None = None
 
     @property
     def workspace(self) -> Workspace:
@@ -558,59 +568,74 @@ class FileSystemCapability(BaseCapability[AgentContext[object]]):
         """Return stable declarations for Agent selection and durable bindings."""
         return _filesystem_tool_definitions(self.workspace)
 
-    def bind(
+    def for_backend(
         self,
         selected_tool_names: Sequence[str],
         *,
         backend: SupportsFileTools | None,
         limits: PromptLimits | None = None,
         model_binding: ModelBinding | None = None,
-        bounded_previews: bool = False,
-        wrap_toolset: Callable[
-            [AbstractToolset[AgentContext[object]]],
-            AbstractToolset[AgentContext[object]],
-        ] | None = None,
-    ) -> "FileSystemCapability":
-        """Build tools without modifying this declaration or owning the backend.
+    ) -> WrapperCapability[AgentContext[object]]:
+        """Build standalone tools borrowing an already-opened backend."""
+        selected = self._select_tools(selected_tool_names)
+        toolset = None
+        if selected:
+            if backend is None:
+                raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
+            toolset = workspace_policy_toolset(
+                _FileSystemToolset(selected, backend, self.workspace.policy,
+                                   PromptLimits() if limits is None else limits, model_binding=model_binding),
+                self.workspace.policy.tool_permissions,
+            )
+        return _FileSystemTools(wrapped=self, toolset=toolset)
 
-        A supplied wrap_toolset owns the execution boundary, including policy
-        enforcement. Without one, the native SDK handles this Workspace policy.
-        Bounded text reads use a one-file preview schema instead of accepting binary input.
-        """
-        selected_limits = PromptLimits() if limits is None else limits
-        if not isinstance(selected_limits, PromptLimits):
-            raise TypeError("limits must be PromptLimits")
-        selected = frozenset(selected_tool_names)
+    def for_runtime(
+        self,
+        selected_tool_names: Sequence[str],
+        *,
+        limits: PromptLimits,
+        model_binding: ModelBinding | None,
+        bounded_previews: bool,
+        wrap_toolset: Callable[
+            [AbstractToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
+        ],
+    ) -> WrapperCapability[AgentContext[object]]:
+        """Expose the selected tools with the backend supplied by the execution context."""
+        selected = self._select_tools(selected_tool_names)
+        toolset = wrap_toolset(_FileSystemToolset(
+            selected, None, self.workspace.policy, limits,
+            model_binding=model_binding, bounded_previews=bounded_previews,
+        )) if selected else None
+        return _FileSystemTools(wrapped=self, toolset=toolset)
+
+    @staticmethod
+    def _select_tools(names: Sequence[str]) -> tuple[str, ...]:
+        selected = frozenset(names)
         unknown = selected.difference(_FILESYSTEM_TOOL_DECLARATIONS_BY_NAME)
         if unknown:
             raise ValueError(f"unknown workspace tools: {tuple(sorted(unknown))}")
-        if selected and backend is None:
-            raise AIError(ErrorCode.SANDBOX_SESSION_CLOSED)
-        bound = copy(self)
-        bound._bound = True
-        bound._toolset = None
-        if selected:
-            toolset = _FileSystemToolset(
-                tuple(item.name for item in filesystem_tool_declarations() if item.name in selected),
-                backend, self.workspace.policy, selected_limits, model_binding=model_binding,
-                bounded_previews=bounded_previews,
-            )
-            policy = self.workspace.policy.tool_permissions
-            if wrap_toolset is not None:
-                bound._toolset = wrap_toolset(toolset)
-            else:
-                bound._toolset = workspace_policy_toolset(toolset, policy)
-        return bound
-
-    def get_instructions(self) -> InstructionPart | None:
-        return _WORKSPACE_INSTRUCTIONS if self._bound and self._toolset is not None else None
+        return tuple(item.name for item in filesystem_tool_declarations() if item.name in selected)
 
     def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
-        if not self._bound:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
-                "phase": "filesystem_toolset", "reason": "workspace_not_bound",
-            })
-        return self._toolset
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+            "phase": "filesystem_toolset", "reason": "workspace_not_configured",
+        })
+
+
+@dataclass
+class _FileSystemTools(WrapperCapability[AgentContext[object]]):
+    wrapped: FileSystemCapability
+    toolset: AbstractToolset[AgentContext[object]] | None = None
+
+    def get_instructions(self) -> AgentInstructions[AgentContext[object]] | None:
+        custom = self.wrapped.get_instructions()
+        return _WORKSPACE_INSTRUCTIONS if custom is None and self.toolset is not None else custom
+
+    def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
+        return self.toolset
+
+    def get_tool_usage(self) -> ToolUsage | None:
+        return self.wrapped.get_tool_usage()
 
 
 def _filesystem_tool_definitions(workspace: Workspace) -> tuple[Tool[Any], ...]:
@@ -649,10 +674,10 @@ def filesystem_capabilities(
     model_binding: ModelBinding | None = None,
 ) -> tuple[AbstractCapability[AgentContext[object]], ...]:
     """Adapt selected tools to a caller-owned, already-opened backend."""
-    bound = FileSystemCapability(workspace).bind(
+    capability = FileSystemCapability(workspace).for_backend(
         selected_tool_names, backend=backend, limits=limits, model_binding=model_binding,
     )
-    return () if bound.get_toolset() is None else (bound,)
+    return () if capability.get_toolset() is None else (capability,)
 
 
 def _filesystem_tool(
@@ -662,7 +687,7 @@ def _filesystem_tool(
 ) -> Tool[Any]:
     return Tool(
         cast(Any, getattr(surface, name)),
-        takes_ctx=False,
+        takes_ctx=True,
         name=name,
         metadata=dict(metadata),
     )
@@ -782,6 +807,7 @@ def _filesystem_tool_rejected(
 
 
 __all__ = [
+    "FILE_TOOLS",
     "FileSystemCapability",
     "FileSystemToolDeclaration",
     "filesystem_tool_declarations",

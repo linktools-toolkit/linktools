@@ -67,7 +67,7 @@ class RuntimeStepStore:
         self._message_archive = MessageArchive()
         self._checkpoint_messages: tuple[MessageSnapshot, MessageSnapshot] | None = None
         if native_boundary and isinstance(tool_operations, RuntimeToolOperationBridge):
-            tool_operations.bind_native_step_store(store)
+            tool_operations.attach_native_step_store(store)
 
     @classmethod
     def for_canonical_turn(

@@ -83,7 +83,7 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
     session = FileToolsStub()
     setattr(session, method, reject)
     if name.endswith("command"):
-        capability = ShellCapability().bind((name,), backend=session)
+        capability = ShellCapability.for_backend((name,), backend=session)
     else:
         capability = filesystem_capabilities(Workspace.load(tmp_path), (name,), backend=session)[0]
     tool = capability.get_toolset().tools[name]
@@ -94,11 +94,11 @@ async def test_workspace_retry_requires_supported_code_and_known_effect(
             not effectful or isinstance(error, WorkspaceOperationRejected)
         ):
             with pytest.raises(ToolCallRetry, match=message) as retry:
-                await tool.function(**arguments)
+                await tool.function(None, **arguments)
             assert retry.value.__cause__ is error
         else:
             with pytest.raises(AIError) as failure:
-                await tool.function(**arguments)
+                await tool.function(None, **arguments)
             assert failure.value is error
 
 
@@ -135,13 +135,13 @@ async def test_workspace_conflict_retry_is_scoped_to_each_guarded_write(
     for expected_hash in ("", "current-hash", None):
         if expected_hash is not None and isinstance(error, WorkspaceOperationRejected):
             with pytest.raises(ToolCallRetry, match="current hash") as retry:
-                await tools[name].function(**arguments, expected_hash=expected_hash)
+                await tools[name].function(None, **arguments, expected_hash=expected_hash)
             assert retry.value.__cause__ is error
         else:
             with pytest.raises(AIError) as failure:
-                await tools[name].function(**arguments, expected_hash=expected_hash)
+                await tools[name].function(None, **arguments, expected_hash=expected_hash)
             assert failure.value is error
 
     with pytest.raises(ToolCallRetry) as changed_read:
-        await tools["read_file"].function(path="note.txt")
+        await tools["read_file"].function(None, path="note.txt")
     assert changed_read.value.__cause__ is error

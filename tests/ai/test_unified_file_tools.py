@@ -54,7 +54,7 @@ async def test_unified_read_mixed_batch_preserves_input_order_and_duplicate_occu
     await session.working_dir()
     try:
         tools = _tools(tmp_path, session)
-        result = await tools["read_file"].function(["image.png", "notes.txt", "image.png"])
+        result = await tools["read_file"].function(None, ["image.png", "notes.txt", "image.png"])
         assert isinstance(result, ToolReturn)
         assert [item["input_index"] for item in result.return_value[0]["files"]] == [0, 2]
         assert [item["input_index"] for item in result.return_value[0]["texts"]] == [1]
@@ -79,14 +79,14 @@ async def test_unified_read_singleton_array_and_cursor_preserve_text(tmp_path: P
     await session.working_dir()
     try:
         read = _tools(tmp_path, session)["read_file"].function
-        first = (await read(["notes.txt"], limit=2)).return_value["texts"][0]
-        second = (await read("notes.txt", cursor=first["next_cursor"], limit=2)).return_value["texts"][0]
+        first = (await read(None, ["notes.txt"], limit=2)).return_value["texts"][0]
+        second = (await read(None, "notes.txt", cursor=first["next_cursor"], limit=2)).return_value["texts"][0]
         assert first["eof"] is False
         assert first["truncated"] is False
         assert first["offset"] == 0
         assert second["offset"] == 2
         assert "line-2" in second["content"] and "line-0" not in second["content"]
-        full = (await read("notes.txt", full_metadata=True)).return_value["texts"][0]
+        full = (await read(None, "notes.txt", full_metadata=True)).return_value["texts"][0]
         assert full["hash"] == hashlib.sha256(body.encode()).hexdigest()
     finally:
         await session.close()
@@ -98,7 +98,7 @@ async def test_unified_read_explicit_text_attachment_preserves_mime_type(tmp_pat
     session = LocalWorkspaceBackend(tmp_path)
     await session.working_dir()
     try:
-        result = await _tools(tmp_path, session)["read_file"].function("notes.txt", as_file=True)
+        result = await _tools(tmp_path, session)["read_file"].function(None, "notes.txt", as_file=True)
         assert result.return_value[0]["texts"] == []
         assert result.return_value[0]["files"][0]["mime_type"] == "text/plain"
         assert result.content is None
@@ -123,7 +123,7 @@ async def test_unified_read_rejects_invalid_conditional_arguments(tmp_path: Path
     await session.working_dir()
     try:
         with pytest.raises(ToolCallRetry):
-            await _tools(tmp_path, session)["read_file"].function(paths, **kwargs)
+            await _tools(tmp_path, session)["read_file"].function(None, paths, **kwargs)
     finally:
         await session.close()
 
@@ -137,14 +137,14 @@ async def test_unified_read_later_failure_returns_no_partial_batch(tmp_path: Pat
     try:
         denied = create_model_binding(api='openai', model="no-inputs", input_types=())
         with pytest.raises(ToolCallRetry) as rejected:
-            await _tools(tmp_path, session, binding=denied)["read_file"].function(["notes.txt", "image.png"])
+            await _tools(tmp_path, session, binding=denied)["read_file"].function(None, ["notes.txt", "image.png"])
         assert str(rejected.value).startswith("path[1]:")
         facts = json.loads(str(rejected.value).split(" File: ", 1)[1])
         assert facts == {"reason": "model_input_not_supported", "mime_type": "image/png",
                          "size": len(_PNG), "path": "image.png"}
         assert "private preview" not in str(rejected.value)
         with pytest.raises(ToolCallRetry, match=r"path\[1\].*Correct the path"):
-            await _tools(tmp_path, session)["read_file"].function(["notes.txt", "missing.txt"])
+            await _tools(tmp_path, session)["read_file"].function(None, ["notes.txt", "missing.txt"])
     finally:
         await session.close()
 
@@ -157,13 +157,13 @@ async def test_unified_read_counts_texts_against_batch_limits(tmp_path: Path) ->
     try:
         tools = _tools(tmp_path, session, limits=PromptLimits(max_binary_input_parts=1))
         with pytest.raises(ToolCallRetry, match="batch item limit") as count:
-            await tools["read_file"].function(["notes.txt", "notes.txt"])
+            await tools["read_file"].function(None, ["notes.txt", "notes.txt"])
         assert "path[" not in str(count.value)
 
         (tmp_path / "image.png").write_bytes(_PNG)
         tools = _tools(tmp_path, session, limits=PromptLimits(max_binary_input_bytes=16))
         with pytest.raises(ToolCallRetry) as size:
-            await tools["read_file"].function(["notes.txt", "image.png"])
+            await tools["read_file"].function(None, ["notes.txt", "image.png"])
         assert "path[" not in str(size.value)
     finally:
         await session.close()
@@ -175,19 +175,19 @@ async def test_unified_write_optional_hash_and_exact_replacement(tmp_path: Path)
     await session.working_dir()
     try:
         write = _tools(tmp_path, session)["write_file"].function
-        await write("notes.txt", "before target after")
-        await write("notes.txt", "replacement", old_text="target")
+        await write(None, "notes.txt", "before target after")
+        await write(None, "notes.txt", "replacement", old_text="target")
         assert (tmp_path / "notes.txt").read_text() == "before replacement after"
         expected = hashlib.sha256((tmp_path / "notes.txt").read_bytes()).hexdigest()
-        await write("notes.txt", "", old_text="replacement", expected_hash=expected)
+        await write(None, "notes.txt", "", old_text="replacement", expected_hash=expected)
         assert (tmp_path / "notes.txt").read_text() == "before  after"
         with pytest.raises(ToolCallRetry):
-            await write("notes.txt", "bad", old_text="")
+            await write(None, "notes.txt", "bad", old_text="")
         with pytest.raises(ToolCallRetry):
-            await write("notes.txt", "bad", expected_hash=expected)
+            await write(None, "notes.txt", "bad", expected_hash=expected)
         with pytest.raises(ToolCallRetry):
-            await write("missing.txt", "bad", old_text="target")
-        await write("notes.txt", "")
+            await write(None, "missing.txt", "bad", old_text="target")
+        await write(None, "notes.txt", "")
         assert (tmp_path / "notes.txt").read_bytes() == b""
     finally:
         await session.close()
@@ -225,7 +225,7 @@ async def test_whole_file_read_obeys_explicit_model_route_before_publication(tmp
     await session.working_dir()
     try:
         with pytest.raises(ToolCallRetry):
-            await _tools(tmp_path, session, binding=binding, names=("read_file",))["read_file"].function(["report.pdf"], as_file=True)
+            await _tools(tmp_path, session, binding=binding, names=("read_file",))["read_file"].function(None, ["report.pdf"], as_file=True)
     finally:
         await session.close()
 
@@ -271,10 +271,10 @@ async def test_explicit_skill_cli_converts_new_format_without_core_parser(tmp_pa
     await session.working_dir()
     try:
         with pytest.raises(ToolCallRetry):
-            await _tools(tmp_path, session)["read_file"].function("message.eml")
+            await _tools(tmp_path, session)["read_file"].function(None, "message.eml")
         result = await session.run_command(f"{shlex.quote(sys.executable)} extract_email.py message.eml preview.txt", timeout_seconds=5)
         assert (tmp_path / "preview.txt").exists(), result
-        preview = await _tools(tmp_path, session)["read_file"].function("preview.txt")
+        preview = await _tools(tmp_path, session)["read_file"].function(None, "preview.txt")
         assert preview.return_value["texts"][0]["content"] == "Evidence body"
         provenance = json.loads((tmp_path / "preview.txt.source.json").read_text())
         assert provenance["source"] == "message.eml" and provenance["lossy"] is True
@@ -313,7 +313,7 @@ async def test_read_errors_explain_the_actual_recovery_step(tmp_path: Path, reas
     backend.inspect_file = reject
     tools = _tools(tmp_path, backend)
     with pytest.raises(ToolCallRetry, match=expected):
-        await tools["read_file"].function("file.txt")
+        await tools["read_file"].function(None, "file.txt")
 
 
 @pytest.mark.asyncio
@@ -337,7 +337,7 @@ async def test_generic_text_detection_keeps_structured_text_attachment_hint(tmp_
     session = LocalWorkspaceBackend(tmp_path)
     await session.working_dir()
     try:
-        value = (await _tools(tmp_path, session, binding=binding)["read_file"].function(name, as_file=True)).return_value[0]
+        value = (await _tools(tmp_path, session, binding=binding)["read_file"].function(None, name, as_file=True)).return_value[0]
         assert value["files"][0]["mime_type"] == mime
         assert "media_type" not in value["files"][0]
         assert value["files"][0]["type_source"] == "extension"
@@ -364,7 +364,7 @@ async def test_unsupported_attachment_reports_facts_without_content_or_native_de
     try:
         denied = create_model_binding(api='openai', model="no-inputs")
         with pytest.raises(ToolCallRetry) as rejected:
-            await _tools(tmp_path, session, binding=denied)["read_file"].function(name, as_file=as_file)
+            await _tools(tmp_path, session, binding=denied)["read_file"].function(None, name, as_file=as_file)
         facts = json.loads(str(rejected.value).split(" File: ", 1)[1])
         assert facts == {"reason": "model_input_not_supported", "mime_type": mime_type,
                          "size": len(body), "path": name}
@@ -380,7 +380,7 @@ async def test_default_attachment_deny_keeps_bounded_text_preview_available(tmp_
     await session.working_dir()
     try:
         denied = create_model_binding(api='openai', model="no-inputs")
-        result = await _tools(tmp_path, session, binding=denied)["read_file"].function("large.txt", offset=1, limit=2)
+        result = await _tools(tmp_path, session, binding=denied)["read_file"].function(None, "large.txt", offset=1, limit=2)
         assert result.return_value["texts"][0]["content"] == "line\nline\n"
         assert result.return_value["files"] == []
         assert not result.content

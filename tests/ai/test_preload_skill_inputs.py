@@ -461,7 +461,7 @@ async def test_model_uses_qualified_skill_ids_instead_of_shared_authoring_name(t
 
     async def provider(messages, info):
         assert (
-            '[Begin preload skill: left/guide; resources if needed: load_skill(id="left/guide"), path optional]\n\n'
+            '[Begin preload skill: left/guide]\n\n'
             "Use the left-hand procedure.\n\n[End preload skill: left/guide]"
         ) in info.instructions
         assert "[Begin preload skill: right/guide" not in info.instructions

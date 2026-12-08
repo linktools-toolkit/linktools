@@ -294,7 +294,7 @@ class _RetryingStreamedResponse(_PrimedStreamedResponse):
             self._recorder.observe_stream(event, attempt_index=self._active_http_index, error=error)
 
     def _scope(self) -> AbstractContextManager[object]:
-        return nullcontext() if self._recorder is None else self._recorder.bind()
+        return nullcontext() if self._recorder is None else self._recorder.activate()
 
     async def _observe(self, attempt: ModelStreamAttempt) -> None:
         if self._recorder is not None:

@@ -76,7 +76,7 @@ async def test_provider_only_agent_and_bound_task_preserve_observation_identity_
         context=ExecutionContext(None, correlation={"request": "root"}, metric_dimensions={"environment": "test"}),
     ) as runtime:
         result = await runtime.agents.get().run("question", timeout_seconds=5)
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         run = await engine.start(TaskGraph("graph", (TaskNode("node", task=task),)), idempotency_key="graph")
         assert (await run.wait(timeout_seconds=5)).result.status is TaskStatus.SUCCEEDED
         # Returning the graph result does not wait for optional metric writes.

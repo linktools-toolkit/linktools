@@ -9,10 +9,15 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from pydantic_ai import Agent
 from pydantic_ai.capabilities import CombinedCapability
+from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.test import TestModel
 
-from linktools.ai.capability import FileSystemCapability
+from linktools.ai.capability import (
+    COMMAND_JOBS, FILE_TOOLS, AgentContext, AgentServices, FileSystemCapability, ShellCapability,
+)
+from linktools.ai.core import Principal, PromptLimits
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import Runtime
@@ -57,31 +62,43 @@ async def test_workspace_capability_is_the_only_workspace_registration(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_workspace_bindings_are_isolated_and_absence_keeps_resource(tmp_path: Path) -> None:
-    workspace = Workspace.load(tmp_path)
-    capability = FileSystemCapability(workspace)
-    first = LocalWorkspaceBackend(tmp_path)
-    await first.working_dir()
-    second = LocalWorkspaceBackend(tmp_path)
-    await second.working_dir()
+async def test_filesystem_capability_uses_each_invocation_backend(tmp_path: Path) -> None:
+    paths = [tmp_path / name for name in ("first", "second")]
+    for path in paths:
+        path.mkdir()
+        (path / f"{path.name}.txt").write_text("hello", encoding="utf-8")
+    sessions = [LocalWorkspaceBackend(path) for path in paths]
+    await asyncio.gather(*(session.working_dir() for session in sessions))
     try:
-        one, two = await asyncio.gather(
-            asyncio.to_thread(capability.bind, ("list_files",), backend=first),
-            asyncio.to_thread(capability.bind, ("list_files",), backend=second),
+        template = FileSystemCapability(Workspace.load(tmp_path))
+        capability = template.for_runtime(
+            ("list_files",), limits=PromptLimits(), model_binding=None,
+            bounded_previews=False, wrap_toolset=lambda toolset: toolset,
         )
-        assert one is not two and one is not capability
-        assert set(one.get_toolset().tools) == {"list_files"}
-        assert set(two.get_toolset().tools) == {"list_files"}
-        empty = capability.bind((), backend=None)
-        assert empty.workspace is workspace
+        agent = Agent(TestModel(call_tools=["list_files"]), capabilities=[capability])
+        results = await asyncio.gather(*(agent.run(
+            "list files",
+            deps=AgentContext(
+                app=None, principal=Principal("test", "tenant", "service"),
+                namespace="workspace", session_id=None, execution_id=path.name,
+                session_metadata={}, services=AgentServices().with_service(FILE_TOOLS, session),
+            ),
+        ) for path, session in zip(paths, sessions)))
+        for path, result in zip(paths, results):
+            listing, = (
+                part.content for message in result.all_messages()
+                for part in message.parts if isinstance(part, ToolReturnPart)
+            )
+            assert f"{path.name}.txt" in listing
+            other = next(other.name for other in paths if other != path)
+            assert f"{other}.txt" not in listing
+        empty = template.for_backend((), backend=None)
         assert empty.get_toolset() is None and empty.get_instructions() is None
-        with pytest.raises(AIError) as unbound:
-            capability.get_toolset()
-        assert unbound.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
-        assert (await one.get_toolset().tools["list_files"].function()) == "(empty directory)"
-        assert two.get_instructions() is not None
+        with pytest.raises(AIError) as unconfigured:
+            template.get_toolset()
+        assert unconfigured.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
     finally:
-        await asyncio.gather(first.close(), second.close())
+        await asyncio.gather(*(session.close() for session in sessions))
 
 
 @pytest.mark.asyncio
@@ -112,8 +129,8 @@ async def test_list_files_omits_unknown_mime_without_hiding_entries(tmp_path: Pa
     session = LocalWorkspaceBackend(tmp_path)
     await session.working_dir()
     try:
-        capability = FileSystemCapability(Workspace.load(tmp_path)).bind(("list_files",), backend=session)
-        listing = await capability.get_toolset().tools["list_files"].function()
+        capability = FileSystemCapability(Workspace.load(tmp_path)).for_backend(("list_files",), backend=session)
+        listing = await capability.get_toolset().tools["list_files"].function(None)
         rows = {row.split("  ")[0]: row.split("  ") for row in listing.splitlines()}
         assert rows["known.txt"] == ["known.txt", "file", "5", "text/plain", "extension"]
         assert rows["untyped.zzz_no_known_mime"] == ["untyped.zzz_no_known_mime", "file", "2"]
@@ -144,7 +161,11 @@ async def test_prefixed_workspace_write_still_checks_original_tool_policy(tmp_pa
                 id="workspace-policy", workspace_backend=session,
                 permission_policy=ToolPermissionPolicy((ToolPermissionRule(decision, tool_name="write_file"),)),
             )
-        toolset = template.bind(("write_file",), backend=session, wrap_toolset=wrap).prefix_tools("files").get_toolset()
+        capability = template.for_runtime(
+            ("write_file",), limits=PromptLimits(), model_binding=None,
+            bounded_previews=False, wrap_toolset=wrap,
+        )
+        toolset = capability.prefix_tools("files").get_toolset()
         ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), run_id="run", tool_call_id="call")
         tools = await toolset.get_tools(ctx)
         with pytest.raises(ToolCallFailed if decision == "deny" else ApprovalRequired) as denied:
@@ -169,7 +190,7 @@ async def test_workspace_boundary_dispatches_captured_leaf_without_following_wra
     await session.working_dir()
     try:
         template = FileSystemCapability(Workspace.load(tmp_path))
-        raw = template.bind(("list_files",), backend=session).get_toolset()
+        raw = template.for_backend(("list_files",), backend=session).get_toolset()
         declaration = next(tool for tool in template.tool_definitions() if tool.name == "list_files")
         boundary = BoundaryToolset((raw,), {"list_files": managed_tool_descriptor_from_metadata(declaration.metadata)}, id="workspace-owner", workspace_backend=session)
         ctx = RunContext(deps=None, model=TestModel(), usage=RunUsage(), run_id="run", tool_call_id="call")
@@ -186,3 +207,32 @@ async def test_workspace_boundary_dispatches_captured_leaf_without_following_wra
         assert denied.value.code is ErrorCode.CAPABILITY_RESOLUTION_INVALID
     finally:
         await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [(), ("list_files",), ("run_command",), ("list_files", "run_command")])
+async def test_workspace_runtime_registers_only_selected_services(tmp_path: Path, selected: tuple[str, ...]) -> None:
+    observed = []
+
+    async def probe(ctx: AgentContext[None]) -> str:
+        files = ctx.services.get(FILE_TOOLS)
+        commands = ctx.services.get(COMMAND_JOBS)
+        observed.append((files is not None, commands is not None, files is commands))
+        return "done"
+
+    features = RuntimeFeatures("workspace-services")
+    features.capability(FileSystemCapability(Workspace.load(tmp_path)), scope="runtime")
+    features.capability(ShellCapability(), scope="runtime")
+    features.tool(probe, effect_policy="none")
+    features.agent("default", allow_tools=("probe", *selected))
+    models = _FeatureModels(TestModel(call_tools=["probe"]))
+    async with (
+        Persistence.open("workspace-services", storage=PersistenceStorage.in_memory()) as persistence,
+        Runtime.open(persistence=persistence, features=model_features(models, features)) as runtime,
+    ):
+        outcome = await runtime.agents.get().run("check selected services", timeout_seconds=10)
+        assert outcome.result.status.value == "SUCCEEDED"
+
+    files = "list_files" in selected
+    commands = "run_command" in selected
+    assert observed == [(files, commands, files == commands)]

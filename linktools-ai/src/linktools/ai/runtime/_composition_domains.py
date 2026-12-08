@@ -22,7 +22,7 @@ AppT = TypeVar("AppT")
 
 
 class RuntimeTasks(Generic[AppT]):
-    """Own the engines bound in one composition, not independently opened engines."""
+    """Own the engines created in one composition, not independently opened engines."""
 
     def __init__(
         self, *, persistence: "Persistence", context: "ExecutionContext[AppT]",
@@ -48,7 +48,7 @@ class RuntimeTasks(Generic[AppT]):
         self._defaults = defaults
         self._observation_close_timeout_seconds = observation_close_timeout_seconds
 
-    async def bind(self, *definitions: "Task[AppT, object] | TaskExpander") -> "TaskEngine[AppT]":
+    async def create(self, *definitions: "Task[AppT, object] | TaskExpander") -> "TaskEngine[AppT]":
         """Create one owned engine; reuse it or its definition views for later starts."""
         from ..task.engine import TaskEngine
 
@@ -89,7 +89,7 @@ class RuntimeTasks(Generic[AppT]):
 
 
 class RuntimeEvaluations(Generic[AppT]):
-    """Own bound evaluations while borrowing their engines."""
+    """Own evaluations while borrowing their engines."""
 
     def __init__(self, *, lifecycle_lock: Lock, ensure_open: Callable[[], None]) -> None:
         self._lifecycle_lock = lifecycle_lock
@@ -97,7 +97,7 @@ class RuntimeEvaluations(Generic[AppT]):
         self._evaluations: dict[Evaluations, None] = {}
         self._settled_errors: list[Exception] = []
 
-    async def bind(
+    async def create(
         self, engine: "TaskEngine[AppT]", *, assets: Sequence["AssetStoreReader"] = (),
     ) -> "Evaluations":
         """Borrow the given engine and close the evaluation before its dependencies."""

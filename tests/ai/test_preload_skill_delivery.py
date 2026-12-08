@@ -192,28 +192,37 @@ async def test_one_flat_block_cannot_attest_two_distinct_preloads(resumed: bool)
     assert len({receipt.content_digest for receipt in receipts}) == 2
 
     expected = "\n\n".join(
-        f'[Begin preload skill: {group}/guide; resources if needed: load_skill(id="{group}/guide"), path optional]\n\n'
+        f"[Begin preload skill: {group}/guide]\n\n"
         f"{body}\n\n[End preload skill: {group}/guide]"
         for group in ("a", "b")
     )
     prefix, = delivered
     assert prefix.endswith(expected)
-    assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide;")
+    assert prefix.index("### Available skills") < prefix.index("[Begin preload skill: a/guide]")
     assert "Load them only to access their resources." not in prefix
 
 
 @pytest.mark.asyncio
-async def test_native_resume_keeps_the_attested_preload_without_the_resource_hint():
+@pytest.mark.parametrize("hinted", ((), ("guide", "second"), ("guide",)))
+async def test_native_resume_keeps_the_attested_preload_text(hinted):
     import hashlib
 
     from pydantic_ai.models import ModelRequestParameters
 
-    definition = SkillDefinition(SkillSpec("guide", "PINNED_RULE"))
-    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=(definition,))
-    block = "[Begin preload skill: guide]\n\nPINNED_RULE\n\n[End preload skill: guide]"
+    definitions = tuple(SkillDefinition(SkillSpec(skill_id, "PINNED_RULE")) for skill_id in ("guide", "second"))
+    skill = SkillCapability((), SkillSourceRegistry(), preload_skills=definitions)
+    blocks = []
+    for definition in definitions:
+        skill_id = definition.id
+        hint = f'; resources if needed: load_skill(id="{skill_id}"), path optional' if skill_id in hinted else ""
+        blocks.append(f"[Begin preload skill: {skill_id}{hint}]\n\nPINNED_RULE\n\n[End preload skill: {skill_id}]")
+    block = "\n\n".join(blocks)
     request = ModelRequest.user_text_prompt("go", instructions=block)
     request.metadata = {
-        PRELOAD_SKILL_READS_METADATA_KEY: [skill._root_receipt(definition, content=block).to_payload()],
+        PRELOAD_SKILL_READS_METADATA_KEY: [
+            skill._root_receipt(definition, content=text).to_payload()
+            for definition, text in zip(definitions, blocks, strict=True)
+        ],
         "linktools.preload_skill_prefix_digest": hashlib.sha256(block.encode()).hexdigest(),
     }
     suspended = ModelResponse(parts=[TextPart("partial")], state="suspended", provider_response_id="resume")
@@ -401,7 +410,54 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     assert all("NOT_PRELOADED" not in part.content for part in delivered)
     preloads = [part.content for part in delivered if (part.name or "").startswith("preload-skill-")]
     assert len(preloads) == 2
-    for skill_id in ("guide", "second"):
-        header = f'[Begin preload skill: {skill_id}; resources if needed: load_skill(id="{skill_id}"), path optional]'
-        block, = [content for content in preloads if content.startswith(header + "\n\n")]
-        assert block.endswith(f"[End preload skill: {skill_id}]")
+    guide, = [content for content in preloads if content.startswith("[Begin preload skill: guide;")]
+    assert guide.startswith('[Begin preload skill: guide; resources if needed: load_skill(id="guide"), path optional]\n\n')
+    assert guide.endswith("[End preload skill: guide]")
+    second, = [content for content in preloads if content.startswith("[Begin preload skill: second]")]
+    assert second.endswith("[End preload skill: second]")
+    assert "load_skill" not in second
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_available", (True, False))
+async def test_native_preload_advertises_and_lists_only_current_resources(current_available: bool):
+    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+
+    from linktools.ai.capability import AssetSkillSource, CapabilityLoadContext
+    from linktools.ai.capability._declaration import BuiltinDeclarationLoader
+
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    try:
+        await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "PINNED_RULE"))
+        await store.put(AssetKey("skill", "guide/reference.txt"), b"Resource text")
+        context = await CapabilityLoadContext.read_current("skills", store)
+        selected = await BuiltinDeclarationLoader("skill").load(context)
+        capability = SkillCapability(
+            selected if current_available else (), SkillSourceRegistry((AssetSkillSource("skills", store),)),
+            preload_skills=(SkillDefinition(SkillSpec("guide", "PINNED_RULE")),) if current_available else selected,
+        )
+
+        async def provider(messages, info):
+            header = '[Begin preload skill: guide; resources if needed: load_skill(id="guide")'
+            assert (header in info.instructions) is current_available
+            assert "PINNED_RULE" in info.instructions
+            returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+            if not returns:
+                return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "list")])
+            if len(returns) == 1:
+                assert "instructions" not in returns[-1].content
+                if not current_available:
+                    assert returns[-1].content["resources"] == []
+                    return ModelResponse(parts=[TextPart("done")])
+                assert returns[-1].content["resources"] == ["reference.txt"]
+                return ModelResponse(parts=[ToolCallPart(
+                    "load_skill", {"id": "guide", "path": returns[-1].content["resources"][0]}, "read",
+                )])
+            assert returns[-1].content["content"] == "Resource text"
+            return ModelResponse(parts=[TextPart("done")])
+
+        assert (await Agent(_UsageFunctionModel(provider), capabilities=[capability]).run("go")).output == "done"
+    finally:
+        await store.close()

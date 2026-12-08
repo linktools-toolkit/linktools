@@ -3,6 +3,7 @@
 
 """Shared instructions for SDK capabilities; callers own tool selection."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import TypeVar
 
@@ -11,14 +12,37 @@ from pydantic_ai.messages import InstructionPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext
 
+from ..core import JsonValue
+from ..errors import AIError, ErrorCode
+from ._context import AgentContext
+from ._services import ServiceKey
 from ._tool_prompt import ToolPrompt, ToolUsage
 
 _DepsT = TypeVar("_DepsT")
+_AppT = TypeVar("_AppT")
+_ServiceT = TypeVar("_ServiceT")
 _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
 
 
 class BaseCapability(AbstractCapability[_DepsT]):
     """A native capability that can describe its tools on its own or in Runtime."""
+
+    @classmethod
+    def require_service(
+        cls,
+        ctx: RunContext[AgentContext[_AppT]],
+        key: ServiceKey[_ServiceT],
+        *,
+        code: ErrorCode = ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
+        safe_details: Mapping[str, JsonValue] | None = None,
+    ) -> _ServiceT:
+        """Look up a host-provided service without initializing or owning it."""
+        service = ctx.deps.services.get(key)
+        if service is None:
+            if safe_details is None and code == ErrorCode.RUNTIME_DEPENDENCY_NOT_READY:
+                safe_details = {"service": key.name}
+            raise AIError(code, safe_details=safe_details)
+        return service
 
     def get_tool_usage(self) -> ToolUsage | None:
         """Return model-facing tool guidance, or None if this capability has none."""

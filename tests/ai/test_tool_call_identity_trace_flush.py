@@ -5,7 +5,7 @@
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 
-from linktools.ai.capability import AgentContext, TraceCapability
+from linktools.ai.capability import AgentContext, TraceCapability, TraceRun
 from linktools.ai.core import CommitPolicy
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -43,7 +43,9 @@ async def test_tool_identity_and_explicit_trace_frontier(tmp_path, monkeypatch, 
         assert identity.agent_run_id
         assert identity.tool_call_id == "call-1" and identity.tool_name == "inspect_call"
         assert identity.model_request_seq == (None if mode == "none" else 1)
-        if mode != "none":
+        if mode == "none":
+            assert ctx.trace is None
+        else:
             trace = ctx.trace
             assert trace is not None
             archive = runtime._run_store.read_store(PersistenceDomain.TRACE)
@@ -125,7 +127,7 @@ async def test_public_trace_flush_settles_source_and_preserves_later_batch(tmp_p
         await release.wait()
         await original(*args, **kwargs)
 
-    trace = TraceCapability().bind(AbstractCapability(), flush=partial(
+    trace = TraceRun(TraceCapability().commit, AbstractCapability(), partial(
         store.flush_execution_projection, "run", execution_id="execution",
         producer_generation=1, require_durable=True,
     ))
@@ -173,7 +175,7 @@ async def test_public_trace_flush_rejects_transient_source(tmp_path):
     async with Persistence.open("transient-flush", storage=storage) as state:
         store = state.run_store
         await store.register_agent_run(AgentRunRecord("run"))
-        trace = TraceCapability().bind(AbstractCapability(), flush=partial(
+        trace = TraceRun(TraceCapability().commit, AbstractCapability(), partial(
             store.flush_execution_projection, "run", execution_id="execution", require_durable=True,
         ))
         with pytest.raises(AIError) as error:
@@ -200,7 +202,7 @@ async def test_public_trace_flush_does_not_report_source_failure_as_visibility(t
     async def fail(*args, **kwargs):
         raise error
 
-    trace = TraceCapability().bind(AbstractCapability(), flush=partial(
+    trace = TraceRun(TraceCapability().commit, AbstractCapability(), partial(
         store.flush_execution_projection, "run", execution_id="execution",
         producer_generation=1, require_durable=True,
     ))

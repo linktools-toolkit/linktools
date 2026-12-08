@@ -199,7 +199,6 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
     async def for_run(self, ctx: PydanticRunContext[AgentContext[object]]) -> "BoundaryToolset":
         bound = copy(self)
         bound._toolsets = tuple([await toolset.for_run(ctx) for toolset in self._toolsets])
-        bound._descriptors = dict(self._descriptors)
         bound._exit_stack = None
         return bound
 
@@ -247,14 +246,14 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 if name in result:
                     raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 if callable(self._descriptor):
-                    self._descriptors[name] = self._descriptor(raw_tool.tool_def.metadata)
-                elif name not in self._descriptors:
-                    if self._descriptor is None:
-                        raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
-                    self._descriptors[name] = self._descriptor
+                    descriptor = self._descriptor(raw_tool.tool_def.metadata)
+                else:
+                    descriptor = self._descriptors.get(name, self._descriptor)
+                if descriptor is None:
+                    raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
                 metadata = dict(raw_tool.tool_def.metadata or {})
                 metadata[TOOL_METRICS_MANAGED_METADATA_KEY] = True
-                reference = self._descriptors[name].capability_ref
+                reference = descriptor.capability_ref
                 metadata.pop(TOOL_CAPABILITY_REF_METADATA_KEY, None)
                 if reference is not None:
                     metadata[TOOL_CAPABILITY_REF_METADATA_KEY] = reference.to_payload()
@@ -262,7 +261,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     boundary=self,
                     source_toolset=toolset,
                     source_tool=raw_tool,
-                    descriptor=self._descriptors[name],
+                    descriptor=descriptor,
                     toolset=self,
                     tool_def=replace(raw_tool.tool_def, metadata=metadata),
                     max_retries=raw_tool.max_retries,

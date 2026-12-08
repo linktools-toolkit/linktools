@@ -110,7 +110,7 @@ independent, plan-only execution, call `Agent.start_plan(...)` without a session
 
 ## Task and graph semantics stay with Task
 
-`Runtime.tasks.bind(*definitions) -> TaskEngine` composes an owned Task producer.
+`Runtime.tasks.create(*definitions) -> TaskEngine` composes an owned Task producer.
 `TaskEngine.open(*definitions, persistence=...)` instead creates an independently
 owned producer borrowing an already open Persistence. Both paths use:
 
@@ -173,7 +173,7 @@ redirect retention operations to a different override or drop `terminal_commit`.
 - `Runtime.open(namespace, storage=...)` owns the Persistence it opens.
   `Runtime.open(persistence=...)` borrows an open Persistence without closing
   it. Independently opened TaskEngine/Evaluations have their own lifetimes;
-  `runtime.tasks.bind` and `runtime.evaluations.bind` close with Runtime.
+  `runtime.tasks.create` and `runtime.evaluations.create` close with Runtime.
 - `History.open` remains independent. An explicitly supplied native StepStore
   remains caller-owned; this API change neither replaces it nor adds another
   required context manager.

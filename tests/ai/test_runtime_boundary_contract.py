@@ -294,7 +294,7 @@ def _launch_service(backend: object, storage: Persistence) -> tuple[DefaultExecu
     service._state = SimpleNamespace(executions=_LaunchExecutions(storage))
     service._port = SimpleNamespace(read_source_execution=service._state.executions.get)
     bridge = _ExecutionRuntimeBridge()
-    bridge.bind(backend)  # type: ignore[arg-type]
+    bridge.attach_runtime(backend)  # type: ignore[arg-type]
     service._runtime_bridge = bridge
     prepared: list[str] = []
     abandoned: list[str] = []

@@ -162,8 +162,8 @@ async def composed_agent_evaluation(root: Path) -> None:
                             tenant_id="demo", features=features) as runtime:
         target = Task.from_agent("demo.agent", runtime.agents.get())
         scorer = Task("demo.exact", exact, effect_policy="none")
-        engine = await runtime.tasks.bind(target, scorer)
-        evaluations = await runtime.evaluations.bind(engine)
+        engine = await runtime.tasks.create(target, scorer)
+        evaluations = await runtime.evaluations.create(engine)
         dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("agent", 1), cases=(
             CaseSpec.agent(CaseRef("agent", "answer", 1), prompt="question", expected={"text": "answer"}),
         )), principal=principal, idempotency_key="publish")

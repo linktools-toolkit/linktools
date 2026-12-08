@@ -328,8 +328,8 @@ async def test_runtime_drains_owned_storage_after_terminal_evaluation_scope_fail
     manager = Runtime.open("runtime-scope-cleanup", storage=PersistenceStorage.in_memory())
     runtime = await manager.__aenter__()
     persistence = runtime._state
-    engine = await runtime.tasks.bind()
-    evaluations = await runtime.evaluations.bind(engine)
+    engine = await runtime.tasks.create()
+    evaluations = await runtime.evaluations.create(engine)
     failure = ValueError("terminal scope exit failed")
     exits = []
 

@@ -63,7 +63,7 @@ async def test_task_only_scope_does_not_compose_an_agent_producer(monkeypatch: p
     task = Task("echo", _echo, effect_policy="none")
     async with Runtime.open("task-only", storage=PersistenceStorage.in_memory()) as runtime:
         assert runtime.metrics.status().recorders == ()
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         persistence = engine.persistence
         run = await engine.start(_graph(task), idempotency_key="start")
         assert (await run.wait(timeout_seconds=5)).result.status is TaskStatus.SUCCEEDED
@@ -87,7 +87,7 @@ async def test_agent_and_agent_task_share_the_runtime_scope() -> None:
         assert agent.runtime is runtime
         assert (await agent.run("answer", timeout_seconds=5)).result.status is ExecutionStatus.SUCCEEDED
         task = Task.from_agent("agent.task", agent)
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         graph = TaskGraph("agent-graph", (TaskNode("answer", task=task, input=AgentTaskInput("answer")),))
         run = await engine.start(graph, idempotency_key="start")
         assert (await run.wait(timeout_seconds=5)).result.status is TaskStatus.SUCCEEDED
@@ -101,7 +101,7 @@ async def test_attached_scope_does_not_close_borrowed_persistence() -> None:
     task = Task("echo", _echo, effect_policy="none")
     async with Persistence.open("shared", storage=PersistenceStorage.in_memory()) as persistence:
         async with Runtime.open(persistence=persistence) as runtime:
-            engine = await runtime.tasks.bind(task)
+            engine = await runtime.tasks.create(task)
             assert engine.persistence is persistence
         assert persistence.ready
         async with TaskEngine.open(task, persistence=persistence) as peer:
@@ -119,8 +119,8 @@ async def test_scope_context_and_metrics_are_shared_without_duplicate_view_recor
 
     task = Task("read-app", read_app, effect_policy="none")
     async with Runtime.open("metrics", storage=PersistenceStorage.in_memory(), context=context, metrics=metrics) as runtime:
-        first = await runtime.tasks.bind(task)
-        second = await runtime.tasks.bind(task)
+        first = await runtime.tasks.create(task)
+        second = await runtime.tasks.create(task)
         assert first.context is second.context is context
         assert not first.shares_execution_owner(second)
         extra = Task("extra", _echo, effect_policy="none")
@@ -155,7 +155,7 @@ async def test_top_level_policy_checks_task_and_agent_admission_independently() 
     policy = _Policy()
     async with Runtime.open("policy", storage=PersistenceStorage.in_memory(), features=_features(), authorization=policy) as runtime:
         task = Task.from_agent("agent.task", runtime.agents.get())
-        engine = await runtime.tasks.bind(task)
+        engine = await runtime.tasks.create(task)
         assert engine.authorization is policy
         graph = TaskGraph("policy-graph", (TaskNode("answer", task=task, input=AgentTaskInput("answer")),))
         run = await engine.start(graph, idempotency_key="run")
@@ -177,7 +177,7 @@ async def test_second_enter_rejection_does_not_close_the_active_scope() -> None:
     async with runtime:
         with pytest.raises(AIError):
             await runtime.__aenter__()
-        engine = await runtime.tasks.bind()
+        engine = await runtime.tasks.create()
         assert engine.persistence.ready
     with pytest.raises(AIError):
         await runtime.__aenter__()
@@ -187,7 +187,7 @@ async def test_second_enter_rejection_does_not_close_the_active_scope() -> None:
 async def test_close_failure_retains_persistence_and_can_be_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = Runtime.open("close-retry", storage=PersistenceStorage.in_memory())
     await runtime.__aenter__()
-    engine = await runtime.tasks.bind()
+    engine = await runtime.tasks.create()
     persistence = engine.persistence
     original = engine.close
     attempts = 0
@@ -204,7 +204,7 @@ async def test_close_failure_retains_persistence_and_can_be_retried(monkeypatch:
         await runtime.close()
     assert persistence.ready
     with pytest.raises(AIError):
-        await runtime.tasks.bind()
+        await runtime.tasks.create()
     await runtime.close()
     assert attempts == 2 and not persistence.ready
     await runtime.close()
@@ -215,7 +215,7 @@ async def test_close_failure_retains_persistence_and_can_be_retried(monkeypatch:
 async def test_cancelled_close_keeps_cleanup_owned_until_it_finishes(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = Runtime.open("cancel-close", storage=PersistenceStorage.in_memory())
     await runtime.__aenter__()
-    engine = await runtime.tasks.bind()
+    engine = await runtime.tasks.create()
     entered, release = asyncio.Event(), asyncio.Event()
     original = engine.close
 
@@ -243,7 +243,7 @@ async def test_body_error_is_preserved_when_cleanup_also_fails(monkeypatch: pyte
     fail_cleanup = True
     with pytest.raises(ValueError) as caught:
         async with runtime:
-            engine = await runtime.tasks.bind()
+            engine = await runtime.tasks.create()
             original = engine.close
 
             async def fail() -> None:
@@ -298,7 +298,7 @@ async def test_partial_agent_initialization_retains_cleanup_for_the_host(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_single_scope_evaluation_uses_the_bound_task_engine(tmp_path: Path) -> None:
+async def test_dataset_publication_and_scoring_use_separate_owned_evaluations(tmp_path: Path) -> None:
     async def exact(context: TaskNodeContext[None]) -> JsonValue:
         sample = ScoringInput.from_mapping(context.input)
         return ScoreBundle(dimensions={"exact": float(sample.target_output == sample.expected)}).to_mapping()
@@ -308,9 +308,9 @@ async def test_single_scope_evaluation_uses_the_bound_task_engine(tmp_path: Path
     dimension = DimensionContract("exact", "boolean", "higher", 0, 1)
     principal = service_principal("default", "evaluator")
     async with Runtime.open("evaluation", storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True)) as runtime:
-        engine = await runtime.tasks.bind(target, judge)
-        evaluations = await runtime.evaluations.bind(engine)
-        dataset = await evaluations.publish_dataset(
+        publisher_engine = await runtime.tasks.create()
+        publisher = await runtime.evaluations.create(publisher_engine)
+        dataset = await publisher.publish_dataset(
             DatasetSpec(DatasetRef("examples", 1), cases=(
                 CaseSpec.task(CaseRef("examples", "yes", 1), input={"answer": "yes"}, expected="yes"),
             )), principal=principal, idempotency_key="dataset",
@@ -320,9 +320,16 @@ async def test_single_scope_evaluation_uses_the_bound_task_engine(tmp_path: Path
                            (ScorerSpec("exact", judge.ref, (dimension,)),)),
             principal, "evaluation",
         )
+        engine = await runtime.tasks.create(target)
+        scorer_view = engine.with_definitions(judge)
+        evaluations = await runtime.evaluations.create(scorer_view)
+        await publisher.close()
+        await publisher_engine.close()
         run = await evaluations.start(request)
         assert (await run.wait(timeout_seconds=10)).result.completion == "complete"
         assert (await run.create_report()).scores[0].mean == 1.0
+    assert evaluations.closed
+    assert not engine.persistence.ready
 
 
 @pytest.mark.asyncio
@@ -331,7 +338,7 @@ async def test_bound_evaluation_borrows_external_engine_without_closing_its_scop
     async with Persistence.open("external", storage=PersistenceStorage.in_memory()) as persistence:
         async with TaskEngine.open(task, persistence=persistence) as external:
             async with Runtime.open("host", storage=PersistenceStorage.in_memory()) as runtime:
-                await runtime.evaluations.bind(external)
+                await runtime.evaluations.create(external)
                 assert runtime.metrics.status().recorders == ()
             assert persistence.ready
             run = await external.start(_graph(task), idempotency_key="external")
@@ -345,7 +352,7 @@ async def test_evaluations_stop_before_tasks_and_failed_task_close_does_not_clos
     events = []
     runtime = Runtime.open("close-order", storage=PersistenceStorage.in_memory())
     await runtime.__aenter__()
-    engine = await runtime.tasks.bind()
+    engine = await runtime.tasks.create()
     original_close = engine.close
     fail = True
 
@@ -374,7 +381,7 @@ async def test_evaluations_stop_before_tasks_and_failed_task_close_does_not_clos
 
     monkeypatch.setattr(Evaluations, "create", opened)
     monkeypatch.setattr(engine, "close", close_engine)
-    await runtime.evaluations.bind(engine)
+    await runtime.evaluations.create(engine)
     with pytest.raises(AIError):
         await runtime.close()
     assert events == ["stop-evaluation", "evaluation", "task"]
@@ -392,7 +399,7 @@ async def test_explicit_external_agent_keeps_its_owner_and_authorization() -> No
         async with Runtime.open(persistence=persistence, features=_features(), authorization=agent_policy) as agent_owner:
             async with Runtime.open(persistence=persistence, authorization=task_policy) as task_owner:
                 task = Task.from_agent("external.agent", agent_owner.agents.get())
-                engine = await task_owner.tasks.bind(task)
+                engine = await task_owner.tasks.create(task)
                 graph = TaskGraph("external", (TaskNode("answer", task=task, input=AgentTaskInput("answer")),))
                 run = await engine.start(graph, idempotency_key="external")
                 assert (await run.wait(timeout_seconds=5)).result.status is TaskStatus.SUCCEEDED
@@ -409,8 +416,8 @@ async def test_handoff_supports_idle_task_and_evaluation_domains(tmp_path: Path)
     features.capability(native_checkpoint())
     runtime = Runtime.open("handoff", storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True), features=features)
     async with runtime:
-        engine = await runtime.tasks.bind()
-        await runtime.evaluations.bind(engine)
+        engine = await runtime.tasks.create()
+        await runtime.evaluations.create(engine)
         persistence = engine.persistence
         await runtime.handoff()
         assert not persistence.ready
@@ -426,8 +433,8 @@ async def test_handoff_rejects_inflight_evaluation_without_closing_other_domains
     entered, release = asyncio.Event(), asyncio.Event()
     async with runtime:
         task = Task("echo", _echo, effect_policy="none")
-        engine = await runtime.tasks.bind(task)
-        evaluations = await runtime.evaluations.bind(engine)
+        engine = await runtime.tasks.create(task)
+        evaluations = await runtime.evaluations.create(engine)
         request = StartEvaluationRequest(
             EvaluationSpec(DatasetRef("unused", 1), (CandidateSpec("echo", task=task.ref),),
                            (ScorerSpec("judge", task.ref, (DimensionContract("exact", "boolean", "higher", 0, 1),)),)),
@@ -447,7 +454,7 @@ async def test_handoff_rejects_inflight_evaluation_without_closing_other_domains
         assert error.value.safe_details["reason"] == "active_evaluation"
         assert engine.persistence.ready
         # Rejected handoff must not freeze the still-open Runtime or its peers.
-        peer = await runtime.tasks.bind()
+        peer = await runtime.tasks.create()
         assert peer.persistence is engine.persistence
         release.set()
         with pytest.raises(ValueError):

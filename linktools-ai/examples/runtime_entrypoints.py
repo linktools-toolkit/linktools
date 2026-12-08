@@ -62,7 +62,7 @@ async def echo(context: TaskNodeContext[None]) -> JsonValue:
 async def task_only() -> None:
     definition = Task("echo", echo, effect_policy="none")
     async with Runtime.open("tasks", storage=PersistenceStorage.in_memory()) as runtime:
-        engine = await runtime.tasks.bind(definition)
+        engine = await runtime.tasks.create(definition)
         graph = await engine.start(TaskGraph("echo-graph", (
             TaskNode("echo", task=definition, input={"message": "hello from a Task"}),
         )), idempotency_key="start-graph")

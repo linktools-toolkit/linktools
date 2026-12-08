@@ -62,8 +62,8 @@ async def test_runtime_evaluation_round_trips_integral_json_numbers(
     for reopened in (False, True):
         async with Runtime.open("numeric-transport", tenant_id=PRINCIPAL.tenant_id,
                                 storage=PersistenceStorage.sqlite(tmp_path / "state.db")) as runtime:
-            engine = await runtime.tasks.bind(target, scorer)
-            evaluations = await runtime.evaluations.bind(engine)
+            engine = await runtime.tasks.create(target, scorer)
+            evaluations = await runtime.evaluations.create(engine)
             dataset = await evaluations.publish_dataset(spec, principal=PRINCIPAL, idempotency_key="publish")
             assert await evaluations.publish_dataset(
                 replace(spec, cases=(spec.cases[0].ref,)), principal=PRINCIPAL, idempotency_key="publish",

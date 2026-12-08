@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Public persistence capabilities with isolated Runtime service bindings."""
+"""Trace declarations and per-run publication handles."""
 
 from __future__ import annotations
 
 from copy import copy
-from collections.abc import Awaitable, Callable
-from typing import Any, TypeVar
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Generic, TypeVar, cast
 
 from pydantic_ai.capabilities import (
     AbstractCapability,
@@ -21,9 +22,35 @@ from ..core import CommitPolicy, DEFAULT_TRACE_BATCH_SIZE, DEFAULT_TRACE_FLUSH_I
 from ..errors import AIError, ErrorCode
 from ._base import BaseCapability
 from ._context import AgentContext
+from ._services import ServiceKey
 
 
 AppT = TypeVar("AppT")
+
+
+@dataclass(frozen=True, slots=True)
+class TraceRun(Generic[AppT]):
+    """The publication handle for one admitted Trace run."""
+
+    commit: CommitPolicy
+    _service: AbstractCapability[AgentContext[AppT]] = field(repr=False)
+    _flush: Callable[[], Awaitable[None]] | None = field(default=None, repr=False)
+
+    async def flush(self) -> None:
+        """Publish this run's captured Trace frontier to its source archive.
+
+        Success is a source-confirmed visibility barrier, not buffer admission.
+        Future observations keep the configured batching policy. This does not
+        capture hooks that have not run, commit business state, or drain other runs.
+        """
+        if self._flush is None:
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
+                "phase": "checkpoint_persistence", "reason": "checkpoint_flush_not_bound",
+            })
+        await self._flush()
+
+
+TRACE_RUNS: ServiceKey[Mapping[str | int, TraceRun[object]]] = ServiceKey("trace_runs")
 
 
 class TraceCapability(BaseCapability[AgentContext[AppT]]):
@@ -41,8 +68,6 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
     """
 
     id = "runtime.trace"
-    _service: AbstractCapability[AgentContext[AppT]] | None = None
-    _flush: Callable[[], Awaitable[None]] | None = None
 
     def __init__(
         self, *,
@@ -61,7 +86,7 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
 
     @property
     def record_http_bodies(self) -> bool:
-        """Whether supported HTTP attempts retain their unredacted wire bodies."""
+        """Whether the declaration opts into retaining supported HTTP wire bodies."""
         return self._record_http_bodies
 
     @property
@@ -77,56 +102,29 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         resolved._commit = commit
         return resolved
 
-    def without_http_bodies(self) -> TraceCapability[AppT]:
-        """Suppress transport bodies without modifying the reusable declaration."""
-        if not self._record_http_bodies:
-            return self
-        resolved = copy(self)
-        resolved._record_http_bodies = False
-        return resolved
-
-    def bind(
-        self, service: AbstractCapability[AgentContext[AppT]], *,
-        flush: Callable[[], Awaitable[None]] | None = None,
-    ) -> TraceCapability[AppT]:
-        bound = copy(self)
-        bound._service = service
-        bound._flush = flush
-        return bound
-
     @classmethod
-    def for_context(cls, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceCapability[AppT]:
-        """Get this run's bound Trace feature from the native SDK registry."""
+    def for_context(cls, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
+        """Get the run handle for this Trace declaration from the native SDK context."""
         capability = ctx.capabilities.get(cls.id)
         if not isinstance(capability, cls):
             raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
-        return capability
+        return capability._run(ctx)
 
-    async def flush(self) -> None:
-        """Publish this run's captured Trace frontier to its source archive.
-
-        Success is a source-confirmed visibility barrier, not buffer admission.
-        Future observations keep the configured batching policy. This does not
-        capture hooks that have not run, commit business state, or drain other runs.
-        """
-        if self._flush is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
-                "phase": "checkpoint_persistence", "reason": "checkpoint_flush_not_bound",
-            })
-        await self._flush()
-
-    def _bound_service(self) -> AbstractCapability[AgentContext[AppT]]:
-        if self._service is None:
+    def _run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> TraceRun[AppT]:
+        key = self.id if self.id is not None else id(self)
+        runs = ctx.deps.services.get(TRACE_RUNS)
+        trace = runs.get(key) if runs is not None else None
+        if trace is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "phase": "checkpoint_persistence", "reason": "checkpoint_service_not_bound",
             })
-        return self._service
+        return cast(TraceRun[AppT], trace)
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="innermost")
 
     async def before_run(self, ctx: PydanticRunContext[AgentContext[AppT]]) -> None:
-        return await self._bound_service().before_run(ctx)
+        return await self._run(ctx)._service.before_run(ctx)
 
     async def after_run(
         self,
@@ -134,12 +132,12 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         *,
         result: AgentRunResult[Any],
     ) -> AgentRunResult[Any]:
-        return await self._bound_service().after_run(ctx, result=result)
+        return await self._run(ctx)._service.after_run(ctx, result=result)
 
     async def on_run_error(
         self, ctx: PydanticRunContext[AgentContext[AppT]], *, error: BaseException
     ) -> AgentRunResult[Any]:
-        return await self._bound_service().on_run_error(ctx, error=error)
+        return await self._run(ctx)._service.on_run_error(ctx, error=error)
 
     async def before_tool_execute(
         self,
@@ -149,7 +147,7 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         tool_def: ToolDefinition,
         args: dict[str, Any],
     ) -> dict[str, Any]:
-        return await self._bound_service().before_tool_execute(
+        return await self._run(ctx)._service.before_tool_execute(
             ctx, call=call, tool_def=tool_def, args=args
         )
 
@@ -162,7 +160,7 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         args: dict[str, Any],
         result: Any,
     ) -> Any:
-        return await self._bound_service().after_tool_execute(
+        return await self._run(ctx)._service.after_tool_execute(
             ctx, call=call, tool_def=tool_def, args=args, result=result
         )
 
@@ -175,9 +173,9 @@ class TraceCapability(BaseCapability[AgentContext[AppT]]):
         args: dict[str, Any],
         error: Exception,
     ) -> Any:
-        return await self._bound_service().on_tool_execute_error(
+        return await self._run(ctx)._service.on_tool_execute_error(
             ctx, call=call, tool_def=tool_def, args=args, error=error
         )
 
 
-__all__ = ["TraceCapability"]
+__all__ = ["TRACE_RUNS", "TraceCapability", "TraceRun"]

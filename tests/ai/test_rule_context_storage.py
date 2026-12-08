@@ -259,7 +259,7 @@ async def test_runtime_tasks_capture_uses_its_configured_rule_asset_sources(borr
             execution = await runtime.agents.get().start("question", principal=principal)
             assert (await execution.wait()).result.status is ExecutionStatus.SUCCEEDED
             await assets.put(key, b"CHANGED_RUNTIME_RULE")
-            engine = await runtime.tasks.bind()
+            engine = await runtime.tasks.create()
             with pytest.raises(AIError) as denied:
                 await engine.inputs.capture_input(execution.execution_id, CaptureInputRequest(
                     runtime.default_principal, "local-trusted-capture"))
@@ -270,7 +270,7 @@ async def test_runtime_tasks_capture_uses_its_configured_rule_asset_sources(borr
                 imported = await engine.inputs.read_agent(capture, principal=principal)
                 assert imported.repository_instructions["documents"][0]["content"] == "ORIGINAL_RUNTIME_RULE"
                 assert (imported.input_context is None) is (policy == "clean")
-                cold = await runtime.tasks.bind()
+                cold = await runtime.tasks.create()
                 assert (await cold.inputs.read_agent(capture, principal=principal)).repository_instructions == imported.repository_instructions
 
 

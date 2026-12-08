@@ -36,7 +36,7 @@ from ._graph import (
     TaskNodeView,
     TaskResultRecord,
 )
-from ._metrics import _TaskMetricProjector
+from ._metrics import TaskMetricProjector
 from ._runner import (
     TaskNodeInvocation,
     TaskNodeRunControl,
@@ -381,8 +381,6 @@ class _TaskNodeRunControlImpl:
 class LocalTaskGraphLauncher:
     """Run admitted TaskGraphs locally while durable state remains authoritative."""
 
-    _metric_projector: _TaskMetricProjector | None = None
-
     def __init__(
         self,
         repository: _TaskRepository,
@@ -391,6 +389,7 @@ class LocalTaskGraphLauncher:
         owner: str,
         acquire_execution_hold: "Callable[..., Awaitable[None]] | None" = None,
         release_execution_hold: "Callable[..., Awaitable[None]] | None" = None,
+        metric_projector: TaskMetricProjector | None = None,
     ) -> None:
         try:
             validate_lease_owner(owner)
@@ -409,18 +408,11 @@ class LocalTaskGraphLauncher:
             if release_execution_hold is None
             else release_execution_hold
         )
-        self._metric_projector = None
+        self._metric_projector = metric_projector
         self._graphs: dict[tuple[str, str], _GraphRun] = {}
         self._lock = asyncio.Lock()
         self._accepting = True
         self._hold_cleanup_failure: BaseException | None = None
-
-    def bind_metric_projector(self, projector: _TaskMetricProjector) -> None:
-        if not isinstance(projector, _TaskMetricProjector):
-            raise TypeError("projector must be _TaskMetricProjector")
-        if self._metric_projector is not None and self._metric_projector is not projector:
-            raise RuntimeError("task metric projector is already bound")
-        self._metric_projector = projector
 
     async def start(self, request: TaskGraphLaunch) -> TaskGraphHandle:
         if not self._accepting:

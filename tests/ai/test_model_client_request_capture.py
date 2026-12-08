@@ -41,7 +41,7 @@ from linktools.ai.observe.journal import ModelRequestJournal
 from linktools.ai.persistence import PersistenceDomain
 
 
-from linktools.ai.capability import TraceCapability
+from linktools.ai.capability import TRACE_RUNS, AgentServices, TraceCapability, TraceRun
 
 
 class _ObservedHttpClient(DefaultAsyncHttpxClient):
@@ -501,12 +501,17 @@ async def test_model_client_request_capture_compaction_reuses_owned_client(
             ModelRequest(parts=[UserPromptPart(f"user {index} " + "x" * 240)]),
             ModelResponse(parts=[TextPart(f"answer {index} " + "y" * 240)]),
         ))
-    agent = Agent(model, capabilities=[TraceCapability(record_http_bodies=True).bind(AbstractCapability()), CompactionCapability(
+    from types import SimpleNamespace
+
+    trace = TraceCapability(record_http_bodies=True)
+    services = AgentServices().with_service(TRACE_RUNS, {trace.id: TraceRun(trace.commit, AbstractCapability())})
+    deps = SimpleNamespace(services=services)
+    agent = Agent(model, capabilities=[trace, CompactionCapability(
         300, limits=PromptLimits(), journal=journal, observer=observer, request_recorder=record,
     )])
     async with model:
         with ModelClientRequestRecorder(record_http_bodies=True) as recorder:
-            result = await agent.run("continue", message_history=history)
+            result = await agent.run("continue", message_history=history, deps=deps)
         assert result.output == "done"
         assert len(clients) == 1 and not clients[0].is_closed
     assert phases == ["started", "completed"]

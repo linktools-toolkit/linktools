@@ -16,11 +16,13 @@ from ..core import (
     validate_memory_scope,
     validate_persistence_namespace,
 )
+from ._services import AgentServices
+
 if TYPE_CHECKING:
     from ..execution import ExecutionInputContext
     from ..spec import CapabilityRef
     from ._tool_identity import ToolCallIdentity
-    from ._persistence import TraceCapability
+    from ._persistence import TraceRun
 
 AppT = TypeVar("AppT")
 
@@ -51,10 +53,11 @@ class AgentContext(Generic[AppT]):
     agent_id: str | None = None
     agent_run_seq: int | None = None
     tool_call: "ToolCallIdentity | None" = None
-    trace: "TraceCapability[AppT] | None" = field(default=None, repr=False, compare=False)
+    trace: "TraceRun[AppT] | None" = field(default=None, repr=False, compare=False)
     input_context: "ExecutionInputContext | None" = field(default=None, repr=False)
     original_input: Mapping[str, JsonValue] | None = field(default=None, repr=False)
     selected_capabilities: "tuple[CapabilityRef, ...]" = ()
+    services: AgentServices = field(default_factory=AgentServices, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.deadline_at is not None and (

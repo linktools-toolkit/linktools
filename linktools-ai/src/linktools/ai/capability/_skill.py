@@ -18,7 +18,7 @@ from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai.toolsets import FunctionToolset
 
-from ..core import JsonValue
+from ..core import DEFAULT_DISCOVERY_POLICY, JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
 from ._base import BaseCapability
@@ -67,6 +67,16 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         if any(not isinstance(item, SkillDefinition) for item in preload) or len({item.id for item in preload}) != len(preload):
             raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         self._preload_skills = {item.id: item for item in preload}
+        # Pinned declarations attest the body; only current definitions advertise resources.
+        resourceful_ids = {
+            item.id for item in ordered
+            if item.id in self._preload_skills and item.source_ref is not None
+            and any(not DEFAULT_DISCOVERY_POLICY.ignores(resource.path) for resource in item.source_ref.resources)
+        }
+        self._preload_texts = tuple(
+            (item, _preload_model_text(item, resource_hint=item.id in resourceful_ids))
+            for item in preload
+        )
         self._skills = ordered
         self._sources = sources
         self._resource_paths = None if resource_paths is None else dict(resource_paths)
@@ -184,8 +194,8 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         instructions = super().get_instructions()
         if not self._preload_skills:
             return instructions
-        preload = tuple(InstructionPart(content=_preload_model_text(definition), name=_preload_part_name(definition.id))
-                        for definition in self._preload_skills.values())
+        preload = tuple(InstructionPart(content=text, name=_preload_part_name(definition.id))
+                        for definition, text in self._preload_texts)
         if instructions is None:
             return preload
         if isinstance(instructions, Sequence) and not isinstance(instructions, str):
@@ -222,18 +232,23 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         metadata = dict(current.metadata or {})
         previous = metadata.get(PRELOAD_SKILL_READS_METADATA_KEY)
         definitions = self._preload_skills.values()
-        expected = tuple((definition, _preload_model_text(definition)) for definition in definitions)
+        expected = self._preload_texts
         receipts = [self._root_receipt(definition, content=text).to_payload() for definition, text in expected]
         if parts is None or flattened:
             original = current.instructions or ""
             if metadata.get(_PRELOAD_PREFIX_DIGEST_KEY) == hashlib.sha256(original.encode("utf-8")).hexdigest():
                 if previous == receipts:
                     return
-                # An in-flight provider continuation must reuse its already-attested prompt.
-                if resumed and previous == [
-                    self._root_receipt(definition, content=_preload_model_text(definition, resource_hint=False)).to_payload()
-                    for definition in definitions
-                ]:
+                # Resource availability can change, but a provider continuation must keep its attested prompt.
+                if resumed and isinstance(previous, list) and len(previous) == len(expected) and all(
+                    saved == current_receipt or any(
+                        saved == self._root_receipt(
+                            definition, content=_preload_model_text(definition, resource_hint=resource_hint),
+                        ).to_payload()
+                        for resource_hint in (False, True)
+                    )
+                    for saved, current_receipt, (definition, _) in zip(previous, receipts, expected, strict=True)
+                ):
                     return
             if resumed and _PRELOAD_PREFIX_DIGEST_KEY not in metadata and previous is not None:
                 # Retained legacy requests already attest the old body, but cannot establish new provenance.
@@ -357,9 +372,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         if include_instructions:
             result["instructions"] = definition.model_content
         source_ref = definition.source_ref
-        if source_ref is None:
-            return result
-        if include_instructions and source_ref.declaration is not None:
+        if include_instructions and source_ref is not None and source_ref.declaration is not None:
             source = self._sources.resolve(source_ref.source_id)
             data = await source.read(source_ref, source_ref.declaration.path)
             source_ref.declaration.asset.verify_content(data)
@@ -379,6 +392,8 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
                 return result
             source_ref = current.source_ref
             result["resource_status"] = "current"
+        if source_ref is None:
+            return result
         view = await self._sources.resolve(source_ref.source_id).inspect(source_ref)
         _validate_view(view)
         if self._resource_paths is not None:
@@ -407,7 +422,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         return result
 
 
-def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool = True) -> str:
+def _preload_model_text(definition: SkillDefinition, *, resource_hint: bool) -> str:
     body = SkillSpecCodec().instruction_text(definition.spec)
     begin = f"Begin preload skill: {definition.id}"
     if resource_hint:

@@ -516,6 +516,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         before_first_model_dispatch: Callable[[], Awaitable[None]] | None = None,
         budget: RunBudgetContext | None = None,
         request_wrapped_by: tuple[type[AbstractCapability[Any]], ...] = (),
+        allow_http_bodies: bool = True,
     ) -> None:
         self.id = "linktools.ai.model-observation"
         self._metrics = _ModelMetricProjection(
@@ -546,6 +547,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         self._provider_errors: dict[int, Exception] = {}
         self._pending_model_failure: Callable[[Sequence[ModelMessage]], Awaitable[None]] | None = None
         self._request_wrapped_by = request_wrapped_by
+        self._allow_http_bodies = allow_http_bodies
         self._request_wrappers: tuple[AbstractCapability[Any], ...] = ()
         self._model_request_context: tuple[int, RunUsage, UsageLimits | None, str | None] | None = None
 
@@ -762,7 +764,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             await self._event_sink(event_type, payload)
 
         with ModelClientRequestRecorder(
-            record_http_bodies=record_http_bodies_enabled(ctx.capabilities.values()),
+            record_http_bodies=self._allow_http_bodies and record_http_bodies_enabled(ctx.capabilities.values()),
             stream_attempt_observer=stream_attempt_observed,
         ) as client_recorder:
             self._client_recorders[model_request_seq] = client_recorder

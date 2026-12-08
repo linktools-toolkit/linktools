@@ -61,7 +61,7 @@ async def run(texts: list[str], *, uppercase: bool = True) -> JsonValue:
     async with Runtime.open(
         "batch-example", storage=PersistenceStorage.in_memory(),
     ) as runtime:
-        engine = await runtime.tasks.bind(
+        engine = await runtime.tasks.create(
             plan_task, uppercase_task, lowercase_task, collect_task, batch_expander,
         )
         await engine.describe_submission(graph, idempotency_key="batch")

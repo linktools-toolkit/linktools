@@ -119,7 +119,7 @@ async def test_owned_runtime_retains_permit_until_resource_close_retry_succeeds(
 ) -> None:
     runtime = Runtime.open("owned-producer", storage=PersistenceStorage.from_root(tmp_path))
     await runtime.__aenter__()
-    engine = await runtime.tasks.bind()
+    engine = await runtime.tasks.create()
     persistence = engine.persistence
     original = persistence._run_close_actions
     calls = 0
@@ -149,7 +149,7 @@ async def test_owned_runtime_retains_permit_until_resource_close_retry_succeeds(
 async def test_owned_runtime_cannot_close_a_live_peer_runtime() -> None:
     owner = Runtime.open("owned-peer", storage=PersistenceStorage.in_memory())
     await owner.__aenter__()
-    owner_engine = await owner.tasks.bind()
+    owner_engine = await owner.tasks.create()
     persistence = owner_engine.persistence
     peer = Runtime.open(persistence=persistence)
     await peer.__aenter__()
@@ -158,7 +158,7 @@ async def test_owned_runtime_cannot_close_a_live_peer_runtime() -> None:
             await owner.close()
         assert caught.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
         assert persistence.ready and len(persistence._runtime_owners) == 2
-        assert (await peer.tasks.bind()).persistence is persistence
+        assert (await peer.tasks.create()).persistence is persistence
     finally:
         await peer.close()
         await owner.close()

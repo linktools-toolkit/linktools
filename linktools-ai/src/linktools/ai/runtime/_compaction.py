@@ -240,6 +240,7 @@ class _ObservedCompactionModel(WrapperModel):
         recorder: ExternalModelRequestRecorder | None,
         source_messages: Sequence[ModelMessage],
         budget: RunBudgetContext | None = None,
+        record_http_bodies: bool = False,
     ) -> None:
         super().__init__(wrapped)
         self._ctx = ctx
@@ -248,6 +249,7 @@ class _ObservedCompactionModel(WrapperModel):
         self._recorder = recorder
         self._source_messages = tuple(source_messages)
         self._budget = budget
+        self._record_http_bodies = record_http_bodies
         self._last_request_fact: ModelRequestFact | None = None
         self._content_omission_reason = SummaryProviderModel.content_omission_reason(source_messages)
 
@@ -266,7 +268,7 @@ class _ObservedCompactionModel(WrapperModel):
         fact = self._journal.begin(self._ctx.run_step, purpose="compaction")
         model_request_seq = fact.model_request_seq
         with ModelClientRequestRecorder(
-            record_http_bodies=record_http_bodies_enabled(self._ctx.capabilities.values()),
+            record_http_bodies=self._record_http_bodies,
         ) as client_recorder:
             try:
                 # Harness formats a summary prompt from the original context;
@@ -431,6 +433,7 @@ class CompactionCapability(AbstractCapability[None]):
         projection_sink: _ContextProjectionSink | None = None,
         policy: CompactionPolicy | None = None,
         budget: RunBudgetContext | None = None,
+        allow_http_bodies: bool = True,
     ) -> None:
         self.id = "linktools.ai.compaction"
         if target_tokens is not None and (
@@ -449,6 +452,7 @@ class CompactionCapability(AbstractCapability[None]):
         self._projection_sink = projection_sink
         self._policy = policy
         self._budget = budget
+        self._allow_http_bodies = allow_http_bodies
         self._keep_result_tools: frozenset[str] = frozenset()
         self._context_dedupe_by_tool: dict[str, str] = {}
         self._refresh_policy()
@@ -495,6 +499,8 @@ class CompactionCapability(AbstractCapability[None]):
                     recorder=self._request_recorder,
                     source_messages=source,
                     budget=self._budget,
+                    record_http_bodies=(self._allow_http_bodies
+                                        and record_http_bodies_enabled(ctx.capabilities.values())),
                 )
             tiered = TieredCompaction(
                 tiers=(

@@ -34,9 +34,9 @@ async def test_admitted_promise_controls_conversation_service(retained: bool) ->
     )
     store.bind_execution_producer("run", execution_id="execution", producer_generation=1,
                                   conversation=retained, restart_checkpoints=False, durable_trace=False)
-    values = await compose_platform_capabilities(
+    values, _ = await compose_platform_capabilities(
         agent_id="agent", agent_run_id="run", execution_id="execution", agent_run_seq=1,
-        history_id=None, memory_scope=None, run_store=store, memory_store=None,
+        history_id=None, memory_scope=None, run_store=store,
         tool_policy=(), compaction_policy=CompactionPolicy(), limits=PromptLimits(), planning=False,
         context_target_tokens=None, parent_agent_run_id=None, plan_store_resolver=None,
         retain_history=not retained,

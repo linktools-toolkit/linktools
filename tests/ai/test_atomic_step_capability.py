@@ -431,14 +431,13 @@ async def test_runtime_adaptation_preserves_all_native_capability_configuration(
         metadata={"custom": "metadata"},
     )
     try:
-        values = await compose_platform_capabilities(
+        values, _ = await compose_platform_capabilities(
             agent_id="agent",
             agent_run_id="run",
             agent_run_seq=1,
             history_id=None,
             memory_scope=None,
             run_store=StagingAgentRunStore(),
-            memory_store=None,
             tool_policy=(),
             compaction_policy=CompactionPolicy(),
             limits=PromptLimits(),

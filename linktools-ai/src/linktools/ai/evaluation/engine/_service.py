@@ -151,7 +151,7 @@ class Evaluations:
         """Create an evaluation producer whose caller owns its close lifetime."""
         from ...history import History
 
-        release_engine = engine.bind_evaluation()
+        release_engine = engine.borrow_for_evaluation()
         history_context = None
         history = None
         try:

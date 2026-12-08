@@ -28,7 +28,7 @@ python linktools-ai/examples/domain_composition.py
 | Evaluation of an Agent | `Task.from_agent` plus the same Evaluation entry points | Agent is a target adapter, not a second evaluator | Close evaluation coordination before Task, then Agent |
 | Metrics alone | `Metrics.in_memory`, `define`, `record`, `query` | No execution engine or automatic recorder required | Metrics borrows its store and has no producer close; externally owned SQL engines stay host-owned |
 | Metrics in Agent/Task | Existing `metrics=provider` argument | Pass the same provider to both domains | Each producer closes only its own recorder, not its peer's recorder or the shared provider |
-| One-context composition | `Runtime.open`, `runtime.tasks.bind`, `runtime.evaluations.bind` | One host `async with`; no extra mandatory contexts | Runtime closes composed Evaluation, Task, Agent, then owned Persistence |
+| One-context composition | `Runtime.open`, `runtime.tasks.create`, `runtime.evaluations.create` | One host `async with`; no extra mandatory contexts | Runtime closes composed Evaluation, Task, Agent, then owned Persistence |
 | Shared independent domains | `Persistence.open`, `Runtime.open(persistence=...)`, `TaskEngine.open` | Explicit sharing is optional advanced composition | Runtime and TaskEngine borrow the already-open Persistence |
 
 The program exercises each composition and ownership boundary through the
@@ -44,8 +44,8 @@ instead of acquiring a second scheduler:
 
 ```python
 async with Runtime.open(persistence=persistence, features=features, metrics=metrics) as runtime:
-    tasks = await runtime.tasks.bind(task)
-    evaluations = await runtime.evaluations.bind(tasks)
+    tasks = await runtime.tasks.create(task)
+    evaluations = await runtime.evaluations.create(tasks)
     # Use tasks.start(...) and evaluations.start(...) in this scope.
 ```
 
@@ -108,7 +108,7 @@ path.
   `Execution.wait` also returns a `WaitResult`, not a raw `ExecutionResult`.
   Replacing service result reads with this stream-aware wait is not equivalent.
 - `Evaluations.open(engine, *, assets=())` owns evaluation coordination and
-  borrows its engine. `runtime.evaluations.bind(engine, *, assets=())` instead
+  borrows its engine. `runtime.evaluations.create(engine, *, assets=())` instead
   registers that coordinator with Runtime's existing close sequence. The
   example supplies an explicit service principal for evaluation control; it
   does not weaken the authorization policy.

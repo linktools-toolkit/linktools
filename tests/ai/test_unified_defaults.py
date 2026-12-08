@@ -110,7 +110,7 @@ async def test_task_feature_defaults_apply_to_runtime_bound_engines(monkeypatch)
         "model_refresh_interval_seconds": 2.5, "stream_reconnect_attempts": 1,
     }})
     async with Runtime.open("task-defaults", storage=PersistenceStorage.in_memory(), features=features) as runtime:
-        engine = await runtime.tasks.bind()
+        engine = await runtime.tasks.create()
         assert engine.model_refresh_interval_seconds == 2.5
 
         async def inspect(graph_id, *, principal):
@@ -170,14 +170,14 @@ async def test_stream_feature_default_is_shared_and_explicit_timeout_wins(monkey
         monkeypatch.setattr(module, "wait_for_result", observe)
     features = RuntimeFeatures(defaults={"stream": {"close_timeout_seconds": 2.0}})
     async with Runtime.open("stream-defaults", storage=PersistenceStorage.in_memory(), features=features) as runtime:
-        engine = await runtime.tasks.bind()
+        engine = await runtime.tasks.create()
 
         async def inspect(graph_id, *, principal):
             return TaskGraphInfo(graph_id, TaskStatus.PENDING, (), ())
 
         monkeypatch.setattr(engine._graph_service, "inspect", inspect)
         graph = await engine.get("graph")
-        evaluation = EvaluationRun(await runtime.evaluations.bind(engine), "evaluation", runtime.default_principal)
+        evaluation = EvaluationRun(await runtime.evaluations.create(engine), "evaluation", runtime.default_principal)
         execution = runtime._execution_handle("execution", runtime.default_principal)
         for observer in (graph, execution, evaluation):
             await observer.wait()
@@ -235,10 +235,10 @@ async def test_shared_builtin_defaults_do_not_leak_runtime_overrides():
             stream_reconnect_attempts=MISSING,
         ) as standalone,
     ):
-        configured_engine = await configured.tasks.bind()
+        configured_engine = await configured.tasks.create()
         assert configured_engine.model_refresh_interval_seconds == 2.5
         assert configured_engine.observation_close_timeout_seconds == 2.0
 
-        for engine in (await unconfigured.tasks.bind(), standalone):
+        for engine in (await unconfigured.tasks.create(), standalone):
             assert engine.model_refresh_interval_seconds == DEFAULTS["task"]["model_refresh_interval_seconds"]
             assert engine.observation_close_timeout_seconds == DEFAULTS["stream"]["close_timeout_seconds"]

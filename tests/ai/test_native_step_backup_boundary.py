@@ -83,7 +83,7 @@ async def test_callable_task_without_native_store_keeps_portable_backup(tmp_path
     task = Task('echo', echo, effect_policy='none')
     async with Persistence.open('task-only-backup', storage=storage) as state:
         async with Runtime.open(persistence=state) as runtime:
-            engine = await runtime.tasks.bind(task)
+            engine = await runtime.tasks.create(task)
             run = await engine.start(TaskGraph('graph', (TaskNode('echo', task=task, input={}),)), idempotency_key='run')
             result = (await run.wait(timeout_seconds=5)).result
             assert result.status is TaskStatus.SUCCEEDED

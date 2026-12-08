@@ -92,7 +92,7 @@ def build_runtime_agent_run_store(
             if native is None:
                 native = SqlStepStore(state.context, namespace=namespace, tenant_id=tenant_id)
                 native_by_engine[state.context.engine] = native
-            archive.bind_native_run_store(native)
+            archive.attach_native_step_store(native)
     trace = archives.get(PersistenceDomain.TRACE)
     execution = stores[PersistenceDomain.EXECUTION]
     if (isinstance(trace, StateStepArchive) and isinstance(trace.state_store, SqlStateStore)

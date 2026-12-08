@@ -182,8 +182,17 @@ class StepRunRegistration:
     _terminal_error_id: int | None = field(default=None, init=False, repr=False)
     _prepare_token: Callable[[], Awaitable[tuple[str, datetime]]] | None = field(default=None, init=False, repr=False)
 
-    def bind_registration(self, prepare_token: Callable[[], Awaitable[tuple[str, datetime]]]) -> None:
-        """Use the native registration's existing durable identity operation."""
+    def attach_producer(
+        self, *, run_id: str, parent_run_id: str | None, agent_name: str | None,
+        prepare_token: Callable[[], Awaitable[tuple[str, datetime]]],
+    ) -> None:
+        """Use the native producer's resolved lineage and durable identity operation."""
+        if run_id != self.run_id:
+            raise ValueError("native registration run identity changed")
+        if self._record is not None and (parent_run_id, agent_name) != (
+                self._record.parent_run_id, self._record.agent_name):
+            raise ValueError("native registration lineage changed after preparation")
+        self.parent_run_id, self.agent_name = parent_run_id, agent_name
         self._prepare_token = prepare_token
 
     async def prepare_registration(self, *, conversation_id: str | None) -> RunRecord:
@@ -280,15 +289,6 @@ class StepRunRegistration:
         """Return a prepared source, including before the native before_run hook."""
         return None if self._record is None or self._started is None else deepcopy((self._record, self._started))
 
-    def bind(self, *, run_id: str, parent_run_id: str | None, agent_name: str | None) -> None:
-        """Retain lineage resolved by the native capability before hooks run."""
-        if run_id != self.run_id:
-            raise ValueError("native registration run identity changed")
-        if self._record is not None and (parent_run_id, agent_name) != (
-                self._record.parent_run_id, self._record.agent_name):
-            raise ValueError("native registration lineage changed after preparation")
-        self.parent_run_id, self.agent_name = parent_run_id, agent_name
-
     def prepare(self, *, conversation_id: str | None, registration_id: str | None = None,
                 started_at: datetime | None = None) -> RunRecord:
         record = self._record
@@ -358,11 +358,11 @@ class AtomicStepPersistence(StepPersistence[AgentDepsT]):
         if not isinstance(bound, AtomicStepPersistence):
             raise TypeError("native run binding changed the step capability")
         if bound.run_registration is not None:
-            bound.run_registration.bind(
+            bound.run_registration.attach_producer(
                 run_id=bound._atomic_effective_run_id(ctx),
                 parent_run_id=bound.parent_run_id, agent_name=bound.agent_name,
+                prepare_token=bound._atomic_registration_seed,
             )
-            bound.run_registration.bind_registration(bound._atomic_registration_seed)
         root = ctx.root_capability
         if root is None and ctx.agent is not None:
             root = ctx.agent.root_capability
@@ -755,13 +755,12 @@ def bind_step_persistence(
     metadata: dict[str, str], run_registration: StepRunRegistration | None = None,
 ) -> StepPersistence[AgentDepsT]:
     """Bind an attempt to borrowed storage without replacing custom SDK hooks."""
-    if run_registration is not None:
-        if type(capability) is not AtomicStepPersistence:
-            raise TypeError("shared registration requires the atomic step capability")
-        capability = replace(capability, run_registration=run_registration)
+    if run_registration is not None and type(capability) is not AtomicStepPersistence:
+        raise TypeError("shared registration requires the atomic step capability")
     return replace(
         capability, store=store, run_id=run_id, parent_run_id=parent_run_id,
         agent_name=agent_name, metadata=metadata,
+        **({} if run_registration is None else {"run_registration": run_registration}),
     )
 
 
@@ -785,12 +784,14 @@ class StepBoundaryCapabilities(CombinedCapability[AgentDepsT]):
         resolved = await super().for_run(ctx)
         wrappers = _model_wrapper_types(resolved)
 
-        def bind(capability: AbstractCapability[AgentDepsT]) -> AbstractCapability[AgentDepsT]:
-            if isinstance(capability, AtomicStepPersistence):
+        def order_model_boundary(capability: AbstractCapability[AgentDepsT]) -> AbstractCapability[AgentDepsT]:
+            # Native composition only re-sorts a changed leaf. Keep the resolved
+            # attempt intact unless the final wrapper types change its ordering.
+            if isinstance(capability, AtomicStepPersistence) and capability._atomic_model_wrappers != wrappers:
                 return replace(capability, _atomic_model_wrappers=wrappers)
             return capability
 
-        rebound = resolved.visit_and_replace(bind)
+        rebound = resolved.visit_and_replace(order_model_boundary)
         if rebound is None:
             raise RuntimeError("native step boundary composition removed its capabilities")
         return rebound

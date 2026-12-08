@@ -349,7 +349,7 @@ async def test_rejected_admission_terminalizes_pending_start() -> None:
             state.execution.idempotency,
         )
         runtime_bridge = _ExecutionRuntimeBridge()
-        runtime_bridge.bind(backend)  # type: ignore[arg-type]
+        runtime_bridge.attach_runtime(backend)  # type: ignore[arg-type]
         service = DefaultExecutionService(
             state.execution,
             state.object_store(PersistenceDomain.EXECUTION),
@@ -465,7 +465,7 @@ async def test_rejected_start_preserves_admission_truth_and_cleanup_before_metri
 
     backend = Backend(state.execution.executions, state.execution.idempotency)
     bridge = _ExecutionRuntimeBridge()
-    bridge.bind(backend)
+    bridge.attach_runtime(backend)
     service = DefaultExecutionService(
         state.execution, state.object_store(PersistenceDomain.EXECUTION), TenantAuthorizationPolicy(),
         sessions=state.conversation.sessions, catalog=_BindingCatalog(), compiler=object(),

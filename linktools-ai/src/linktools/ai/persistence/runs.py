@@ -200,7 +200,7 @@ class RuntimeAgentRunStore(AgentRunStore):
                 if (isinstance(archive, StateStepArchive)
                         and isinstance(archive.state_store, SqlStateStore)
                         and archive.state_store.context.engine is store.storage_context.engine):
-                    archive.bind_native_run_store(store)
+                    archive.attach_native_step_store(store)
 
     @property
     def native_step_source(self) -> NativeStepSource | None:

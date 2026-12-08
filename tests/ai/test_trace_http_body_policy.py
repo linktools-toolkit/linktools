@@ -10,6 +10,7 @@ from pathlib import Path
 import httpx2
 import pytest
 from pydantic_ai.capabilities import CombinedCapability, WrapperCapability
+from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
 from linktools.ai.capability import TraceCapability
 from pydantic_ai_harness.step_persistence import StepPersistence
@@ -19,6 +20,7 @@ from linktools.ai.core import ExecutionStatus
 from linktools.ai.model import ModelClientRequest, ModelClientRequestRecorder, ModelClientResponse
 from linktools.ai.model import _http, _openai
 from linktools.ai.history import History
+from linktools.ai.execution import ExecutionInputContext
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.runtime._trace_capture import record_http_bodies_enabled
@@ -147,53 +149,88 @@ async def test_runtime_policy_survives_checkpoint_and_cold_trace_read(
 
 
 @pytest.mark.asyncio
-async def test_session_trace_staging_preserves_declared_hook_but_disables_transport_bodies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("wrapped", (False, True))
+async def test_session_trace_staging_disables_transport_bodies_for_agent_and_compaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapped: bool,
 ) -> None:
     from linktools.ai.core import TenantAuthorizationPolicy
+    from linktools.ai.errors import AIError, ErrorCode
 
     class HostAuthorization(TenantAuthorizationPolicy):
         """Authorize the synthetic host's native session."""
 
     starts = []
-    bindings = []
-    body_policies = []
+    selected = []
+    dispatched: list[tuple[str, bool]] = []
 
     class CustomTrace(TraceCapability):
         id = "host.trace"
 
-        def bind(self, service, *, flush=None):
-            bindings.append(self.record_http_bodies)
-            return super().bind(service, flush=flush)
-
         async def before_run(self, ctx):
-            starts.append(self.id)
+            starts.append(self)
+            handle = self._run(ctx)
+            selected.append(handle)
+            assert ctx.deps.trace is None
+            if wrapped:
+                with pytest.raises(AIError) as hidden:
+                    self.for_context(ctx)
+                assert hidden.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+            else:
+                assert self.for_context(ctx) is handle
+            with pytest.raises(AIError) as missing:
+                TraceCapability.for_context(ctx)
+            assert missing.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
+            if ctx.deps.session_id is not None:
+                with pytest.raises(AIError) as staged:
+                    await handle.flush()
+                assert staged.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
             await super().before_run(ctx)
 
-    def handler(request):
+    def handler(request: httpx2.Request) -> httpx2.Response:
         recorder = ModelClientRequestRecorder.current()
         assert recorder is not None
-        body_policies.append(recorder.record_http_bodies)
+        purpose = "compaction" if b"context summarization assistant" in request.content else "agent"
+        dispatched.append((purpose, recorder.record_http_bodies))
         return _response(request)
 
-    models, _clients = _binding(monkeypatch, handler)
+    models, _clients = _binding(monkeypatch, handler, context_window=2400)
     features = RuntimeFeatures("custom-trace")
-    features.agent("default", model="default")
+    features.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
+    seed_prompts = [f"seed {index}" for index in range(12)]
+    prior_messages = [
+        message for prompt in seed_prompts
+        for message in (ModelRequest(parts=[UserPromptPart(prompt)]), ModelResponse(parts=[TextPart("done")]))
+    ]
+    prompt = "large new question " * 3500
     declared = CustomTrace(record_http_bodies=True)
-    features.capability(WrapperCapability(declared, id="wrapped-trace"))
+    features.capability(WrapperCapability(declared, id="wrapped-trace") if wrapped else declared)
     async with Runtime.open(
         "custom-trace", storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True),
         features=model_features(models, features), authorization=HostAuthorization(),
     ) as runtime:
         agent = runtime.agents.get()
-        execution = await agent.start("standalone")
+        execution = await agent.start(prompt, input_context=ExecutionInputContext.from_messages(prior_messages))
         assert (await execution.wait()).result.status is ExecutionStatus.SUCCEEDED
-        await agent.create_session("session", principal=runtime.default_principal)
-        turn = await runtime.sessions.start_turn(
-            "session", "turn", agent=agent, principal=runtime.default_principal, idempotency_key="turn",
-        )
-        assert (await turn.wait_final(timeout_seconds=5)).status is ExecutionStatus.SUCCEEDED
+        assert dispatched == [("compaction", True), ("agent", True)]
+        dispatched.clear()
 
-    assert body_policies == bindings == [True, False]
-    assert starts == ["host.trace", "host.trace"]
+        principal = runtime.default_principal
+        await agent.create_session("session", principal=principal)
+        for index, seed in enumerate(seed_prompts):
+            turn = await runtime.sessions.start_turn(
+                "session", seed, agent=agent, principal=principal, idempotency_key=f"seed-{index}",
+            )
+            assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
+        assert dispatched == [("agent", False)] * len(seed_prompts)
+        dispatched.clear()
+
+        turn = await runtime.sessions.start_turn(
+            "session", prompt, agent=agent, principal=principal, idempotency_key="turn",
+        )
+        assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
+
+    assert dispatched == [("compaction", False), ("agent", False)]
+    assert all(item is declared for item in starts)
+    assert len(starts) == len(seed_prompts) + 2
+    assert len({id(item) for item in selected}) == len(starts)
     assert declared.record_http_bodies

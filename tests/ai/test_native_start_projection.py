@@ -183,7 +183,9 @@ async def test_shared_start_preparation_has_one_timestamp_and_identity(native_fi
         tokens.append(seed[0])
         return seed
 
-    registration.bind_registration(token)
+    registration.attach_producer(
+        run_id="run", parent_run_id="parent", agent_name="agent", prepare_token=token,
+    )
     if native_first:
         await registration.prepare_registration(conversation_id="conversation")
     run, source = await registration.prepare_started(conversation_id="conversation", step_index=0)
@@ -205,7 +207,9 @@ async def test_shared_start_preparation_has_one_timestamp_and_identity(native_fi
     # A cold consumer derives identical complete bodies from the original seed.
     cold = StepRunRegistration(run_id="run", parent_run_id="parent", agent_name="agent",
         metadata={"custom": "value"}, share_started=True)
-    cold.bind_registration(token)
+    cold.attach_producer(
+        run_id="run", parent_run_id="parent", agent_name="agent", prepare_token=token,
+    )
     cold_run, cold_source = await cold.prepare_started(conversation_id="conversation", step_index=0)
     assert cold_run == run
     assert cold_source == repeated
@@ -498,7 +502,7 @@ async def test_concurrent_first_publishers_keep_receipt_proof_after_cache_evicti
         monkeypatch.setattr(_step_store, "_RUN_CACHE_BYTES", 1)
         archive = state.run_store.read_store(PersistenceDomain.TRACE)
         references = NativeEventReferences(archive.state_store, namespace="native-run-facts", tenant_id="tenant")
-        references.bind(native)
+        references.attach_native_store(native)
         source = NativeEvent(run_id=run.run_id, kind="run_started", step_index=0,
             conversation_id=run.conversation_id, parent_run_id=run.parent_run_id,
             agent_name=run.agent_name, metadata=dict(run.metadata), idempotency_key="0:0:run_started:")
@@ -638,7 +642,9 @@ async def test_early_start_preparation_failure_preserves_original_error(failure:
         return ("" if failure == "invalid_token" else "token",
                 datetime.now() if failure == "invalid_clock" else datetime.now(timezone.utc))
 
-    registration.bind_registration(seed)
+    registration.attach_producer(
+        run_id="run", parent_run_id=None, agent_name=None, prepare_token=seed,
+    )
     expected = type(original) if failure in {"error", "cancel"} else ValueError
     with pytest.raises(expected) as caught:
         await registration.prepare_started(conversation_id="conversation", step_index=1)
@@ -742,7 +748,7 @@ async def test_replay_metadata_adopts_original_source_in_both_publication_orders
         candidate_start = replace(original_start, metadata=dict(candidate_run.metadata))
         candidate = await native.prepare_step(run=candidate_run, events=(candidate_start,), managed_start=True)
         references = NativeEventReferences(archive.state_store, namespace="native-run-facts", tenant_id="tenant")
-        references.bind(native)
+        references.attach_native_store(native)
         projected = references.project(candidate_start, event_index=0)
         await references.stage(candidate_run, candidate_start, projected)
         traffic = _Traffic()
@@ -1093,7 +1099,7 @@ def test_terminal_source_join_keeps_explicit_locator_bind_budget(dialect_name: s
     native = SqlStepStore(engine, namespace="native-start", tenant_id="tenant")
     state = SimpleNamespace(context=SimpleNamespace(engine=engine, dialect=dialect), store_key=b"state-partition")
     references = NativeRunReferences(state, namespace="native-start", tenant_id="tenant")
-    references.bind(native)
+    references.attach_native_store(native)
     source = NativeEvent(run_id="run", kind="run_started", step_index=0, idempotency_key="0:0:run_started:")
     compiled = references.statement(keys=(b"b" * 32,), expected_start=source).compile(
         dialect=dialect, compile_kwargs={"render_postcompile": True})

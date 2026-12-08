@@ -114,7 +114,7 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
 
     from linktools.ai.errors import AIError
     from linktools.ai.runtime._agent_executor import _execution_error
-    from linktools.ai.task._metrics import _TaskMetricProjector
+    from linktools.ai.task import TaskMetricProjector
 
     started = asyncio.Event()
     stalled = asyncio.Event()
@@ -208,14 +208,14 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
                     recorded.append(observation)
                     return True
 
-            projector = _TaskMetricProjector(
+            projector = TaskMetricProjector(
                 persistence.task.tasks, Recorder(), source_namespace="cancel-diagnostics",
                 admissions=persistence.task.admissions,
             )
             monkeypatch.setattr(service, "_metric_projector", projector)
             if stage == "scheduler_metrics":
                 # Scheduler termination can also share the projector with cancellation.
-                engine._launcher.bind_metric_projector(projector)
+                monkeypatch.setattr(engine._launcher, "_metric_projector", projector)
             closing = None
             try:
                 t0 = monotonic()

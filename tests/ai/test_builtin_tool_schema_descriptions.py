@@ -23,7 +23,7 @@ def test_builtin_tool_schemas_describe_each_parameter():
     )
     subagents = SubagentCapability((), _unused_delegate).get_toolset()
     skills = SkillCapability((), SkillSourceRegistry()).get_toolset()
-    planning = HarnessPlanning.bind(lambda _: pytest.fail("schema inspection must not open the plan store"))
+    planning = HarnessPlanning.for_store_resolver(lambda _: pytest.fail("schema inspection must not open the plan store"))
     definitions = (
         *preview.tools.values(),
         *subagents.tools.values(),
