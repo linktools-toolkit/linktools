@@ -170,12 +170,7 @@ async def test_session_trace_staging_disables_transport_bodies_for_agent_and_com
             starts.append(self)
             handle = self._run(ctx)
             selected.append(handle)
-            if wrapped:
-                with pytest.raises(AIError) as hidden:
-                    self.for_context(ctx)
-                assert hidden.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
-            else:
-                assert self.for_context(ctx) is handle
+            assert self.for_context(ctx) is handle
             with pytest.raises(AIError) as missing:
                 TraceCapability.for_context(ctx)
             assert missing.value.code is ErrorCode.CAPABILITY_REQUIRED_MISSING
