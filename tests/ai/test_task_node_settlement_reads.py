@@ -2,8 +2,11 @@
 # -*- coding: utf-8 -*-
 """Node settlement stays fresh without reading unrelated graph nodes."""
 
+import asyncio
+import gc
 from dataclasses import replace
 from pathlib import Path
+from weakref import ref
 
 import pytest
 from sqlalchemy import event
@@ -162,8 +165,57 @@ async def test_hold_settlement_rejects_missing_or_invalid_target(fault: str) -> 
                 expected_fence=lease.fence + int(fault == "fence"),
             )
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
-        assert launcher._hold_cleanup_failure is raised.value
+        with pytest.raises(AIError) as shutdown:
+            await launcher.shutdown()
+        assert shutdown.value.code is raised.value.code
+        assert shutdown.value.safe_details == raised.value.safe_details
         assert not released
+
+
+@pytest.mark.asyncio
+async def test_hold_cleanup_failure_does_not_retain_release_frame() -> None:
+    class Payload:
+        pass
+
+    released_payloads = []
+
+    async def release(execution_id: str, **kwargs: object) -> None:
+        payload = Payload()
+        released_payloads.append(ref(payload))
+        try:
+            raise RuntimeError("backend failed")
+        except RuntimeError as cause:
+            raise OSError("hold release failed") from cause
+
+    async with Persistence.open("node-hold-failure", storage=PersistenceStorage.in_memory(), tenant_id="tenant") as persistence:
+        await _admit(persistence, (TaskNode("node"),))
+        repository = persistence.task.tasks
+        lease = await repository.claim("graph", "node", tenant_id="tenant", owner="worker", lease_seconds=30)
+        await repository.complete(lease, tenant_id="tenant", execution_id="execution", result_digest="a" * 64)
+        launcher = LocalTaskGraphLauncher(repository, None, owner="worker", release_execution_hold=release)
+
+        async def finish_hold() -> None:
+            with pytest.raises(OSError, match="hold release failed") as raised:
+                await launcher._finish_execution_hold(
+                    "execution", tenant_id="tenant", hold_id="hold", graph_id="graph", node_id="node",
+                    expected_fence=lease.fence,
+                )
+            assert isinstance(raised.value.__cause__, RuntimeError)
+
+        await asyncio.create_task(finish_hold())
+        await asyncio.sleep(0)
+        gc.collect()
+        assert len(released_payloads) == 1
+        assert released_payloads[0]() is None
+
+        with pytest.raises(AIError) as shutdown:
+            await launcher.shutdown()
+        assert shutdown.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+        assert shutdown.value.safe_details["phase"] == "task_release_settled"
+        with pytest.raises(AIError) as repeated_shutdown:
+            await launcher.shutdown()
+        assert repeated_shutdown.value is not shutdown.value
+        assert repeated_shutdown.value.code is shutdown.value.code
 
 
 @pytest.mark.asyncio
