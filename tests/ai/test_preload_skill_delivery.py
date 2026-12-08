@@ -416,3 +416,48 @@ async def test_runtime_delivers_one_directory_and_independent_preloads(tmp_path:
     second, = [content for content in preloads if content.startswith("[Begin preload skill: second]")]
     assert second.endswith("[End preload skill: second]")
     assert "load_skill" not in second
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_available", (True, False))
+async def test_native_preload_advertises_and_lists_only_current_resources(current_available: bool):
+    from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+
+    from linktools.ai.capability import AssetSkillSource, CapabilityLoadContext
+    from linktools.ai.capability._declaration import BuiltinDeclarationLoader
+
+    backend = InMemoryAssetBackend()
+    store = AssetStore(StorageOverlay(backend, writer=backend))
+    await store.initialize()
+    try:
+        await store.put(AssetKey("skill", "guide/SKILL.md"), _declaration("guide", "PINNED_RULE"))
+        await store.put(AssetKey("skill", "guide/reference.txt"), b"Resource text")
+        context = await CapabilityLoadContext.read_current("skills", store)
+        selected = await BuiltinDeclarationLoader("skill").load(context)
+        capability = SkillCapability(
+            selected if current_available else (), SkillSourceRegistry((AssetSkillSource("skills", store),)),
+            preload_skills=(SkillDefinition(SkillSpec("guide", "PINNED_RULE")),) if current_available else selected,
+        )
+
+        async def provider(messages, info):
+            header = '[Begin preload skill: guide; resources if needed: load_skill(id="guide")'
+            assert (header in info.instructions) is current_available
+            assert "PINNED_RULE" in info.instructions
+            returns = [part for message in messages for part in message.parts if isinstance(part, ToolReturnPart)]
+            if not returns:
+                return ModelResponse(parts=[ToolCallPart("load_skill", {"id": "guide"}, "list")])
+            if len(returns) == 1:
+                assert "instructions" not in returns[-1].content
+                if not current_available:
+                    assert returns[-1].content["resources"] == []
+                    return ModelResponse(parts=[TextPart("done")])
+                assert returns[-1].content["resources"] == ["reference.txt"]
+                return ModelResponse(parts=[ToolCallPart(
+                    "load_skill", {"id": "guide", "path": returns[-1].content["resources"][0]}, "read",
+                )])
+            assert returns[-1].content["content"] == "Resource text"
+            return ModelResponse(parts=[TextPart("done")])
+
+        assert (await Agent(_UsageFunctionModel(provider), capabilities=[capability]).run("go")).output == "done"
+    finally:
+        await store.close()

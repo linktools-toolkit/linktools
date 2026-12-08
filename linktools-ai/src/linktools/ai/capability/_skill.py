@@ -67,13 +67,14 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         if any(not isinstance(item, SkillDefinition) for item in preload) or len({item.id for item in preload}) != len(preload):
             raise AIError(ErrorCode.CAPABILITY_CONFLICT)
         self._preload_skills = {item.id: item for item in preload}
-        # The retained preload pins the declaration, not its resource inventory.
-        selected = self._preload_skills | {item.id: item for item in ordered}
+        # Pinned declarations attest the body; only current definitions advertise resources.
+        resourceful_ids = {
+            item.id for item in ordered
+            if item.id in self._preload_skills and item.source_ref is not None
+            and any(not DEFAULT_DISCOVERY_POLICY.ignores(resource.path) for resource in item.source_ref.resources)
+        }
         self._preload_texts = tuple(
-            (item, _preload_model_text(item, resource_hint=(
-                (source := selected[item.id].source_ref) is not None
-                and any(not DEFAULT_DISCOVERY_POLICY.ignores(resource.path) for resource in source.resources)
-            )))
+            (item, _preload_model_text(item, resource_hint=item.id in resourceful_ids))
             for item in preload
         )
         self._skills = ordered
@@ -371,9 +372,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         if include_instructions:
             result["instructions"] = definition.model_content
         source_ref = definition.source_ref
-        if source_ref is None:
-            return result
-        if include_instructions and source_ref.declaration is not None:
+        if include_instructions and source_ref is not None and source_ref.declaration is not None:
             source = self._sources.resolve(source_ref.source_id)
             data = await source.read(source_ref, source_ref.declaration.path)
             source_ref.declaration.asset.verify_content(data)
@@ -393,6 +392,8 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
                 return result
             source_ref = current.source_ref
             result["resource_status"] = "current"
+        if source_ref is None:
+            return result
         view = await self._sources.resolve(source_ref.source_id).inspect(source_ref)
         _validate_view(view)
         if self._resource_paths is not None:
