@@ -15,7 +15,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.asset import AssetKey, AssetStore, InMemoryAssetBackend
-from linktools.ai.capability import SessionCapability
+from linktools.ai.capability import SubagentCapability, SessionCapability
 from linktools.ai.core import ApprovalDecision, ApprovalStatus, CommitPolicy, ExecutionStatus, Principal, SessionStatus, WorkspaceFileInput
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
@@ -708,7 +708,7 @@ async def test_subagent_attachments_extend_but_do_not_refresh_parent_pin_or_sess
         return ModelResponse(parts=[TextPart("child done")])
 
     features = workspace_features("child-attachment", workspace=Workspace.load(tmp_path))
-    features = features.with_defaults({"subagent": {"files": True}})
+    features.capability(SubagentCapability(allow_files=True))
     configure_execution(features, retain_history=True)
     features.agent("reader", model="default", allow_tools=(), allow_subagents=("child",))
     features.agent("child", model="default", allow_tools=(), allow_subagents=())

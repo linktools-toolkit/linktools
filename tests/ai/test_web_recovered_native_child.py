@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import FileSystemCapability, SessionCapability
+from linktools.ai.capability import SubagentCapability, FileSystemCapability, SessionCapability
 from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe import turn_diagnostics
@@ -110,8 +110,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     features = RuntimeFeatures(name, defaults={
         "execution": {"retain_history": True},
         "session": {"phase_logging": True},
-        "subagent": {"files": True},
     })
+    features.capability(SubagentCapability(allow_files=True))
     parent_model = _model("parent", parent)
     if inherit:
         parent_model.contract["input_mime_types"] = ["text/plain"]
@@ -188,7 +188,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     child_rule.write_text("CHANGED-CHILD-RULE", encoding="utf-8")
     request_key = canonical_sha256({"kind": "subagent", "parent_execution_id": turn_id, "invocation_id": invocation})
     # The original call included a file; a new host policy only applies to fresh calls.
-    recovered_features = features.with_defaults({**features.defaults, "subagent": {"files": False}})
+    recovered_features = features.with_defaults(features.defaults)
+    recovered_features.capability(SubagentCapability())
     async with open_host(recovered_features) as (state, runtime, http):
         turns = state.session_turns
         tenant_id = runtime.tenant_id

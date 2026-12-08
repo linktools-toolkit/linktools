@@ -13,7 +13,7 @@ import pytest
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
+from linktools.ai.capability import AgentContext, SessionCapability, SubagentCapability, TraceCapability
 from linktools.ai.core import (
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
 )
@@ -263,9 +263,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
 
     name = "canonical-web-subagent"
     defaults = {"execution": {"retain_history": True}}
-    if not files_disabled:
-        defaults["subagent"] = {"files": True}
     features = RuntimeFeatures(name, defaults=defaults)
+    if not files_disabled:
+        features.capability(SubagentCapability(allow_files=True))
     features.model("parent", _model("parent", parent))
     features.model("child", _model("child", child))
     configure_execution(features, retain_history=True)

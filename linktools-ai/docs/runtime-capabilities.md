@@ -298,7 +298,7 @@ not write new business archives or start observation workers.
 
 By default, `delegate_task` does not advertise or accept `files`. A host can
 enable transfers of Workspace-relative files with
-`RuntimeFeatures(defaults={"subagent": {"files": True}})`. The local
+`features.capability(SubagentCapability(allow_files=True))`. The local
 `lt ai web` command explicitly enables it. Delegation
 itself is unchanged, and recovery of an already admitted call still uses its
 retained arguments rather than applying the current tool schema.

@@ -261,11 +261,6 @@ async def compose_runtime_components(
     output_preview_field = stream_defaults.get("output_preview_field", DEFAULTS["stream"]["output_preview_field"])
     if output_preview_field is not None and (not isinstance(output_preview_field, str) or not output_preview_field):
         raise ValueError("stream.output_preview_field must be a non-empty field name")
-    subagent_defaults = {} if captured is None else captured.defaults.get("subagent", {})
-    assert isinstance(subagent_defaults, dict)  # Resolution validates defaults namespaces.
-    subagent_files = subagent_defaults.get("files", DEFAULTS["subagent"]["files"])
-    if not isinstance(subagent_files, bool):
-        raise TypeError("subagent.files must be bool")
     selected_limits = PromptLimits() if captured is None else captured.limits
     workspace = None if captured is None else captured.workspace
     workspace_factory = LocalWorkspaceBackend if captured is None else captured.workspace_factory
@@ -493,7 +488,6 @@ async def compose_runtime_components(
             session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
-            subagent_files=subagent_files,
             model_output_retry=model_output_retry,
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
@@ -672,7 +666,6 @@ async def _build_local_components(
     session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
-    subagent_files: bool,
     model_output_retry: ModelOutputRetryPolicy,
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
@@ -868,7 +861,6 @@ async def _build_local_components(
             workspace_factory=workspace_factory,
             tool_responses=tool_responses,
             canonical_memory_store=canonical_memory_store,
-            subagent_files=subagent_files,
             output_preview_field=output_preview_field,
             model_output_retry=model_output_retry,
         )

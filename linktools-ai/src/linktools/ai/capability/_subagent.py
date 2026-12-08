@@ -40,8 +40,8 @@ class SubagentDelegate(Protocol):
 class SubagentCapability(BaseCapability[AgentContext[object]]):
     def __init__(
         self,
-        refs: "Sequence[SubagentRef]",
-        delegate: SubagentDelegate,
+        refs: "Sequence[SubagentRef]" = (),
+        delegate: SubagentDelegate | None = None,
         descriptions: "Mapping[str, str | None] | None" = None,
         *,
         allow_files: bool = False,
@@ -50,7 +50,9 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
         ] | None = None,
     ) -> None:
-        self.id = SUBAGENT_CAPABILITY_ID
+        self.id = "runtime.subagents" if delegate is None else SUBAGENT_CAPABILITY_ID
+        if delegate is None and (refs or descriptions or _default_ref is not None or _wrap_toolset is not None):
+            raise TypeError("configured subagent targets require a delegate")
         ordered = tuple(sorted(refs, key=lambda item: item.id))
         ids = tuple(item.id for item in ordered)
         if len(ids) != len(set(ids)):
@@ -73,7 +75,29 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
         self._default_ref = _default_ref
         self._wrap_toolset = _wrap_toolset
 
-    def get_toolset(self) -> AbstractToolset[AgentContext[object]]:
+    @property
+    def is_runtime_declaration(self) -> bool:
+        """Whether this capability provides host configuration rather than its own delegate."""
+        return self._delegate is None
+
+    def for_runtime(
+        self, refs: Sequence[SubagentRef], delegate: SubagentDelegate, *,
+        descriptions: Mapping[str, str | None], default_ref: SubagentRef,
+        wrap_toolset: Callable[
+            ["SubagentCapability", FunctionToolset[AgentContext[object]]], AbstractToolset[AgentContext[object]],
+        ] | None,
+    ) -> "SubagentCapability":
+        """Attach Runtime's admitted subagents and dispatcher without mutating the declaration."""
+        if not self.is_runtime_declaration:
+            raise AIError(ErrorCode.CAPABILITY_CONFLICT)
+        return SubagentCapability(
+            refs, delegate, descriptions, allow_files=self._allow_files,
+            _default_ref=default_ref, _wrap_toolset=wrap_toolset,
+        )
+
+    def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
+        if self.is_runtime_declaration:
+            return None
         toolset = FunctionToolset[AgentContext[object]](id=self.id)
 
         @toolset.tool(
@@ -315,7 +339,10 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                 ErrorCode.CAPABILITY_RESOLUTION_INVALID,
                 safe_details={"subagent_id": subagent_id},
             )
-        result = await (self._delegate if _delegate is None else _delegate)(
+        delegate = self._delegate if _delegate is None else _delegate
+        if delegate is None:
+            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+        result = await delegate(
             ref,
             task.strip(),
             files=paths,
