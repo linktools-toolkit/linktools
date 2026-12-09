@@ -387,6 +387,8 @@ class GoIOSForward(Stoppable):
                     local_port,
                     remote_port,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

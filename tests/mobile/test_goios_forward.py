@@ -87,8 +87,8 @@ def test_forward_starts_no_uninspected_process_after_last_failed_attempt(forward
     assert all(child.poll() == 0 and child.stdout.closed and child.stderr.closed for child in device.children)
 
 
-@pytest.mark.parametrize("emit_logs", [False, True])
-def test_forward_drains_both_pipes_between_connections(emit_logs: bool) -> None:
+@pytest.mark.parametrize("log_prefix", [b"", b"e", "Ł".encode("utf-8"), b"\xff"])
+def test_forward_drains_both_pipes_between_connections(log_prefix: bytes) -> None:
     import socket
     from threading import enumerate as active_threads
 
@@ -97,22 +97,25 @@ def test_forward_drains_both_pipes_between_connections(emit_logs: bool) -> None:
     # Both streams produce far more than a pipe can hold over the full sequence.
     script = """
 import json, socket, sys
-port, emit_logs = int(sys.argv[1]), int(sys.argv[2])
+port, log_prefix = int(sys.argv[1]), bytes.fromhex(sys.argv[2])
 with socket.socket() as server:
     server.bind(("127.0.0.1", port))
     server.listen()
     print(json.dumps({"level": "info", "msg": "Start listening on port"}), flush=True)
     while True:
         with server.accept()[0] as client:
-            if emit_logs:
+            if log_prefix:
                 print("o" * 3072, flush=True)
-                print("e" * 3072, file=sys.stderr, flush=True)
+                sys.stderr.buffer.write(log_prefix + b"e" * 3072 + bytes([10]))
+                sys.stderr.buffer.flush()
             client.sendall(b"1")
 """
     class LoopbackDevice:
         def popen(self, _command, local_port, _remote_port, **kwargs):
+            # Simulate the OS locale for callers that do not supply an encoding.
+            kwargs.setdefault("encoding", "cp1252")
             self.child = Process(
-                [sys.executable, "-c", script, str(local_port), str(int(emit_logs))],
+                [sys.executable, "-c", script, str(local_port), log_prefix.hex()],
                 **kwargs,
             )
             return self.child
