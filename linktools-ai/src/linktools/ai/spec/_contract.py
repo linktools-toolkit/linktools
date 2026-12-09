@@ -294,6 +294,7 @@ class AgentSpec:
     description: "str | None" = None
     metadata: "Mapping[str, JsonValue]" = field(default_factory=dict)
     output_schema: "Mapping[str, JsonValue] | None" = None
+    input_schema: "Mapping[str, JsonValue] | None" = field(default=None, kw_only=True)
     record: "Mapping[str, AgentRecordRef]" = field(default_factory=dict, kw_only=True)
     revision: int = field(default=1, kw_only=True)
 
@@ -319,6 +320,26 @@ class AgentSpec:
             object.__setattr__(
                 self, "output_schema", ImmutableJsonMapping(self.output_schema, allow_empty_keys=True)
             )
+        if self.input_schema is not None:
+            from ._schema import canonicalize_json_schema
+
+            schema = canonicalize_json_schema(self.input_schema)
+            properties = schema.get("properties", {})
+            required = schema.get("required", [])
+            if (
+                schema.get("type") != "object"
+                or not isinstance(properties, dict)
+                or not isinstance(required, list)
+                or any(name not in properties for name in required)
+                or any(
+                    re.fullmatch(r"[a-z][a-z0-9_]*", name) is None or name in {"id", "task", "files"}
+                    for name in properties
+                )
+                or schema.get("additionalProperties", False) is not False
+            ):
+                raise ValueError("agent input_schema must declare named object properties without id, task or files")
+            schema["additionalProperties"] = False
+            object.__setattr__(self, "input_schema", ImmutableJsonMapping(schema))
         if not isinstance(self.record, Mapping):
             raise TypeError("agent record must map field names to recording rules")
         for name, rule in self.record.items():
