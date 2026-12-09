@@ -85,3 +85,53 @@ def test_forward_starts_no_uninspected_process_after_last_failed_attempt(forward
     assert len(device.children) == 5
     assert all(child.inspected for child in device.children)
     assert all(child.poll() == 0 and child.stdout.closed and child.stderr.closed for child in device.children)
+
+
+@pytest.mark.parametrize("emit_logs", [False, True])
+def test_forward_drains_both_pipes_between_connections(emit_logs: bool) -> None:
+    import socket
+    from threading import enumerate as active_threads
+
+    output_threads = {t for t in active_threads() if t.name == "go-ios-forward-output"}
+    # A connection is acknowledged only after the child writes its accept log.
+    # Both streams produce far more than a pipe can hold over the full sequence.
+    script = """
+import json, socket, sys
+port, emit_logs = int(sys.argv[1]), int(sys.argv[2])
+with socket.socket() as server:
+    server.bind(("127.0.0.1", port))
+    server.listen()
+    print(json.dumps({"level": "info", "msg": "Start listening on port"}), flush=True)
+    while True:
+        with server.accept()[0] as client:
+            if emit_logs:
+                print("o" * 3072, flush=True)
+                print("e" * 3072, file=sys.stderr, flush=True)
+            client.sendall(b"1")
+"""
+    class LoopbackDevice:
+        def popen(self, _command, local_port, _remote_port, **kwargs):
+            self.child = Process(
+                [sys.executable, "-c", script, str(local_port), str(int(emit_logs))],
+                **kwargs,
+            )
+            return self.child
+
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    device = LoopbackDevice()
+    with _ios.GoIOSForward(device, port, 2222):
+        completed = 0
+        for _ in range(64):
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as conn:
+                conn.settimeout(1)
+                try:
+                    ack = conn.recv(1)
+                except TimeoutError:
+                    pytest.fail(f"only {completed}/64 connections acknowledged; child exit={device.child.poll()}")
+                assert ack == b"1"
+                completed += 1
+        assert completed == 64
+    assert device.child.poll() is not None and device.child.stdout.closed and device.child.stderr.closed
+    assert {t for t in active_threads() if t.name == "go-ios-forward-output"} == output_threads
