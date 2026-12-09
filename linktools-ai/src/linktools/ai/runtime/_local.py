@@ -5212,6 +5212,8 @@ class LocalExecutionBackend:
             async with self._audit_lock(execution_id):
                 self._pending_audit_events.pop(execution_id, None)
             self._worker_failures.pop(execution_id, None)
+            if self._subagent_dispatcher is not None:
+                self._subagent_dispatcher.confirm_terminal_child(current)
 
     async def release_runtime_execution(
         self,

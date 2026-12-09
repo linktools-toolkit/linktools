@@ -758,6 +758,10 @@ class SubagentDispatcher:
         self._background_failures[execution_id] = _copy_background_failure(failure)
         return failure
 
+    def confirm_terminal_child(self, execution: ExecutionRecord) -> None:
+        if execution.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+            self._background_failures.pop(execution.execution_id, None)
+
     def _detach(
         self,
         task: "asyncio.Task[object]",
