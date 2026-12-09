@@ -15,7 +15,7 @@ from ..errors import AIError, ErrorCode
 from ..task import TaskDependencyCapture, TaskGraphCaptureRef, TaskGraphTemplateRef, TaskInvocationInputRef
 from ..storage import ObjectRef, StoredPayload
 from ..model import StoredUserInput
-from ..model.attachments import store_attachment_payload, read_attachment_payload
+from ..model.attachments import read_attachment_value, store_attachment_payload
 from ._archive import archive_content_scope, decode_archive_scope, validate_archive_content_identity, validate_archive_group_id, ContentArchive, ContentRecord, PreparedArchive
 from ._payload import decode_payload_bytes
 from ._capture_binding_content import (
@@ -340,7 +340,7 @@ async def restore_capture_value(record: StoredRecord, *,
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "capture_record", "reason": "capture_attachment_format_mismatch"},
             )
-        content = json.loads(await read_attachment_payload(payload, read_object=read_object))
+        content = await read_attachment_value(payload, read_object=read_object)
         return encode_domain(content) if encoded else content
     value = capture_record_value(record)
     key = capture_record_key(record)

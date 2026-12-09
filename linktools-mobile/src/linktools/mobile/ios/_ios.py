@@ -93,10 +93,10 @@ class GoIOS(Bridge):
                         yield GoIOSDevice(id, ios=self)
 
     def _exec(self, process: "Process", timeout: "TimeoutType", log_output: bool, ignore_errors: bool) -> str:
-        result = None
+        stdout_parts = []
         for out, err in process.fetch(timeout=timeout):
             if out is not None:
-                result = out if result is None else result + out
+                stdout_parts.append(out)
             for line in (out or "").splitlines() + (err or "").splitlines():
                 data: "dict" = utils.ignore_errors(json.loads, args=(line,), default=None)
                 if log_output:
@@ -126,6 +126,7 @@ class GoIOS(Bridge):
                     f"Timeout when executing command: {utils.list2cmdline(process.args)}"
                 )
 
+        result = stdout_parts[0][:0].join(stdout_parts) if stdout_parts else None
         if isinstance(result, bytes):
             result = result.decode(errors="ignore")
             result = result.strip()

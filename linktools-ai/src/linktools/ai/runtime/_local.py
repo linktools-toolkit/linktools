@@ -58,7 +58,7 @@ from ..persistence import MessageArchive
 from ..persistence.runs import NativeCheckpoint
 from ..persistence.planning import PlanStateStore
 from ._execution_payload import _materialize_execution_payloads
-from ..model.attachments import read_attachment_payload, store_attachment_payload
+from ..model.attachments import read_attachment_value, store_attachment_payload
 from ._execution_buffer import _ExecutionPayloadBuffer, _ExecutionPayloadCapture
 from ._pending_turn import _PendingExecutionTurn, _PendingExecutionTurns
 from ..core import (
@@ -3686,9 +3686,9 @@ class LocalExecutionBackend:
 
     async def read_deferred_payload(self, payload: StoredPayload) -> JsonValue:
         if payload.encoding == "json-attachments":
-            value = json.loads(await read_attachment_payload(
+            value = await read_attachment_value(
                 payload, read_object=lambda ref: read_runtime_object(self._checkpoint_objects, ref),
-            ))
+            )
         elif payload.kind == "inline":
             try:
                 value = payload.decode()

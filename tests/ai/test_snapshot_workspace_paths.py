@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -268,3 +269,70 @@ async def test_snapshot_round_trips_all_execute_bit_combinations(tmp_path: Path)
         path = restored.workspace_root / f"mode-{mode:o}"
         assert path.read_text(encoding="utf-8") == "content"
         assert stat.S_IMODE(path.stat().st_mode) == non_execute | mode
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("corrupt", (False, True))
+async def test_snapshot_copy_reuses_verified_manifest_inventory(
+    tmp_path: Path, corrupt: bool,
+) -> None:
+    archive, original = await _workspace_mode_snapshot(tmp_path)
+    manifest = json.loads(await read_object(
+        archive, original.key, expected_digest=original.digest, expected_size=original.size,
+    ))
+    workspace_key = manifest["workspace"]["entries"][0]["content"]["key"]
+    opens: Counter[str] = Counter()
+
+    class Source(_CustomObjectStore):
+        async def open(self, key: str) -> AsyncIterator[bytes]:
+            opens[key] += 1
+            async for chunk in super().open(key):
+                yield b"changed" if corrupt and key == workspace_key else chunk
+
+    copied_keys: list[str] = []
+
+    class Target(_CustomObjectStore):
+        async def put(
+            self, key: str, chunks: AsyncIterator[bytes], *,
+            expected_size: int, expected_digest: str,
+        ) -> ObjectStat:
+            copied_keys.append(key)
+            return await super().put(
+                key, chunks, expected_size=expected_size, expected_digest=expected_digest,
+            )
+
+    source = Source(archive)
+    target = Target(FilesystemObjectStore(tmp_path / "copied", store_id="copy"))
+    limits = SnapshotLimits(1000, 1024 * 1024)
+    if corrupt:
+        with pytest.raises(AIError) as rejected:
+            await Snapshot.copy(original, source, target, limits=limits)
+        assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert not copied_keys
+        return
+
+    copied = await Snapshot.copy(original, source, target, limits=limits)
+    assert copied == ObjectRef(target.store_id, original.key, original.digest, original.size)
+    assert copied_keys[-1] == original.key
+    await Snapshot.verify(copied, object_store=target, limits=limits)
+    assert opens[original.key] == opens[manifest["storage"]["key"]] == opens[workspace_key] == 2
+
+
+@pytest.mark.asyncio
+async def test_snapshot_restore_reuses_verified_root_manifest(tmp_path: Path) -> None:
+    archive, original = await _workspace_mode_snapshot(tmp_path)
+    root_opens = 0
+
+    class Source(_CustomObjectStore):
+        def open(self, key: str) -> AsyncIterator[bytes]:
+            nonlocal root_opens
+            root_opens += key == original.key
+            return super().open(key)
+
+    restored = await Snapshot.restore(
+        original, object_store=Source(archive), target=tmp_path / "restored",
+        namespace="workspace-modes", tenant_id="default", limits=SnapshotLimits(1000, 1024 * 1024),
+    )
+    assert restored.workspace_root is not None
+    assert (restored.workspace_root / "content.txt").read_text(encoding="utf-8") == "content"
+    assert root_opens == 1
