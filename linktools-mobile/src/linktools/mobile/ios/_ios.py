@@ -378,16 +378,16 @@ class GoIOSForward(Stoppable):
         self._process = None
 
         def start() -> None:
-            self._process = ios.popen(
-                "forward",
-                local_port,
-                remote_port,
-                text=True,
-                bufsize=1,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
             for i in range(1, 6):
+                self._process = ios.popen(
+                    "forward",
+                    local_port,
+                    remote_port,
+                    text=True,
+                    bufsize=1,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
                 timeout = Timeout(i)
                 for out, err in self._process.fetch(timeout=timeout):
                     running = False
@@ -410,27 +410,25 @@ class GoIOSForward(Stoppable):
                         _logger.debug(f"{self} process is running, continue")
                         return
 
-                _logger.debug(f"Start forward failed, kill {self} process and restart it.")
-                utils.ignore_errors(self._process.recursive_kill)
-                wait_process(self._process, .5)
-                self._process = ios.popen(
-                    "forward",
-                    local_port,
-                    remote_port,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
+                _logger.debug(f"Forward attempt {i} failed for {self}")
+                self._stop_process(timeout=0.5)
 
             raise GoIOSError("Run ios forward failed")
 
         self._stop_on_error(start)
 
     def stop(self) -> None:
+        self._stop_process(timeout=5)
+
+    def _stop_process(self, timeout: float) -> None:
         process, self._process = self._process, None
         if process is not None:
             _logger.debug(f"Kill {self} process")
-            utils.ignore_errors(process.recursive_kill)
-            wait_process(process, 5)
+            try:
+                utils.ignore_errors(process.recursive_kill)
+                wait_process(process, timeout)
+            finally:
+                process.close()
 
     def __repr__(self):
         return f"GoIOSForward<{self.local_port}:{self.remote_port}>"
