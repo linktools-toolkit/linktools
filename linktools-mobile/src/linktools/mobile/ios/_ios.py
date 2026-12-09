@@ -30,7 +30,7 @@ import json
 import subprocess
 import time
 from collections import deque
-from threading import Thread
+from threading import Event, Thread
 from typing import TYPE_CHECKING
 
 from ._types import App, Process as ProcessInfo
@@ -379,6 +379,7 @@ class GoIOSForward(Stoppable):
         self._remote_port = remote_port
         self._process = None
         self._output_thread: "Thread | None" = None
+        self._output_stop = Event()
 
         def start() -> None:
             for i in range(1, 6):
@@ -415,8 +416,15 @@ class GoIOSForward(Stoppable):
                         _logger.debug(f"{self} process is running, continue")
                         # A forwarded connection can log before it starts proxying.
                         # Keep consuming both pipes without retaining its output.
+                        process = self._process
+                        output_stop = self._output_stop
+
+                        def drain_output() -> None:
+                            while not output_stop.is_set() and process.poll() is None:
+                                deque(process.fetch(timeout=1), maxlen=0)
+
                         output_thread = Thread(
-                            target=deque, args=(self._process.fetch(),), kwargs={"maxlen": 0},
+                            target=drain_output,
                             name="go-ios-forward-output", daemon=True,
                         )
                         output_thread.start()
@@ -437,6 +445,8 @@ class GoIOSForward(Stoppable):
         process, self._process = self._process, None
         output_thread, self._output_thread = self._output_thread, None
         if process is not None:
+            if output_thread is not None:
+                self._output_stop.set()
             _logger.debug(f"Kill {self} process")
             try:
                 utils.ignore_errors(process.recursive_kill)

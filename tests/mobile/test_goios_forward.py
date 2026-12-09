@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Iterator
 
@@ -138,3 +139,50 @@ with socket.socket() as server:
         assert completed == 64
     assert device.child.poll() is not None and device.child.stdout.closed and device.child.stderr.closed
     assert {t for t in active_threads() if t.name == "go-ios-forward-output"} == output_threads
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="exercises Linux selector lifetime")
+def test_forward_stops_output_reader_when_helper_keeps_pipes_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import threading
+
+    pid_file = tmp_path / "forward-helper.pid"
+    helper = (
+        "import os, pathlib, signal, sys, time;"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+        "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()));"
+        "time.sleep(30)"
+    )
+    script = (
+        "import json, pathlib, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\n"
+        "while not pathlib.Path(sys.argv[2]).exists(): time.sleep(.01)\n"
+        "print(json.dumps({'level': 'info', 'msg': 'Start listening on port'}), flush=True)\n"
+        "time.sleep(30)\n"
+    )
+
+    class WrappedDevice:
+        def popen(self, *_args, **kwargs):
+            self.child = Process([sys.executable, "-c", script, helper, str(pid_file)], **kwargs)
+            return self.child
+
+    monkeypatch.setattr(_ios, "is_port_free", lambda _: False)
+    device = WrappedDevice()
+    try:
+        with _ios.GoIOSForward(device, 1111, 2222) as forward:
+            reader = forward._output_thread
+            assert reader is not None and reader in threading.enumerate()
+        assert device.child.poll() is not None
+        assert device.child.stdout.closed and device.child.stderr.closed
+        # The helper still owns the writers; EOF is not a valid shutdown signal.
+        os.kill(int(pid_file.read_text()), 0)
+        assert not reader.is_alive()
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
