@@ -39,7 +39,8 @@ async def test_responses_binary_mime_preserves_native_request(monkeypatch: pytes
 
 @pytest.mark.parametrize('mime,declared,reason', [
     ('image/heic', False, 'model_input_not_supported'),
-    ('application/x-private', True, 'input_encoding_not_supported'),
+    ('application/x-private', False, 'model_input_not_supported'),
+    ('model/vnd.linktools-ci-unsupported', True, 'input_encoding_not_supported'),
     ('audio/wav', True, 'input_encoding_not_supported'),
     ('video/mp4', True, 'input_encoding_not_supported'),
 ])

@@ -80,12 +80,19 @@ def test_allowlist_is_shared_by_bytes_urls_and_uploaded_handles(content: object)
     (BinaryContent(b"\xff", media_type="text/plain"), "text_input_not_utf8"),
     (UploadedFile("file-id", "anthropic", media_type="application/pdf"), "uploaded_file_provider_mismatch"),
     (BinaryContent(b"video", media_type="video/mp4"), "input_encoding_not_supported"),
-    (DocumentUrl("https://file.invalid/a", media_type="application/x-private"), "input_encoding_not_supported"),
+    (DocumentUrl("https://file.invalid/a", media_type="model/vnd.linktools-ci-unsupported"), "input_encoding_not_supported"),
 ))
 def test_allowlist_does_not_bypass_sdk_encoding(content: object, reason: str) -> None:
     with pytest.raises(AIError) as raised:
         validate_model_inputs(_binding(content.media_type.lower()), content)
     assert raised.value.safe_details["reason"] == reason
+
+
+def test_chat_rejects_custom_document_mime_without_permission() -> None:
+    content = DocumentUrl("https://file.invalid/a", media_type="application/x-private")
+    with pytest.raises(AIError) as raised:
+        validate_model_inputs(_binding(), content)
+    assert raised.value.safe_details["reason"] == "model_input_not_supported"
 
 
 def test_nested_history_content_is_checked_without_mutation() -> None:
