@@ -82,3 +82,51 @@ async def test_generic_route_cannot_call_typed_child_and_reserved_args_do_not_di
         "delegate_task", {"task": "task", "id": "legacy"}, invocation_id="call",
     ) == {"output": "legacy result"}
     assert calls == [("legacy", "task")]
+
+
+@pytest.mark.parametrize(("invalid", "feedback"), (
+    ({"page": "private-invalid-input"}, "Provide a value of type integer."),
+    ({}, "Provide the required field from the tool schema."),
+))
+async def test_nested_subagent_input_retries_at_the_exact_field(
+    invalid: dict[str, JsonValue], feedback: str,
+) -> None:
+    ref = SubagentRef("agent", "structured")
+    calls = []
+
+    async def delegate(ref: SubagentRef, task: str, **arguments: object) -> dict[str, JsonValue]:
+        calls.append(arguments["input"])
+        return {"status": "SUCCEEDED"}
+
+    schema = AgentSpec(ref.id, input_schema={
+        "type": "object", "properties": {"documents": {
+            "type": "array", "items": {"$ref": "#/$defs/row"},
+        }}, "required": ["documents"], "$defs": {"row": {
+            "type": "object", "properties": {"page": {"type": "integer"}},
+            "required": ["page"], "additionalProperties": False,
+        }},
+    }).input_schema
+    capability = SubagentCapability((ref,), delegate, input_schemas={ref.id: schema})
+    name = "delegate_task__structured"
+
+    def respond(messages, info):
+        assert any(t.name == name for t in info.function_tools)
+        for message in reversed(messages):
+            for part in message.parts:
+                if not isinstance(part, ToolReturnPart):
+                    continue
+                if part.outcome == "retried":
+                    assert part.content == f"documents[1].page: {feedback}"
+                    assert "private-invalid-input" not in str(part.content)
+                    assert not calls
+                    return ModelResponse(parts=[ToolCallPart(name, {
+                        "task": "inspect", "documents": [{"page": 1}, {"page": 2}],
+                    }, tool_call_id="fixed")])
+                return ModelResponse(parts=[TextPart("done")])
+        return ModelResponse(parts=[ToolCallPart(name, {
+            "task": "inspect", "documents": [{"page": 1}, invalid],
+        }, tool_call_id="invalid")])
+
+    caller = Agent(model=FunctionModel(respond), capabilities=[PydanticToolControlCapability(), capability])
+    assert (await caller.run("Test")).output == "done"
+    assert calls == [{"documents": [{"page": 1}, {"page": 2}]}]

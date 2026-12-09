@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Protocol
 
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import ValidationError
 from pydantic import JsonValue as PydanticJsonValue
 from pydantic_ai.tools import RunContext as PydanticRunContext, Tool
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
@@ -277,24 +278,47 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             raise ToolCallRetry("files: Provide a list of workspace file paths or omit files.")
         files = values.pop("files", None)
         if error := next(validator.iter_errors(values), None):
-            path = ""
-            if error.absolute_path and error.absolute_path[0] in validator.schema.get("properties", {}):
-                path = str(error.absolute_path[0])
-                if len(error.absolute_path) > 1 and type(error.absolute_path[1]) is int:
-                    path += f"[{error.absolute_path[1]}]"
-            if not path and error.validator == "required":
-                path = next((key for key in error.validator_value if key not in values), "")
-            if error.validator == "additionalProperties":
-                correction = "Remove fields that are not declared in the tool schema."
-            elif error.validator == "required":
-                correction = "Provide the required field from the tool schema."
-            else:
-                correction = "Supply a value that satisfies the tool schema."
-            raise ToolCallRetry(f"{path or 'arguments'}: {correction}")
+            raise ToolCallRetry(self._input_validation_feedback(error))
         return await self._invoke_tool(
             self._dispatch(ref, task, files=files, invocation_id=invocation_id, delegate=delegate, input=values),
             subagent_id=ref.id,
         )
+
+    @classmethod
+    def _input_validation_feedback(cls, error: ValidationError) -> str:
+        schema_path = iter(error.absolute_schema_path)
+        fields = []
+        for part in schema_path:
+            if part == "properties":
+                fields.append(next(schema_path))
+            elif part in {"patternProperties", "dependentSchemas"}:
+                next(schema_path)
+        declared = iter(fields)
+        name = next(declared, None)
+        path = ""
+        for part in error.absolute_path:
+            if type(part) is int:
+                path += f"[{part}]"
+            elif part == name:
+                path += f".{name}" if path else name
+                name = next(declared, None)
+            else:
+                # A dynamic object key is model-provided, not a schema field.
+                path += "[key]"
+        if error.validator == "required":
+            field = next((key for key in error.validator_value if key not in error.instance), None)
+            if field:
+                path += f".{field}" if path else field
+            correction = "Provide the required field from the tool schema."
+        elif error.validator == "additionalProperties":
+            correction = "Remove fields that are not declared in the tool schema."
+        elif error.validator == "type":
+            types = error.validator_value
+            expected = types if isinstance(types, str) else " or ".join(types)
+            correction = f"Provide a value of type {expected}."
+        else:
+            correction = "Supply a value that satisfies the tool schema."
+        return f"{path or 'arguments'}: {correction}"
 
     async def invoke_delegate_tool(
         self, subagent_id: str | None, task: str, *, files: Sequence[str] | None = None,

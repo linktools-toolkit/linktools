@@ -29,6 +29,7 @@ from pydantic_ai import Agent as PydanticAgent
 from pydantic_ai import TextOutput, ToolOutput
 from pydantic_ai.capabilities import (
     AbstractCapability,
+    CapabilityOrdering,
     WrapperCapability,
     PrepareTools,
     ProcessEventStream,
@@ -67,7 +68,13 @@ from pydantic_ai.tools import (
 from pydantic_ai.tools import (
     RunContext as PydanticRunContext,
 )
-from pydantic_ai.toolsets import AbstractToolset, FunctionToolset
+from pydantic_ai.toolsets import (
+    AbstractToolset,
+    DynamicToolset,
+    FunctionToolset,
+    ToolsetTool,
+    WrapperToolset,
+)
 from pydantic_ai.usage import RunUsage, UsageLimitExceeded, UsageLimits
 
 from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_validation_error
@@ -1298,6 +1305,38 @@ class _RegisteredCapability(WrapperCapability[AgentContext[object]]):
         return self.toolset
 
 
+@dataclass
+class _DelegationNameToolset(WrapperToolset[AgentContext[object]]):
+    check: Callable[[Collection[str]], None]
+
+    @property
+    def id(self) -> str | None:
+        return self.wrapped.id
+
+    async def get_tools(
+        self, ctx: PydanticRunContext[AgentContext[object]],
+    ) -> dict[str, ToolsetTool[AgentContext[object]]]:
+        tools = await super().get_tools(ctx)
+        self.check(tools)
+        return tools
+
+
+@dataclass
+class _DelegationNameCapability(WrapperCapability[AgentContext[object]]):
+    check: Callable[[Collection[str]], None]
+
+    def get_ordering(self) -> CapabilityOrdering | None:
+        return self.wrapped.get_ordering()
+
+    def get_toolset(self) -> AbstractToolset[AgentContext[object]] | None:
+        toolset = self.wrapped.get_toolset()
+        if toolset is None:
+            return None
+        if not isinstance(toolset, AbstractToolset):
+            toolset = DynamicToolset(toolset_func=toolset)
+        return _DelegationNameToolset(toolset, self.check)
+
+
 async def _materialize_agent(
     scope: _AgentRunScope,
     *,
@@ -1390,6 +1429,15 @@ async def _materialize_agent(
             agent_id=compiled_agent.spec.id,
         )
     )
+    delegation_names: tuple[str, ...] = ()
+
+    def check_delegation_tool_conflicts(tool_names: Collection[str]) -> None:
+        for name in delegation_names:
+            if name in tool_names:
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
+                    "phase": "subagent_configuration", "tool_name": name,
+                })
+
     selected_tools = {candidate.id: candidate for candidate in compiled_agent.selected_tools}
     available_tools = {name for name, candidate in selected_tools.items() if not candidate.contract.get("defer_loading")}
     owned_tools: set[str] = set()
@@ -1402,9 +1450,12 @@ async def _materialize_agent(
             capability, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
         )
         if candidate.tool_members is None:
-            capabilities.append(bind_run_callbacks(
+            bound = bind_run_callbacks(
                 capability, CapabilityRef("capability", candidate.id, candidate.revision), callbacks,
-            ))
+            )
+            if scope.subagent_available and scope.binding.binding_contract.subagents:
+                bound = _DelegationNameCapability(bound, check_delegation_tool_conflicts)
+            capabilities.append(bound)
         else:
             if scope.canonical_step is None:
                 raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={
@@ -1588,15 +1639,6 @@ async def _materialize_agent(
         bound for template in runtime_capabilities
         if (bound := template.visit_and_replace(configure_runtime_capability)) is not None
     )
-    delegation_names: tuple[str, ...] = ()
-
-    def check_delegation_tool_conflicts(tool_names: Collection[str]) -> None:
-        for name in delegation_names:
-            if name in tool_names:
-                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
-                    "phase": "subagent_configuration", "tool_name": name,
-                })
-
     if scope.subagent_available and scope.binding.binding_contract.subagents:
         parent_spec = scope.binding.binding_contract.agent_spec
         native_leaf = scope.native_subagent_leaf
@@ -1756,7 +1798,11 @@ async def _materialize_agent(
 
     for capability in (*capabilities, *platform):
         capability.apply(register_capability_id)
-    capabilities.extend(platform)
+    capabilities.extend(
+        _DelegationNameCapability(capability, check_delegation_tool_conflicts)
+        if delegation_names else capability
+        for capability in platform
+    )
 
     business_output_type: object
     if scope.binding.output_binding.mode == "text":
