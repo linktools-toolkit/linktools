@@ -47,6 +47,7 @@ from ..observe.journal import (
     await_request_handoff,
 )
 from ..model.messages import (
+    MCP_CALL_SELECTORS_METADATA_KEY,
     THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
     TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, freeze_model_messages, message_part_timing,
     DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary, model_response_usage, tool_delivery_summary,
@@ -55,7 +56,9 @@ from ._run_context import RunContextProjection
 from ._trace_capture import ModelInteractionCapture, TraceStagingPort
 from ..persistence.contracts import LoadedModelContext
 from ..session import tool_argument_preview
-from ..capability import tool_argument_preview_field
+from ..capability import TOOL_MCP_SELECTOR_METADATA_KEY, TOOL_CLASS_METADATA_KEY, tool_argument_preview_field
+from ..spec import mcp_model_tool_identity
+
 from ..persistence.runs import RuntimeAgentRunStore, StagingAgentRunStore
 from ..persistence.runs import (
     TOOL_ERROR_CODE_METADATA_KEY,
@@ -99,6 +102,8 @@ class AgentRunRecorder:
         self._checkpoint_sink = checkpoint_sink
         self._checkpoint_sink_accepts_frozen = checkpoint_sink_accepts_frozen
         self._agent_run_id = agent_run_id
+        self._mcp_request_tools: tuple[int, dict[str, str]] | None = None
+        self._mcp_calls: dict[tuple[str, str], str] = {}
         self._preview_tools: tuple[int, dict[str, str]] | None = None
         initial_request = initial_messages[-1] if initial_messages else None
         self._initial_request = (
@@ -370,6 +375,8 @@ class AgentRunRecorder:
         if tool_call_id in self._tool_operation_ids:
             metadata = {**({} if metadata is None else metadata),
                         TOOL_OPERATION_ID_METADATA_KEY: self._tool_operation_ids[tool_call_id]}
+        if (selector := self._mcp_calls.get((tool_call_id, tool_name))) is not None and event_type.startswith("TOOL_CALL_"):
+            metadata = {**(metadata or {}), TOOL_MCP_SELECTOR_METADATA_KEY: selector}
         event_index = self._next_event_index
         self._next_event_index += 1
         await self.append_event(
@@ -602,8 +609,10 @@ class AgentRunRecorder:
         self._tool_execution_metadata[tool_call_id] = (dict(metadata), error)
 
     async def record_tool_start(
-        self, part: ToolCallPart | ToolReturnPart, step_index: int
+        self, part: ToolCallPart | ToolReturnPart, step_index: int, *,
+        source_messages: Sequence[ModelMessage] = (),
     ) -> None:
+        self.mcp_selector_for_call(part, source_messages)
         if "TOOL_CALL_STARTED" in self._tool_events.get(part.tool_call_id, ()):
             return
         model_request_seq = self.model_request_seq_for_tool_call(part.tool_call_id)
@@ -823,6 +832,12 @@ class AgentRunRecorder:
                 self._attach_tool_timings(request)
             if source_request is not request and isinstance(source_request, ModelRequest):
                 self._attach_tool_timings(source_request)
+            self._mcp_request_tools = (fact.model_request_seq, {
+                tool.name: selector for tool in parameters.function_tools
+                if (tool.metadata or {}).get(TOOL_CLASS_METADATA_KEY) == "mcp"
+                and isinstance(selector := (tool.metadata or {}).get(TOOL_MCP_SELECTOR_METADATA_KEY), str)
+                and mcp_model_tool_identity(tool.name, selector) is not None
+            })
             self._preview_tools = (fact.model_request_seq, {
                 tool.name: field for tool in parameters.function_tools
                 if (field := tool_argument_preview_field(tool.metadata)) is not None
@@ -923,6 +938,23 @@ class AgentRunRecorder:
             else:
                 metadata.pop(TOOL_ARGUMENT_PREVIEWS_METADATA_KEY)
             response.metadata = metadata or None
+        if self._mcp_request_tools is not None and self._mcp_request_tools[0] == fact.model_request_seq:
+            mcp_tools = self._mcp_request_tools[1]
+        else:
+            mcp_tools = {}
+        calls = {}
+        if mcp_tools:
+            for part in response.parts:
+                if isinstance(part, ToolCallPart) and (selector := mcp_tools.get(part.tool_name)) is not None:
+                    calls[part.tool_call_id] = selector
+                    self._mcp_calls[part.tool_call_id, part.tool_name] = selector
+        if calls or MCP_CALL_SELECTORS_METADATA_KEY in (response.metadata or {}):
+            metadata = dict(response.metadata or {})
+            if calls:
+                metadata[MCP_CALL_SELECTORS_METADATA_KEY] = calls
+            else:
+                metadata.pop(MCP_CALL_SELECTORS_METADATA_KEY)
+            response.metadata = metadata or None
         self.append_transcript_message(response)
         message_seq = len(self._transcript_messages)
         for call_id, part_index in new_calls.items():
@@ -931,6 +963,28 @@ class AgentRunRecorder:
         self._model_responses[fact.model_request_seq] = captured
         self._last_response_position = (fact.model_request_seq, message_seq)
         return captured
+
+    def mcp_selector_for_call(
+        self, part: ToolCallPart | ToolReturnPart, source_messages: Sequence[ModelMessage] = (),
+    ) -> str | None:
+        key = (part.tool_call_id, part.tool_name)
+        if (selector := self._mcp_calls.get(key)) is not None:
+            return selector
+        if not part.tool_name.startswith("mcp__"):
+            return None
+        for message in reversed(source_messages):
+            if not isinstance(message, ModelResponse):
+                continue
+            if not any(isinstance(call, ToolCallPart) and (call.tool_call_id, call.tool_name) == key
+                       for call in message.parts):
+                continue
+            claims = (message.metadata or {}).get(MCP_CALL_SELECTORS_METADATA_KEY)
+            recovered = claims.get(part.tool_call_id) if isinstance(claims, Mapping) else None
+            if isinstance(recovered, str) and mcp_model_tool_identity(part.tool_name, recovered) is not None:
+                self._mcp_calls[key] = recovered
+                return recovered
+            return None
+        return None
 
     def tool_argument_preview_for_call(self, tool_call_id: str) -> str | None:
         position = self._tool_call_origins.get(tool_call_id)

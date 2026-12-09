@@ -119,6 +119,7 @@ from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..model import FallbackBinding, ModelBinding, UserPromptInput, model_binding_error, validate_model_inputs
 from ..observe import MetricMeasurement, MetricRecorder, Observation
 from ..observe.service import MetricsService, record_metric_observation
+from ..spec import mcp_model_tool_identity
 from ..spec import CapabilityRef, RepositoryInstructions, SkillSpec, SubagentRef
 from ..workspace import (
     WorkspaceResource,
@@ -1902,7 +1903,7 @@ def _event_stream_capability(
                     position["message_seq"] = message_seq
                 position["part_index"] = event.index
             elif isinstance(event, FunctionToolCallEvent):
-                await recorder.record_tool_start(event.part, _ctx.run_step)
+                await recorder.record_tool_start(event.part, _ctx.run_step, source_messages=_ctx.messages)
             elif isinstance(event, FunctionToolResultEvent):
                 duration_ms = await recorder.record_tool_result_boundary(
                     event.part, _ctx.run_step, duration_ms=tool_duration_ms, started_at=started[0] if started else None,
@@ -1923,6 +1924,10 @@ def _event_stream_capability(
                 emission = LiveDelta(emission.event_type, emission.content, position)
             if isinstance(emission, DurableBoundary):
                 if isinstance(event, (FunctionToolCallEvent, FunctionToolResultEvent)):
+                    if (selector := mcp_model_tool_identity(
+                        event.part.tool_name, recorder.mcp_selector_for_call(event.part),
+                    )) is not None:
+                        position["mcp_selector"] = selector
                     if (argument_preview := recorder.tool_argument_preview_for_call(event.part.tool_call_id)) is not None:
                         position["argument_preview"] = argument_preview
                     origin = recorder.tool_call_position(event.part.tool_call_id)

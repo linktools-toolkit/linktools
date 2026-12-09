@@ -37,7 +37,7 @@ from ._identity import (
     binding_digest_payload,
     capability_ref_payload,
 )
-from ._naming import mcp_server_name_token
+from ._naming import mcp_model_tool_identity, mcp_model_tool_name, mcp_server_name_token
 
 if TYPE_CHECKING:
     from ._schema import canonicalize_json_schema, canonicalize_pydantic_model_schema
@@ -75,6 +75,8 @@ __all__ = [
     "ThinkingValue",
     "canonical_selectors",
     "normalize_thinking",
+    "mcp_model_tool_identity",
+    "mcp_model_tool_name",
     "mcp_server_name_token",
     "mcp_server_selector",
     "mcp_tool_selector",

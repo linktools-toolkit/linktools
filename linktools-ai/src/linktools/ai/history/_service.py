@@ -341,6 +341,7 @@ class DefaultExecutionHistoryService:
                     status=item.status,
                     tool_delivery=item.tool_delivery,
                     delegate_result=item.delegate_result,
+                    mcp_selector=item.mcp_selector,
                     part_index=item.part_index,
                 )
                 for item in page.items
