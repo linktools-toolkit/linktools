@@ -11,6 +11,7 @@ from collections.abc import (
     AsyncIterable,
     AsyncIterator,
     Awaitable,
+    Collection,
     Callable,
     Mapping,
     Sequence,
@@ -1587,6 +1588,15 @@ async def _materialize_agent(
         bound for template in runtime_capabilities
         if (bound := template.visit_and_replace(configure_runtime_capability)) is not None
     )
+    delegation_names: tuple[str, ...] = ()
+
+    def check_delegation_tool_conflicts(tool_names: Collection[str]) -> None:
+        for name in delegation_names:
+            if name in tool_names:
+                raise AIError(ErrorCode.CAPABILITY_CONFLICT, safe_details={
+                    "phase": "subagent_configuration", "tool_name": name,
+                })
+
     if scope.subagent_available and scope.binding.binding_contract.subagents:
         parent_spec = scope.binding.binding_contract.agent_spec
         native_leaf = scope.native_subagent_leaf
@@ -1620,6 +1630,8 @@ async def _materialize_agent(
                 if child.agent_spec.input_schema is not None
             }, wrap_toolset=wrap,
         )
+        delegation_names = subagent_capability.delegation_tool_names
+        check_delegation_tool_conflicts(selected_tools)
         tool_prompt.collect(subagent_capability)
         capabilities.append(subagent_capability)
 
@@ -1633,7 +1645,10 @@ async def _materialize_agent(
         # Native Step keeps the admitted tool registry; only skills can rediscover.
         if native_turn or current_agent is None:
             return compiled_agent
-        return await current_agent(compiled_agent)
+        current = await current_agent(compiled_agent)
+        if delegation_names:
+            check_delegation_tool_conflicts({candidate.id for candidate in current.selected_tools})
+        return current
 
     if not scope.regenerable:
         raw_toolsets.append(create_current_toolset(

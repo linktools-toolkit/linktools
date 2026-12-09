@@ -47,7 +47,7 @@ async def test_standalone_typed_delegation_returns_output_and_recorded_data(
             return ModelResponse(parts=[TextPart("Delegation finished.")])
         [tool] = [tool for tool in info.function_tools if tool.name.startswith("delegate_task__")]
         assert tool.name == tool_name
-        assert "null means unavailable, not empty" in tool.description
+        assert "Null (for data or for a field) means unavailable, not empty" in tool.description
         assert set(tool.parameters_json_schema["properties"]) == {"task", "fixture_id"}
         assert set(tool.parameters_json_schema["required"]) == {"task", "fixture_id"}
         return ModelResponse(parts=[ToolCallPart(

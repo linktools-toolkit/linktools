@@ -25,7 +25,8 @@ SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
 _DELEGATION_RESULT_GUIDANCE = (
     "Read execution status and formal output separately from recorded data. "
     "Optional data contains confirmed fields, including after failure. "
-    "Missing data means none was reported for this outcome; null means unavailable, not empty."
+    "Missing data means none was reported for this outcome. "
+    "Null (for data or for a field) means unavailable, not empty."
 )
 
 
