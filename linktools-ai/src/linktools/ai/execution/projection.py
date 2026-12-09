@@ -490,7 +490,7 @@ class SharedModelProjection(ModelProjection):
             self._delivered[execution_id] = revision
             # A slow reader can reconstruct the latest metadata without holding a
             # queue open or delaying refresh for healthy readers.
-            rows = sample.updates if delivered == revision - 1 else tuple(sample.rows.items())
+            rows = sample.updates if delivered == revision - 1 else sample.rows.copy().items()
             for identity, projection in rows:
                 if self.rows.get(identity) != projection:
                     self.rows[identity] = projection
