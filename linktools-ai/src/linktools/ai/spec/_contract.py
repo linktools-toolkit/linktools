@@ -324,6 +324,14 @@ class AgentSpec:
             from ._schema import canonicalize_json_schema
 
             schema = canonicalize_json_schema(self.input_schema)
+            # The tool adds task (and optionally files) at this object level.
+            # Root-wide rules would then describe a different object than the child receives.
+            unsupported = schema.keys() - {
+                "type", "properties", "required", "additionalProperties", "$defs", "$comment",
+                "$schema", "title", "description", "examples", "default",
+            }
+            if unsupported:
+                raise ValueError(f"agent input_schema unsupported root keywords: {', '.join(sorted(unsupported))}")
             properties = schema.get("properties", {})
             required = schema.get("required", [])
             if (

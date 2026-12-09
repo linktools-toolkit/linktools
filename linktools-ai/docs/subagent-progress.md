@@ -26,7 +26,21 @@ record:
 
 The `record` map keys are directly the top-level `data` fields. Each distinct key has exactly one writer and schema; do not flatten, deep-merge or apply override priority. Reject duplicate keys when reading configuration, before a parser could overwrite one. A rule can subscribe to several tools and the same committed tool result can update several independently owned fields. Single and multiple rules use the same map shape. Omit `revision` for revision `1`, never “latest.” Set `return` to the terminal outcomes that should receive this field (`succeeded`, `failed`, `cancelled`); a single value (for example `return: failed`) and a one-element list (`return: [failed]`) are equivalent, and omission includes all three. This filters the handoff only, never the storage writes. Omit `record` to disable recording; no handler or recording I/O when absent, nor for an unmatched tool. A missing configured rule fails admission rather than silently disabling it. Each new execution binds exact revisions and field descriptions; recovery must use that binding. A recorded field's top-level null is reserved for unavailable; valid empty values are declared by its schema (for example, a list can start at `[]`). Nullable properties inside a value are unaffected.
 
-The model still calls `delegate_task(task, id?, files?)`. A known Subagent ID can be used directly, an omitted ID inherits the current Agent configuration, and files are actual Workspace-relative paths. Do not expose write-record controls, business schema selectors or execution IDs as model arguments. No new root Runtime registry or model-facing tool. Python names in examples are illustrative. The existing inline `output_schema` remains independent; shared output-schema registration can reuse named declaration conventions without becoming a prerequisite for this feature.
+Agents without an input contract keep the standard `delegate_task(task, id?)` call. Omit `id` to inherit the current configuration when available. Workspace-relative `files` are exposed only when the host enables file transfer on `SubagentCapability`.
+
+An Agent with `input_schema` has one dedicated tool, not an additional generic route. For example, `summarize_document/AGENT.md` can declare:
+
+```yaml
+input_schema:
+  type: object
+  properties:
+    document_id:
+      type: string
+      description: ID returned by the document listing.
+  required: [document_id]
+```
+
+The parent calls `delegate_task__summarize_document(task="Summarize the findings", document_id="doc-42")`. The child receives the task and the validated JSON as separate content parts. The SDK reserves `task`, `id` and `files`; declarations describe named fields, not rules about the outer tool object. The child preserves the same authorization, execution, and return contract: `output_schema` validates final output and named `record` rules supply optional `data`. Neither is a model-supplied argument. Recovery uses the admitted schema and original tool receipt.
 
 ## 2. Apply updates at each tool's durable settlement
 

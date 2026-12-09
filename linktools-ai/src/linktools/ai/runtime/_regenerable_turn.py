@@ -36,6 +36,7 @@ from ..persistence.turns import (
 )
 from ..session import SessionContext, SessionTurnAdmission, project_tool_process_event
 from ..spec import RepositoryInstructions
+from ._subagent import _delegation_tool_names
 from ._agent_executor import DurableBoundary, LiveDelta, _NativeSubagentLeaf
 from .agent_execution import resolve_execution_policy
 from ._regenerable_transcript import prepare_native_turn_transcript, reply_from_turn
@@ -1300,7 +1301,8 @@ class _RegenerableTurnRunner:
                             completed_checkpoint = any(event.kind == "run_completed" for event in events)
                         retained_returns = tuple(part for message in continuation if isinstance(message, ModelRequest)
                                                  for part in message.parts if isinstance(part, ToolReturnPart))
-                        delegate_pending = "delegate_task" in pending.values()
+                        delegate_names = _delegation_tool_names(binding.binding_contract)
+                        delegate_pending = not delegate_names.isdisjoint(pending.values())
                         if settle_subagents and not completed_checkpoint and delegate_pending:
                             recover_subagent = self._recover_subagent
                             assert recover_subagent is not None
@@ -1314,7 +1316,7 @@ class _RegenerableTurnRunner:
                             async def recover_native_results():
                                 return await tools.resume_canonical_effects(
                                     pending, interrupted_generation=generation, retained_returns=retained_returns,
-                                    recover_delegate=recover_delegate,
+                                    delegate_names=delegate_names, recover_delegate=recover_delegate,
                                 )
                         if recover_native_results is None:
                             checkpoint_completed_calls = None
@@ -1331,7 +1333,7 @@ class _RegenerableTurnRunner:
                             try:
                                 deferred_results = await tools.resume_canonical_effects(
                                     pending, interrupted_generation=generation, retained_returns=retained_returns,
-                                    checkpoint_completed_calls=checkpoint_completed_calls,
+                                    checkpoint_completed_calls=checkpoint_completed_calls, delegate_names=delegate_names,
                                 )
                             except AIError as error:
                                 if error.safe_details.get("recovery_stage") == "tool_receipts":
@@ -1720,10 +1722,11 @@ class _RegenerableTurnRunner:
                         turn.key.turn_id, tenant_id=context.principal.tenant_id,
                         _states=frozenset({ToolOperationStatus.CLAIMED.value, ToolOperationStatus.EFFECT_UNKNOWN.value}),
                     )
+                    delegate_names = _delegation_tool_names(binding.binding_contract)
                     if any(
                         operation.status is not ToolOperationStatus.EFFECT_UNKNOWN
                         or operation.producer_generation != turn.generation
-                        or operation.tool_name != "delegate_task"
+                        or operation.tool_name not in delegate_names
                         or operation.tool_call_id not in terminal_children
                         or (operation.tool_operation_id, operation.owner, operation.fence, operation.tool_call_id)
                            not in turn.native_stopped_delegates

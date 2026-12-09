@@ -1340,6 +1340,7 @@ class RuntimeToolOperationBridge:
         interrupted_generation: int | None = None,
         retained_returns: Sequence[ToolReturnPart] = (),
         checkpoint_completed_calls: Mapping[str, str] | None = None,
+        delegate_names: frozenset[str] = frozenset({"delegate_task"}),
         recover_delegate: Callable[
             [ToolOperationRecord, Mapping[str, JsonValue]], Awaitable[ToolOperationRecord],
         ] | None = None,
@@ -1386,7 +1387,7 @@ class RuntimeToolOperationBridge:
                         ErrorCode.STORAGE_RECOVERY_REQUIRED,
                         safe_details={"recovery_stage": "tool_receipts", "reason": "tool_receipt_status_or_binding_mismatch"},
                     )
-                if value.tool_name == "delegate_task":
+                if value.tool_name in delegate_names:
                     if (recover_delegate is None or value.replay_safe
                             or pending_calls.get(value.tool_call_id) != value.tool_name):
                         raise AIError(
@@ -1418,7 +1419,7 @@ class RuntimeToolOperationBridge:
             receipts[value.tool_call_id] = value
         results = DeferredToolResults()
         missing = {call_id: name for call_id, name in pending_calls.items() if call_id not in receipts}
-        if "delegate_task" in missing.values():
+        if not delegate_names.isdisjoint(missing.values()):
             raise AIError(
                 ErrorCode.STORAGE_RECOVERY_REQUIRED,
                 safe_details={"recovery_stage": "tool_receipts", "reason": "pending_delegate_receipt_missing"},
@@ -1427,7 +1428,7 @@ class RuntimeToolOperationBridge:
         # dispatch. Supply an interruption, never a new reservation or replay.
         self._missing_interruptions.update({
             call_id: part.tool_name for call_id, part in retained.items()
-            if call_id not in receipts and call_id not in pending_calls and part.tool_name != "delegate_task"
+            if call_id not in receipts and call_id not in pending_calls and part.tool_name not in delegate_names
             and part.metadata[_INTERRUPTED_TOOL_RECEIPT] == self._interruption_marker(call_id)
         })
         self._missing_interruptions.update(missing)

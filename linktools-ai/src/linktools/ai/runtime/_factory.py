@@ -97,7 +97,7 @@ from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
 from ._session import RuntimeSessionService
-from ._subagent import SubagentDispatcher
+from ._subagent import SubagentDispatcher, _delegation_tool_names
 from ..history import TransientExecutionHistoryStore
 from ..capability import ToolResponseFixture
 from ..execution import ExecutionHistoryReader
@@ -1126,6 +1126,8 @@ async def _build_local_components(
                 )
 
         async def recover_native_subagent(key, generation, principal, binding, mode, tools, original, args, start_reserved):
+            if original.tool_name not in _delegation_tool_names(binding.binding_contract):
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             reserved = None
             if start_reserved:
                 from ._native_subagent import NativeSubagentAdmission
@@ -1139,7 +1141,7 @@ async def _build_local_components(
                 reserved = NativeSubagentAdmission(
                     state.session_turns, key, generation, state.checkpoint.tools,
                     ToolOperationDecision(original.tool_operation_id, original.owner, original.fence, False),
-                    original.tool_call_id, principal, original=original,
+                    original.tool_call_id, principal, tool_name=original.tool_name, original=original,
                 )
             child, result = await dispatcher.recover_native_result(
                 key=key, original=original, args=args, principal=principal,
@@ -1150,6 +1152,7 @@ async def _build_local_components(
                 receipt = await backend._runtime_commands.settle_native_subagent_result(
                     state.session_turns, key, generation=generation, principal=principal, original=original,
                     child=child, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
+                    tool_name=original.tool_name,
                 )
             except AIError as error:
                 if error.code is not ErrorCode.STORAGE_COMMIT_UNKNOWN:

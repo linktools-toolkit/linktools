@@ -73,3 +73,14 @@ def test_binding_pins_structured_input_contract() -> None:
     first, second = bind("document_id"), bind("page")
     assert first.binding_digest != second.binding_digest
     assert AgentBindingContract.from_payload(first.to_payload()).binding_digest == first.binding_digest
+
+
+@pytest.mark.parametrize("rule", [
+    {"maxProperties": 1}, {"allOf": [{"required": ["document_id"]}]},
+    {"dependentRequired": {"document_id": ["page"]}},
+])
+def test_input_schema_does_not_silently_drop_root_constraints(rule) -> None:
+    with pytest.raises(ValueError, match="unsupported root keywords"):
+        AgentSpec("summarize_document", input_schema={
+            "type": "object", "properties": {"document_id": {"type": "string"}}, **rule,
+        })

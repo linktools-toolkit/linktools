@@ -1596,20 +1596,29 @@ async def _materialize_agent(
             delegate = _require_claimed_subagent
 
             def wrap(capability, toolset):
+                names = capability.delegation_tool_names
+                leaf = native_leaf(capability)
                 return BoundaryToolset(
                     (toolset,), {
                         "list_subagents": ManagedToolDescriptor("none", "none", "business"),
-                        "delegate_task": ManagedToolDescriptor("tool_operation", "non_replay_safe", "business"),
+                        **{name: ManagedToolDescriptor("tool_operation", "non_replay_safe", "business")
+                           for name in names},
                     }, id=capability.id, tool_operations=tool_operations, tool_metrics=tool_metrics,
                     tool_effects=tool_effects, budget=budget, result_callbacks=callbacks,
-                    claimed_leaves={"delegate_task": native_leaf(capability)},
+                    claimed_leaves=dict.fromkeys(names, leaf),
                 )
 
         if delegate is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         subagent_capability = (subagent_declaration or SubagentCapability()).for_runtime(
             scope.binding.binding_contract.subagents, delegate, descriptions=scope.subagent_descriptions,
-            default_ref=SubagentRef("agent", parent_spec.id, revision=parent_spec.revision), wrap_toolset=wrap,
+            default_ref=(SubagentRef("agent", parent_spec.id, revision=parent_spec.revision)
+                         if parent_spec.input_schema is None else None),
+            input_schemas={
+                child.agent_spec.id: child.agent_spec.input_schema
+                for child in scope.binding.binding_contract.subagent_bindings
+                if child.agent_spec.input_schema is not None
+            }, wrap_toolset=wrap,
         )
         tool_prompt.collect(subagent_capability)
         capabilities.append(subagent_capability)

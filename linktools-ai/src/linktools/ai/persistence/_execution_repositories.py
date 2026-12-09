@@ -1377,7 +1377,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
 
     async def reserve_native_subagent(
         self, reservation: ExecutionStartReservation, *, turns: "SqlSessionTurns", key: "SessionTurnKey",
-        tools: "ToolRepositoryImpl", operation_id: str, owner: str, fence: int, invocation_id: str,
+        tools: "ToolRepositoryImpl", operation_id: str, owner: str, fence: int, invocation_id: str, tool_name: str,
         principal: Principal, input_context_write: tuple[ContentArchive, PreparedArchive] | None = None,
         authority: "ExecutionAuthority | None" = None,
     ) -> ExecutionStartReservationResult:
@@ -1398,7 +1398,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         async def reserve(write: Callable[[StateTransaction], Awaitable[ExecutionStartReservationResult]]) -> ExecutionStartReservationResult:
             return await turns.with_claimed_subagent_parent(
                 key, generation=generation, tools=tools, operation_id=operation_id, owner=owner,
-                fence=fence, invocation_id=invocation_id, child_store=self._store,
+                fence=fence, invocation_id=invocation_id, tool_name=tool_name, child_store=self._store,
                 principal=principal, write=write,
             )
 
