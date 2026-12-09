@@ -9,10 +9,13 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable
 
 from httpx2 import AsyncClient, AsyncByteStream, ByteStream, EventSource, Request, RequestNotRead, Response
 
+from linktools.core import environ
+
 from ._client_request import ModelClientResponse, _ClientRequestEntry, _record_client_request, _record_http_bodies
 from ..core import JsonValue
 
 _CLIENT_REQUEST_ENTRY = "linktools.model.client_request_entry"
+_logger = environ.get_logger(__name__)
 
 
 async def capture_request(request: Request) -> None:
@@ -232,9 +235,17 @@ class HttpClientOwner:
         self.client = factory()
         self._lock = asyncio.Lock()
         self._entries = 0
+        self._closing: asyncio.Task[None] | None = None
 
     async def acquire(self, replace: Callable[[AsyncClient], None]) -> None:
         async with self._lock:
+            if (closing := self._closing) is not None:
+                if not closing.done():
+                    await asyncio.wait((closing,))
+                # HTTPX marks the client closed before closing its transport.
+                if closing.cancelled() or closing.exception() is not None:
+                    raise RuntimeError("Previous model HTTP client close did not complete")
+                self._closing = None
             if self.client.is_closed:
                 client = self._factory()
                 try:
@@ -247,7 +258,20 @@ class HttpClientOwner:
 
     async def release(self) -> None:
         async with self._lock:
+            if not self._entries:
+                return
+            self._entries -= 1
             if self._entries:
-                self._entries -= 1
-                if not self._entries:
-                    await self.client.aclose()
+                return
+            closing = asyncio.create_task(self.client.aclose(), name="linktools-model-http-close")
+            self._closing = closing
+            closing.add_done_callback(self._observe_close)
+
+        await asyncio.shield(closing)
+
+    @classmethod
+    def _observe_close(cls, closing: asyncio.Task[None]) -> None:
+        if closing.cancelled():
+            _logger.warning("model HTTP client close was cancelled")
+        elif (error := closing.exception()) is not None:
+            _logger.warning("model HTTP client close failed: error_type=%s", type(error).__name__)
