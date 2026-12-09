@@ -22,6 +22,11 @@ from ._tool_signal import ToolCallFailed, ToolCallRetry
 from ._tool_metadata import _registered_preview, tool_metadata
 
 SUBAGENT_CAPABILITY_ID = "linktools.ai.subagents"
+_DELEGATION_RESULT_GUIDANCE = (
+    "Read execution status and formal output separately from recorded data. "
+    "Optional data contains confirmed fields, including after failure. "
+    "Missing data means none was reported for this outcome; null means unavailable, not empty."
+)
 
 
 class _DelegatedTaskPromptError(AIError):
@@ -200,10 +205,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             ("Delegate one task and an explicit file subset to a subagent."
              if self._allow_files else "Delegate one task to a subagent."),
             "",
-            "An optional data object contains confirmed fields recorded by that subagent,",
-            "even if the execution failed. An absent data member means no data was reported",
-            "for this outcome. Null (for data or for a field) means unavailable, not empty.",
-            "Treat execution status and formal output separately from the recorded fields.",
+            _DELEGATION_RESULT_GUIDANCE,
             "",
             "Args:",
             f"    id: {id_description}",
@@ -247,7 +249,8 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
                 })
             return await self.invoke_named_tool(name, arguments, invocation_id=ctx.tool_call_id)
 
-        tool = Tool.from_schema(call, name, self._subagent_description(ref.id), parameters, takes_ctx=True)
+        description = f"{self._subagent_description(ref.id)}\n\n{_DELEGATION_RESULT_GUIDANCE}"
+        tool = Tool.from_schema(call, name, description, parameters, takes_ctx=True)
         tool.metadata = tool_metadata(compaction_keep_result=True)
         return tool
 

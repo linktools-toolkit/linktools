@@ -106,8 +106,10 @@ def test_native_tool_registrations_declare_only_the_public_identifier() -> None:
     async def delegate(*args: object, **kwargs: object) -> dict[str, object]:
         raise AssertionError("registration does not invoke a tool")
 
+    from linktools.ai.spec import SubagentRef
+
     skills = SkillCapability((), SkillSourceRegistry()).get_toolset()
-    agents = SubagentCapability((), delegate).get_toolset()
+    agents = SubagentCapability((SubagentRef("agent", "child"),), delegate).get_toolset()
     assert {name: tool_argument_preview_field(tool.metadata) for name, tool in skills.tools.items()} == {
         "list_skills": None, "load_skill": "id",
     }

@@ -119,19 +119,23 @@ async def test_recovered_native_start_requires_retained_receipt_and_pristine_chi
         start = commands.commit_recovered_native_subagent_start
 
         with pytest.raises(AIError) as stale_generation:
-            await start(turns, key, generation=1, principal=principal, original=original, claim=claim)
+            await start(turns, key, generation=1, principal=principal, original=original, claim=claim, tool_name="delegate_task")
         assert stale_generation.value.code is ErrorCode.STORAGE_OWNER_MISMATCH
+        with pytest.raises(AIError) as wrong_tool:
+            await start(turns, key, generation=2, principal=principal, original=original,
+                        claim=claim, tool_name="delegate_task__child")
+        assert wrong_tool.value.code is ErrorCode.STORAGE_OWNER_MISMATCH
         with pytest.raises(AIError) as stale_receipt:
             await start(turns, key, generation=2, principal=principal,
-                        original=replace(original, fence=original.fence + 1), claim=claim)
+                        original=replace(original, fence=original.fence + 1), claim=claim, tool_name="delegate_task")
         assert stale_receipt.value.code is ErrorCode.TOOL_OPERATION_CONFLICT
         assert await state.execution.executions.get(reserved.execution_id, tenant_id=runtime.tenant_id) == reserved
 
-        started = await start(turns, key, generation=2, principal=principal, original=original, claim=claim)
+        started = await start(turns, key, generation=2, principal=principal, original=original, claim=claim, tool_name="delegate_task")
         assert started.execution_id == reserved.execution_id and started.status is ExecutionStatus.STARTED
         assert started.agent_run_seq == started.producer_generation == 0 and started.started_at is not None
         with pytest.raises(AIError) as duplicate:
-            await start(turns, key, generation=2, principal=principal, original=original, claim=claim)
+            await start(turns, key, generation=2, principal=principal, original=original, claim=claim, tool_name="delegate_task")
         assert duplicate.value.code is ErrorCode.STORAGE_CONFLICT
         assert not child_calls and await original_delegate() == original
         assert await state.execution.executions.get(key.turn_id, tenant_id=runtime.tenant_id) is None

@@ -10,6 +10,7 @@ from linktools.ai.capability import (
 from linktools.ai.capability._filesystem import _FileSystemToolset
 from linktools.ai.capability.planning import HarnessPlanning
 from linktools.ai.core import PromptLimits
+from linktools.ai.spec import SubagentRef
 from linktools.ai.workspace import WorkspacePolicy
 
 
@@ -21,7 +22,7 @@ def test_builtin_tool_schemas_describe_each_parameter():
     preview = _FileSystemToolset(
         ("read_file", "list_files"), None, WorkspacePolicy(), PromptLimits(), bounded_previews=True,
     )
-    subagents = SubagentCapability((), _unused_delegate, allow_files=True).get_toolset()
+    subagents = SubagentCapability((SubagentRef("agent", "child"),), _unused_delegate, allow_files=True).get_toolset()
     skills = SkillCapability((), SkillSourceRegistry()).get_toolset()
     planning = HarnessPlanning.for_store_resolver(lambda _: pytest.fail("schema inspection must not open the plan store"))
     definitions = (
