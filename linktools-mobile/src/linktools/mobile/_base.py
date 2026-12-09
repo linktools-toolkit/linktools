@@ -93,7 +93,10 @@ class Bridge(Generic[DeviceType], metaclass=ABCMeta):
             )
         finally:
             if kill_on_return:
-                process.recursive_kill()
+                try:
+                    process.recursive_kill()
+                finally:
+                    process.close()
 
     def _exec(self, process: "Process", timeout: "TimeoutType", log_output: bool, ignore_errors: bool) -> str:
         logger = environ.get_logger("device") if log_output else None
