@@ -138,7 +138,7 @@ class ModelProjection:
                 )
             for item in items:
                 key = (item.agent_run_seq, item.model_request_seq)
-                if item.execution_id != execution_id or key in prefetched:
+                if item.execution_id != execution_id:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "operation_projection", "reason": "batch_replay_owner_or_duplicate_mismatch"},

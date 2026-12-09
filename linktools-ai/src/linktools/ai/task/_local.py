@@ -2678,9 +2678,7 @@ def _copy_ai_error(
         category=error.category,
         retryable=error.retryable,
         operation_id=error.operation_id,
-        safe_details=(
-            dict(error.safe_details) if safe_details is None else safe_details
-        ),
+        safe_details=error.safe_details if safe_details is None else safe_details,
         diagnostics=error.diagnostics,
     )
 

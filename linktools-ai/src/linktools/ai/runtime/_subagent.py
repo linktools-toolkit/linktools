@@ -45,7 +45,7 @@ def _copy_background_failure(failure: AIError) -> AIError:
         category=failure.category,
         retryable=failure.retryable,
         operation_id=failure.operation_id,
-        safe_details=dict(failure.safe_details),
+        safe_details=failure.safe_details,
         diagnostics=failure.diagnostics,
     )
 

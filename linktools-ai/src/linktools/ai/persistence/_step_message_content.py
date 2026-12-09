@@ -105,8 +105,6 @@ class PreparedMessagePayload:
         cls, raw: bytes, existing: ContentRecord, archive: "ContentArchive",
     ) -> "PreparedMessagePayload":
         """Keep the exact stored representation after its archive verifies the bytes and route."""
-        if type(raw) is not bytes:
-            raise TypeError("native messages require frozen bytes")
         await archive.prepare_payload(raw, existing=existing)
         return cls._from_content(existing)
 
