@@ -3,6 +3,7 @@
 """Same-file-generation validation at the existing read owner boundary."""
 
 import asyncio
+import hashlib
 from pathlib import Path
 from typing import BinaryIO
 
@@ -110,6 +111,26 @@ def test_validator_restores_position_and_preserves_unicode_page_semantics(tmp_pa
             await baseline.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_full_text_metadata_counts_mixed_line_endings_across_blocks(tmp_path: Path) -> None:
+    block = 64 * 1024
+    source = (
+        b"\n" * (block - 1) + b"\r"
+        + b"\n" + b"x" * (block - 3) + b"\xe2\x80"
+        + b"\xa8\xff\r\n" + "\u0085\u2029\v\f\x1c\x1d\x1e尾".encode()
+    )
+    (tmp_path / "source.txt").write_bytes(source)
+    backend = LocalWorkspaceBackend(tmp_path)
+    try:
+        preview = await backend.read_text("source.txt", limit=2)
+        result = await backend.read_text("source.txt", limit=2, full_metadata=True)
+        assert result["total_lines"] == len(source.decode("utf-8", errors="replace").splitlines())
+        assert result["hash"] == hashlib.sha256(source).hexdigest()
+        assert result["bytes_read"] == preview["bytes_read"] + len(source)
+    finally:
+        await backend.close()
 
 
 @pytest.mark.asyncio

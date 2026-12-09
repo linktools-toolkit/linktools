@@ -10,7 +10,6 @@ import hmac
 import json
 import mimetypes
 import os
-import re
 import stat
 import threading
 import time
@@ -299,9 +298,8 @@ def _metadata(stream: _ReadBudget, size: int, deadline: float) -> tuple[str, int
             if skip_lf:
                 text = text[1:]
         if text:
-            endings = list(re.finditer(r"\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", text))
-            lines += len(endings)
-            pending = not endings or endings[-1].end() != len(text)
+            lines += sum(text.count(ending) for ending in _LINE_ENDINGS) - text.count("\r\n")
+            pending = text[-1] not in _LINE_ENDINGS
             previous_cr = text.endswith("\r")
         if not chunk:
             return digest.hexdigest(), lines + int(pending)
