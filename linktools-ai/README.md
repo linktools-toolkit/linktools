@@ -1230,9 +1230,21 @@ The fixed prefix is not appended as a new conversation message on each model cal
 
 Named subagents are root Agent definitions selected from the current declaration source when their parent is admitted. A root Agent cannot select itself as a named subagent, and Runtime does not create a second registry for child Agents.
 
-The model calls `delegate_task(task, id?, files?)`. Use a known exact Subagent ID directly, or call `list_subagents` when it is unknown. Where default delegation is available, omitting `id` creates a separate child using the parent's admitted configuration, not its conversation history. `files` contains actual Workspace-relative file paths; references belong in `task`.
+Use the tool exposed for the selected child:
 
-For example, `{"task":"Summarize the supplied notes.","id":"triage","files":["notes.md"]}`. Role instructions belong to the host's Agent definition, not the tool arguments.
+- Without `input_schema`: `delegate_task(id="triage", task="Summarize the supplied notes.")`.
+- With `input_schema`: use the dedicated tool, for example
+  `delegate_task__summarize_document(task="Summarize the findings.", document_id="doc-42")`.
+  Do not pass that child's ID to `delegate_task`. See the
+  [AGENT.md input schema example](docs/subagent-progress.md#1-configure-named-recording-rules).
+
+Use `list_subagents` if you need to discover the available children. If default
+delegation is available, omit `id` from `delegate_task` to create a separate child
+using the parent's admitted configuration, not its conversation history.
+Role instructions belong in the Agent definition, not the tool arguments.
+`files` is exposed only when the host enables file transfer on
+`SubagentCapability`; it takes Workspace-relative paths, not references.
+Tell the child about business references in the task or in a declared input field.
 
 A subagent can [record committed tool results](docs/subagent-progress.md) with
 host-registered rules selected by the Agent's `record` declaration. The
