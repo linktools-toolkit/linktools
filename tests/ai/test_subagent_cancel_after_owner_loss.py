@@ -3,6 +3,7 @@
 """Business cancellation remains available after a child worker loses ownership."""
 
 import asyncio
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,7 +27,10 @@ from .test_runtime_turn_lifecycle import _ObservedCache
 
 
 @pytest.mark.asyncio
-async def test_explicit_parent_cancel_reaches_child_after_owner_loss(tmp_path: Path) -> None:
+@pytest.mark.parametrize("recover_before_teardown", (False, True))
+async def test_explicit_parent_cancel_reaches_child_after_owner_loss(
+    tmp_path: Path, recover_before_teardown: bool,
+) -> None:
     entered = asyncio.Event()
     calls = {"parent": 0, "child": 0}
 
@@ -60,7 +64,7 @@ async def test_explicit_parent_cancel_reaches_child_after_owner_loss(tmp_path: P
     verified = False
     # Existing checkpoint cancellation cannot confirm a lost active producer's
     # effects. Keep its failure visible at close rather than erase the UNKNOWN.
-    with pytest.raises(AIError) as shutdown:
+    with (nullcontext() if recover_before_teardown else pytest.raises(AIError)) as shutdown:
         async with Persistence.open("child-loss-business-cancel", storage=storage) as persistence, Runtime.open(
             persistence=persistence, features=features,
         ) as runtime:
@@ -98,9 +102,34 @@ async def test_explicit_parent_cancel_reaches_child_after_owner_loss(tmp_path: P
             assert len(unknown) == 1
             assert unknown[0].operation_kind is OperationKind.EXECUTION_CANCEL
             assert calls == {"parent": 1, "child": 1}
+            if recover_before_teardown:
+                with pytest.raises(AIError) as unconfirmed:
+                    await runtime.close()
+                assert unconfirmed.value.code is ErrorCode.STORAGE_CONFLICT
+                with pytest.raises(AIError) as still_borrowed:
+                    await persistence.close()
+                assert still_borrowed.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+                async with Runtime.open(persistence=persistence, features=features) as successor:
+                    for execution_id in (child_id, execution.execution_id):
+                        recovered = await successor.executions.recover(
+                            execution_id, principal=successor.default_principal,
+                            idempotency_key=f"recover-cancel-{execution_id}",
+                        )
+                        assert (await recovered.wait(timeout_seconds=5)).result.status is ExecutionStatus.CANCELLED
+                settled = await persistence.execution.operations.get(unknown[0].operation_id, tenant_id=persistence.tenant_id)
+                assert settled.status is OperationStatus.SUCCEEDED
+                await runtime.close()
+                assert not backend._run_store.has_active_execution_producer(child_id)
+                assert not backend._run_store.has_active_execution_producer(execution.execution_id)
+                assert calls == {"parent": 1, "child": 1}
+                assert await persistence.execution.operations.get(
+                    unknown[0].operation_id, tenant_id=persistence.tenant_id,
+                ) == settled
+                await persistence.close()
             verified = True
     assert verified
-    assert shutdown.value.code is ErrorCode.STORAGE_CONFLICT
+    if not recover_before_teardown:
+        assert shutdown.value.code is ErrorCode.STORAGE_CONFLICT
 
 
 @pytest.mark.asyncio

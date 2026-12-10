@@ -4,11 +4,13 @@
 
 from linktools.ai.persistence import Persistence
 import asyncio
+import gc
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import get_args, get_origin, get_type_hints
 from unittest.mock import AsyncMock
+from weakref import ref
 
 import pytest
 import pytest_asyncio
@@ -541,6 +543,45 @@ async def test_task_heartbeat_loss_waits_for_cancellation_resistant_runner(
     runner.release.set()
     await asyncio.wait_for(task, 1)
     assert runner.cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_subagent_cleanup_failure_does_not_retain_cancel_frame() -> None:
+    class Payload:
+        pass
+
+    payloads = []
+
+    class Execution:
+        async def inspect(self, execution_id, *, principal):
+            return SimpleNamespace(status=ExecutionStatus.STARTED)
+
+        async def cancel(self, execution_id, request):
+            payload = Payload()
+            payloads.append(ref(payload))
+            raise RuntimeError("cleanup failed")
+
+    dispatcher = SubagentDispatcher(None, None, Execution())
+
+    async def cancel() -> None:
+        with pytest.raises(AIError) as failure:
+            await dispatcher.cancel_child(
+                "child", parent_execution_id="parent",
+                principal=Principal("workspace", "tenant", PrincipalKind.LOCAL_TRUSTED.value),
+            )
+        assert isinstance(failure.value.__cause__.__cause__, RuntimeError)
+        assert failure.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+
+    await asyncio.create_task(cancel())
+    await asyncio.sleep(0)
+    gc.collect()
+
+    failure = dispatcher.background_failure
+    assert failure is not None
+    assert failure.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+    assert failure.safe_details["execution_id"] == "child"
+    assert len(payloads) == 1
+    assert payloads[0]() is None
 
 
 @pytest.mark.asyncio

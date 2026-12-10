@@ -170,7 +170,7 @@ class Snapshot:
                 raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
             digest = _digest_bytes(payload)
             key = f"v1/runtime-snapshot/{digest}"
-            await _put_object(object_store, key, payload)
+            await _put_object(object_store, key, payload, digest=digest)
             _logger.info(
                 "runtime snapshot published: namespace=%s tenant=%s digest=%s",
                 resolved_namespace,
@@ -190,6 +190,17 @@ class Snapshot:
         object_store: ObjectStore,
         limits: SnapshotLimits,
     ) -> None:
+        await cls._verified_manifest(ref, object_store, limits)
+
+    @classmethod
+    async def _verified_manifest(
+        cls,
+        ref: ObjectRef,
+        object_store: ObjectStore,
+        limits: SnapshotLimits,
+        *,
+        objects: list[ObjectRef] | None = None,
+    ) -> Mapping[str, object]:
         manifest = await _read_manifest(ref, object_store, limits)
         storage = _object_ref_from_payload(manifest["storage"])
         if storage.size > limits.max_bytes:
@@ -245,6 +256,8 @@ class Snapshot:
             or total_bytes > limits.max_bytes
         ):
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+        if objects is not None:
+            objects.append(storage)
         for raw_object in storage_objects:
             if not isinstance(raw_object, Mapping):
                 raise AIError(
@@ -262,6 +275,8 @@ class Snapshot:
                     },
                 )
             await _verify_object(object_store, content)
+            if objects is not None:
+                objects.append(content)
         for entry in entries:
             if not isinstance(entry, Mapping):
                 raise AIError(
@@ -272,6 +287,9 @@ class Snapshot:
                 continue
             content = _object_ref_from_payload(entry.get("content"))
             await _verify_object(object_store, content)
+            if objects is not None:
+                objects.append(content)
+        return manifest
 
 
     @classmethod
@@ -283,43 +301,8 @@ class Snapshot:
         *,
         limits: SnapshotLimits,
     ) -> ObjectRef:
-        manifest = await _read_manifest(ref, source_store, limits)
-        await cls.verify(ref, object_store=source_store, limits=limits)
-        storage_ref = _object_ref_from_payload(manifest["storage"])
-        storage_payload = await read_object(
-            source_store,
-            storage_ref.key,
-            expected_digest=storage_ref.digest,
-            expected_size=storage_ref.size,
-        )
-        refs = [storage_ref]
-        storage_manifest = parse_storage_snapshot_manifest(storage_payload)
-        storage_objects = storage_manifest.get("objects", [])
-        if not isinstance(storage_objects, list):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "runtime_snapshot", "reason": "storage_manifest_objects_not_list"},
-            )
-        refs.extend(
-            _object_ref_from_payload(cast(Mapping[str, object], entry)["content"])
-            for entry in storage_objects
-            if isinstance(entry, Mapping)
-        )
-        raw_workspace = manifest.get("workspace")
-        if not isinstance(raw_workspace, Mapping) or not isinstance(
-            raw_workspace.get("entries"), list
-        ):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "runtime_snapshot", "reason": "workspace_manifest_or_entries_invalid"},
-            )
-        entries = cast(list[object], raw_workspace["entries"])
-        kinds = _validate_workspace_entries(entries)
-        refs.extend(
-            _object_ref_from_payload(entry["content"])
-            for entry in cast(list[Mapping[str, object]], entries)
-            if kinds[cast(str, entry["path"])] == "file"
-        )
+        refs: list[ObjectRef] = []
+        await cls._verified_manifest(ref, source_store, limits, objects=refs)
         for item in refs:
             await _copy_object(source_store, target_store, item)
         await _copy_object(source_store, target_store, ref)
@@ -498,16 +481,6 @@ class Snapshot:
             raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
         async with exclusive.offline_exclusivity():
             return await restore_generation()
-
-    @classmethod
-    async def _verified_manifest(
-        cls,
-        ref: ObjectRef,
-        object_store: ObjectStore,
-        limits: SnapshotLimits,
-    ) -> Mapping[str, object]:
-        await cls.verify(ref, object_store=object_store, limits=limits)
-        return await _read_manifest(ref, object_store, limits)
 
     @classmethod
     async def inspect_target(
@@ -1375,8 +1348,7 @@ async def _one_chunk(value: bytes):
     yield value
 
 
-async def _put_object(object_store: ObjectStore, key: str, value: bytes) -> None:
-    digest = _digest_bytes(value)
+async def _put_object(object_store: ObjectStore, key: str, value: bytes, *, digest: str) -> None:
     current = await object_store.stat(key)
     if current is not None:
         if current.digest != digest or current.size != len(value):

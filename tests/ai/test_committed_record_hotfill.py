@@ -241,19 +241,12 @@ async def test_cancelled_close_waiter_cannot_interrupt_publisher_cancellation_cl
 
 async def test_uncommitted_records_are_never_offered_to_the_cache(tmp_path: Path) -> None:
     cache = ObservedCache()
-    entered, release = asyncio.Event(), asyncio.Event()
     async with _store("sql", tmp_path, cache) as store:
         async def pending(tx):
             await tx.insert_record(_execution(1))
-            entered.set()
-            await release.wait()
-        mutation = asyncio.create_task(store.mutate(pending))
-        try:
-            await asyncio.wait_for(entered.wait(), 1)
             assert cache.puts == 0 and store._reads._publisher is None
-        finally:
-            release.set()
-            await mutation
+
+        await store.mutate(pending)
         await asyncio.wait_for(cache.published.wait(), 1)
         assert cache.puts == 1
 

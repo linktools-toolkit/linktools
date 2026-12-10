@@ -654,6 +654,69 @@ async def test_prepared_payload_reuse_preserves_current_database_encoding(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("representation", ("raw", "zlib", "attachment"))
+async def test_archive_reuse_verifies_once_without_accepting_corruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, representation: str,
+) -> None:
+    from linktools.ai.persistence import _archive, _step_message_content
+    from linktools.ai.persistence._archive import PreparedArchive
+    from linktools.ai.storage import InMemoryObjectStore
+    from .test_state_group_record_batch import _database
+
+    async with _database(tmp_path / "archive-reuse.db") as (_engine, state, _other):
+        native, _archive_owner = await _payload_owner(state, InMemoryObjectStore())
+        bundle = PreparedArchive()
+        if representation == "attachment":
+            messages = (sdk.ModelRequest(parts=[sdk.UserPromptPart([
+                sdk.BinaryContent(b"image", media_type="image/png"),
+            ], timestamp=_STAMP)]),)
+            operation = "validate_attachment_payload"
+        else:
+            messages = _messages("payload " * (9000 if representation == "zlib" else 1))
+            operation = "decode_payload_bytes"
+        first = await native.prepare_archived_messages(messages, bundle)
+        identity, content = bundle.native_messages[first.sequence].messages[0]
+        assert content.compression == ("raw" if representation == "attachment" else representation)
+        assert (content.payload is not None) == (representation == "attachment")
+
+        calls = 0
+        verify = getattr(_archive, operation)
+
+        def counted(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return verify(*args, **kwargs)
+
+        monkeypatch.setattr(_archive, operation, counted)
+        monkeypatch.setattr(_step_message_content, operation, counted)
+        second = await native.prepare_archived_messages(messages, bundle)
+        assert first == second and calls == 1
+        assert bundle.native_messages[second.sequence].messages[0][1] is content
+
+        if content.payload is not None:
+            wrong_route = content.payload.map_object_refs(lambda obj: replace(obj, key="foreign/" + obj.digest))
+            corrupted = replace(content, payload=wrong_route)
+            reason = "existing_payload_object_locator_mismatch"
+        else:
+            compression, body = encode_payload_bytes(b"x" * content.raw_size)
+            assert compression == content.compression
+            corrupted = replace(content, body=body)
+            reason = "existing_payload_body_mismatch"
+
+        _generation, candidates = bundle.native_payloads[native._message_content]
+        candidates[identity] = corrupted
+        with pytest.raises(AIError) as error:
+            await native.prepare_archived_messages(messages, bundle)
+        assert error.value.code == ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert error.value.safe_details["reason"] == reason
+
+        if content.payload is None:
+            raw = next(MessageArchive().snapshot(messages).encoded_payloads())
+            with pytest.raises(ValueError, match="does not match canonical bytes"):
+                PreparedMessagePayload(raw, encoded=corrupted.body, compression=content.compression, payload=None)
+
+
+@pytest.mark.asyncio
 async def test_failed_preparation_does_not_retain_partial_payload_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -18,11 +18,13 @@ if TYPE_CHECKING:
 def _digest(path: "Path") -> str:
     h = hashlib.sha256()
     if path.is_dir():
-        for sub in sorted(path.rglob("*")):
-            if sub.is_file():
-                h.update(sub.read_bytes())
+        files = (sub for sub in sorted(path.rglob("*")) if sub.is_file())
     else:
-        h.update(path.read_bytes())
+        files = (path,)
+    for file in files:
+        with file.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                h.update(chunk)
     return h.hexdigest()[:8]
 
 

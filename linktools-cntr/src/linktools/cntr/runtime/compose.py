@@ -10,6 +10,7 @@ Proxy build arguments and action-specific command options are centralized here
 so root, restart, and per-container execution share one command builder.
 """
 import os
+from heapq import heapify, heappop, heappush
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -87,25 +88,33 @@ def order_services(containers: "Iterable[BaseContainer]", services: "Iterable[st
     pending = set(selected)
     definitions = model["services"] if model is not None else {
         name: owner.services[name] for name, owner in owners.items()}
-    dependencies = {}
+    positions = {name: index for index, name in enumerate(selected)}
+    dependents = {}
+    remaining = {}
     for name in selected:
-        edges = set()
+        count = 0
         for dependency, options in service_dependencies(definitions[name]).items():
             if dependency not in pending:
                 if options.get("required", True) is False:
                     continue
                 raise ContainerError("Unselected Compose dependency {} for {}".format(dependency, name))
-            edges.add(dependency)
-        dependencies[name] = edges
+            dependents.setdefault(dependency, []).append(name)
+            count += 1
+        remaining[name] = count
+
+    ready = [positions[name] for name, count in remaining.items() if not count]
+    heapify(ready)
     result = []
-    positions = {name: index for index, name in enumerate(selected)}
-    while pending:
-        ready = [name for name in pending if not dependencies[name] & pending]
-        if not ready:
-            raise ContainerError("Compose dependency cycle at " + ", ".join(sorted(pending)))
-        name = min(ready, key=positions.__getitem__)
+    while ready:
+        name = selected[heappop(ready)]
         pending.remove(name)
         result.append(name)
+        for dependent in dependents.get(name, ()):
+            remaining[dependent] -= 1
+            if not remaining[dependent]:
+                heappush(ready, positions[dependent])
+    if pending:
+        raise ContainerError("Compose dependency cycle at " + ", ".join(sorted(pending)))
     return tuple(result)
 
 def order_service_subset(containers: "Iterable[BaseContainer]",

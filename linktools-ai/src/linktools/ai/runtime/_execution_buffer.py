@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from ..core import PersistenceDomain, WriteBufferBackend, canonical_json_bytes
 from ..inputs import RepositoryInstructionPayload
-from ..errors import AIError, ErrorCode
+from ..errors import AIError, ErrorCode, ErrorDiagnostics
 from ..execution import ExecutionRecord, ExecutionStartReservation, ExecutionTerminalCommit
 from ..persistence.codec import decode_domain, encode_domain
 from ..persistence.contracts import ExecutionEventAppend
@@ -76,7 +76,7 @@ class _Scope:
     entries: list[_Entry] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     failure: AIError | None = None
-    cleanup_failure: BaseException | None = None
+    cleanup_failure: AIError | None = None
     cleanup: asyncio.Task[None] | None = None
     sealed: bool = False
     released: bool = False
@@ -373,8 +373,9 @@ class _ExecutionPayloadBuffer:
         scope = self._scopes.get(execution_id)
         if scope is None:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
-        selected = tuple(entry for entry in scope.entries if entry.id in ids)
-        if (len(set(ids)) != len(ids) or set(ids) - scope.confirmed - {entry.id for entry in selected}
+        confirmed_ids = set(ids)
+        selected = tuple(entry for entry in scope.entries if entry.id in confirmed_ids)
+        if (len(confirmed_ids) != len(ids) or confirmed_ids - scope.confirmed - {entry.id for entry in selected}
                 or any(not entry.admitted for entry in selected)):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -382,7 +383,7 @@ class _ExecutionPayloadBuffer:
             )
         for entry in selected:
             entry.settled = True
-        scope.confirmed.update(ids)
+        scope.confirmed.update(confirmed_ids)
         if selected:
             self._schedule_cleanup(execution_id, scope)
 
@@ -445,10 +446,19 @@ class _ExecutionPayloadBuffer:
                 async with asyncio.timeout(_BUFFER_TIMEOUT_SECONDS):
                     await self._backend.ack(scope.id, ids)
             except BaseException as error:
-                scope.cleanup_failure = error
+                scope.cleanup_failure = (
+                    _detached_failure(error) if isinstance(error, AIError) else AIError(
+                        ErrorCode.STORAGE_UNAVAILABLE,
+                        safe_details={"phase": "execution_buffer_ack"},
+                        diagnostics=ErrorDiagnostics.from_omitted_exception_summary(
+                            error, content_omission_reason="execution_buffer_ack_failure_summary",
+                        ),
+                    )
+                )
                 return
+            acked_ids = set(ids)
             async with scope.lock:
-                scope.entries[:] = [entry for entry in scope.entries if entry.id not in ids]
+                scope.entries[:] = [entry for entry in scope.entries if entry.id not in acked_ids]
                 scope.cleanup_failure = None
 
     async def release(self, execution_id: str) -> None:
@@ -473,8 +483,11 @@ class _ExecutionPayloadBuffer:
             assert scope.cleanup is not None
             await asyncio.shield(scope.cleanup)
             if scope.entries or scope.rejection_prefix is not None and not scope.released:
+                cause = scope.cleanup_failure
                 raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                              safe_details={"phase": "execution_buffer_cleanup"}) from scope.cleanup_failure
+                              safe_details={"phase": "execution_buffer_cleanup"}) from (
+                    None if cause is None else _detached_failure(cause)
+                )
 
     async def close(self) -> None:
         self._accepting = False
@@ -492,4 +505,6 @@ class _ExecutionPayloadBuffer:
             failures = [scope.cleanup_failure or scope.failure for scope in unsettled]
             cause = next((error for error in failures if error is not None), None)
             raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                          safe_details={"phase": "execution_buffer_close"}) from cause
+                          safe_details={"phase": "execution_buffer_close"}) from (
+                None if cause is None else _detached_failure(cause)
+            )

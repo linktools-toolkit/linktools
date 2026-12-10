@@ -131,6 +131,8 @@ class ACPAgent:
                 )
                 if logical_cwd is not None and (detail.session.cwd or ".") != logical_cwd:
                     raise acp.RequestError.invalid_params({"reason": "workspace_cwd_mismatch"})
+                if connection is None or connection is not self._connection:
+                    return schema.LoadSessionResponse()
                 page = detail.timeline
                 pages.append(page.items)
                 cursor = page.next_cursor

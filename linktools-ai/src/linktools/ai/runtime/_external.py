@@ -25,7 +25,7 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..storage import ObjectStore, StoredPayload
 from ..persistence.objects import ObjectKeyFactory, put_runtime_object, read_runtime_object
-from ..model.attachments import read_attachment_payload, store_attachment_payload
+from ..model.attachments import read_attachment_value, store_attachment_payload
 from ..model.messages import encode_tool_return_content, tool_return_content_matches
 from ..execution import (
     ExternalCallFailed,
@@ -314,9 +314,9 @@ def _pending_call(
 
 async def _decode_json_payload(objects: ObjectStore, payload: StoredPayload) -> JsonValue:
     if payload.encoding == "json-attachments":
-        return json.loads(await read_attachment_payload(
+        return await read_attachment_value(
             payload, read_object=lambda ref: read_runtime_object(objects, ref),
-        ))
+        )
     if payload.kind == "inline":
         if payload.encoding not in {"json", "base64"}:
             raise AIError(

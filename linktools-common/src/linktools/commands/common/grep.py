@@ -134,11 +134,10 @@ class GrepMatcher:
     )
     def on_text(self, filename: str, mimetype: str) -> None:
         with open(filename, "rb") as fd:
-            lines = fd.readlines()
-            for i in range(0, len(lines)):
-                out = self.match_content(lines[i].rstrip())
+            for i, line in enumerate(fd, 1):
+                out = self.match_content(line.rstrip())
                 if not utils.is_empty(out):
-                    _print_match(filename, str(i + 1), "green", ": ", *out)
+                    _print_match(filename, str(i), "green", ": ", *out)
 
     @GrepHandler.match(
         "application/zip",
@@ -194,7 +193,7 @@ class GrepMatcher:
     @GrepHandler.match()
     def on_binary(self, filename: str, mimetype: str) -> None:
         with open(filename, "rb") as fd:
-            for line in fd.readlines():
+            for line in fd:
                 if self.pattern.search(line) is not None:
                     _print_match(filename, mimetype, "red", " match")
                     return

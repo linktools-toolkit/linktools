@@ -81,13 +81,7 @@ class ModelProjection:
         self, execution_id: str, *, boundary: ModelInteractionReadBoundary | None = None,
     ) -> AsyncIterator[tuple[str, TaskModelProjection]]:
         prefetched: dict[tuple[int, int], ModelInteractionItem] = {}
-        local_runs = {identity[1] for identity, row in self.rows.items()
-                      if identity[0] == execution_id and row.visibility == "local_staging"}
-        allow_unavailable = (
-            all(run in local_runs for identity, run in self.high_waters if identity == execution_id)
-            and not any(identity[0] == execution_id and row.visibility == "durable_history"
-                        for identity, row in self.rows.items())
-        )
+        batch = None
         if boundary is None and self.history is not None:
             afters = {run: value for (identity, run), value in self.high_waters.items() if identity == execution_id}
             contiguous = True
@@ -105,42 +99,55 @@ class ModelProjection:
                 boundary, items = await read_updates(
                     execution_id, principal=self.principal, after_cutoffs=after_cutoffs, limit=200,
                 )
-                ranges = model_interaction_update_ranges(
-                    execution_id, boundary, after_cutoffs, 200, allow_unavailable=allow_unavailable,
-                )
-                if ranges and not items:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "operation_projection", "reason": "batch_replay_empty"},
-                    )
-                expected = []
-                for run, after, through in ranges:
-                    count = sum(item.agent_run_seq == run for item in items)
-                    if count > through - after:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "operation_projection", "reason": "batch_replay_count_exceeds_range"},
-                        )
-                    expected.extend((run, sequence) for sequence in range(after + 1, after + count + 1))
-                if [(item.agent_run_seq, item.model_request_seq) for item in items] != expected:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "operation_projection", "reason": "batch_replay_sequence_mismatch"},
-                    )
-                for item in items:
-                    key = (item.agent_run_seq, item.model_request_seq)
-                    if item.execution_id != execution_id or key in prefetched:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "operation_projection", "reason": "batch_replay_owner_or_duplicate_mismatch"},
-                        )
-                    prefetched[key] = item
+                batch = (after_cutoffs, items)
         boundary = await self.capture(execution_id) if boundary is None else boundary
+        unavailable = not (boundary.cutoffs or boundary.local_staging_available
+                           or boundary.durable_history_available)
+        allow_unavailable = False
+        if unavailable and self.history is not None:
+            local_runs = {identity[1] for identity, row in self.rows.items()
+                          if identity[0] == execution_id and row.visibility == "local_staging"}
+            allow_unavailable = (
+                all(run in local_runs for identity, run in self.high_waters if identity == execution_id)
+                and not any(identity[0] == execution_id and row.visibility == "durable_history"
+                            for identity, row in self.rows.items())
+            )
+        if batch is not None:
+            after_cutoffs, items = batch
+            ranges = model_interaction_update_ranges(
+                execution_id, boundary, after_cutoffs, 200, allow_unavailable=allow_unavailable,
+            )
+            if ranges and not items:
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "operation_projection", "reason": "batch_replay_empty"},
+                )
+            expected = []
+            for run, after, through in ranges:
+                count = sum(item.agent_run_seq == run for item in items)
+                if count > through - after:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "operation_projection", "reason": "batch_replay_count_exceeds_range"},
+                    )
+                expected.extend((run, sequence) for sequence in range(after + 1, after + count + 1))
+            if [(item.agent_run_seq, item.model_request_seq) for item in items] != expected:
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    safe_details={"phase": "operation_projection", "reason": "batch_replay_sequence_mismatch"},
+                )
+            for item in items:
+                key = (item.agent_run_seq, item.model_request_seq)
+                if item.execution_id != execution_id:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "operation_projection", "reason": "batch_replay_owner_or_duplicate_mismatch"},
+                    )
+                prefetched[key] = item
         self.boundaries[execution_id] = boundary
         if self.history is None:
             return
-        if (not boundary.cutoffs and not boundary.local_staging_available
-                and not boundary.durable_history_available):
+        if unavailable:
             if not allow_unavailable:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -483,7 +490,7 @@ class SharedModelProjection(ModelProjection):
             self._delivered[execution_id] = revision
             # A slow reader can reconstruct the latest metadata without holding a
             # queue open or delaying refresh for healthy readers.
-            rows = sample.updates if delivered == revision - 1 else tuple(sample.rows.items())
+            rows = sample.updates if delivered == revision - 1 else sample.rows.copy().items()
             for identity, projection in rows:
                 if self.rows.get(identity) != projection:
                     self.rows[identity] = projection

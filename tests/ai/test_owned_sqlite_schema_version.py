@@ -33,7 +33,12 @@ async def test_owned_complete_schema_version_skips_reflection_and_bumps_after_va
         async with engine.connect() as connection:
             assert await connection.scalar(text("PRAGMA user_version")) == migration._SQLITE_SCHEMA_VERSION
         statements.clear()
-        await provision_database(context)
+        with monkeypatch.context() as warm:
+            def unexpected_schema_build():
+                pytest.fail("owned same-version provisioning does not need schema metadata")
+
+            warm.setattr(migration, "build_sql_schema_metadata", unexpected_schema_build)
+            await provision_database(context)
         assert not any("sqlite_master" in sql or "table_info(" in sql or "index_list(" in sql for sql in statements)
         await validate_sql(engine, build_sql_schema_metadata())
         assert any("table_info(" in sql for sql in statements)

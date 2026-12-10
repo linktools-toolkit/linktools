@@ -396,7 +396,9 @@ class _RetryingStreamedResponse(_PrimedStreamedResponse):
             if (self._context_exiting and self._consumer_error is not None
                     and operation_error is self._consumer_error and failure is None):
                 self._consumer_error_suppressed = True
-            partial = None if current is None else deepcopy(current.get())
+            partial = None if current is None else current.get()
+            if self._recorder is not None:
+                partial = deepcopy(partial)
             usage = _known_usage(partial)
             if retry:
                 try:

@@ -82,3 +82,22 @@ def test_failed_move_preserves_source(tmp_path, monkeypatch):
         backup_legacy_path(tmp_path / "config", source)
     assert caught.value is error
     assert source.read_bytes() == b"original"
+
+
+def test_large_directory_backup_preserves_digest_order(tmp_path):
+    source = tmp_path / "legacy"
+    source.mkdir()
+    last = source / "z"
+    first = source / "a"
+    last.write_bytes(b"last")
+    first.write_bytes(b"ab" * (1024 * 1024) + b"end")
+    (source / "empty").touch()
+
+    destination = tmp_path / "config"
+    expected_digest = hashlib.sha256(first.read_bytes() + last.read_bytes()).hexdigest()[:8]
+    backup_legacy_path(destination, source)
+
+    backup_dir, = (destination / "migrations").iterdir()
+    assert backup_dir.name.split("-")[1] == expected_digest
+    assert not source.exists()
+    assert (backup_dir / "legacy" / "a").stat().st_size == 2 * 1024 * 1024 + 3

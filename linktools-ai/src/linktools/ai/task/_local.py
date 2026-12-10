@@ -412,7 +412,7 @@ class LocalTaskGraphLauncher:
         self._graphs: dict[tuple[str, str], _GraphRun] = {}
         self._lock = asyncio.Lock()
         self._accepting = True
-        self._hold_cleanup_failure: BaseException | None = None
+        self._hold_cleanup_failure: AIError | None = None
 
     async def start(self, request: TaskGraphLaunch) -> TaskGraphHandle:
         if not self._accepting:
@@ -1294,7 +1294,7 @@ class LocalTaskGraphLauncher:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self._drain_runner_background()
         if self._hold_cleanup_failure is not None:
-            raise self._hold_cleanup_failure
+            raise _copy_ai_error(self._hold_cleanup_failure)
         async with self._lock:
             self._graphs.clear()
 
@@ -1731,7 +1731,13 @@ class LocalTaskGraphLauncher:
             cleanup.result()
         except Exception as error:
             if self._hold_cleanup_failure is None:
-                self._hold_cleanup_failure = error
+                # Keep shutdown fail-closed without retaining the failed release frame.
+                self._hold_cleanup_failure = (
+                    _copy_ai_error(error) if isinstance(error, AIError) else AIError(
+                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                        safe_details={"phase": "task_release_settled", "reason": "hold_cleanup_failed"},
+                    )
+                )
             raise
         if cancelled:
             raise asyncio.CancelledError
@@ -2672,9 +2678,7 @@ def _copy_ai_error(
         category=error.category,
         retryable=error.retryable,
         operation_id=error.operation_id,
-        safe_details=(
-            dict(error.safe_details) if safe_details is None else safe_details
-        ),
+        safe_details=error.safe_details if safe_details is None else safe_details,
         diagnostics=error.diagnostics,
     )
 

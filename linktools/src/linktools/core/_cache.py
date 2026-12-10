@@ -138,10 +138,11 @@ class CacheStore(object):
 
     # -- row helpers -------------------------------------------------------
 
-    def _live_row(self, conn, namespace: str, key: str) -> "sqlite3.Row | None":
+    def _live_row(self, conn, namespace: str, key: str, *, include_value: bool = True) -> "sqlite3.Row | None":
         """Return the live row for ``(namespace, key)`` on ``conn``, deleting it if expired."""
+        columns = "key, expires_at, value" if include_value else "expires_at"
         row = conn.execute(
-            "SELECT * FROM cache_entries WHERE namespace=? AND key=?",
+            f"SELECT {columns} FROM cache_entries WHERE namespace=? AND key=?",
             (namespace, key),
         ).fetchone()
         if row is None:
@@ -154,9 +155,6 @@ class CacheStore(object):
             )
             return None
         return row
-
-    def _row(self, namespace: str, key: str) -> "sqlite3.Row | None":
-        return self._live_row(self._conn(), namespace, key)
 
     @staticmethod
     def _decode_row(row: "sqlite3.Row", codec: "CacheCodec") -> "Any":
@@ -205,13 +203,13 @@ class CacheStore(object):
 
     def get(self, namespace: str, key: str, codec: "CacheCodec | None" = None, default: "Any" = None) -> "Any":
         codec = codec or self.codec
-        row = self._row(namespace, key)
+        row = self._live_row(self._conn(), namespace, key)
         if row is None:
             return default
         return self._decode_row(row, codec)
 
     def contains(self, namespace: str, key: str) -> bool:
-        return self._row(namespace, key) is not None
+        return self._live_row(self._conn(), namespace, key, include_value=False) is not None
 
     def set(self, namespace: str, key: str, value: "Any", codec: "CacheCodec | None" = None, ttl: "float | None" = None) -> None:
         codec = codec or self.codec
