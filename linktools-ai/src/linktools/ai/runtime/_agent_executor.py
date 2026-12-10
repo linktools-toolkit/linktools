@@ -243,6 +243,7 @@ class _AgentRunScope:
     agent_run_seq: int
     history_producer_generation: int | None = None
     output_retries_used: int = 0
+    resume_pending_response: bool = False
     initial_attachments: tuple[Mapping[str, JsonValue], ...] = ()
     history_id: str | None = None
     memory_tool_names: tuple[str, ...] = ()
@@ -583,6 +584,7 @@ class AgentExecutor:
                 repository_instruction_boundary=repository_instruction_boundary,
                 canonical_step=canonical_step, split_step=split_step, tool_operations=tool_operations,
                 deferred_tool_results=deferred_tool_results,
+                resume_pending_response=continuation is not None and deferred_tool_results is None,
                 previous_turn_interrupted=previous_turn_interrupted,
                 capture_compacted_context=capture_compacted_context,
                 before_first_model_dispatch=before_first_model_dispatch,
@@ -1787,7 +1789,9 @@ async def _materialize_agent(
     if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
            for capability in platform for leaf in runtime_feature_leaves(capability)):
         # Resumed checkpoints still need dispatch and tool safeguards when disabled.
-        capabilities.append(OutputLimitCorrection(model_output_retry))
+        capabilities.append(OutputLimitCorrection(
+            model_output_retry, resume_pending_response=scope.resume_pending_response,
+        ))
 
     existing_ids: set[str] = set()
 

@@ -33,7 +33,7 @@ except ImportError:
 from ..core import JsonValue, canonical_json_bytes, normalize_json_value
 from ..errors import AIError, ErrorCode
 from ._input import model_input_content as _model_input_content
-from ._referenced_content import ReferencedContent, ReferencedInputOrigin
+from ._referenced_content import ReferencedContent, ReferencedInputOrigin, _ATTACHMENT_COMPANION
 from ._response import project_model_attempts, project_model_response_attempts as _project_model_response_attempts
 from ._attachment import binary_attachment_text, has_binary_attachment_metadata
 from ._user_content_codec import RetiredReferencedContent, decode_user_content_item, encode_user_content_item
@@ -255,15 +255,34 @@ def without_history_system_prompts(
 def project_provider_messages(
     messages: Sequence[ModelMessage],
 ) -> list[ModelMessage]:
-    """Lower Runtime summaries only in the outbound provider view."""
+    """Render Runtime summaries and remove attachment grouping from the provider view."""
     return [
         replace(message, parts=[
-            _system_prompt(part)
-            if isinstance(part, SummaryPromptPart) else part
+            _system_prompt(part) if isinstance(part, SummaryPromptPart)
+            else _project_attachment_companions(part)
+            if isinstance(part, (UserPromptPart, ToolReturnPart)) else part
             for part in message.parts
         ]) if isinstance(message, ModelRequest) else message
         for message in messages
     ]
+
+
+def _companion_offset(item: object) -> int:
+    if type(item) is TextContent and isinstance(item.metadata, Mapping):
+        offset = item.metadata.get(_ATTACHMENT_COMPANION)
+        if type(offset) is int and offset > 0:
+            return offset
+    return 0
+
+
+def _project_attachment_companions(
+    part: UserPromptPart | ToolReturnPart,
+) -> UserPromptPart | ToolReturnPart:
+    items = _model_input_content(part)
+    if not any(_companion_offset(item) for item in items):
+        return part
+    content = [item.content if _companion_offset(item) else item for item in items]
+    return replace(part, content=content if isinstance(part, UserPromptPart) or isinstance(part.content, list) else content[0])
 
 
 def _portable_json(value: object) -> JsonValue:
@@ -318,11 +337,18 @@ def project_transient_binary_content(
                 continue
             content = []
             part_changed = False
-            for item in _model_input_content(part):
+            items = _model_input_content(part)
+            for index, item in enumerate(items):
+                offset = _companion_offset(item)
+                if (0 < offset <= index
+                        and isinstance(items[index - offset], (ReferencedContent, RetiredReferencedContent))
+                        and (not isinstance(part, ToolReturnPart) or part.outcome == "success")):
+                    part_changed = True
+                    continue
                 if isinstance(item, ReferencedContent):
                     descriptor = encode_user_content_item(item)
                     canonical = decode_user_content_item(descriptor)
-                    content.append(RetiredReferencedContent(canonical, canonical.content))
+                    content.append(RetiredReferencedContent(canonical, canonical.retirement_summary or canonical.content))
                     part_changed = True
                 elif isinstance(item, BinaryContent):
                     if not has_binary_attachment_metadata(item, message):

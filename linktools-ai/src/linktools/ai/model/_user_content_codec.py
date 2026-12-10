@@ -61,6 +61,7 @@ def encode_user_content_item(item: UserContent) -> JsonValue:
                     "media_type": item.media_type,
                     **({"origin": item.origin.to_payload()} if item.origin is not None else {}),
                     **({"identifier": item.identifier} if item.identifier is not None else {}),
+                    **({"retirement_summary": item.retirement_summary} if item.retirement_summary is not None else {}),
                     **({"representation": item.representation} if item.representation != "binary" else {}),
                     **({"source_parameters": dict(item.source_parameters)} if item.source_parameters else {})}
         if isinstance(item, StructuredContent):
@@ -125,7 +126,7 @@ def decode_user_content_item(value: object) -> UserContent:
         from ..spec import CapabilityRef
         source = value.get("source")
         required = {"kind", "ref", "media_type", "source"}
-        if (not required.issubset(value) or set(value) - required - {"representation", "source_parameters", "identifier", "origin"}
+        if (not required.issubset(value) or set(value) - required - {"representation", "source_parameters", "identifier", "origin", "retirement_summary"}
             or not isinstance(value.get("source_parameters", {}), Mapping)
             or not isinstance(source, Mapping) or set(source) != {"kind", "id", "revision"}):
             raise ValueError("referenced content is invalid")
@@ -135,6 +136,7 @@ def decode_user_content_item(value: object) -> UserContent:
                                  representation=value.get("representation", "binary"),
                                  source_parameters=value.get("source_parameters", {}),
                                  identifier=_optional_string(value.get("identifier")),
+                                 retirement_summary=_optional_string(value.get("retirement_summary")),
                                  source=CapabilityRef(source["kind"], source["id"], source["revision"]))
     if kind == "text":
         text = value.get("text")

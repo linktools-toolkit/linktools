@@ -307,6 +307,7 @@ async def compose_platform_capabilities(
             limits=limits,
             policy=compaction_policy,
             journal=model_journal,
+            execution_id=execution_id,
             request_recorder=model_request_recorder,
             projection_sink=persistence.remember_context_projection,
             budget=budget,
