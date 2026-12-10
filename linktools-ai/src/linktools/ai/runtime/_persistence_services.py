@@ -144,7 +144,7 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
                 safe_details={"phase": "tool_timing", "reason": "duplicate_tool_start"},
             )
         self._tool_started_ns[call.tool_call_id] = monotonic_ns()
-        await self._capture.recorder.record_tool_start(call, ctx.run_step)
+        await self._capture.recorder.record_tool_start(call, ctx.run_step, source_messages=ctx.messages)
         return args
 
     async def after_tool_execute(

@@ -100,13 +100,14 @@ def _model(role, fn):
      (False, False, False, False, False, False, True, False, False),
      (False, False, False, False, False, False, False, True, False),
      (False, True, True, False, False, False, True, True, False),
+     (False, True, True, False, False, False, False, "typed-success", False),
      (False, True, True, False, False, False, False, 'model-request-limit', False),
      (False, True, True, False, False, False, False, 'duplicate-dispatch', False),
      (False, True, True, False, False, False, False, 'format-exhausted', False),
      (False, True, True, False, False, False, False, False, True)),
     ids=("success", "cancel", "cancel-wrapped", "cli-default-trace", "recover-without-trace",
          "ordinary-unknown", "ordinary-unknown-bare-stop", "delegate-unknown-bare-stop", "inherit",
-         "child-failure", "child-failure-replay",
+         "child-failure", "child-failure-replay", "typed-success-recovery",
          "model-request-limit-replay", "duplicate-dispatch-replay",
          "format-exhausted-replay", "files-disabled-replay"),
 )
@@ -117,6 +118,10 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
 
+    typed = child_failure == "typed-success"
+    if typed:
+        child_failure = False
+    delegate_name = "delegate_task__reviewer" if typed else "delegate_task"
     format_exhausted = child_failure == "format-exhausted"
 
     if wrapped_cancel:
@@ -182,7 +187,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     async def child(messages, info):
         calls.append("child model")
         prompts = [part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart)]
-        assert prompts == [_CHILD_TASK]
+        assert prompts == ([(_CHILD_TASK, 'Subagent input (JSON):\n{"entry":"A"}')] if typed else [_CHILD_TASK])
         results = [part for part in messages[-1].parts if isinstance(part, ToolReturnPart)]
         if format_exhausted and any(
             isinstance(part, ToolReturnPart) and part.tool_call_id == "lookup-A"
@@ -239,6 +244,13 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 assert {"delivery", "delivery_status", "business_status"}.isdisjoint(result.content)
                 returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
+        if typed:
+            tool = next(tool for tool in info.function_tools if tool.name == delegate_name)
+            assert set(tool.parameters_json_schema["required"]) == {"task", "entry"}
+            assert "id" not in tool.parameters_json_schema["properties"]
+            return ModelResponse(parts=[ToolCallPart(
+                delegate_name, {"task": _CHILD_TASK, "entry": "A"}, tool_call_id=_DELEGATE_CALL,
+            )])
         tool = next(tool for tool in info.function_tools if tool.name == "delegate_task")
         schema = tool.parameters_json_schema
         assert set(schema["required"]) == {"task"}
@@ -277,6 +289,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                    allow_tools=("ordinary_effect",) if ordinary else ("lookup",) if inherit else (),
                    allow_skills=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
     features.agent("reviewer", model="child", allow_subagents=(), allow_tools=("lookup",), allow_skills=(),
+                   input_schema={
+                       "type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"],
+                   } if typed else None,
                    usage_limits=AgentUsageLimits(model_requests=1) if child_failure == "model-request-limit" else None,
                    tool_retries=1 if format_exhausted else None,
                    output_retries=1 if format_exhausted else None,

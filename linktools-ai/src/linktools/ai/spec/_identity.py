@@ -159,6 +159,9 @@ def binding_digest_payload(
             "schema": canonicalize_json_schema(output_schema),
         },
     }
+    input_schema = agent_spec.get("input_schema")
+    if input_schema is not None:
+        result["input_schema"] = canonicalize_json_schema(_mapping(input_schema))
     if "record" in agent_spec:
         from ._codec import _decode_agent_record, _encode_agent_record
 

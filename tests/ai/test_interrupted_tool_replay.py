@@ -229,7 +229,7 @@ async def test_only_typed_unknown_effect_errors_are_unfinished_attempts(error: E
     trace = TraceService(capability)
     call = ToolCallPart("echo", {}, tool_call_id="call")
     definition = ToolDefinition(name="echo")
-    context = SimpleNamespace(run_step=1)
+    context = SimpleNamespace(run_step=1, messages=[])
     await trace.before_tool_execute(context, call=call, tool_def=definition, args={})
     with pytest.raises(type(error)):
         await trace.on_tool_execute_error(

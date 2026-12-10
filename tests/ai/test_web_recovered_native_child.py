@@ -28,13 +28,14 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("outcome", "inherit"), (
-    ("recovered", False), ("unknown-start-no-dispatch", False), ("unknown-settlement-no-handoff", False),
-    ("reservation-missing", False), ("recovered", True), ("recovered-failure", False),
-    ("recovered-failure", True), ("recovered-terminal", False),
+@pytest.mark.parametrize(("outcome", "inherit", "typed"), (
+    ("recovered", False, False), ("unknown-start-no-dispatch", False, False), ("unknown-settlement-no-handoff", False, False),
+    ("reservation-missing", False, False), ("recovered", True, False), ("recovered-failure", False, False),
+    ("recovered-failure", True, False), ("recovered-terminal", False, False),
+    ("recovered", False, True), ("recovered-failure", False, True),
 ))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool, typed: bool,
 ) -> None:
     pytest.importorskip("starlette")
     from linktools.ai.web import create_app
@@ -57,6 +58,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     calls: list[str] = []
     returned_children: list[str] = []
     invocation = "original-delegate"
+    tool_name = "delegate_task__child" if typed else "delegate_task"
 
     async def parent(messages, info):
         results = [part for message in messages for part in message.parts
@@ -83,9 +85,11 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         calls.append("parent dispatch")
         root_rule.write_text("CHANGED-PARENT-RULE", encoding="utf-8")
         args = {"task": "Read the retained file", "files": [attachment.relative_to(project).as_posix()]}
-        if not inherit:
+        if typed:
+            args["entry"] = "A"
+        elif not inherit:
             args["id"] = "child"
-        return ModelResponse(parts=[ToolCallPart("delegate_task", args, tool_call_id=invocation)])
+        return ModelResponse(parts=[ToolCallPart(tool_name, args, tool_call_id=invocation)])
 
     async def child(messages, info):
         calls.append("child dispatch")
@@ -94,6 +98,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         assert "CHANGED-PARENT-RULE" not in instructions and "CHANGED-CHILD-RULE" not in instructions
         [prompt] = [part for message in messages for part in message.parts if isinstance(part, UserPromptPart)]
         assert [item.data for item in prompt.content if isinstance(item, BinaryContent)] == [original_bytes]
+        if typed:
+            assert 'Subagent input (JSON):\n{"entry":"A"}' in prompt.content
         if child_fails:
             raise AIError(
                 ErrorCode.TOOL_EXECUTION_FAILED,
@@ -123,7 +129,11 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     features.capability(SessionCapability(checkpoints=True))
     features.capability(FileSystemCapability(workspace))
     features.agent("default", model="parent", allow_subagents=("child",), allow_tools=(), allow_skills=())
-    features.agent("child", model="child", allow_subagents=(), allow_tools=(), allow_skills=())
+    features.agent(
+        "child", model="child", allow_subagents=(), allow_tools=(), allow_skills=(),
+        input_schema={"type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"]}
+        if typed else None,
+    )
     storage = PersistenceStorage.from_root(tmp_path / "runtime")
 
     @asynccontextmanager
@@ -268,6 +278,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         assert receipt.resource_id == same_child.execution_id == reserved.execution_id
         assert receipt.request_digest == initial.request_digest
         assert row["generation"] == 2
+        assert settled.tool_name == tool_name
         assert await state.execution.executions.get(turn_id, tenant_id=tenant_id) is None
 
         if unknown_start:

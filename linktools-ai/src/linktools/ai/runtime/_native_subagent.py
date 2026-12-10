@@ -31,6 +31,7 @@ class NativeSubagentAdmission:
     decision: ToolOperationDecision
     invocation_id: str
     principal: Principal
+    tool_name: str
     original: ToolOperationRecord | None = None
     instructions: RepositoryInstructions | None = None
 
@@ -53,7 +54,7 @@ class NativeSubagentAdmission:
         self.require_child(reservation.execution, self.principal, reservation.parent_producer_generation)
         return await repository.reserve_native_subagent(
             reservation, turns=self.turns, key=self.key, tools=self.tools, operation_id=self.decision.operation_id,
-            owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id,
+            owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id, tool_name=self.tool_name,
             principal=self.principal, authority=authority,
         )
 
@@ -61,12 +62,12 @@ class NativeSubagentAdmission:
         if self.original is not None:
             return await commands.commit_recovered_native_subagent_start(
                 self.turns, self.key, generation=self.generation, principal=self.principal,
-                original=self.original, claim=claim,
+                original=self.original, claim=claim, tool_name=self.tool_name,
             )
         return await commands.commit_native_subagent_start(
             claim, turns=self.turns, key=self.key, generation=self.generation, tools=self.tools,
             operation_id=self.decision.operation_id, owner=self.decision.owner, fence=self.decision.fence,
-            invocation_id=self.invocation_id, principal=self.principal,
+            invocation_id=self.invocation_id, tool_name=self.tool_name, principal=self.principal,
         )
 
 
@@ -85,6 +86,6 @@ class NativeSubagentAdmission:
             )
         return await self.turns.with_claimed_subagent_parent(
             self.key, generation=self.generation, tools=self.tools, operation_id=self.decision.operation_id,
-            owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id,
+            owner=self.decision.owner, fence=self.decision.fence, invocation_id=self.invocation_id, tool_name=self.tool_name,
             child_store=child_store, principal=self.principal, write=write,
         )

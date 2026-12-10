@@ -20,11 +20,12 @@ from ..core import (
     ExecutionStatus,
     JsonValue,
     Principal,
+    canonical_json_bytes,
     canonical_sha256,
 )
 from ..errors import AIError, ErrorCode
 from ..inputs import stored_user_input_view
-from ..model import normalize_input_files
+from ..model import UserPromptInput, normalize_input_files
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.turns import SessionTurnKey, SqlSessionTurns
 from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
@@ -48,6 +49,25 @@ def _copy_background_failure(failure: AIError) -> AIError:
         safe_details=failure.safe_details,
         diagnostics=failure.diagnostics,
     )
+
+
+def _delegation_prompt(task: str, input: Mapping[str, JsonValue] | None) -> str | tuple[str, str]:
+    if input is None:
+        return task
+    return task, "Subagent input (JSON):\n" + canonical_json_bytes(dict(input)).decode("utf-8")
+
+
+def _typed_child_bindings(binding: AgentBindingContract) -> dict[str, AgentBindingContract]:
+    return {
+        SubagentCapability.dedicated_tool_name(child.agent_spec.id): child
+        for child in binding.subagent_bindings
+        if child.agent_spec.input_schema is not None
+    }
+
+
+def _delegation_tool_names(binding: AgentBindingContract) -> frozenset[str]:
+    # The established receipt still recognizes generic calls admitted before a restart.
+    return frozenset(("delegate_task", *_typed_child_bindings(binding)))
 
 
 def _inherited_child_contract(parent: AgentBindingContract) -> AgentBindingContract:
@@ -156,6 +176,7 @@ class SubagentDispatcher:
             *,
             files: tuple[str, ...],
             invocation_id: str,
+            input: Mapping[str, JsonValue] | None = None,
         ) -> "dict[str, JsonValue]":
             inherited = bool(allowed) and ref.id == contract.agent_spec.id
             if not inherited and allowed.get(ref.id) != ref:
@@ -170,7 +191,7 @@ class SubagentDispatcher:
                 frozen_binding=frozen_children.get(ref.id),
                 resolved_binding=_inherited_child_binding(binding) if inherited else None,
                 mode=mode,
-                user_prompt=task,
+                user_prompt=_delegation_prompt(task, input),
                 files=files,
                 invocation_id=invocation_id,
             )
@@ -183,24 +204,34 @@ class SubagentDispatcher:
         reserved: NativeSubagentAdmission | None = None,
     ) -> tuple[ExecutionRecord, dict[str, JsonValue] | ToolCallFailed]:
         """Project a previously established terminal child into its original tool result."""
-        # Only stored calls can predate the model-facing id field.
-        agent_id = args.get("id", args.get("subagent_id"))
         task = args.get("task")
-        if (agent_id is not None and not isinstance(agent_id, str)) or not isinstance(task, str):
+        if not isinstance(task, str):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "subagent_recovery", "reason": "saved_agent_or_task_not_text"},
+                safe_details={"phase": "subagent_recovery", "reason": "saved_task_not_text"},
             )
-        if agent_id is None and binding.subagents:
-            frozen = _inherited_child_contract(binding)
-            agent_id = frozen.agent_spec.id
+        if original.tool_name == "delegate_task":
+            # Only stored calls can predate the model-facing id field.
+            agent_id = args.get("id", args.get("subagent_id"))
+            if agent_id is not None and not isinstance(agent_id, str):
+                raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR)
+            frozen = (_inherited_child_contract(binding) if agent_id is None and binding.subagents
+                      else binding.subagent_binding_map.get(agent_id) if agent_id is not None else None)
+            input = None
+            if frozen is not None and frozen.agent_spec.input_schema is not None:
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         else:
-            frozen = binding.subagent_binding_map.get(agent_id) if agent_id is not None else None
+            frozen = _typed_child_bindings(binding).get(original.tool_name)
+            input = {name: value for name, value in args.items() if name not in {"task", "files"}}
         if frozen is None:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "subagent_recovery", "reason": "frozen_child_binding_missing"},
             )
+        agent_id = frozen.agent_spec.id
+        prompt = _delegation_prompt(task.strip(), input)
+        prompt_view = ({"kind": "text", "text": prompt} if isinstance(prompt, str)
+                       else {"kind": "items", "items": [{"kind": "text", "text": item} for item in prompt]})
         files = normalize_input_files(args.get("files", ()))
         invocation_id = original.tool_call_id
         child = await self._execution._load_native_child(
@@ -214,7 +245,7 @@ class SubagentDispatcher:
                 or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
                 or child.binding_digest != frozen.binding_digest
                 or child.mode != ("plan" if mode == "plan" else "run")
-                or view.get("prompt") != {"kind": "text", "text": task.strip()}
+                or view.get("prompt") != prompt_view
                 or not isinstance(captured_files, list)
                 or any(not isinstance(item, Mapping) for item in captured_files)
                 or tuple(item.get("path") for item in captured_files) != files):
@@ -242,15 +273,18 @@ class SubagentDispatcher:
         frozen = contract.subagent_binding_map
 
         async def invoke(decision, call, args, context):
-            if (call.tool_name != "delegate_task" or call.tool_call_id != context.tool_call_id
+            if (call.tool_name not in capability.delegation_tool_names or call.tool_call_id != context.tool_call_id
                     or context.deps.execution_id != key.turn_id or context.deps.principal != principal):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             proof = NativeSubagentAdmission(
                 turns, key, generation, tools, decision, call.tool_call_id, principal,
-                instructions=instructions(),
+                tool_name=call.tool_name, instructions=instructions(),
             )
 
-            async def launch(ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str):
+            async def launch(
+                ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str,
+                input: Mapping[str, JsonValue] | None = None,
+            ) -> dict[str, JsonValue]:
                 inherited = bool(contract.subagents) and ref.id == contract.agent_spec.id
                 child_binding = frozen.get(ref.id)
                 if not inherited and child_binding is None:
@@ -263,12 +297,12 @@ class SubagentDispatcher:
                     root_execution_id=key.turn_id, memory_scope=context.deps.memory_scope,
                     principal=principal, ref=ref, frozen_binding=child_binding,
                     resolved_binding=_inherited_child_binding(binding) if inherited else None,
-                    mode=mode, user_prompt=task, files=files, invocation_id=invocation_id,
+                    mode=mode, user_prompt=_delegation_prompt(task, input), files=files, invocation_id=invocation_id,
                     _native_parent=proof,
                 )
 
-            return await capability.invoke_delegate_tool(
-                args.get("id"), args["task"], files=args.get("files"),
+            return await capability.invoke_named_tool(
+                call.tool_name, args,
                 invocation_id=call.tool_call_id, delegate=launch,
             )
 
@@ -286,7 +320,7 @@ class SubagentDispatcher:
         frozen_binding: "AgentBindingContract | None" = None,
         resolved_binding: AgentBinding | None = None,
         mode: ExecutionMode,
-        user_prompt: str,
+        user_prompt: UserPromptInput,
         files: Sequence[str] = (),
         invocation_id: str,
         _native_parent: NativeSubagentAdmission | None = None,
@@ -354,7 +388,7 @@ class SubagentDispatcher:
         frozen_binding: "AgentBindingContract | None",
         resolved_binding: AgentBinding | None,
         child_mode: ExecutionMode,
-        user_prompt: str,
+        user_prompt: UserPromptInput,
         files: tuple[str, ...],
         idempotency_key: str,
         invocation_id: str,

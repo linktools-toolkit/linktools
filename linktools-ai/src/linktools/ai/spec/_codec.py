@@ -60,6 +60,8 @@ class AgentSpecCodec:
             "output_retries": value.output_retries,
             "output_schema": None if value.output_schema is None else dict(value.output_schema),
         }
+        if value.input_schema is not None:
+            payload["input_schema"] = dict(value.input_schema)
         if value.preload_skills:
             payload["preload_skills"] = list(value.preload_skills)
         if value.record:
@@ -146,6 +148,7 @@ class AgentSpecCodec:
                 tool_retries=tool_retries,
                 output_retries=output_retries,
                 output_schema=raw.get("output_schema"),
+                input_schema=raw.get("input_schema"),
                 record=record,
                 description=description,
                 metadata=metadata,

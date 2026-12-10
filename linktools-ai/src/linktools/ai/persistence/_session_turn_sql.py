@@ -2089,7 +2089,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
 
     async def with_claimed_subagent_parent(
         self, key: SessionTurnKey, *, generation: int, tools: ToolRepositoryImpl,
-        operation_id: str, owner: str, fence: int, invocation_id: str,
+        operation_id: str, owner: str, fence: int, invocation_id: str, tool_name: str,
         child_store: StateStore, principal: Principal,
         write: Callable[[StateTransaction], Awaitable[_Receipt]],
     ) -> _Receipt:
@@ -2119,7 +2119,7 @@ class SqlSessionTurns(SqlSessionTurnReader):
             if (receipt is None or receipt.status is not ToolOperationStatus.CLAIMED
                     or (receipt.execution_id, receipt.agent_run_id, receipt.producer_generation,
                         receipt.tool_name, receipt.tool_call_id, receipt.owner, receipt.fence)
-                    != (key.turn_id, key.turn_id, generation, "delegate_task", invocation_id, owner, fence)):
+                    != (key.turn_id, key.turn_id, generation, tool_name, invocation_id, owner, fence)):
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
             return await write(group_transaction.transaction(child_store))
 

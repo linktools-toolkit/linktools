@@ -87,6 +87,7 @@ from ._tool_response_fixture import _load_tool_response_fixture
 from ._feature_policy import _runtime_feature_policy
 from ..inputs import (
     ExecutionInputMaterializer,
+    UserPromptInput,
     decode_user_content_payload,
     encode_user_content,
     input_intent,
@@ -1107,7 +1108,7 @@ class DefaultExecutionService(TaskExecutionService):
         self,
         *,
         agent_id: str,
-        user_prompt: str,
+        user_prompt: UserPromptInput,
         files: tuple[str, ...] = (),
         principal: Principal,
         idempotency_key: str,

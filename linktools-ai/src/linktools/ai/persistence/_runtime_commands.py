@@ -2863,7 +2863,7 @@ class StateCommands:
 
     async def commit_native_subagent_start(
         self, claim: ExecutionStartClaim, *, turns: "SqlSessionTurns", key: "SessionTurnKey", generation: int,
-        tools: ToolRepositoryImpl, operation_id: str, owner: str, fence: int, invocation_id: str,
+        tools: ToolRepositoryImpl, operation_id: str, owner: str, fence: int, invocation_id: str, tool_name: str,
         principal: Principal,
     ) -> ExecutionRecord:
         """Fence the child start CAS with the same native owner that reserved it."""
@@ -2885,12 +2885,12 @@ class StateCommands:
 
         return await turns.with_claimed_subagent_parent(
             key, generation=generation, tools=tools, operation_id=operation_id, owner=owner, fence=fence,
-            invocation_id=invocation_id, child_store=repository.state_store, principal=principal, write=start,
+            invocation_id=invocation_id, tool_name=tool_name, child_store=repository.state_store, principal=principal, write=start,
         )
 
     async def commit_recovered_native_subagent_start(
         self, turns: "SqlSessionTurns", key: "SessionTurnKey", *, generation: int, principal: Principal,
-        original: ToolOperationRecord, claim: ExecutionStartClaim,
+        original: ToolOperationRecord, claim: ExecutionStartClaim, tool_name: str,
     ) -> ExecutionRecord:
         """First-start an existing child only under its successor's retained exact claim."""
         tools = self._tools
@@ -2902,7 +2902,7 @@ class StateCommands:
                 safe_details={"phase": "runtime_state_commands", "reason": "tool_or_execution_repository_or_transcript_store_missing"},
             )
         if (principal.tenant_id != self._tenant_id or original.execution_id != key.turn_id
-                or original.agent_run_id != key.turn_id or original.tool_name != "delegate_task"
+                or original.agent_run_id != key.turn_id or original.tool_name != tool_name
                 or original.replay_safe or original.owner is None or original.fence < 1
                 or original.status not in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}
                 or original.producer_generation is None or original.producer_generation >= generation
@@ -2931,7 +2931,7 @@ class StateCommands:
     async def settle_native_subagent_result(
         self, turns: "SqlSessionTurns", key: "SessionTurnKey", *, generation: int, principal: Principal,
         original: ToolOperationRecord, child: ExecutionRecord, result_payload: StoredPayload | None,
-        error_code: str | None, error_payload: StoredPayload | None,
+        error_code: str | None, error_payload: StoredPayload | None, tool_name: str,
     ) -> ToolOperationRecord:
         """Settle the original native tool receipt from exact durable child evidence."""
         tools = self._tools
@@ -2940,7 +2940,7 @@ class StateCommands:
         if tools is None or store is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         if (principal.tenant_id != self._tenant_id or original.execution_id != key.turn_id
-                or original.agent_run_id != key.turn_id or original.tool_name != "delegate_task"
+                or original.agent_run_id != key.turn_id or original.tool_name != tool_name
                 or original.status not in {ToolOperationStatus.CLAIMED, ToolOperationStatus.EFFECT_UNKNOWN}
                 or original.owner is None or original.producer_generation is None
                 or original.producer_generation >= generation):
