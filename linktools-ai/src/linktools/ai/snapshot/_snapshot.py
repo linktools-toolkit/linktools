@@ -170,7 +170,7 @@ class Snapshot:
                 raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
             digest = _digest_bytes(payload)
             key = f"v1/runtime-snapshot/{digest}"
-            await _put_object(object_store, key, payload)
+            await _put_object(object_store, key, payload, digest=digest)
             _logger.info(
                 "runtime snapshot published: namespace=%s tenant=%s digest=%s",
                 resolved_namespace,
@@ -1348,8 +1348,7 @@ async def _one_chunk(value: bytes):
     yield value
 
 
-async def _put_object(object_store: ObjectStore, key: str, value: bytes) -> None:
-    digest = _digest_bytes(value)
+async def _put_object(object_store: ObjectStore, key: str, value: bytes, *, digest: str) -> None:
     current = await object_store.stat(key)
     if current is not None:
         if current.digest != digest or current.size != len(value):
