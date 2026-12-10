@@ -20,7 +20,9 @@ from pydantic_ai.messages import (
 )
 
 from ..execution import tool_operation_references
-from ..model.messages import DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary
+from ..capability import TOOL_MCP_SELECTOR_METADATA_KEY
+from ..spec import mcp_model_tool_identity
+from ..model.messages import MCP_CALL_SELECTORS_METADATA_KEY, DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary
 
 from ..core import (
     CursorSigner,
@@ -1635,6 +1637,7 @@ class StepExecutionHistoryReader:
             int | None,
             str | None,
             dict[str, JsonValue] | None,
+            dict[str, str] | None,
         ],
     ]:
         values: dict[str, list[object | None]] = {}
@@ -1670,9 +1673,13 @@ class StepExecutionHistoryReader:
             if (event.event_type == "TOOL_CALL_FAILED"
                     and event.metadata.get(TOOL_ERROR_CODE_METADATA_KEY) == ErrorCode.TOOL_EFFECT_UNKNOWN.value):
                 continue
-            value = values.setdefault(call_id, [None, None, None, "STARTED", None, None, None])
+            value = values.setdefault(call_id, [None, None, None, "STARTED", None, None, None, None])
             if event_request_seq is not None:
                 value[4] = event_request_seq
+            if (selector := mcp_model_tool_identity(
+                event.tool_name, event.metadata.get(TOOL_MCP_SELECTOR_METADATA_KEY),
+            )) is not None:
+                value[7] = selector
             if event.event_type == "TOOL_CALL_STARTED":
                 if value[0] is not None:
                     raise AIError(
@@ -1704,6 +1711,7 @@ class StepExecutionHistoryReader:
                 cast("int | None", value[4]),
                 cast("str | None", value[5]),
                 cast("dict[str, JsonValue] | None", value[6]),
+                cast("dict[str, str] | None", value[7]),
             )
             for call_id, value in values.items()
         }
@@ -1961,6 +1969,11 @@ class StepExecutionHistoryReader:
                         status = source.record.status.value
                     if value.interrupted_tool_placeholder:
                         status = "INTERRUPTED"
+                    mcp_selector = metadata[7] if metadata is not None else None
+                    if mcp_selector is None and value.item_kind == "tool_call" and isinstance(message, ModelResponse):
+                        claims = (message.metadata or {}).get(MCP_CALL_SELECTORS_METADATA_KEY)
+                        selector = claims.get(value.tool_call_id) if isinstance(claims, Mapping) else None
+                        mcp_selector = mcp_model_tool_identity(value.tool_name, selector)
                     selected.append(_HistoryOccurrence(
                         ExecutionHistoryItem(
                             execution_id=source.record.execution_id,
@@ -1979,6 +1992,7 @@ class StepExecutionHistoryReader:
                             duration_ns=None if metadata is None else metadata[2],
                             status=status,
                             skill_read=value.skill_read,
+                            mcp_selector=mcp_selector,
                             tool_delivery=(metadata[5] if metadata is not None
                                            and status == "SUCCEEDED" and value.item_kind == "tool_result" else None),
                             delegate_result=(metadata[6] if metadata is not None
@@ -2590,6 +2604,10 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
         "depth": depth,
         "occurred_at": _event_timestamp(event).isoformat(),
     }
+    if event.event_type.startswith("TOOL_CALL_") and (selector := mcp_model_tool_identity(
+        event.tool_name, event.metadata.get(TOOL_MCP_SELECTOR_METADATA_KEY),
+    )) is not None:
+        payload["mcp_selector"] = selector
     if event.event_type == "TOOL_CALL_SUCCEEDED" and (delivery := event.metadata.get(TOOL_DELIVERY_METADATA_KEY)) is not None:
         payload["tool_delivery"] = delivery
     if (event.event_type in {"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"} and event.tool_name == "delegate_task"

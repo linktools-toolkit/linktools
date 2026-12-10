@@ -31,13 +31,13 @@ from ..capability import (
 )
 from ..capability.mcp import MCPToolset
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
-from ..core import JsonValue, PromptLimits, ToolEffects, canonical_sha256
+from ..core import JsonValue, PromptLimits, ToolEffects
 from ..model import ReferencedContent
 from ..errors import AIError, ErrorCode
 from ..spec import (
     MCPServerSpec,
     CapabilityRef,
-    mcp_server_name_token,
+    mcp_model_tool_name as _model_tool_name,
     mcp_tool_selector,
     parse_mcp_tool_selector,
 )
@@ -603,21 +603,6 @@ def _selector_policy(
             for server_id, tools in required.items()
         },
     )
-
-
-def _model_tool_name(server_id: str, tool_name: str) -> str:
-    mcp_tool_selector(server_id, tool_name)
-    server_token = mcp_server_name_token(server_id)
-    tool_token = canonical_sha256(
-        {
-            "version": 1,
-            "kind": "mcp-tool-name",
-            "server_id": server_id,
-            "tool_name": tool_name,
-        }
-    )[:24]
-    return f"mcp__{server_token}__{tool_token}"
-
 
 def _mcp_execution_policy(
     server: MCPServerSpec,

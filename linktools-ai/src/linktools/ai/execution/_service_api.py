@@ -220,6 +220,7 @@ class ExecutionHistoryItem:
     skill_read: SkillReadReceipt | None = None
     tool_delivery: str | None = None
     delegate_result: dict[str, JsonValue] | None = None
+    mcp_selector: dict[str, str] | None = None
 
     def __post_init__(self) -> None:
         if self.skill_read is not None and (self.item_kind != "tool_result" or not isinstance(self.skill_read, SkillReadReceipt)):
