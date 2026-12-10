@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TypeVar
 
-from pydantic_ai.capabilities import AbstractCapability, AgentInstructions
+from pydantic_ai.capabilities import AbstractCapability, AgentInstructions, CapabilityOrdering
 from pydantic_ai.messages import InstructionPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext
@@ -22,6 +22,7 @@ _DepsT = TypeVar("_DepsT")
 _AppT = TypeVar("_AppT")
 _ServiceT = TypeVar("_ServiceT")
 _STANDALONE_TOOL_USAGE = "linktools-tool-usage-standalone"
+_SHARED_TOOL_USAGE = "linktools-tool-usage"
 
 
 class BaseCapability(AbstractCapability[_DepsT]):
@@ -60,10 +61,15 @@ class ToolPromptCapability(AbstractCapability[_DepsT]):
     """Send one shared tool guide instead of each capability's standalone guide."""
 
     def __init__(self, prompt: ToolPrompt) -> None:
-        self._instructions = prompt.render()
+        text = prompt.render()
+        self._instructions = InstructionPart(content=text, name=_SHARED_TOOL_USAGE) if text is not None else None
 
     def get_instructions(self) -> AgentInstructions[_DepsT]:
         return self._instructions
+
+    def get_ordering(self) -> CapabilityOrdering:
+        # A request may remove ordinary tools during preparation (e.g. output correction).
+        return CapabilityOrdering(position="innermost")
 
     async def before_model_request(
         self, ctx: RunContext[_DepsT], request_context: ModelRequestContext,
@@ -72,7 +78,10 @@ class ToolPromptCapability(AbstractCapability[_DepsT]):
         parts = parameters.instruction_parts
         if parts is None:
             return request_context
-        visible = [part for part in parts if part.name != _STANDALONE_TOOL_USAGE]
+        hidden = {_STANDALONE_TOOL_USAGE}
+        if not parameters.function_tools:
+            hidden.add(_SHARED_TOOL_USAGE)
+        visible = [part for part in parts if part.name not in hidden]
         if len(visible) == len(parts):
             return request_context
         return replace(request_context, model_request_parameters=replace(parameters, instruction_parts=visible))
