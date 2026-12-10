@@ -150,3 +150,52 @@ def test_tool_prompt_can_be_shared_without_runtime() -> None:
     assert "- `guide`" in rendered and "- `reviewer`: Review evidence." in rendered
     assert "unloaded text" not in rendered
     assert rendered == prompt.render()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("generic", "dedicated", "inherit_default"),
+    ((True, True, False), (False, True, False), (True, False, False), (False, False, True)),
+    ids=("mixed", "dedicated-only", "generic-only", "inherited-default-only"),
+)
+async def test_subagent_guidance_matches_available_delegation_routes(
+    generic: bool, dedicated: bool, inherit_default: bool,
+) -> None:
+    async def delegate(
+        ref: SubagentRef, task: str, *, files: tuple[str, ...], invocation_id: str,
+    ) -> dict[str, JsonValue]:
+        raise AssertionError("Reading instructions must not delegate a task")
+
+    plain = SubagentRef("agent", "reviewer")
+    typed = SubagentRef("agent", "summarizer")
+    capability = SubagentCapability().for_runtime(
+        (*((plain,) if generic else ()), *((typed,) if dedicated else ())),
+        delegate,
+        descriptions={
+            **({plain.id: "Review the proposed changes."} if generic else {}),
+            **({typed.id: "Summarize the selected document."} if dedicated else {}),
+        },
+        default_ref=plain if inherit_default else None,
+        wrap_toolset=None,
+        input_schemas={typed.id: {"type": "object", "properties": {}}} if dedicated else None,
+    )
+    instructions = capability.get_instructions()
+    assert instructions is not None
+    guide = instructions.content
+
+    assert ("- `delegate_task`:" in guide) is (generic or inherit_default)
+    assert ("Pass one of these exact IDs as `id`:" in guide) is generic
+    assert ("- `reviewer`: Review the proposed changes." in guide) is generic
+    assert ("Omit `id`" in guide) is inherit_default
+    assert ("- `delegate_task__summarizer`: Call directly:" in guide) is dedicated
+    assert ("Call the returned `tool` directly when present." in guide) is dedicated
+    assert guide.count("Summarize the selected document.") == int(dedicated)
+    assert ("- `summarizer`:" in guide) is False
+
+    assert await capability.list_subagents() == [
+        *([{"id": plain.id, "description": "Review the proposed changes."}] if generic else []),
+        *([{
+            "id": typed.id, "description": "Summarize the selected document.",
+            "tool": "delegate_task__summarizer",
+        }] if dedicated else []),
+    ]
