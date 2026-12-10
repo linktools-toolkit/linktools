@@ -32,6 +32,11 @@ async def test_active_projection_refresh_preserves_all_admitted_identities(
         await projection.add("node", project_execution_view(_execution()), 0, subscribe=False)
         first = [row async for row in projection.refresh("execution")]
         assert [row.item.model_request_seq for _, row in first] == [1, 2, 3, 4, 5]
+        class RetainedRows(dict):
+            def items(self):
+                pytest.fail("available replay must not enumerate retained rows")
+
+        projection.rows = RetainedRows(projection.rows)
         statements = []
         def capture(_connection, _cursor, statement, _parameters, _context, _many):
             statements.append(statement)

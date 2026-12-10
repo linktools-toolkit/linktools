@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import TYPE_CHECKING, Protocol, cast
 
 from ..core import PERSISTENCE_NAMESPACE_MAX_BYTES, Page, canonical_sha256, validate_persistence_namespace, validate_resource_id
@@ -159,6 +160,12 @@ def build_metrics_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaDa
     return target
 
 
+@lru_cache(maxsize=1)
+def _metric_store_metadata() -> "MetaData":
+    """Reuse private descriptors without sharing the provisioner's mutable metadata."""
+    return build_metrics_sql_metadata()
+
+
 class SqlMetricStore:
     def __init__(
         self,
@@ -168,7 +175,7 @@ class SqlMetricStore:
     ) -> None:
         if not isinstance(validate_schema, bool):
             raise TypeError("validate_schema must be bool")
-        self._metadata = build_metrics_sql_metadata()
+        self._metadata = _metric_store_metadata()
         self._definitions = self._metadata.tables["ai_metric_definitions"]
         self._observations = self._metadata.tables["ai_metric_observations"]
         self._context = create_sql_storage_context(engine)

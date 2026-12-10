@@ -167,3 +167,32 @@ async def test_restoring_attachment_manifest_only_decodes_each_binary_body_once(
     manifest["attachments"][0]["ref"]["digest"] = "0" * 64
     with pytest.raises(ValueError, match="reference does not match"):
         restore_attachment_payload(raw, format=manifest["format"], attachments=manifest["attachments"])
+
+
+@pytest.mark.asyncio
+async def test_json_attachment_consumers_restore_detached_verified_source() -> None:
+    from linktools.ai.persistence.objects import ObjectKeyFactory, put_runtime_object
+    from linktools.ai.runtime._external import _decode_json_payload
+    from linktools.ai.runtime._local import LocalExecutionBackend
+    from linktools.ai.storage import InMemoryObjectStore
+
+    source = encode_tool_return_content([
+        BinaryContent(b"\xfb\xff" * 8192, media_type="application/pdf"),
+        StructuredContent({"z": {"δ": 0, "a": [None, False]}, "a": "opaque"}),
+    ])
+    raw = canonical_json_bytes(source)
+    objects = InMemoryObjectStore()
+    keys = ObjectKeyFactory("attachment-json-projection")
+
+    async def write(body):
+        return await put_runtime_object(objects, keys, PersistenceDomain.TRACE, "tenant", body)
+
+    payload = await store_attachment_payload(raw, format="tool-return", write_object=write)
+    assert payload is not None
+    recovered = await _decode_json_payload(objects, payload)
+    assert recovered == source
+    recovered.clear()
+    assert (await _decode_json_payload(objects, payload)) == source
+    backend = object.__new__(LocalExecutionBackend)
+    backend._checkpoint_objects = objects
+    assert await LocalExecutionBackend.read_deferred_payload(backend, payload) == source

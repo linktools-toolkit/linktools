@@ -108,3 +108,36 @@ async def test_path_level_sqlite_provisioning_supports_metrics_convenience(
 
     assert result.points[0].value == 3
     assert result.points[0].sample_count == 1
+
+
+@pytest.mark.asyncio
+async def test_sqlite_metric_stores_keep_database_and_provisioner_state_separate(
+    tmp_path: Path,
+) -> None:
+    from linktools.ai.observe import build_metrics_sql_metadata
+
+    left, right = tmp_path / "left.db", tmp_path / "right.db"
+    await provision_metrics_sqlite(left)
+    await provision_metrics_sqlite(right)
+    first = Metrics.sqlite(left)
+    second = Metrics.sqlite(right)
+    name = "business.schema_isolation"
+    definition = MetricDefinition(
+        name=name, revision=1, observation_kind=name,
+        source=MetricSource.measurement("value"), metric_type=MetricType.COUNTER, unit="1",
+        default_aggregation=MetricAggregation.SUM,
+    )
+    await first.define(definition)
+    await second.define(definition)
+    await first.record(name, 1, observation_id="same")
+    await second.record(name, 2, observation_id="same")
+
+    ddl = build_metrics_sql_metadata()
+    ddl.remove(ddl.tables["ai_metric_observations"])
+    assert "ai_metric_observations" in build_metrics_sql_metadata().tables
+
+    stored_first = await first.get_observation("same")
+    stored_second = await second.get_observation("same")
+    assert stored_first is not None and stored_second is not None
+    assert stored_first.measurements[0].value == 1
+    assert stored_second.measurements[0].value == 2

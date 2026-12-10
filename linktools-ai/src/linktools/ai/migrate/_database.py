@@ -47,7 +47,6 @@ async def provision_database(engine: "AsyncEngine | SqlStorageContext") -> None:
     The same version trusts the deployed schema; use validate_sql explicitly to
     diagnose external edits made without changing the schema version.
     """
-    metadata = build_sql_schema_metadata()
     if isinstance(engine, SqlStorageContext):
         context = engine
         await context.initialize()
@@ -58,6 +57,7 @@ async def provision_database(engine: "AsyncEngine | SqlStorageContext") -> None:
                 version = (await connection.exec_driver_sql("PRAGMA main.user_version")).scalar_one()
                 if version == _SQLITE_SCHEMA_VERSION:
                     return
+                metadata = build_sql_schema_metadata()
                 await connection.run_sync(metadata.create_all)
                 await validate_sql(connection, metadata)
                 await connection.exec_driver_sql(f"PRAGMA main.user_version={_SQLITE_SCHEMA_VERSION}")
@@ -65,6 +65,7 @@ async def provision_database(engine: "AsyncEngine | SqlStorageContext") -> None:
             await context.run_mutation(provision_owned, domain="schema")
             return
         engine = context.engine
+    metadata = build_sql_schema_metadata()
     await provision_sql(engine, metadata)
     _logger.info("complete SQL schema provisioned: tables=%s", len(metadata.tables))
 

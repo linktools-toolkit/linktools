@@ -29,6 +29,8 @@
 import json
 import subprocess
 import time
+from collections import deque
+from threading import Event, Thread
 from typing import TYPE_CHECKING
 
 from ._types import App, Process as ProcessInfo
@@ -93,10 +95,10 @@ class GoIOS(Bridge):
                         yield GoIOSDevice(id, ios=self)
 
     def _exec(self, process: "Process", timeout: "TimeoutType", log_output: bool, ignore_errors: bool) -> str:
-        result = None
+        stdout_parts = []
         for out, err in process.fetch(timeout=timeout):
             if out is not None:
-                result = out if result is None else result + out
+                stdout_parts.append(out)
             for line in (out or "").splitlines() + (err or "").splitlines():
                 data: "dict" = utils.ignore_errors(json.loads, args=(line,), default=None)
                 if log_output:
@@ -126,6 +128,7 @@ class GoIOS(Bridge):
                     f"Timeout when executing command: {utils.list2cmdline(process.args)}"
                 )
 
+        result = stdout_parts[0][:0].join(stdout_parts) if stdout_parts else None
         if isinstance(result, bytes):
             result = result.decode(errors="ignore")
             result = result.strip()
@@ -375,18 +378,22 @@ class GoIOSForward(Stoppable):
         self._local_port = local_port
         self._remote_port = remote_port
         self._process = None
+        self._output_thread: "Thread | None" = None
+        self._output_stop = Event()
 
         def start() -> None:
-            self._process = ios.popen(
-                "forward",
-                local_port,
-                remote_port,
-                text=True,
-                bufsize=1,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
             for i in range(1, 6):
+                self._process = ios.popen(
+                    "forward",
+                    local_port,
+                    remote_port,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
                 timeout = Timeout(i)
                 for out, err in self._process.fetch(timeout=timeout):
                     running = False
@@ -407,29 +414,47 @@ class GoIOSForward(Stoppable):
                     time.sleep(min(max(timeout.remaining, 1), 1))
                     if self._process.poll() is None and not is_port_free(local_port):
                         _logger.debug(f"{self} process is running, continue")
+                        # A forwarded connection can log before it starts proxying.
+                        # Keep consuming both pipes without retaining its output.
+                        process = self._process
+                        output_stop = self._output_stop
+
+                        def drain_output() -> None:
+                            while not output_stop.is_set() and process.poll() is None:
+                                deque(process.fetch(timeout=1), maxlen=0)
+
+                        output_thread = Thread(
+                            target=drain_output,
+                            name="go-ios-forward-output", daemon=True,
+                        )
+                        output_thread.start()
+                        self._output_thread = output_thread
                         return
 
-                _logger.debug(f"Start forward failed, kill {self} process and restart it.")
-                utils.ignore_errors(self._process.recursive_kill)
-                wait_process(self._process, .5)
-                self._process = ios.popen(
-                    "forward",
-                    local_port,
-                    remote_port,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
+                _logger.debug(f"Forward attempt {i} failed for {self}")
+                self._stop_process(timeout=0.5)
 
             raise GoIOSError("Run ios forward failed")
 
         self._stop_on_error(start)
 
     def stop(self) -> None:
+        self._stop_process(timeout=5)
+
+    def _stop_process(self, timeout: float) -> None:
         process, self._process = self._process, None
+        output_thread, self._output_thread = self._output_thread, None
         if process is not None:
+            if output_thread is not None:
+                self._output_stop.set()
             _logger.debug(f"Kill {self} process")
-            utils.ignore_errors(process.recursive_kill)
-            wait_process(process, 5)
+            try:
+                utils.ignore_errors(process.recursive_kill)
+                deadline = Timeout(timeout)
+                if wait_process(process, deadline) is not None and output_thread is not None:
+                    output_thread.join(deadline.remaining)
+            finally:
+                process.close()
 
     def __repr__(self):
         return f"GoIOSForward<{self.local_port}:{self.remote_port}>"

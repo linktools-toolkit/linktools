@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Tests for the SQLite CacheStore now used by Environment.cache."""
+import sqlite3
 import threading
 
 import pytest
@@ -48,6 +49,25 @@ def test_stored_none_is_distinguishable_from_missing(ns):
     ns.set("k", None)
     assert ns.contains("k") is True
     assert ns.get("k", default="sentinel") is None  # stored None, not the default
+
+
+def test_contains_does_not_read_payload_column(store):
+    ns = store.namespace("binary", codec=BytesCodec())
+    ns.set("present", b"cached bytes")
+    conn = store._conn()
+
+    def authorizer(action, table, column, _database, _trigger):
+        if action == sqlite3.SQLITE_READ and table == "cache_entries" and column == "value":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(authorizer)
+    try:
+        assert ns.contains("present")
+        assert not ns.contains("absent")
+    finally:
+        conn.set_authorizer(lambda *_args: sqlite3.SQLITE_OK)
+    assert ns.get("present") == b"cached bytes"
 
 
 # --------------------------------------------------------------------------- #

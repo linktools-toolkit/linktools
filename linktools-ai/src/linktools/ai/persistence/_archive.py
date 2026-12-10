@@ -565,12 +565,9 @@ class ContentArchive:
     async def prepare_payload(
         self, raw: bytes, *, existing: ContentRecord | None = None, codec: str = "model-message",
     ) -> tuple[str, StoredPayload | None, bytes]:
-        """Prepare the shared representation without reading or publishing SQL rows."""
+        """Prepare the representation; a reused record is already matched by the append owner."""
         _content_codec(codec)
         if existing is not None:
-            if (existing.codec != codec or existing.raw_size != len(raw)
-                    or existing.raw_digest != hashlib.sha256(raw).hexdigest()):
-                raise _integrity("existing_payload_metadata_mismatch")
             if existing.payload is not None:
                 if any(ref.store_id != "runtime" or ref.key != self._object_prefix + ref.digest
                        for ref in existing.object_refs()):

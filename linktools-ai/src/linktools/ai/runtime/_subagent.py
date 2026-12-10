@@ -38,6 +38,18 @@ from ..execution import CancelExecutionRequest, ExecutionRecord, ExecutionReques
 _logger = environ.get_logger("ai.runtime.subagent")
 
 
+def _copy_background_failure(failure: AIError) -> AIError:
+    return AIError(
+        failure.code,
+        str(failure),
+        category=failure.category,
+        retryable=failure.retryable,
+        operation_id=failure.operation_id,
+        safe_details=failure.safe_details,
+        diagnostics=failure.diagnostics,
+    )
+
+
 def _inherited_child_contract(parent: AgentBindingContract) -> AgentBindingContract:
     return replace(parent, subagents=(), subagent_bindings=())
 
@@ -93,16 +105,7 @@ class SubagentDispatcher:
     def background_failure(self) -> "AIError | None":
         if not self._background_failures:
             return None
-        failure = next(iter(self._background_failures.values()))
-        return AIError(
-            failure.code,
-            str(failure),
-            category=failure.category,
-            retryable=failure.retryable,
-            operation_id=failure.operation_id,
-            safe_details=dict(failure.safe_details),
-            diagnostics=failure.diagnostics,
-        )
+        return _copy_background_failure(next(iter(self._background_failures.values())))
 
     def descriptions_for(
         self,
@@ -751,8 +754,13 @@ class SubagentDispatcher:
                 ErrorCode.STORAGE_RECOVERY_REQUIRED,
                 safe_details=details,
             )
-        self._background_failures[execution_id] = failure
+        # The raised exception gains a traceback and cause that can retain the cancellation frame.
+        self._background_failures[execution_id] = _copy_background_failure(failure)
         return failure
+
+    def confirm_terminal_child(self, execution: ExecutionRecord) -> None:
+        if execution.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+            self._background_failures.pop(execution.execution_id, None)
 
     def _detach(
         self,

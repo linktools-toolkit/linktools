@@ -362,17 +362,18 @@ class Process(object):
             error_type: "Callable[[str], Exception]" = ExecError
     ) -> str:
         try:
-            out = err = None
+            stdout_parts = []
+            stderr_parts = []
             for _out, _err in self.fetch(timeout=timeout):
                 if _out is not None:
-                    out = _out if out is None else out + _out
+                    stdout_parts.append(_out)
                     if on_stdout:
                         data: str = _out.decode(errors="ignore") if isinstance(_out, bytes) else _out
                         data = data.rstrip()
                         if data:
                             on_stdout(data)
                 if _err is not None:
-                    err = _err if err is None else err + _err
+                    stderr_parts.append(_err)
                     if on_stderr:
                         data: str = _err.decode(errors="ignore") if isinstance(_err, bytes) else _err
                         data = data.rstrip()
@@ -380,6 +381,7 @@ class Process(object):
                             on_stderr(data)
 
             if not ignore_errors and self.poll() not in (0, None):
+                err = stderr_parts[0][:0].join(stderr_parts) if stderr_parts else None
                 if isinstance(err, bytes):
                     err = err.decode(errors="ignore")
                     err = err.strip()
@@ -388,6 +390,7 @@ class Process(object):
                 if err:
                     raise error_type(err)
 
+            out = stdout_parts[0][:0].join(stdout_parts) if stdout_parts else None
             if isinstance(out, bytes):
                 out = out.decode(errors="ignore")
                 out = out.strip()
