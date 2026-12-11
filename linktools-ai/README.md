@@ -673,6 +673,34 @@ exact immutable content on consumption and recovery. A summary or temporary
 path alone cannot restore bytes. Keep necessary receipts and non-reconstructible
 results; this is not automatic lossy summarization of every tool result.
 
+To customize the placeholder for one file occurrence, pass the list returned by
+`with_presentation` directly as tool content. Do not wrap the list again:
+
+```python
+return ToolReturn(
+    return_value={"page": 1},
+    content=referenced_content.with_presentation(
+        summary="[Image: page 1]",
+        companion_text=["OCR from page 1, available alongside the image."],
+        group=evidence_id,
+    ),
+)
+```
+
+For Session input, pass the same flat list as input content. The summary is used
+in later model requests after the file has been consumed. Companion text
+retires with that occurrence; unrelated text and the original recorded result
+are unchanged.
+
+In a tool, `ctx.attachments.recent` yields up to two delivered binary
+references for explicit reuse, newest first. It does not load or resend the
+file bytes; reuse still requires the normal authorization. An optional
+`group` is an execution-local key for this reuse view. Return
+`ctx.attachments.complete(evidence_id, result={"saved": True})` after your
+business save succeeds. Once the successful tool result commits, earlier
+references in that group stop appearing in the reuse view. This call does not
+save business data or decide when model-facing files become summaries.
+
 Use `ReferencedContent(..., representation="text")` for content that should
 reach the model as an ordinary string, without attachment-profile permission.
 The loader still returns the exact version's bytes; Runtime verifies their

@@ -35,6 +35,8 @@ class AttachmentScope:
         delivered = False
         for index in range(self._frontier - 1, -1, -1):
             message = self._messages[index]
+            if self.run_id is not None and message.run_id is not None and message.run_id != self.run_id:
+                break
             if isinstance(message, ModelResponse):
                 delivered = delivered or message.state == "complete"
                 completed.update(pending_completions)
@@ -45,7 +47,8 @@ class AttachmentScope:
             ends_turn = False
             for part in reversed(message.parts):
                 if isinstance(part, UserPromptPart):
-                    ends_turn = True
+                    # Native tool content may be carried in a UserPromptPart of the same run.
+                    ends_turn = message.run_id is None
                     if message.run_id != self.run_id:
                         continue
                 elif isinstance(part, ToolReturnPart) and part.outcome == "success":

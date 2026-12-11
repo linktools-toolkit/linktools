@@ -30,7 +30,10 @@ def _media(name: str, group: str) -> list[object]:
 
 
 @pytest.mark.asyncio
-async def test_successful_completion_drops_only_preexisting_group_from_reuse(tmp_path: Path) -> None:
+@pytest.mark.parametrize("separate_content", (False, True))
+async def test_successful_completion_drops_only_preexisting_group_from_reuse(
+    tmp_path: Path, separate_content: bool,
+) -> None:
     reads: list[str | None] = []
     provider_images: list[int] = []
     checked: list[tuple[str | None, ...]] = []
@@ -49,7 +52,10 @@ async def test_successful_completion_drops_only_preexisting_group_from_reuse(tmp
         return ctx.attachments.complete("group-a", result={"saved": True})
 
     async def read_later(ctx: AgentContext[None]) -> ToolReturn:
-        return ToolReturn(return_value=_media("after", "group-a"))
+        parts = _media("after", "group-a")
+        if separate_content:
+            return ToolReturn(return_value={"page": 1}, content=parts)
+        return ToolReturn(return_value=parts)
 
     async def inspect(ctx: AgentContext[None]) -> str:
         checked.append(tuple(ref.identifier for ref in ctx.attachments.recent))
