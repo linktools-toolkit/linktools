@@ -192,6 +192,7 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
 @pytest.mark.parametrize("outcome", ("unconfigured", "prepared", "prepared-with-file", "rejected"))
 async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path, monkeypatch, outcome):
     from contextlib import asynccontextmanager
+    from contextvars import ContextVar
 
     from sqlalchemy import event
 
@@ -295,17 +296,22 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         from linktools.ai.persistence.commands import StateCommands
         preflight = StateCommands._prepare_fresh_canonical_graph_start
         sql = []
+        # The shielded SQLite work inherits this marker; independent Graph polls do not.
+        count_preflight_sql = ContextVar("count_preflight_sql", default=False)
         sync_engine = state.execution.executions.state_store.storage_group.context.engine.sync_engine
 
         async def count_sql(commands, *args, **kwargs):
+            token = count_preflight_sql.set(True)
+
             def executed(_conn, _cursor, stmt, _parameters, _context, _many):
-                if stmt.lstrip().upper().startswith("SELECT"):
+                if count_preflight_sql.get() and stmt.lstrip().upper().startswith("SELECT"):
                     sql.append(stmt)
             event.listen(sync_engine, "after_cursor_execute", executed)
             try:
                 return await preflight(commands, *args, **kwargs)
             finally:
                 event.remove(sync_engine, "after_cursor_execute", executed)
+                count_preflight_sql.reset(token)
 
         monkeypatch.setattr(StateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
         run = await engine.start(graph, principal=principal, idempotency_key="once")
