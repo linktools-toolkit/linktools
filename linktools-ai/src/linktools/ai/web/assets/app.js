@@ -3144,6 +3144,14 @@ function renderOrdinaryTrace(container) {
     if(active==='Summary'){
       fields.append(properties({Source:summary,Status:last.status,Duration:last.duration_ns==null?undefined:duration(last.duration_ns),
         Started:first.payload.occurred_at,'Error code':last.error_code,Tokens:last.token_usage?usageLabel(last.token_usage):undefined}));
+      if(last.delegate_result){
+        const {delivery,delivery_status,business_status}=last.delegate_result;
+        const details={};
+        if(delivery)details.Delivered=`${delivery.delivered} / ${delivery.requested}`;
+        if(delivery_status==='PARTIAL_SUCCESS')details.Delivery='Partial success';
+        if(business_status)details['Business status']=business_status.code;
+        fields.append(properties(details));
+      }
       if(isModel || isTool)for(const {payload:event,step_event_seq:ordinal} of captured){
         const record=element('details','trace-record-event');
         record.append(element('summary','',`#${ordinal} · ${event.kind==='MODEL_REQUEST'?'Model input':event.kind==='MODEL_RESPONSE'?'Model response':event.kind.replaceAll('_',' ').toLowerCase()} · ${event.status}`),properties(event));

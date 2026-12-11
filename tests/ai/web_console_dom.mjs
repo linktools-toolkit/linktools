@@ -305,7 +305,7 @@ if(process.argv[3]==='native-model-messages') {
   await first.requested;
   assert.equal(calls.at(-1).query.turn_id,id);assert.equal(calls.at(-1).query.trace,'true');
   first({items:[event(1,'MODEL_REQUEST','STARTED',{model_request_seq:1}),
-    event(2,'TOOL_CALL','STARTED',{tool_name:'trace only tool',tool_call_id:'t1'})],next_cursor:'more-trace'});await open;
+    event(2,'TOOL_CALL','STARTED',{tool_name:'delegate_task__reader',tool_call_id:'t1'})],next_cursor:'more-trace'});await open;
   assert.equal(models().length,0,'opening Trace does not load model bodies');
   const timing=()=>descendants(node('inspector-content')).find(item=>item.className==='trace-bands');
   assert.match(timing().textContent,/Model.*In progress.*Tools.*In progress/s);
@@ -315,14 +315,17 @@ if(process.argv[3]==='native-model-messages') {
   assert.equal(calls.at(-1).query.cursor,'more-trace');
   next({items:[event(3,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:1,duration_ns:250000000,duration_ms:250}),
     event(4,'MODEL_REQUEST','STARTED',{model_request_seq:2}),
-    event(5,'TOOL_RESULT','SUCCEEDED',{tool_name:'trace only tool',tool_call_id:'t1'})],next_cursor:null});await more;
+    event(5,'TOOL_ERROR','FAILED',{tool_name:'delegate_task__reader',tool_call_id:'t1',
+      error_code:'TOOL_EXECUTION_FAILED',delegate_result:{delivery:{delivered:1,requested:3},
+        delivery_status:'PARTIAL_SUCCESS',business_status:{code:'review.incomplete'}}}),
+    event(6,'TOOL_RESULT','SUCCEEDED',{tool_name:'delegate_task__unbound',tool_call_id:'t2'})],next_cursor:null});await more;
   assert.equal(models().length,0,'paging Trace does not load model bodies');
-  assert.deepEqual(rows().map(row=>row.getAttribute('aria-label')),['Model request 1','trace only tool','Model request 2']);
+  assert.deepEqual(rows().map(row=>row.getAttribute('aria-label')),['Model request 1','delegate_task__reader','Model request 2','delegate_task__unbound']);
   const findClass=type=>descendants(node('inspector-content')).find(item=>item.className===type);
   const pane=()=>findClass('trace-record'),log=()=>findClass('trace-log');
   const tab=name=>descendants(pane()).find(item=>item.className==='trace-record-tab' && item.textContent===name);
   assert.equal(log().parentElement,pane().parentElement,'stream and detail are siblings');
-  assert.match(node('trace-stats').textContent,/5 events.*2 model calls/s);
+  assert.match(node('trace-stats').textContent,/6 events.*2 model calls/s);
   assert.equal(node('session-details').hidden,true);
   assert.equal(findClass('trace-bands').textContent,'ModelTools','only observed complete phases get timing bands');
   assert.equal(descendants(findClass('trace-bands')).filter(item=>item.className.startsWith('trace-band-span')).length,2);
@@ -349,9 +352,13 @@ if(process.argv[3]==='native-model-messages') {
   assert.equal(log().scrollTop,80,'row selection keeps the event scroll position');
   assert.equal(node('conversation-view').scrollTop,24,'row selection keeps the outer scroll position');
   findClass('trace-record-body').scrollTop=44;
-  assert.match(pane().textContent,/trace only tool.*tool call.*tool result/s);
+  assert.match(pane().textContent,/delegate_task__reader.*FAILED.*Delivered1 \/ 3.*Partial success.*review\.incomplete.*tool call.*tool error/s);
+  assert.equal(pane().querySelectorAll('.trace-record-link').length,0,'summary does not imply child navigation');
+  await rows()[3].click();
+  assert.doesNotMatch(pane().textContent,/Delivered|Partial success|review\.incomplete/,'a name alone must not add delegation details');
+  await rows()[1].click();
   await tab('Raw').click();
-  assert.match(pane().textContent,/TOOL_CALL.*TOOL_RESULT/s);
+  assert.match(pane().textContent,/TOOL_CALL.*TOOL_ERROR/s);
   assert.equal(findClass('trace-record-body').scrollTop,44,'tab switch keeps detail scroll position');
   assert.equal(models().length,0,'opening a tool event does not read a model body');
 
