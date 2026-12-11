@@ -51,7 +51,7 @@ async def test_successful_completion_drops_only_preexisting_group_from_reuse(
 
     async def save(ctx: AgentContext[None]) -> ToolReturn:
         assert tuple(ref.identifier for ref in ctx.attachments.recent_references) == ("unrelated", "before")
-        return ctx.attachments.close_reuse_group("group-a", result={"saved": True})
+        return ctx.attachments.complete_group("group-a", result={"saved": True})
 
     async def read_later(ctx: AgentContext[None]) -> ToolReturn:
         parts = _media("after", "group-a")
@@ -118,7 +118,7 @@ def test_cold_split_tool_batch_preserves_new_siblings_of_a_group_completion() ->
         for name, group in (("before", "group-a"), ("unrelated", "group-b"), ("after", "group-a"))
     )
     scope = AttachmentScope("run", tool_call_id="save-once", tool_name="save")
-    value, intent = split_attachment_completion(scope.close_reuse_group("group-a", result={"saved": True}))
+    value, intent = split_attachment_completion(scope.complete_group("group-a", result={"saved": True}))
     sealed = seal_attachment_completion(
         value, intent, execution_id="run", tool_call_id="save-once", tool_name="save",
     )
@@ -132,3 +132,145 @@ def test_cold_split_tool_batch_preserves_new_siblings_of_a_group_completion() ->
     cold = decode_model_messages(encode_model_messages(history))
     recent = AttachmentScope("run", _messages=cold, _frontier=len(cold)).recent_references
     assert tuple(ref.retirement_summary for ref in recent) == ("after", "unrelated")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", (False, True))
+async def test_tool_result_completion_only_retires_earlier_media_in_later_requests(
+    tmp_path: Path, complete: bool,
+) -> None:
+    from linktools.ai.capability import ToolResultsCapability
+
+    payloads: list[list[object]] = []
+    saves: list[str] = []
+
+    def media(name: str, group: str) -> list[object]:
+        ref = _reference()
+        ref.origin = None
+        return ref.with_presentation(
+            summary=f"summary:{name}", companion_text=(f"ocr:{name}",),
+            group=group, retire_on="group_completion",
+        )
+
+    async def load(ctx: AgentContext[None], item: ReferencedContent) -> bytes:
+        return _IMAGE
+
+    async def read(ctx: AgentContext[None]) -> ToolReturn:
+        return ToolReturn(
+            return_value="independent-old",
+            content=[*media("before", "a"), *media("unrelated", "b")],
+        )
+
+    async def read_new(ctx: AgentContext[None]) -> ToolReturn:
+        return ToolReturn(return_value="independent-new", content=media("new", "a"))
+
+    async def save(ctx: AgentContext[None]) -> dict[str, bool]:
+        saves.append("save")
+        return {"saved": complete}
+
+    class ResultHook(ToolResultsCapability[None]):
+        async def process_tool_result(self, context, tool, arguments, result):
+            if tool.name == "save" and result["saved"]:
+                return context.attachments.complete_group("a", result=result)
+            return result
+
+    async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        payloads.append([
+            item for message in messages if isinstance(message, ModelRequest)
+            for part in message.parts for item in model_input_content(part)
+        ])
+        if len(payloads) == 1:
+            return ModelResponse(parts=[ToolCallPart("read", {}, "old")])
+        if len(payloads) == 2:
+            return ModelResponse(parts=[
+                ToolCallPart("save", {}, "save"), ToolCallPart("read_new", {}, "new"),
+            ])
+        return ModelResponse(parts=[TextPart("done")])
+
+    group = RuntimeFeatures("attachment-result-retirement", defaults={"execution": {"retain_history": True}})
+    configure_execution(group, retain_history=True)
+    group.capability(SessionCapability(checkpoints=True), scope="runtime")
+    group.capability(TraceCapability(), scope="runtime")
+    group.capability(ReferencedInputsCapability(load), id=_SOURCE.id, revision=_SOURCE.revision, scope="agent")
+    group.capability(ResultHook(), id="material-result", scope="agent")
+    for tool in (read, save, read_new):
+        group.tool(tool, effect_policy="replay_safe")
+    group.agent("default", allow_tools=("read", "save", "read_new"), allow_subagents=(), allow_skills=())
+    binding = Binding(OfflineModel(respond))
+    binding.contract = {**binding.contract, "input_mime_types": ["image/png"]}
+    features = model_features(binding, group)
+    storage = PersistenceStorage.sqlite(tmp_path / "state.db")
+    async with Persistence.open("attachment-result-retirement", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, features=features, authorization=Authorization(),
+    ) as runtime:
+        principal = runtime.default_principal
+        await runtime.sessions.create_turn_session("fixture", principal=principal)
+        turn = await runtime.sessions.start_turn("fixture", "Inspect", agent="default", principal=principal,
+                                                 idempotency_key="first")
+        result = await turn.wait_final(timeout_seconds=10)
+        assert result.status is ExecutionStatus.SUCCEEDED, result
+
+    async with Persistence.open("attachment-result-retirement", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, features=features, authorization=Authorization(),
+    ) as runtime:
+        turn = await runtime.sessions.start_turn("fixture", "Next turn", agent="default", principal=principal,
+                                                 idempotency_key="second")
+        assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
+
+    assert saves == ["save"]
+    assert [sum(isinstance(item, BinaryContent) for item in payload) for payload in payloads] == (
+        [0, 2, 2, 0] if complete else [0, 2, 3, 0]
+    )
+    assert "ocr:before" in payloads[1]
+    assert ("ocr:before" in payloads[2]) is not complete
+    assert (any(getattr(item, "content", None) == "summary:before" or item == "summary:before"
+                for item in payloads[2])) is complete
+    assert "ocr:new" in payloads[2] and "ocr:unrelated" in payloads[2]
+    assert "independent-old" in payloads[2] and "independent-new" in payloads[2]
+
+
+@pytest.mark.asyncio
+async def test_reopened_cutoff_keeps_the_admitted_group_projection_and_new_media() -> None:
+    from pydantic_ai import RunContext, RunUsage
+    from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
+    from pydantic_ai.models.test import TestModel
+
+    from linktools.ai.model.messages import OUTPUT_LIMIT_CORRECTION_METADATA_KEY
+    from linktools.ai.runtime._compaction import CompactionCapability
+    from linktools.ai.runtime._output_limit import MODEL_OUTPUT_LIMIT_REASON
+    from linktools.ai.core import PromptLimits
+
+    original = _reference().with_presentation(summary="old", group="a", retire_on="group_completion")
+    current = _reference().with_presentation(summary="new", group="a", retire_on="group_completion")
+    scope = AttachmentScope("run", tool_call_id="save", tool_name="save")
+    plain, intent = split_attachment_completion(scope.complete_group("a", result={"saved": True}))
+    receipt = seal_attachment_completion(plain, intent, execution_id="run", tool_call_id="save", tool_name="save")
+    history = [
+        ModelRequest(parts=[ToolReturnPart("read", original, tool_call_id="old")]),
+        ModelResponse(parts=[ToolCallPart("save", {}, "save"), ToolCallPart("read", {}, "new")]),
+        ModelRequest(parts=[
+            ToolReturnPart("save", receipt.return_value, metadata=receipt.metadata, tool_call_id="save"),
+            ToolReturnPart("read", current, tool_call_id="new"),
+        ]),
+        ModelResponse(parts=[TextPart("truncated")], finish_reason="length"),
+        ModelRequest(parts=[], metadata={OUTPUT_LIMIT_CORRECTION_METADATA_KEY: {
+            "execution_id": "run", "dispatched": False, "reason": MODEL_OUTPUT_LIMIT_REASON,
+        }}),
+    ]
+    source = decode_model_messages(encode_model_messages(history))
+    model = TestModel()
+    ctx = RunContext(deps=None, model=model, usage=RunUsage(), messages=source, run_id="run")
+    request = ModelRequestContext(model=model, messages=source, model_settings=None,
+                                  model_request_parameters=ModelRequestParameters())
+
+    async def handler(projected: ModelRequestContext) -> ModelResponse:
+        older = projected.messages[0].parts[0].content[0]
+        newer = projected.messages[2].parts[1].content[0]
+        assert not isinstance(older, ReferencedContent) and older.content == "old"
+        assert isinstance(newer, ReferencedContent) and newer.retire_on == "group_completion"
+        assert isinstance(source[0].parts[0].content[0], ReferencedContent)
+        return ModelResponse(parts=[TextPart("final")])
+
+    await CompactionCapability(None, limits=PromptLimits(), execution_id="run").wrap_model_request(
+        ctx, request_context=request, handler=handler,
+    )

@@ -63,6 +63,7 @@ def encode_user_content_item(item: UserContent) -> JsonValue:
                     **({"identifier": item.identifier} if item.identifier is not None else {}),
                     **({"retirement_summary": item.retirement_summary} if item.retirement_summary is not None else {}),
                     **({"attachment_group": item.attachment_group} if item.attachment_group is not None else {}),
+                    **({"retire_on": item.retire_on} if item.retire_on != "consumed" else {}),
                     **({"representation": item.representation} if item.representation != "binary" else {}),
                     **({"source_parameters": dict(item.source_parameters)} if item.source_parameters else {})}
         if isinstance(item, StructuredContent):
@@ -127,7 +128,7 @@ def decode_user_content_item(value: object) -> UserContent:
         from ..spec import CapabilityRef
         source = value.get("source")
         required = {"kind", "ref", "media_type", "source"}
-        if (not required.issubset(value) or set(value) - required - {"representation", "source_parameters", "identifier", "origin", "retirement_summary", "attachment_group"}
+        if (not required.issubset(value) or set(value) - required - {"representation", "source_parameters", "identifier", "origin", "retirement_summary", "attachment_group", "retire_on"}
             or not isinstance(value.get("source_parameters", {}), Mapping)
             or not isinstance(source, Mapping) or set(source) != {"kind", "id", "revision"}):
             raise ValueError("referenced content is invalid")
@@ -139,6 +140,7 @@ def decode_user_content_item(value: object) -> UserContent:
                                  identifier=_optional_string(value.get("identifier")),
                                  retirement_summary=_optional_string(value.get("retirement_summary")),
                                  attachment_group=_required_string(value["attachment_group"]) if "attachment_group" in value else None,
+                                 retire_on=value.get("retire_on", "consumed"),
                                  source=CapabilityRef(source["kind"], source["id"], source["revision"]))
     if kind == "text":
         text = value.get("text")

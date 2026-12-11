@@ -799,7 +799,7 @@ class AgentRunRecorder:
         *,
         pending: ModelMessage | None = None,
     ) -> tuple[list[ModelMessage], int | None]:
-        return self.context_projection.checkpoint_context(messages, pending=pending)
+        return self.context_projection.checkpoint_context(messages, pending=pending, execution_id=self._execution_id)
 
     def begin_model_interaction(
         self,

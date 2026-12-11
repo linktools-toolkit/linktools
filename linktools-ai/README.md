@@ -692,14 +692,28 @@ in later model requests after the file has been consumed. Companion text
 retires with that occurrence; unrelated text and the original recorded result
 are unchanged.
 
-In a tool, `ctx.attachments.recent_references` yields up to two delivered binary
-references for explicit reuse, newest first. It does not load or resend the
-file bytes; reuse still requires the normal authorization. An optional
-`group` is an execution-local key for this reuse view. Return
-`ctx.attachments.close_reuse_group(evidence_id, result={"saved": True})` after your
-business save succeeds. Once the successful tool result commits, earlier
-references in that group stop appearing in the reuse view. This call does not
-save business data or decide when model-facing files become summaries.
+Use `retire_on="group_completion"` with a `group` on tool-delivered media
+only when the model needs the file in later requests before a business step
+finishes. The default is `"consumed"` and does not resend consumed media.
+Waiting for group completion can send the attachment again before completion.
+
+In `ToolResultsCapability.process_tool_result`, mark the group complete after
+checking the authoritative business result:
+
+```python
+if tool.name == "save_analysis" and result["saved"]:
+    return ctx.attachments.complete_group(evidence_id, result=result)
+return result
+```
+
+After this successful tool receipt commits, the next new request replaces
+earlier opted-in media and its companion text with the supplied summaries.
+The same tool batch's new attachments and the original Session/Trace
+transcript stay intact. Later executions resume normal consumption-based
+retirement. The group is an execution-local host key, not an authorization
+grant or a model argument. `ctx.attachments.recent_references` offers up to
+two reusable references without loading their bytes; completed earlier
+members no longer appear there.
 
 Use `ReferencedContent(..., representation="text")` for content that should
 reach the model as an ordinary string, without attachment-profile permission.

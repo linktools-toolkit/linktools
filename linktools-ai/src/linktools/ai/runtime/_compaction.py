@@ -476,10 +476,14 @@ class CompactionCapability(AbstractCapability[None]):
             unconsumed_correction_start(source, self._execution_id) if self._execution_id is not None else None
         )
         if correction_start is None:
-            binary_projected = project_transient_binary_content(source)
+            binary_projected = project_transient_binary_content(source, execution_id=self._execution_id)
         else:
+            # Include the original request's result receipts without the
+            # ensuing cutoff response, so none of its new media retire.
+            frontier = correction_start + 1
             binary_projected = (
-                *project_transient_binary_content(source[:correction_start]), *source[correction_start:],
+                *project_transient_binary_content(source[:frontier], execution_id=self._execution_id),
+                *source[frontier:],
             )
         projected_context = replace(
             request_context,

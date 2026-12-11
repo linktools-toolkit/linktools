@@ -99,6 +99,7 @@ from ..capability import (
     SubagentCapability,
     SubagentDelegate,
     ToolPrompt,
+    ToolResultsCapability,
     ToolPromptCapability,
     tool_class_from_metadata,
     tool_compaction_keep_result_from_metadata,
@@ -448,7 +449,8 @@ class AgentExecutor:
             ("agent_capabilities", any(
                 not canonical_step or split_step
                 or (item.tool_members is None
-                    and type(item.value) not in (ReferencedInputsCapability, ProviderMessagesCapability))
+                    and type(item.value) not in (ReferencedInputsCapability, ProviderMessagesCapability)
+                    and not isinstance(item.value, ToolResultsCapability))
                 for item in compiled.selected_capabilities
             )),
             ("skills", compiled.skill_definitions and (not canonical_step or split_step)),

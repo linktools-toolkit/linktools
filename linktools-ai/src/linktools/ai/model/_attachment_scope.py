@@ -73,8 +73,8 @@ class AttachmentScope:
                 break
         return tuple(found)
 
-    def close_reuse_group(self, group: str, *, result: object) -> ToolReturn:
-        """Close earlier references for reuse when this tool result commits."""
+    def complete_group(self, group: str, *, result: object) -> ToolReturn:
+        """Complete earlier group occurrences when this tool result commits."""
         if self.tool_call_id is None or self.tool_name is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "reason": "attachment_completion_requires_tool_invocation",

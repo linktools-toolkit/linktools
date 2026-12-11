@@ -22,6 +22,7 @@ from pydantic_ai.toolsets import AbstractToolset, ToolsetTool
 
 from ..capability import (
     AgentContext,
+    ToolCallIdentity,
     ToolClass,
     ToolEffectPolicy,
     is_tool_class,
@@ -431,8 +432,11 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     # Give projections the existing file occurrence to preserve;
                     # equal bytes alone do not identify a particular occurrence.
                     result = bind_tool_return_attachments(name, call_id, result)
+                projection_context = ctx.deps
+                if ctx.run_id is not None and ctx.tool_call_id is not None and ctx.tool_name is not None:
+                    projection_context = ctx.deps.with_tool_call(ToolCallIdentity.from_context(ctx), ctx.messages)
                 result = await ToolResultsCapability.process_results(
-                    processors, ctx.deps, tool.tool_def, args, result,
+                    processors, projection_context, tool.tool_def, args, result,
                 )
                 result, projected_completion = split_attachment_completion(result)
                 attachment_completion = projected_completion or attachment_completion

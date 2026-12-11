@@ -117,6 +117,7 @@ class ReferencedContent(TextContent):
     identifier: str | None
     retirement_summary: str | None
     attachment_group: str | None
+    retire_on: Literal["consumed", "group_completion"]
     source_parameters: Mapping[str, object]
 
     def __eq__(self, other: object) -> bool:
@@ -125,11 +126,11 @@ class ReferencedContent(TextContent):
         return (
             self.ref, self.media_type, self.source, self.representation, self.identifier,
             self.source_parameters, self.content, self.metadata, self.origin,
-            self.retirement_summary, self.attachment_group,
+            self.retirement_summary, self.attachment_group, self.retire_on,
         ) == (
             other.ref, other.media_type, other.source, other.representation, other.identifier,
             other.source_parameters, other.content, other.metadata, other.origin,
-            other.retirement_summary, other.attachment_group,
+            other.retirement_summary, other.attachment_group, other.retire_on,
         )
 
     def __init__(
@@ -140,6 +141,7 @@ class ReferencedContent(TextContent):
         origin: ReferencedInputOrigin | None = None,
         retirement_summary: str | None = None,
         attachment_group: str | None = None,
+        retire_on: Literal["consumed", "group_completion"] = "consumed",
     ) -> None:
         if not isinstance(ref, AssetVersionRef):
             raise TypeError("referenced content requires an AssetVersionRef")
@@ -159,6 +161,7 @@ class ReferencedContent(TextContent):
             raise TypeError("referenced content origin must be ReferencedInputOrigin")
         self.retirement_summary = None if retirement_summary is None else _retirement_summary(retirement_summary)
         self.attachment_group = None if attachment_group is None else _attachment_group(attachment_group)
+        self._set_retirement_policy(retire_on)
         self.origin = origin
         self.source_parameters = ImmutableJsonMapping({} if source_parameters is None else source_parameters)
         self.ref = ref
@@ -173,8 +176,16 @@ class ReferencedContent(TextContent):
         ))
 
 
+    def _set_retirement_policy(self, retire_on: Literal["consumed", "group_completion"]) -> None:
+        if retire_on not in ("consumed", "group_completion"):
+            raise ValueError("unsupported attachment retirement policy")
+        if retire_on == "group_completion" and (not self.attachment_group or not self.retirement_summary):
+            raise ValueError("group completion requires an attachment group and summary")
+        self.retire_on = retire_on
+
     def with_presentation(
         self, *, summary: str, companion_text: Sequence[str] = (), group: str | None = None,
+        retire_on: Literal["consumed", "group_completion"] = "consumed",
     ) -> list[TextContent]:
         """Prepare media plus optional text that is retired alongside it.
 
@@ -182,7 +193,9 @@ class ReferencedContent(TextContent):
         text (such as OCR) is shown alongside the file until consumed. Preserve
         the list order when adding unrelated input or tool results. The optional
         group is an opaque host-side key local to an execution, not a model argument,
-        file identity or permission. Omitting it keeps the existing group.
+        file identity or permission. Tool-delivered media can opt in to
+        retention in the same execution until a successful tool completes
+        the group. Other inputs and later executions use normal retirement.
         """
         if not isinstance(companion_text, Sequence) or isinstance(companion_text, (str, bytes)):
             raise TypeError("companion_text must be a sequence of strings")
@@ -192,6 +205,7 @@ class ReferencedContent(TextContent):
         media.retirement_summary = _retirement_summary(summary)
         if group is not None:
             media.attachment_group = _attachment_group(group)
+        media._set_retirement_policy(retire_on)
         return [media, *(TextContent(text, metadata={_ATTACHMENT_COMPANION: distance})
                          for distance, text in enumerate(companion_text, 1))]
 
