@@ -33,9 +33,10 @@ except ImportError:
 from ..core import JsonValue, canonical_json_bytes, normalize_json_value
 from ..errors import AIError, ErrorCode
 from ._input import model_input_content as _model_input_content
-from ._referenced_content import ReferencedContent, ReferencedInputOrigin
+from ._referenced_content import ReferencedContent, ReferencedInputOrigin, _ATTACHMENT_COMPANION
 from ._response import project_model_attempts, project_model_response_attempts as _project_model_response_attempts
 from ._attachment import binary_attachment_text, has_binary_attachment_metadata
+from ._attachment_completion import attachment_completion_groups, seal_attachment_completion, split_attachment_completion
 from ._user_content_codec import RetiredReferencedContent, decode_user_content_item, encode_user_content_item
 from ._json_snapshot import stable_json_snapshot
 from ._tool_return_codec import decode_tool_return_content, encode_tool_return_content
@@ -86,15 +87,16 @@ def tool_delivery_summary(part: object) -> str | None:
     return None if counts is None else f'{counts["delivered"]}/{counts["requested"]}'
 
 
+DELEGATE_CALL_METADATA_KEY = "linktools.ai.delegate_call"
 DELEGATE_RESULT_METADATA_KEY = "linktools.ai.delegate_result"
 PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
 
 
-def delegate_result_summary(value: object) -> dict[str, JsonValue] | None:
+def delegate_result_summary(value: object, *, tool_names: tuple[str, ...] = ("delegate_task",)) -> dict[str, JsonValue] | None:
     """Project only confirmed delivery counts and a public status code from a delegate receipt."""
     failed = False
     if isinstance(value, ToolReturnPart):
-        if value.tool_name != "delegate_task" or value.outcome not in ("success", "failed"):
+        if value.tool_name not in tool_names or value.outcome not in ("success", "failed"):
             return None
         failed = value.outcome == "failed"
         value = value.content
@@ -255,15 +257,34 @@ def without_history_system_prompts(
 def project_provider_messages(
     messages: Sequence[ModelMessage],
 ) -> list[ModelMessage]:
-    """Lower Runtime summaries only in the outbound provider view."""
+    """Render Runtime summaries and remove attachment grouping from the provider view."""
     return [
         replace(message, parts=[
-            _system_prompt(part)
-            if isinstance(part, SummaryPromptPart) else part
+            _system_prompt(part) if isinstance(part, SummaryPromptPart)
+            else _project_attachment_companions(part)
+            if isinstance(part, (UserPromptPart, ToolReturnPart)) else part
             for part in message.parts
         ]) if isinstance(message, ModelRequest) else message
         for message in messages
     ]
+
+
+def _companion_offset(item: object) -> int:
+    if type(item) is TextContent and isinstance(item.metadata, Mapping):
+        offset = item.metadata.get(_ATTACHMENT_COMPANION)
+        if type(offset) is int and offset > 0:
+            return offset
+    return 0
+
+
+def _project_attachment_companions(
+    part: UserPromptPart | ToolReturnPart,
+) -> UserPromptPart | ToolReturnPart:
+    items = _model_input_content(part)
+    if not any(_companion_offset(item) for item in items):
+        return part
+    content = [item.content if _companion_offset(item) else item for item in items]
+    return replace(part, content=content if isinstance(part, UserPromptPart) or isinstance(part.content, list) else content[0])
 
 
 def _portable_json(value: object) -> JsonValue:
@@ -292,11 +313,13 @@ def _portable_json(value: object) -> JsonValue:
 
 
 def project_transient_binary_content(
-    messages: Sequence[ModelMessage],
+    messages: Sequence[ModelMessage], *, execution_id: str | None = None,
 ) -> tuple[ModelMessage, ...]:
-    """Remove binary bodies already consumed by a complete model response."""
+    """Retire consumed media, honoring group retention only within its execution."""
     values = tuple(messages)
     seen_complete_response = False
+    pending_groups: set[str] = set()
+    completed_groups: set[str] = set()
     changed = False
     projected_reversed: list[ModelMessage] = []
 
@@ -304,25 +327,44 @@ def project_transient_binary_content(
         if isinstance(message, ModelResponse):
             if message.state == "complete":
                 seen_complete_response = True
+            completed_groups.update(pending_groups)
+            pending_groups.clear()
             projected_reversed.append(message)
             continue
-        if not seen_complete_response or not isinstance(message, ModelRequest):
+        if not isinstance(message, ModelRequest):
             projected_reversed.append(message)
             continue
 
         message_changed = False
         parts = []
         for part in message.parts:
-            if not isinstance(part, (UserPromptPart, ToolReturnPart)):
+            if execution_id is not None and isinstance(part, ToolReturnPart) and part.metadata:
+                pending_groups.update(attachment_completion_groups(part, execution_id))
+            if not seen_complete_response or not isinstance(part, (UserPromptPart, ToolReturnPart)):
                 parts.append(part)
                 continue
             content = []
             part_changed = False
-            for item in _model_input_content(part):
+            items = _model_input_content(part)
+            retained = set()
+            for index, item in enumerate(items):
+                offset = _companion_offset(item)
+                if (0 < offset <= index
+                        and index - offset not in retained
+                        and isinstance(items[index - offset], (ReferencedContent, RetiredReferencedContent))
+                        and (not isinstance(part, ToolReturnPart) or part.outcome == "success")):
+                    part_changed = True
+                    continue
                 if isinstance(item, ReferencedContent):
+                    if (execution_id is not None and item.retire_on == "group_completion"
+                            and item.origin is not None and item.origin.execution_id == execution_id
+                            and item.attachment_group not in completed_groups):
+                        retained.add(index)
+                        content.append(item)
+                        continue
                     descriptor = encode_user_content_item(item)
                     canonical = decode_user_content_item(descriptor)
-                    content.append(RetiredReferencedContent(canonical, canonical.content))
+                    content.append(RetiredReferencedContent(canonical, canonical.retirement_summary or canonical.content))
                     part_changed = True
                 elif isinstance(item, BinaryContent):
                     if not has_binary_attachment_metadata(item, message):
@@ -1158,7 +1200,8 @@ def substitute_turn_input(
     ])
 
 
-__all__ = ['OUTPUT_LIMIT_CORRECTION_METADATA_KEY', 'restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'TOOL_DELIVERY_METADATA_KEY', 'delivery_counts', 'tool_delivery_summary', 'DELEGATE_RESULT_METADATA_KEY', 'PARTIAL_SUCCESS', 'delegate_result_summary', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'THINKING_STARTED_AT_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'MCP_CALL_SELECTORS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'TOOL_STARTED_AT_METADATA_KEY', 'message_part_timing', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
+# Tool-result protocol used by Runtime; not part of the model input facade.
+__all__ = ['seal_attachment_completion', 'split_attachment_completion', 'OUTPUT_LIMIT_CORRECTION_METADATA_KEY', 'restore_turn_context', 'substitute_turn_input', 'CANONICAL_OUTPUT_TOOL_NAME', 'TOOL_DELIVERY_METADATA_KEY', 'delivery_counts', 'tool_delivery_summary', 'DELEGATE_CALL_METADATA_KEY', 'DELEGATE_RESULT_METADATA_KEY', 'PARTIAL_SUCCESS', 'delegate_result_summary', 'canonical_structured_output', 'canonical_structured_output_reference', 'THINKING_ELAPSED_MS_METADATA_KEY', 'THINKING_STARTED_AT_METADATA_KEY', 'TOOL_ARGUMENT_PREVIEWS_METADATA_KEY', 'MCP_CALL_SELECTORS_METADATA_KEY', 'TOOL_ELAPSED_MS_METADATA_KEY', 'TOOL_STARTED_AT_METADATA_KEY', 'message_part_timing', 'bind_referenced_input_origin', 'RetiredReferencedContent', 'SummaryPromptPart', 'session_compaction_summaries', 'UnsupportedUserContentKind', 'binary_attachment_text', 'binary_content_usage', 'bind_tool_return_attachments', 'combine_model_message_payloads', 'decode_model_message_payloads', 'decode_model_messages', 'decode_frozen_model_messages', 'decode_tool_return_content', 'decode_user_content_item', 'encode_model_messages', 'encode_tool_return_content', 'encode_user_content_item', 'file_tool_result_metadata', 'freeze_model_messages', 'has_binary_attachment_metadata', 'input_attachment_views', 'is_binary_attachment_text', 'model_attempts_details', 'model_attempts_usage', 'iter_native_checkpoint_messages', 'native_checkpoint_messages', 'model_response_usage', 'project_user_content_identity', 'project_provider_messages', 'project_transient_binary_content', 'rehydrate_deferred_tool_results', 'request_attachment_facts', 'stable_json_snapshot', 'tool_error_message', 'tool_return_content_digest', 'tool_return_content_matches', 'without_history_system_prompts']
 
 from ._attachment import (binary_attachment_text, bind_tool_return_attachments, file_tool_result_metadata, has_binary_attachment_metadata, input_attachment_views, is_binary_attachment_text, request_attachment_facts)
 

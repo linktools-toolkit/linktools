@@ -87,6 +87,19 @@ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 
 ## Guidance
 
+### Agent prompt authoring
+
+- Default to `instructions` alone for newly authored Agents. Use
+  `system_prompt` only when system messages intentionally follow conversation
+  history; do not migrate existing Agents as part of prompt authoring cleanup.
+- For frequently changing, application-owned instructions whose earlier
+  cache prefix should remain stable, consider Pydantic AI's
+  `on_change="append"` at the dynamic instruction declaration. Use it only
+  on supported SDK/provider paths; it is not an AgentSpec option or a cache guarantee.
+- Display captured HTTP input in its provider's own structure. SDK
+  history and its separate instructions field are not a fallback for
+  reconstructing an unavailable outbound request.
+
 ### Package responsibilities
 
 These describe the current architecture and may evolve; they are not rules by themselves.

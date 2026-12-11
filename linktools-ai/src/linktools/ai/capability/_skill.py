@@ -21,7 +21,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from ..core import DEFAULT_DISCOVERY_POLICY, JsonValue
 from ..errors import AIError, ErrorCode
 from ..spec import CapabilityRef, SkillSpec, SkillSpecCodec
-from ._base import BaseCapability
+from ._base import BaseCapability, ToolPromptCapability
 from ._tool_prompt import ToolUsage
 from ._context import AgentContext
 from ._resource_path import SKILL_DECLARATION_FILES
@@ -183,6 +183,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
             description += "\n\n" + "\n".join(lines)
         return ToolUsage(
             title="Available skills",
+            order=-20,
             description=description,
             tools={
                 "list_skills": "Find current skill IDs when you do not know the exact ID.",
@@ -203,7 +204,9 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
         return (instructions, *preload)
 
     def get_ordering(self) -> CapabilityOrdering | None:
-        return CapabilityOrdering(position="innermost") if self._preload_skills else None
+        # Keep the shared directory before the bound bodies in the provider prefix.
+        return (CapabilityOrdering(position="innermost", wrapped_by=(ToolPromptCapability,))
+                if self._preload_skills else None)
 
     def get_wrapper_model(self, model: Model) -> Model | None:
         if not self._preload_skills:

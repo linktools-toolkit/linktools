@@ -519,3 +519,114 @@ async def test_model_client_request_capture_compaction_reuses_owned_client(
     assert len(compaction_requests) == 1
     assert compaction_requests[0].response is not None and compaction_requests[0].response.complete
     assert clients[0].is_closed and clients[0].close_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", (False, True))
+async def test_web_reads_only_exact_canonical_turn_client_request(tmp_path, monkeypatch, capture):
+    import base64
+
+    pytest.importorskip("starlette")
+    import httpx
+
+    from linktools.ai.core import TenantAuthorizationPolicy
+    from linktools.ai.history import History
+    from linktools.ai.persistence.runs import ModelInteractionStateStepArchive
+    from linktools.ai.runtime import _agent_executor
+    from linktools.ai.web import create_app
+    from ._runtime_test_helpers import _wait_for_committed
+
+    dispatched = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        dispatched.append(request.content)
+        return _response(request)
+
+    model, _ = _binding(monkeypatch, handler)
+    storage = PersistenceStorage.sqlite(tmp_path / "turn-client-request.db")
+    features = _agents()
+    features.capability(TraceCapability(record_http_bodies=capture), scope="runtime")
+    namespace = "canonical-client-request"
+
+    if capture:
+        observation = _agent_executor.ModelObservationCapability
+        original_init = observation.__init__
+
+        def seed_body_capture(*args, **kwargs):
+            # Fixture only: send a small known request through the actual
+            # canonical archive writer. Session normally omits raw bodies.
+            kwargs["allow_http_bodies"] = True
+            original_init(*args, **kwargs)
+
+        monkeypatch.setattr(observation, "__init__", seed_body_capture)
+
+    class SessionAuthorization(TenantAuthorizationPolicy):
+        pass
+
+    authorization = SessionAuthorization()
+    async with (
+        Persistence.open(namespace, storage=storage) as persistence,
+        Runtime.open(persistence=persistence, features=model_features(model, features),
+                     authorization=authorization) as runtime,
+    ):
+        principal = runtime.default_principal
+        await runtime.sessions.create_turn_session("chat", principal=principal, idempotency_key="open")
+        await runtime.sessions.create_turn_session("other", principal=principal, idempotency_key="open-other")
+        turn = await runtime.sessions.start_turn(
+            "chat", "原始\n exact wire", agent="default", principal=principal, idempotency_key="turn",
+        )
+        turn_id = turn.key.turn_id
+        assert (await turn.wait_final(timeout_seconds=10)).status is ExecutionStatus.SUCCEEDED
+        await _wait_for_committed(
+            lambda: runtime.history.turn_model_interactions("chat", turn_id, principal=principal),
+            lambda page: any(item["status"] == "SUCCEEDED" for item in page.items),
+        )
+
+    body_reads = []
+    original_resolve = ModelInteractionStateStepArchive.resolve_model_interactions
+
+    async def resolve(archive, items, **flags):
+        body_reads.append((tuple((item.agent_run_id, item.model_request_seq) for item in items), flags))
+        return await original_resolve(archive, items, **flags)
+
+    monkeypatch.setattr(ModelInteractionStateStepArchive, "resolve_model_interactions", resolve)
+    async with (
+        Persistence.open(namespace, storage=storage, read_only=True) as persistence,
+        History.open(persistence=persistence, authorization=authorization) as history,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(history=history, local_workspace=True)),
+                          base_url="http://127.0.0.1:8765") as browser,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(history=history, local_workspace=False)),
+                          base_url="http://127.0.0.1:8765") as remote,
+    ):
+        params = {"session_id": "chat", "turn_id": turn_id, "models": "true"}
+        raw = {"include_client_requests": "true", "model_request_seq": "1"}
+        summary = await browser.get("/api/session", params=params)
+        assert summary.status_code == 200, summary.text
+        [metadata] = summary.json()["items"]
+        assert not metadata["client_requests_included"] and metadata["client_requests"] is None
+
+        invalid = await browser.get("/api/session", params={**params, "include_client_requests": "true"})
+        assert invalid.status_code == 400 and invalid.json()["code"] == "REQUEST_FIELD_INVALID", invalid.text
+        for response in (
+            await remote.get("/api/session", params={**params, **raw}),
+            await browser.get("/api/session", params={**params, **raw, "session_id": "other"}),
+        ):
+            assert response.status_code == 404 and response.json()["code"] == "AUTHORIZATION_DENIED", response.text
+        assert not body_reads
+
+        exact = await browser.get("/api/session", params={**params, **raw})
+        assert exact.status_code == 200, exact.text
+        assert exact.headers["cache-control"] == "private, no-store"
+        [item] = exact.json()["items"]
+        assert exact.json()["next_cursor"] is None
+        assert (item["turn_id"], item["agent_run_seq"], item["model_request_seq"]) == (turn_id, 1, 1)
+        assert item["client_requests_included"] and not item["content_included"]
+        assert item["request"] == {} and item["response"] is None
+        assert body_reads == [(((turn_id, 1),), {"include_content": False, "include_client_requests": True})]
+        [wire] = dispatched
+        [attempt] = item["client_requests"]
+        if capture:
+            assert base64.b64decode(attempt["body"]) == wire
+            assert b"connection-secret-never-captured" not in exact.content
+        else:
+            assert attempt["body"] is None and not attempt["record_http_bodies"]

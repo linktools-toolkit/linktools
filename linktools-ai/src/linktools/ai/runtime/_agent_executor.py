@@ -80,6 +80,7 @@ from pydantic_ai.usage import RunUsage, UsageLimitExceeded, UsageLimits
 from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_validation_error
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
+    AgentCallCapability,
     AgentContext,
     COMMAND_JOBS,
     FILE_TOOLS,
@@ -99,6 +100,7 @@ from ..capability import (
     SubagentCapability,
     SubagentDelegate,
     ToolPrompt,
+    ToolResultsCapability,
     ToolPromptCapability,
     tool_class_from_metadata,
     tool_compaction_keep_result_from_metadata,
@@ -243,6 +245,7 @@ class _AgentRunScope:
     agent_run_seq: int
     history_producer_generation: int | None = None
     output_retries_used: int = 0
+    resume_pending_response: bool = False
     initial_attachments: tuple[Mapping[str, JsonValue], ...] = ()
     history_id: str | None = None
     memory_tool_names: tuple[str, ...] = ()
@@ -447,8 +450,10 @@ class AgentExecutor:
             ("agent_capabilities", any(
                 not canonical_step or split_step
                 or (item.tool_members is None
-                    and type(item.value) not in (ReferencedInputsCapability, ProviderMessagesCapability))
+                    and type(item.value) not in (ReferencedInputsCapability, ProviderMessagesCapability)
+                    and not isinstance(item.value, ToolResultsCapability))
                 for item in compiled.selected_capabilities
+                if item.tool_members is not None or type(item.value) is not AgentCallCapability
             )),
             ("skills", compiled.skill_definitions and (not canonical_step or split_step)),
             ("mcp", compiled.mcp_servers and (not canonical_step or split_step)),
@@ -583,6 +588,7 @@ class AgentExecutor:
                 repository_instruction_boundary=repository_instruction_boundary,
                 canonical_step=canonical_step, split_step=split_step, tool_operations=tool_operations,
                 deferred_tool_results=deferred_tool_results,
+                resume_pending_response=continuation is not None and deferred_tool_results is None,
                 previous_turn_interrupted=previous_turn_interrupted,
                 capture_compacted_context=capture_compacted_context,
                 before_first_model_dispatch=before_first_model_dispatch,
@@ -1447,6 +1453,8 @@ async def _materialize_agent(
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         capability = candidate.value
+        if scope.regenerable and candidate.tool_members is None and type(capability) is AgentCallCapability:
+            continue
         tool_prompt.collect(
             capability, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
         )
@@ -1548,18 +1556,6 @@ async def _materialize_agent(
                 checkpoint, execution_id=execution_id,
             )
 
-    run_recorder = AgentRunRecorder(
-        scope.run_store,
-        execution_id=scope.context.execution_id,
-        agent_run_id=scope.agent_run_id,
-        initial_messages=scope.history,
-        initial_context=scope.initial_context,
-        initial_attachments=scope.initial_attachments,
-        history_boundary=commit_history_boundary,
-        checkpoint_sink=save_checkpoint,
-        checkpoint_sink_accepts_frozen=type(scope.run_store) is RuntimeAgentRunStore,
-        capture_interactions=scope.stage_session_trace or not (scope.regenerable or scope.canonical_step is not None),
-    )
     if tool_metrics is not None:
         capabilities.append(ToolMetricsCapability(tool_metrics))
     if scope.budget is not None:
@@ -1678,6 +1674,19 @@ async def _materialize_agent(
         tool_prompt.collect(subagent_capability)
         capabilities.append(subagent_capability)
 
+    run_recorder = AgentRunRecorder(
+        scope.run_store,
+        execution_id=scope.context.execution_id,
+        agent_run_id=scope.agent_run_id,
+        initial_messages=scope.history,
+        initial_context=scope.initial_context,
+        initial_attachments=scope.initial_attachments,
+        delegation_tool_names=delegation_names,
+        history_boundary=commit_history_boundary,
+        checkpoint_sink=save_checkpoint,
+        checkpoint_sink_accepts_frozen=type(scope.run_store) is RuntimeAgentRunStore,
+        capture_interactions=scope.stage_session_trace or not (scope.regenerable or scope.canonical_step is not None),
+    )
     for capability in bound_runtime_capabilities:
         tool_prompt.collect(capability, available=available_tools)
     if tool_prompt.has_contributions:
@@ -1787,7 +1796,9 @@ async def _materialize_agent(
     if any(type(leaf) is AtomicStepPersistence and leaf.capture_frontier
            for capability in platform for leaf in runtime_feature_leaves(capability)):
         # Resumed checkpoints still need dispatch and tool safeguards when disabled.
-        capabilities.append(OutputLimitCorrection(model_output_retry))
+        capabilities.append(OutputLimitCorrection(
+            model_output_retry, resume_pending_response=scope.resume_pending_response,
+        ))
 
     existing_ids: set[str] = set()
 
@@ -1834,6 +1845,7 @@ async def _materialize_agent(
         _event_stream_capability(
             scope.event_sink, run_recorder, scope.agent_run_seq, scope.tool_operations,
             streamed_output_bytes=scope.streamed_output_bytes,
+            delegation_tool_names=delegation_names,
             output_preview=None if scope.parent_agent_run_id is not None or scope.context.parent_execution_id is not None else OutputPreview.from_binding(
                 scope.binding.output_binding,
                 output_preview_field,
@@ -1911,6 +1923,7 @@ def _event_stream_capability(
     tool_operations: ToolOperationBridge | None = None,
     *, output_preview: OutputPreview | None = None,
     streamed_output_bytes: int | None = None,
+    delegation_tool_names: tuple[str, ...] = (),
 ) -> ProcessEventStream[AgentContext[object]]:
     remaining = streamed_output_bytes
 
@@ -1933,7 +1946,7 @@ def _event_stream_capability(
                 tool_duration_ms = None if started is None else (monotonic_ns() - started[1]) // 1_000_000
                 if started is not None:
                     position["started_at"] = started[0]
-            emission = _map_event(event)
+            emission = _map_event(event, delegation_tool_names=delegation_tool_names)
             if remaining is not None and isinstance(emission, LiveDelta):
                 content = emission.content
                 if len(content) > remaining or (remaining := remaining - len(content.encode("utf-8"))) < 0:
@@ -2026,7 +2039,7 @@ def _thinking_capability(thinking: ThinkingValue) -> Thinking:
     return Thinking(effort=thinking, id="linktools.ai.thinking")
 
 
-def _map_event(event: object) -> "AgentEmission | None":
+def _map_event(event: object, *, delegation_tool_names: tuple[str, ...] = ()) -> "AgentEmission | None":
     if (
         isinstance(event, PartStartEvent)
         and isinstance(event.part, TextPart)
@@ -2104,7 +2117,7 @@ def _map_event(event: object) -> "AgentEmission | None":
         if isinstance(part, ToolReturnPart):
             success = part.outcome == "success"
             delivery = tool_delivery_summary(part)
-            delegate_result = delegate_result_summary(part)
+            delegate_result = delegate_result_summary(part, tool_names=delegation_tool_names)
             return DurableBoundary(
                 ExecutionEventType.TOOL_CALL_FINISHED,
                 {

@@ -600,7 +600,7 @@ async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(st
     key = SimpleNamespace(turn_id="parent")
     original = SimpleNamespace(tool_call_id="delegate", tool_name="delegate_task")
     frozen = SimpleNamespace(
-        binding_digest="named-binding", agent_spec=SimpleNamespace(id="child", input_schema=None),
+        binding_digest="named-binding", agent_spec=SimpleNamespace(id="child", input_schema=None, planning=False, thinking=None),
     )
     binding = SimpleNamespace(subagents=(), subagent_binding_map={"child": frozen})
     child = SimpleNamespace(

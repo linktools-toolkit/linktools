@@ -38,11 +38,27 @@ def capture_native_graph_input(
     """Reconstruct accepted direct binaries and independent files in materializer order."""
     if metadata is None:
         return capture_plain_text_input(content)
+    from ._attachment import input_attachment_views
+    from ._user_content_codec import encode_user_content_item
+
+    original, prompt, files = _split_native_graph_input(content, metadata)
+    attachments = input_attachment_views(original, files)
+    if files:
+        # Match the materializer's presentation order without changing occurrence IDs.
+        attachments = (*attachments[-len(files):], *attachments[:-len(files)])
+    return StoredUserInput(
+        "user-content-v1", StoredPayload.inline_json({"items": [encode_user_content_item(item) for item in content]}),
+        {"version": 1, "prompt": prompt, "files": files, "attachments": list(attachments)},
+    )
+
+
+def _split_native_graph_input(
+    content: str | Sequence[UserContent], metadata: Mapping[str, JsonValue],
+) -> tuple[str | tuple[UserContent, ...], Mapping[str, JsonValue], list[dict[str, JsonValue]]]:
     import hashlib
 
     from ..workspace import normalize_workspace_input_path
-    from ._attachment import binary_attachment_text, input_attachment_views
-    from ._user_content_codec import encode_user_content_item
+    from ._attachment import binary_attachment_text
 
     descriptor = metadata.get(_GRAPH_ATTACHMENTS)
     if (set(metadata) != {_GRAPH_ATTACHMENTS} or not isinstance(descriptor, Mapping)
@@ -94,13 +110,41 @@ def capture_native_graph_input(
     else:
         original = tuple(original_items)
         prompt = {"kind": "items", "items": items}
-    attachments = input_attachment_views(original, files)
-    if files:
-        # Match the materializer's presentation order without changing occurrence IDs.
-        attachments = (*attachments[-len(files):], *attachments[:-len(files)])
-    return StoredUserInput(
-        "user-content-v1", StoredPayload.inline_json({"items": [encode_user_content_item(item) for item in content]}),
-        {"version": 1, "prompt": prompt, "files": files, "attachments": list(attachments)},
+    return original, prompt, files
+
+
+def native_graph_prompt_for_preparation(
+    captured: StoredUserInput, content: str | Sequence[UserContent],
+) -> str | tuple[UserContent, ...]:
+    """Give input preparation the logical prompt, never the independent file parts."""
+    metadata = native_graph_input_metadata(captured)
+    if metadata is None:
+        return content if isinstance(content, str) else tuple(content)
+    prompt, _, _ = _split_native_graph_input(content, metadata)
+    return prompt
+
+
+def preserve_native_graph_files(
+    original: StoredUserInput, content: str | Sequence[UserContent], prepared: StoredUserInput,
+) -> StoredUserInput:
+    """Retain previously admitted independent file occurrences without reopening their paths."""
+    metadata = native_graph_input_metadata(original)
+    if metadata is None:
+        return prepared
+    paths = metadata[_GRAPH_ATTACHMENTS]["paths"]
+    if not paths:
+        return prepared
+    current = native_graph_input_content(prepared)
+    if current is None or isinstance(content, str):
+        raise ValueError("prepared Graph input is not a native prompt")
+    adapted = native_graph_input_metadata(prepared)
+    descriptor = {"paths": paths, "scalar_prompt": isinstance(current, str)}
+    if adapted is not None:
+        descriptor = adapted[_GRAPH_ATTACHMENTS]
+        descriptor["paths"] = [*paths, *descriptor["paths"]]
+    return capture_native_graph_input(
+        [*content[:2 * len(paths)], *([current] if isinstance(current, str) else current)],
+        {_GRAPH_ATTACHMENTS: descriptor},
     )
 
 

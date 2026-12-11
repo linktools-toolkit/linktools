@@ -5,13 +5,14 @@
 import logging
 import re
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
 import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import SubagentCapability, FileSystemCapability, SessionCapability
+from linktools.ai.capability import AgentCallCapability, SubagentCapability, FileSystemCapability, SessionCapability
 from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.observe import turn_diagnostics
@@ -33,6 +34,8 @@ from .test_canonical_turn_subagents import _HEADERS, _SESSION, _HostAuthorizatio
     ("reservation-missing", False, False), ("recovered", True, False), ("recovered-failure", False, False),
     ("recovered-failure", True, False), ("recovered-terminal", False, False),
     ("recovered", False, True), ("recovered-failure", False, True),
+    ("prepared-terminal", False, False), ("prepared-terminal", False, True),
+    ("prepared-mismatched-intent", False, False),
 ))
 async def test_web_recovery_first_starts_only_the_original_reserved_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str, inherit: bool, typed: bool,
@@ -41,7 +44,14 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     from linktools.ai.web import create_app
 
     child_fails = outcome == "recovered-failure"
-    already_terminal = outcome == "recovered-terminal"
+    prepare = outcome.startswith("prepared-")
+    already_terminal = outcome == "recovered-terminal" or prepare
+    mismatched = outcome == "prepared-mismatched-intent"
+    prepared = []
+
+    def prepare_child(_principal, agent_id, prompt):
+        prepared.append(agent_id)
+        return ("prepared:", prompt) if isinstance(prompt, str) else ("prepared:", *prompt)
 
     project = tmp_path / "project"
     project.mkdir()
@@ -98,6 +108,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         assert "CHANGED-PARENT-RULE" not in instructions and "CHANGED-CHILD-RULE" not in instructions
         [prompt] = [part for message in messages for part in message.parts if isinstance(part, UserPromptPart)]
         assert [item.data for item in prompt.content if isinstance(item, BinaryContent)] == [original_bytes]
+        assert ("prepared:" in prompt.content) is prepare
         if typed:
             assert 'Subagent input (JSON):\n{"entry":"A"}' in prompt.content
         if child_fails:
@@ -118,6 +129,8 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         "session": {"phase_logging": True},
     })
     features.capability(SubagentCapability(allow_files=True))
+    if prepare:
+        features.capability(AgentCallCapability(prepare_child), scope="agent", id="prepare-child", revision=1)
     parent_model = _model("parent", parent)
     if inherit:
         parent_model.contract["input_mime_types"] = ["text/plain"]
@@ -128,9 +141,10 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
     configure_execution(features, retain_history=True)
     features.capability(SessionCapability(checkpoints=True))
     features.capability(FileSystemCapability(workspace))
-    features.agent("default", model="parent", allow_subagents=("child",), allow_tools=(), allow_skills=())
+    features.agent("default", model="parent", allow_subagents=("child",), allow_tools=(), allow_skills=(), allow_capabilities=())
     features.agent(
         "child", model="child", allow_subagents=(), allow_tools=(), allow_skills=(),
+        allow_capabilities=("prepare-child",) if prepare else (),
         input_schema={"type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"]}
         if typed else None,
     )
@@ -210,6 +224,11 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             assert (initial.resource_id, initial.status) == (
                 reserved.execution_id, IdempotencyStatus.COMPLETED if already_terminal else IdempotencyStatus.RESERVED,
             )
+        if mismatched:
+            initial = await state.execution.idempotency.compare_and_swap(
+                "execution.subagent", request_key, tenant_id=tenant_id, expected_status=initial.status,
+                next_record=replace(initial, request_digest="0" * 64),
+            )
         async with turns._context.engine.begin() as connection:
             changed = await connection.execute(
                 turns._turns.update().filter_by(**turns._turn_values(key), generation=1, state="accepted")
@@ -266,6 +285,15 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         receipt = await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant_id)
         row = await turns.get_turn(key)
         settled = await state.checkpoint.tools.get_operation(original.tool_operation_id, tenant_id=tenant_id)
+        if mismatched:
+            assert recovered.status_code == 503 and recovered.json()["code"] == "STORAGE_RECOVERY_REQUIRED", recovered.text
+            assert recovered.json()["safe_details"] == {
+                "recovery_stage": "subagent", "reason": "native_child_recovery_failed",
+            }
+            assert settled == original
+            assert [child.execution_id for child in children] == [reserved.execution_id]
+            assert calls == ["parent dispatch", "child dispatch"] and prepared == ["child"]
+            return
         if missing:
             assert recovered.status_code == 200 and recovered.json() == {"accepted": True}, recovered.text
             assert row["state"] == "failed" and row["generation"] == 2
@@ -311,6 +339,7 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
             assert same_child.retention_closed
             assert calls == ["parent dispatch", "child dispatch", "parent continuation"]
             assert returned_children == [reserved.execution_id]
+            assert prepared == (["child"] if prepare else [])
             replay = await http.post("/api/session/messages", params=params, headers=_HEADERS, json=payload)
             assert replay.json()["turn_id"] == turn_id
             result = await runtime.history.turn_result(_SESSION, turn_id, principal=runtime.default_principal)

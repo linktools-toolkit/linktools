@@ -107,10 +107,12 @@ async def test_pending_unsuccessful_session_commits_actual_result_once_and_reope
         repository = runtime._state.session_turns
         finish = repository.finish
         commits = []
+        finish_returned = asyncio.Event()
 
         async def count(key, **kwargs):
             result = await finish(key, **kwargs)
             commits.append((key, kwargs["state"], result))
+            finish_returned.set()
             return result
 
         monkeypatch.setattr(repository, "finish", count)
@@ -121,6 +123,8 @@ async def test_pending_unsuccessful_session_commits_actual_result_once_and_reope
         result = await turn.wait_final(timeout_seconds=10)
         assert result.status is status
         assert result.view.get("output") is None
+        # A reader can see the committed row before the writer's await returns.
+        await asyncio.wait_for(finish_returned.wait(), 5)
         assert commits == [(turn.key, status.value.lower(), True)]
         assert (await session.inspect())["active_turn_id"] is None
         assert await runtime._state.execution.executions.get(turn.key.turn_id, tenant_id=runtime.tenant_id) is None

@@ -383,23 +383,35 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
     def get_tool_usage(self) -> ToolUsage | None:
         if not self._refs and self._default_ref is None:
             return None
-        delegate = "Pass the exact subagent ID as `id`."
-        if self._default_ref is not None:
-            delegate += " Omit `id` to delegate using this Agent's configuration."
-        description = "Delegate when another Agent is better suited to the task."
+        tools = {}
+        if "delegate_task" in self.delegation_tool_names:
+            notes = []
+            if self._default_ref is not None:
+                notes.append("Omit `id` to delegate using this Agent's configuration.")
+            if self._generic:
+                notes.append("Pass one of these exact IDs as `id`:")
+                notes.extend(
+                    f"  - `{ref.id}`: {self._subagent_description(ref.id)}"
+                    if ref.id in self._descriptions else f"  - `{ref.id}`"
+                    for ref in self._generic.values()
+                )
+            tools["delegate_task"] = "\n".join(notes)
+        tools.update({
+            name: f"Call directly: {self._subagent_description(ref.id)}"
+            for name, (ref, _) in self._typed.items()
+        })
         if self._refs:
-            description += "\n\n" + "\n".join(
-                f"- `{ref.id}`: {self._subagent_description(ref.id)}" if ref.id in self._descriptions else f"- `{ref.id}`"
-                for ref in sorted(self._refs, key=lambda ref: ref.id)
-            )
+            discovery = "List subagent IDs and descriptions."
+            if self._typed:
+                discovery += " Call the returned `tool` directly when present."
+            if self._generic:
+                discovery += " For entries without `tool`, pass the exact `id` to `delegate_task`."
+            tools["list_subagents"] = discovery
         return ToolUsage(
             title="Available subagents",
-            description=description,
-            tools={
-                **({"delegate_task": delegate} if "delegate_task" in self.delegation_tool_names else {}),
-                **{name: self._subagent_description(ref.id) for name, (ref, _) in self._typed.items()},
-                **({"list_subagents": "Find subagent IDs and their tools."} if self._refs else {}),
-            },
+            order=-10,
+            description="Delegate when another Agent is better suited to the task.",
+            tools=tools,
         )
 
     async def list_subagents(self) -> "list[dict[str, str]]":

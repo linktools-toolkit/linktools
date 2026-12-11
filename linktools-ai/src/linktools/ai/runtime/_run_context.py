@@ -200,6 +200,7 @@ class RunContextProjection:
         messages: Sequence[ModelMessage],
         *,
         pending: ModelMessage | None = None,
+        execution_id: str | None = None,
     ) -> tuple[list[ModelMessage], int | None]:
         current = freeze_model_messages(messages)
         source_count = self._projection_source_count
@@ -216,7 +217,7 @@ class RunContextProjection:
             frozen_pending = freeze_model_messages((pending,))[0]
             pending_index = len(current)
             current = (*current, frozen_pending)
-        checkpoint = project_transient_binary_content(current)
+        checkpoint = project_transient_binary_content(current, execution_id=execution_id)
         # An unchanged, unprojected context is already detached from the caller.
         if checkpoint is current and projected is None:
             return list(current), pending_index

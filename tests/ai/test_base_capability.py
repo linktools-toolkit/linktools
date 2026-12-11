@@ -52,7 +52,14 @@ async def test_base_capability_preserves_native_instructions(selected):
     if selected is not None:
         prompt.collect(original, available=selected)
         capabilities.append(ToolPromptCapability(prompt))
-    agent = Agent(FunctionModel(provider), capabilities=capabilities)
+    def read_evidence() -> str:
+        return "sample"
+
+    def save_evidence() -> str:
+        return "saved"
+
+    tools = ([read_evidence, save_evidence] if selected is None else [read_evidence] if selected else [])
+    agent = Agent(FunctionModel(provider), capabilities=capabilities, tools=tools)
     assert (await agent.run("go")).output == "done"
     assert any(part.content == "Existing static instruction." and part.name == "existing" for part in seen)
     assert any(part.content == "Existing dynamic instruction." for part in seen)

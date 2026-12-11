@@ -11,7 +11,7 @@ from pydantic_ai_harness.step_persistence import StepPersistence
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.agent import AgentRecordRule
-from linktools.ai.capability import AgentContext
+from linktools.ai.capability import AgentContext, ToolResultsCapability
 from linktools.ai.core import ExecutionStatus, JsonValue, ToolOperationStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ToolEffectApplied
@@ -32,6 +32,12 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
     namespace = "record-effect-recovery"
     calls: list[str] = []
     rule_updates: list[str] = []
+    guarded: list[str] = []
+
+    class ObserveCall(ToolResultsCapability):
+        async def tool_call(self, context, tool, arguments):
+            assert tool.name == "save"
+            guarded.append(arguments["name"])
     lost_acknowledgements = 0
 
     async def save(ctx: AgentContext[None], name: str) -> dict[str, str]:
@@ -76,6 +82,7 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
             product.capability(StepPersistence(store=native, capture_frontier=True), scope="runtime")
             product.model("default", _Models(_UsageFunctionModel(respond)))
             product.tool(save, effect_policy="non_replay_safe")
+            product.capability(ObserveCall(), id="observe-call", scope="agent")
             product.record(AgentRecordRule(
                 id="saved-refs", schema={"type": "array", "items": {"type": "string"}},
                 initial=[], on_committed={"save": record_refs},
@@ -147,5 +154,6 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
             else:
                 assert row.status is ExecutionStatus.SUCCEEDED
                 assert calls == ["confirmed"] and lost_acknowledgements == 1
+        assert guarded == calls
     finally:
         await engine.dispose()

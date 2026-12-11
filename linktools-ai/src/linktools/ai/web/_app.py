@@ -641,6 +641,7 @@ class _Console:
             return _json(await history.turn_model_interactions(
                 identity, _text(request.query_params, "turn_id"), principal=self.principal,
                 local_workspace=self.local_turn_workspace, include_content=_content(request),
+                include_client_requests=_content(request, "include_client_requests"),
                 model_request_seq=None if sequence is None else int(sequence), **_paging(request),
             ))
         trace = request.query_params.get("trace")

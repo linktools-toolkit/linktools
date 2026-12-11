@@ -1793,6 +1793,37 @@ class StateCommands:
             await asyncio.sleep(0)
         raise AssertionError("unreachable grouped admission attempt")
 
+    async def _prepare_fresh_canonical_graph_start(
+        self, reservation: ExecutionStartReservation, *, task_repository: "TaskRepositoryImpl", task_lease: "TaskLease",
+    ) -> bool:
+        """Check the original identity and lease before evaluating optional pure input preparation."""
+        execution = reservation.execution
+        identity = reservation.idempotency
+        claim = ExecutionStartClaim(
+            execution.execution_id, execution.revision, execution.event_seq,
+            identity.scope, identity.idempotency_key, identity.request_digest, execution.created_at,
+        )
+
+        async def replay_exists() -> bool:
+            existing = await self._execution.get_start_idempotency(claim)
+            if existing is None:
+                return False
+            if existing.request_digest != identity.request_digest:
+                raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
+            return True
+
+        if await replay_exists():
+            return False
+        try:
+            await task_repository._require_unbound_task_lease(task_lease)
+        except AIError as error:
+            # Another contender may have committed and moved the lease after the
+            # identity read. Reuse its receipt, never evaluate a second projection.
+            if error.code in {ErrorCode.TASK_FENCE_STALE, ErrorCode.TASK_RESULT_CONFLICT} and await replay_exists():
+                return False
+            raise
+        return True
+
     async def _reserve_canonical_graph_start(
         self, reservation: ExecutionStartReservation, *, turns: "SqlSessionTurns", key: "SessionTurnKey",
         expected_revision: int, context_from: int, context_through: int,

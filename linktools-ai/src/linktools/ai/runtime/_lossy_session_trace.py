@@ -8,6 +8,7 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
 from datetime import date, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from itertools import chain, islice
 from sys import getsizeof
@@ -91,6 +92,8 @@ def _trace_bytes_remaining(value: object, remaining: int, depth: int = 0) -> int
     remaining -= getsizeof(value)
     if remaining < 0 or depth == 64:
         return -1
+    if isinstance(value, Decimal):
+        return remaining if value.is_finite() else -1
     if value is None or isinstance(value, (str, bytes, int, float, date, timedelta)):
         return remaining
     if isinstance(value, (tuple, list)):

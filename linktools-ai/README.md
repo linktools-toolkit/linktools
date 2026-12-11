@@ -149,6 +149,12 @@ budget; the default is 1 MiB. It does not change shared stream retention.
 `trace.batch_size` and `trace.flush_interval` fill omitted batch timing on
 Trace declarations for independent Runtime executions; explicit commit timing
 takes precedence. Native Session Trace staging does not use these batch options.
+
+In a retained Session Trace, **Open subagent** resolves a recorded delegation
+against authorized child executions only when opened. It uses the exact parent
+turn and tool call, and does not depend on retained idempotency receipts. A
+recovered turn may have no captured Session Trace; this action does not
+reconstruct missing events.
 Runtime and standalone entry points read the same namespaced dictionary,
 `linktools.ai.core.defaults.DEFAULTS`. For example,
 `DEFAULTS["task"]["stream_reconnect_attempts"]` shows the SDK's built-in value.
@@ -456,7 +462,7 @@ def lookup_ticket(ctx: AgentContext[None], ticket_id: str) -> str:
 application.agent(
     "audit",
     model="default",
-    system_prompt="Review the supplied evidence carefully.",
+    instructions="Review the supplied evidence carefully.",
     allow_tools=("lookup_ticket",),
     allow_skills=("review",),
     allow_subagents=(),
@@ -666,6 +672,48 @@ reconstructible text or binary content instead of persisting its body. Its selec
 exact immutable content on consumption and recovery. A summary or temporary
 path alone cannot restore bytes. Keep necessary receipts and non-reconstructible
 results; this is not automatic lossy summarization of every tool result.
+
+To customize the placeholder for one file occurrence, pass the list returned by
+`with_presentation` directly as tool content. Do not wrap the list again:
+
+```python
+return ToolReturn(
+    return_value={"page": 1},
+    content=referenced_content.with_presentation(
+        summary="[Image: page 1]",
+        companion_text=["OCR from page 1, available alongside the image."],
+        group=evidence_id,
+    ),
+)
+```
+
+For Session input, pass the same flat list as input content. The summary is used
+in later model requests after the file has been consumed. Companion text
+retires with that occurrence; unrelated text and the original recorded result
+are unchanged.
+
+Use `retire_on="group_completion"` with a `group` on tool-delivered media
+only when the model needs the file in later requests before a business step
+finishes. The default is `"consumed"` and does not resend consumed media.
+Waiting for group completion can send the attachment again before completion.
+
+In `ToolResultsCapability.process_tool_result`, mark the group complete after
+checking the authoritative business result:
+
+```python
+if tool.name == "save_analysis" and result["saved"]:
+    return ctx.attachments.complete_group(evidence_id, result=result)
+return result
+```
+
+After this successful tool receipt commits, the next new request replaces
+earlier opted-in media and its companion text with the supplied summaries.
+The same tool batch's new attachments and the original Session/Trace
+transcript stay intact. Later executions resume normal consumption-based
+retirement. The group is an execution-local host key, not an authorization
+grant or a model argument. `ctx.attachments.recent_references` offers up to
+two reusable references without loading their bytes; completed earlier
+members no longer appear there.
 
 Use `ReferencedContent(..., representation="text")` for content that should
 reach the model as an ordinary string, without attachment-profile permission.
@@ -1160,6 +1208,14 @@ Workspace-relative grants retain their own policy.
 
 ## 4. Agent selection and capability policy
 
+New Agents should normally set only `instructions`. Keep `system_prompt`
+when the Agent deliberately needs its system messages retained in conversation
+history, and leave existing Agent definitions unchanged. For changing
+application-owned instructions, consider Pydantic AI's
+[`on_change="append"`](https://github.com/pydantic/pydantic-ai/blob/v2.78.0/docs/agent.md#appending-instruction-changes)
+when supported and prefix reuse matters. This policy belongs to the dynamic
+instruction declaration, not to `AgentSpec.instructions`.
+
 `AgentSpec` contains declarative selection policy:
 
 ```python
@@ -1168,8 +1224,7 @@ from linktools.ai.spec import AgentSpec
 spec = AgentSpec(
     id="audit",
     model="default",
-    system_prompt="Audit the supplied change.",
-    instructions=("Cite concrete evidence.",),
+    instructions=("Audit the supplied change.", "Cite concrete evidence."),
     allow_tools=("read_file", "mcp:security:*"),
     allow_skills=("review",),
     allow_subagents=("triage",),
@@ -1230,9 +1285,21 @@ The fixed prefix is not appended as a new conversation message on each model cal
 
 Named subagents are root Agent definitions selected from the current declaration source when their parent is admitted. A root Agent cannot select itself as a named subagent, and Runtime does not create a second registry for child Agents.
 
-The model calls `delegate_task(task, id?, files?)`. Use a known exact Subagent ID directly, or call `list_subagents` when it is unknown. Where default delegation is available, omitting `id` creates a separate child using the parent's admitted configuration, not its conversation history. `files` contains actual Workspace-relative file paths; references belong in `task`.
+Use the tool exposed for the selected child:
 
-For example, `{"task":"Summarize the supplied notes.","id":"triage","files":["notes.md"]}`. Role instructions belong to the host's Agent definition, not the tool arguments.
+- Without `input_schema`: `delegate_task(id="triage", task="Summarize the supplied notes.")`.
+- With `input_schema`: use the dedicated tool, for example
+  `delegate_task__summarize_document(task="Summarize the findings.", document_id="doc-42")`.
+  Do not pass that child's ID to `delegate_task`. See the
+  [AGENT.md input schema example](docs/subagent-progress.md#1-configure-named-recording-rules).
+
+Use `list_subagents` if you need to discover the available children. If default
+delegation is available, omit `id` from `delegate_task` to create a separate child
+using the parent's admitted configuration, not its conversation history.
+Role instructions belong in the Agent definition, not the tool arguments.
+`files` is exposed only when the host enables file transfer on
+`SubagentCapability`; it takes Workspace-relative paths, not references.
+Tell the child about business references in the task or in a declared input field.
 
 A subagent can [record committed tool results](docs/subagent-progress.md) with
 host-registered rules selected by the Agent's `record` declaration. The

@@ -4,10 +4,12 @@
 
 import asyncio
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.usage import RequestUsage
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -458,3 +460,91 @@ async def test_session_trace_does_not_change_authoritative_sql_writes(tmp_path: 
     assert baseline
     assert await run("healthy") == baseline
     assert await run("unavailable") == baseline
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("cost", "bounded"), (
+    (None, False),
+    (Decimal("0.000024000000000000000031"), False),
+    (Decimal("0.000024000000000000000031"), True),
+), ids=("absent", "finite", "over-budget"))
+async def test_detached_session_trace_round_trips_request_cost(
+    tmp_path: Path, cost: Decimal | None, bounded: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from linktools.ai.persistence.runs import ModelInteractionStateStepArchive
+    from linktools.ai.runtime import _lossy_session_trace
+    from linktools.ai.runtime._lossy_session_trace import LossySessionTrace, SessionTraceBatch
+
+    admitted: asyncio.Queue[bool] = asyncio.Queue()
+    committed = asyncio.Event()
+    offer, append = LossySessionTrace.offer, LossySessionTrace._append
+
+    def observe_offer(trace: LossySessionTrace, archive: object, batch: SessionTraceBatch) -> bool:
+        with monkeypatch.context() as admission:
+            if bounded:
+                admission.setattr(_lossy_session_trace, "_MAX_BATCH_PAYLOAD_BYTES", 128)
+            accepted = offer(trace, archive, batch)
+        admitted.put_nowait(accepted)
+        return accepted
+
+    async def observe_append(archive: ModelInteractionStateStepArchive, batch: SessionTraceBatch) -> None:
+        await append(archive, batch)
+        committed.set()
+
+    monkeypatch.setattr(LossySessionTrace, "offer", observe_offer)
+    monkeypatch.setattr(LossySessionTrace, "_append", staticmethod(observe_append))
+
+    async def model(_messages, _info) -> ModelResponse:
+        return ModelResponse(parts=[TextPart("answer")], usage=RequestUsage(input_tokens=2, cost=cost))
+
+    namespace = "session-trace-cost"
+    policy = _SessionPolicy()
+    features = RuntimeFeatures(namespace)
+    features.capability(SessionCapability(checkpoints=True), scope="runtime")
+    features.capability(TraceCapability(), scope="runtime")
+    features.agent("default", model="default", allow_tools=())
+    features = model_features(_Models(_UsageFunctionModel(model)), features)
+    primary = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'session.db'}")
+    trace = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'trace.db'}")
+    plan = replace(PersistencePlan.from_default(StorageRoute.sql(primary)), trace=StorageRoute.sql(trace))
+    storage = PersistenceStorage.from_plan(plan)
+    try:
+        await provision_database(primary)
+        await provision_database(trace)
+        async with (
+            Persistence.open(namespace, storage=storage) as state,
+            Runtime.open(persistence=state, features=features, authorization=policy) as runtime,
+        ):
+            principal = runtime.default_principal
+            await runtime.sessions.create_turn_session("chat", principal=principal)
+            turn = await runtime.sessions.start_turn("chat", "question", agent="default", principal=principal,
+                                                     idempotency_key="cost")
+            turn_id = turn.key.turn_id
+            terminal = await turn.wait_final(timeout_seconds=5)
+            assert terminal.status is ExecutionStatus.SUCCEEDED
+            assert terminal.view["output"] == {"text": "answer"}
+            assert (await asyncio.wait_for(admitted.get(), 5)) == (not bounded)
+            if not bounded:
+                await asyncio.wait_for(committed.wait(), 5)
+
+        async with (
+            Persistence.open(namespace, storage=storage, read_only=True) as state,
+            History.open(persistence=state, authorization=policy) as history,
+        ):
+            trace_entries = await history.turn_trace("chat", turn_id, principal=principal)
+            if bounded:
+                assert not trace_entries.items
+                return
+            assert [entry.payload["kind"] for entry in trace_entries.items] == ["MODEL_REQUEST", "MODEL_RESPONSE"]
+            interaction, = (await history.turn_model_interactions(
+                "chat", turn_id, principal=principal, local_workspace=True, include_content=True,
+            )).items
+            response = interaction["response"]
+            assert isinstance(response, dict)
+            usage = response["usage"]
+            assert isinstance(usage, dict)
+            assert usage.get("cost") == (None if cost is None else str(cost))
+    finally:
+        await trace.dispose()
+        await primary.dispose()

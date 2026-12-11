@@ -47,6 +47,7 @@ from ._budget import RunBudgetContext
 from ..observe.journal import ModelRequestFact, ModelRequestJournal, await_request_handoff
 from ._harness import SummaryProviderModel, prepare_input_retention
 from ._model_request_errors import model_request_error
+from ._output_limit import unconsumed_correction_start
 from ..model import model_input_content, project_model_response_attempts
 from ..model.messages import SummaryPromptPart, binary_content_usage, project_transient_binary_content
 
@@ -428,6 +429,7 @@ class CompactionCapability(AbstractCapability[None]):
         *,
         limits: PromptLimits,
         journal: ModelRequestJournal | None = None,
+        execution_id: str | None = None,
         observer: ExternalModelRequestObserver | None = None,
         request_recorder: ExternalModelRequestRecorder | None = None,
         projection_sink: _ContextProjectionSink | None = None,
@@ -445,6 +447,7 @@ class CompactionCapability(AbstractCapability[None]):
         if not isinstance(limits, PromptLimits):
             raise TypeError("limits must be PromptLimits")
         self._target_tokens = target_tokens
+        self._execution_id = execution_id
         self._limits = limits
         self._journal = journal
         self._observer = observer
@@ -469,7 +472,19 @@ class CompactionCapability(AbstractCapability[None]):
     ) -> ModelResponse:
         self._refresh_policy()
         source = tuple(request_context.messages)
-        binary_projected = project_transient_binary_content(source)
+        correction_start = (
+            unconsumed_correction_start(source, self._execution_id) if self._execution_id is not None else None
+        )
+        if correction_start is None:
+            binary_projected = project_transient_binary_content(source, execution_id=self._execution_id)
+        else:
+            # Include the original request's result receipts without the
+            # ensuing cutoff response, so none of its new media retire.
+            frontier = correction_start + 1
+            binary_projected = (
+                *project_transient_binary_content(source[:frontier], execution_id=self._execution_id),
+                *source[frontier:],
+            )
         projected_context = replace(
             request_context,
             messages=list(binary_projected),

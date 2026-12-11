@@ -6112,6 +6112,11 @@ class LocalExecutionBackend:
                         ),
                         history=history,
                         output_retries_used=output_retries_used,
+                        resume_pending_response=(
+                            recovery_history_agent_run_id is not None
+                            and not resumed_deferred_attempt
+                            and deferred_tool_results is None
+                        ),
                         initial_context=loaded_context,
                         agent_conversation_id=agent_conversation_id,
                         run_store=self._run_store,

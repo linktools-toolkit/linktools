@@ -146,6 +146,8 @@ globalThis.fetch=async(path,options={})=>{
   if(delays.has(method+' '+key)){const pending=delays.get(method+' '+key);pending.started();return pending.promise;}
   if(key==='/api/config')return response({asset_root:'/workspace/.linktools',runtime:{namespace:'actual-runtime',tenant_id:'actual-tenant',storage:[],metrics:{enabled:false}},read_only:readOnly,turn_sessions:turnSessions,turn_trace:turnTrace,turn_model_messages:turnTrace,memory_scope:'default',capabilities:[{kind:'agent',id:'default',revision:1}],metric_names:[]});
   if(key==='/api/sessions'&&method==='GET')return response({items:[...sessions.values()],next_cursor:null});
+  if(key==='/api/executions' && url.searchParams.has('parent_execution_id') && detailResponses.has(key))
+    return response(detailResponses.get(key)(url));
   if(key==='/api/executions' && endMode?.listError)throw new Error('list unavailable');
   if(key==='/api/executions')return response({items:[...executions.values()],next_cursor:null,recent_scan:url.searchParams.get('recent')==='true'});
   if(detailResponses.has(key)){const value=detailResponses.get(key),result=typeof value==='function'?value(url):value;return result instanceof Response?result:response(result);}
@@ -278,7 +280,8 @@ if(process.argv[3]==='snapshot-tail') {
   console.log('Successful SSE tail reuses metadata; transport/reconnect and observation errors reread authority');
   process.exit(0);
 }
-if(process.argv[3]==='native-model-messages') {
+if(['native-model-messages','native-subagent-navigation'].includes(process.argv[3])) {
+  const navigation=process.argv[3]==='native-subagent-navigation';
   turnSessions=true;turnTrace=true;
   await node('settings').click();node('settings-dialog').close();
   const id='b-current-turn',last='b-previous-turn',session=sessions.get('b');
@@ -305,7 +308,7 @@ if(process.argv[3]==='native-model-messages') {
   await first.requested;
   assert.equal(calls.at(-1).query.turn_id,id);assert.equal(calls.at(-1).query.trace,'true');
   first({items:[event(1,'MODEL_REQUEST','STARTED',{model_request_seq:1}),
-    event(2,'TOOL_CALL','STARTED',{tool_name:'trace only tool',tool_call_id:'t1'})],next_cursor:'more-trace'});await open;
+    event(2,'TOOL_CALL','STARTED',{tool_name:'delegate_task__reader',tool_call_id:'t1',...(navigation?{delegate_call:true}:{})})],next_cursor:'more-trace'});await open;
   assert.equal(models().length,0,'opening Trace does not load model bodies');
   const timing=()=>descendants(node('inspector-content')).find(item=>item.className==='trace-bands');
   assert.match(timing().textContent,/Model.*In progress.*Tools.*In progress/s);
@@ -315,14 +318,17 @@ if(process.argv[3]==='native-model-messages') {
   assert.equal(calls.at(-1).query.cursor,'more-trace');
   next({items:[event(3,'MODEL_RESPONSE','SUCCEEDED',{model_request_seq:1,duration_ns:250000000,duration_ms:250}),
     event(4,'MODEL_REQUEST','STARTED',{model_request_seq:2}),
-    event(5,'TOOL_RESULT','SUCCEEDED',{tool_name:'trace only tool',tool_call_id:'t1'})],next_cursor:null});await more;
+    event(5,'TOOL_ERROR','FAILED',{tool_name:'delegate_task__reader',tool_call_id:'t1',
+      error_code:'TOOL_EXECUTION_FAILED',delegate_result:{delivery:{delivered:1,requested:3},
+        delivery_status:'PARTIAL_SUCCESS',business_status:{code:'review.incomplete'}}}),
+    event(6,'TOOL_RESULT','SUCCEEDED',{tool_name:'delegate_task__unbound',tool_call_id:'t2',...(navigation?{child_execution_id:'forged-id'}:{})})],next_cursor:null});await more;
   assert.equal(models().length,0,'paging Trace does not load model bodies');
-  assert.deepEqual(rows().map(row=>row.getAttribute('aria-label')),['Model request 1','trace only tool','Model request 2']);
+  assert.deepEqual(rows().map(row=>row.getAttribute('aria-label')),['Model request 1','delegate_task__reader','Model request 2','delegate_task__unbound']);
   const findClass=type=>descendants(node('inspector-content')).find(item=>item.className===type);
   const pane=()=>findClass('trace-record'),log=()=>findClass('trace-log');
   const tab=name=>descendants(pane()).find(item=>item.className==='trace-record-tab' && item.textContent===name);
   assert.equal(log().parentElement,pane().parentElement,'stream and detail are siblings');
-  assert.match(node('trace-stats').textContent,/5 events.*2 model calls/s);
+  assert.match(node('trace-stats').textContent,/6 events.*2 model calls/s);
   assert.equal(node('session-details').hidden,true);
   assert.equal(findClass('trace-bands').textContent,'ModelTools','only observed complete phases get timing bands');
   assert.equal(descendants(findClass('trace-bands')).filter(item=>item.className.startsWith('trace-band-span')).length,2);
@@ -349,9 +355,68 @@ if(process.argv[3]==='native-model-messages') {
   assert.equal(log().scrollTop,80,'row selection keeps the event scroll position');
   assert.equal(node('conversation-view').scrollTop,24,'row selection keeps the outer scroll position');
   findClass('trace-record-body').scrollTop=44;
-  assert.match(pane().textContent,/trace only tool.*tool call.*tool result/s);
+  assert.match(pane().textContent,/delegate_task__reader.*FAILED.*Delivered1 \/ 3.*Partial success.*review\.incomplete.*tool call.*tool error/s);
+  if(navigation){
+    const childRequests=()=>calls.filter(call=>call.key==='/api/executions' && call.query.parent_execution_id);
+    const action=()=>pane().querySelectorAll('.trace-record-link').find(node=>node.textContent==='Open subagent');
+    const originalHash=location.hash;
+    assert.equal(childRequests().length,0,'initial trace, paging and selecting a tool do not resolve children');
+    assert.ok(action());
+    await tab('Raw').click();
+    assert.match(pane().textContent,/TOOL_CALL.*delegate_call.*TOOL_ERROR.*FAILED/s);
+    assert.equal(childRequests().length,0);
+    await tab('Summary').click();
+    const late=deferred('GET /api/executions'),staleAction=action().click();
+    await late.requested;
+    assert.equal(childRequests().at(-1).query.parent_execution_id,id);
+    await rows()[3].click();
+    assert.equal(action(),undefined,'ordinary lookalike and injected child ID have no action');
+    await rows()[1].click();
+    late({items:[],next_cursor:'stale-next'});await staleAction;
+    assert.equal(childRequests().length,1,'leaving and reselecting the row invalidates the old request');
+    assert.equal(location.hash,originalHash);
+
+    const exact={execution_id:'child-exact',lineage_kind:'SUBAGENT',parent_execution_id:id,
+      root_execution_id:id,parent_invocation_id:'t1'};
+    const wrong=[
+      {...exact,execution_id:'wrong-parent',parent_execution_id:'another-turn'},
+      {...exact,execution_id:'wrong-root',root_execution_id:'another-root'},
+      {...exact,execution_id:'wrong-call',parent_invocation_id:'t2'},
+      {...exact,execution_id:'wrong-kind',lineage_kind:'RUN'},
+    ];
+    detailResponses.set('/api/executions',()=>({items:wrong,next_cursor:null}));
+    await action().click();
+    assert.equal(location.hash,originalHash);
+    assert.match(pane().textContent,/No accessible subagent execution/);
+    assert.match(pane().textContent,/FAILED.*Partial success.*review\.incomplete/s);
+
+    detailResponses.set('/api/executions',url=>url.searchParams.has('cursor')
+      ? {items:[{...exact,execution_id:'ambiguous-child'}],next_cursor:null}
+      : {items:[exact],next_cursor:'conflicting-next'});
+    await action().click();
+    assert.equal(location.hash,originalHash);
+    assert.match(pane().textContent,/Could not open the subagent/);
+
+    detailResponses.set('/api/executions',url=>{
+      if(!url.searchParams.has('cursor'))return {items:[],next_cursor:'sparse-next'};
+      assert.equal(url.searchParams.get('cursor'),'sparse-next');
+      return {items:[...wrong,exact],next_cursor:null};
+    });
+    const before=childRequests().length;
+    await action().click();await hashChanged;
+    assert.equal(childRequests().length-before,2,'empty page continues using its cursor');
+    assert.equal(new URLSearchParams(location.hash.slice(1)).get('execution'),exact.execution_id);
+    assert.equal(new URLSearchParams(location.hash.slice(1)).get('view'),'executions');
+    assert.equal(calls.filter(call=>call.key==='/api/executions/forged-id').length,0);
+    console.log('Native delegation navigation is click-only, exact, paged and stale-safe');
+    process.exit(0);
+  }
+  assert.equal(pane().querySelectorAll('.trace-record-link').length,0,'summary does not imply child navigation');
+  await rows()[3].click();
+  assert.doesNotMatch(pane().textContent,/Delivered|Partial success|review\.incomplete/,'a name alone must not add delegation details');
+  await rows()[1].click();
   await tab('Raw').click();
-  assert.match(pane().textContent,/TOOL_CALL.*TOOL_RESULT/s);
+  assert.match(pane().textContent,/TOOL_CALL.*TOOL_ERROR/s);
   assert.equal(findClass('trace-record-body').scrollTop,44,'tab switch keeps detail scroll position');
   assert.equal(models().length,0,'opening a tool event does not read a model body');
 
@@ -372,6 +437,25 @@ if(process.argv[3]==='native-model-messages') {
   await tab('Raw').click();
   assert.match(pane().textContent,/MODEL_REQUEST.*MODEL_RESPONSE/s);
   assert.doesNotMatch(pane().textContent,/Retained SDK prompt/);
+  assert.match(pane().textContent,/Recorded Trace events, not outbound HTTP/);
+  const ordered=['Framing first','System second','Instructions third','<system>Mid-turn</system>'];
+  const wireBody=JSON.stringify({messages:ordered.map((content,index)=>({role:index<3?'system':'user',content}))});
+  const matching={...model(1,'SDK only'),client_requests_included:true,client_requests:[{api:'openai-chat-completions',
+    body:Buffer.from(wireBody).toString('base64'),body_encoding:'base64'}]};
+  const wireCalls=()=>models().filter(call=>call.query.include_client_requests==='true');
+  assert.equal(wireCalls().length,0,'ordinary Trace does not read HTTP before explicit selection');
+  const wireReply=deferred('GET /api/sessions/b'),openingWire=tab('Original HTTP').click();
+  await wireReply.requested;
+  assert.equal(wireCalls().length,1);
+  assert.equal(wireCalls()[0].query.turn_id,id);assert.equal(wireCalls()[0].query.model_request_seq,'1');
+  assert.equal(wireCalls()[0].query.include_content,undefined);
+  wireReply({items:[{...matching,turn_id:'other-turn'},{...matching,model_request_seq:2},matching]});
+  await openingWire;
+  assert.deepEqual(descendants(pane()).filter(item=>item.className==='native-text').map(item=>item.textContent),ordered);
+  assert.doesNotMatch(pane().textContent,/SDK only/);
+  await tab('Raw').click();await tab('Original HTTP').click();
+  assert.equal(wireCalls().length,1,'the selected request remains cached within its Trace panel');
+  await tab('Raw').click();
   assert.equal(rows()[0].getAttribute('aria-pressed'),'true');
   assert.doesNotMatch(node('inspector-content').textContent,/Original HTTP diagnostics|Open subagent/);
 
@@ -410,6 +494,12 @@ if(process.argv[3]==='native-model-messages') {
   missingPage({items:[],next_cursor:null});await missing;
   await tab('Preview').click();
   assert.match(pane().textContent,/No model messages were captured for this request/);
+  const unavailableWire=deferred('GET /api/sessions/b'),openUnavailable=tab('Original HTTP').click();
+  await unavailableWire.requested;assert.equal(wireCalls().at(-1).query.turn_id,last);
+  unavailableWire({items:[{...matching,turn_id:last,model_request_seq:3,client_requests:[{body:null,record_http_bodies:false}]}]});
+  await openUnavailable;
+  assert.match(pane().textContent,/HTTP body recording is disabled/);
+  assert.doesNotMatch(pane().textContent,/Framing first|SDK only/);
   const input=rows().find(row=>row.getAttribute('aria-label')==='User input');
   await input.click();
   assert.match(pane().textContent,/Source: admitted user input.*Earlier question/s);
@@ -1589,10 +1679,12 @@ if(process.argv[3]==='protocols') {
   await descendants(node('conversation')).find(value=>value.tagName==='BUTTON' && value.textContent==='Original HTTP diagnostics').click();
   let content=node('conversation').textContent;
   for(const value of ['response instructions','native input','call-r','tool output','brief summary','opaque-reasoning','unknown_input','resp-previous'])assert.ok(content.includes(value),value);
+  assert.match(content,/top-level instructions and input are separate fields/);assert.match(content,/Display order does not imply provider processing order/);
   assert.match(content,/Provider-returned reasoning summary/);assert.match(content,/not readable reasoning/);assert.doesNotMatch(content,/no messages field/);
   const picker=descendants(node('conversation')).find(value=>value.tagName==='SELECT' && value.className==='native-request');picker.value='a-run:1:1:1';picker.onchange();
   content=node('conversation').textContent;
   for(const value of ['anthropic system','public thought','signature-1','opaque-block','call-a','tool answer'])assert.ok(content.includes(value),value);
+  assert.match(content,/Top-level system/);assert.match(content,/Separate from messages/);
   assert.match(content,/Opaque provider thinking data/);
   console.log('Native Responses and Anthropic content preserve protocol blocks, references and opaque reasoning fields');process.exit(0);
 }
@@ -1854,39 +1946,51 @@ if(process.argv[3]==='guided') {
   assert.equal(node('conversation-heading').hidden,false);assert.equal(node('page-heading').hidden,true);
   assert.equal(node('inspector').hidden,true);assert.ok(!calls.some(call=>call.key.endsWith('/history')),'SDK records stay opt-in');
   assert.equal(calls.filter(call=>call.key.endsWith('/models')).length,0,'Default conversation does not fetch original or SDK request bodies');
-  const source='{ "messages": [{"role":"system","content":"actual system first"},{"role":"system","content":"actual instructions second"}],"untouched":9007199254740993 }';
+  const source='{ "messages": [{"role":"system","content":"actual instructions first"},{"role":"system","content":"actual system second"}],"untouched":9007199254740993 }';
   const original={execution_id:'a-run',agent_run_seq:1,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{},client_requests_included:true,client_requests:[{api:'openai.chat.completions',body:Buffer.from(source).toString('base64'),body_encoding:'base64',response:null}]};
-  detailResponses.set('/api/executions/a-run/history',{items:[
-    {execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:null,item_kind:'instructions',content:'SDK instructions field first in projection'},
-    {execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:0,item_kind:'system',content:'SDK system part follows field metadata'},
-  ],next_cursor:null});
+  const instructions={execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:null,
+    item_kind:'instructions',content:'Independent SDK instructions'};
+  const systems=['First SDK system part','Second SDK system part'].map((content,part_index)=>
+    ({...instructions,part_index,item_kind:'system',content}));
+  const user={...instructions,part_index:2,item_kind:'user',content:'Original SDK user part'};
+  const independent={...instructions,execution_id:'child',content:'Independent child instructions'};
+  const other={...systems[0],agent_run_seq:2,content:'Other SDK run system part'};
+  detailResponses.set('/api/executions/a-run/history',url=>url.searchParams.has('cursor')
+    ? {items:[...systems,user,independent,other],next_cursor:null}
+    : {items:[instructions],next_cursor:'sdk-history-next'});
   detailResponses.set('/api/executions/a-run/models',{items:[original],next_cursor:null});
-  await detail('history',/SDK instructions field first in projection/);
+  await detail('history',/Independent SDK instructions/);
+  const historyContents=()=>node('inspector-content').children.filter(item=>item.classList &&
+    item.className.split(' ').includes('detail-card')).map(item=>item.children.find(child=>child.tagName==='PRE').textContent);
+  assert.deepEqual(historyContents(),[instructions.content]);
+  await node('detail-more').click();
+  assert.deepEqual(historyContents(),[...systems.map(item=>item.content),instructions.content,user.content,
+    independent.content,other.content],'SDK display groups only system parts of the same request before its instructions');
   assert.equal(node('detail-view').value,'history');
   assert.match(node('inspector-content').textContent,/not outbound messages/);assert.match(node('inspector-content').textContent,/Display order is not client message order/);
   assert.match(node('inspector-content').textContent,/SDK instructions field/);assert.match(node('inspector-content').textContent,/field metadata/);assert.match(node('inspector-content').textContent,/SDK system part/);
   assert.doesNotMatch(node('inspector-content').textContent,/Message 1/);
-  for(const value of ['SDK instructions field first in projection','SDK system part follows field metadata'])assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===value),'SDK field and part content remain unchanged');
+  for(const value of [instructions.content,...systems.map(item=>item.content)])assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===value),'SDK field and part content remain unchanged');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View model messages').click();
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='Original HTTP diagnostics').click();
-  assert.deepEqual(descendants(node('inspector-content')).filter(item=>item.className==='native-text').map(item=>item.textContent),['actual system first','actual instructions second'],'Readable rows follow captured array order, never SDK projection order');
+  assert.deepEqual(descendants(node('inspector-content')).filter(item=>item.className==='native-text').map(item=>item.textContent),['actual instructions first','actual system second'],'Readable rows follow captured array order, never SDK projection order');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View raw').click();
   assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===source),'Raw remains exact after readable projection');
-  assert.doesNotMatch(node('inspector-content').textContent,/SDK instructions field first in projection/);
-  node('inspector-close').click();await openOriginal();await until('independent model request mode',()=>node('conversation').textContent.includes('actual system first'));
+  assert.doesNotMatch(node('inspector-content').textContent,/Independent SDK instructions/);
+  node('inspector-close').click();await openOriginal();await until('independent model request mode',()=>node('conversation').textContent.includes('actual instructions first'));
   assert.equal(node('request-context').hidden,false);assert.equal(node('request-turn').value,'a-run');
   assert.doesNotMatch(node('conversation').textContent,/a question|a answer/,'Request mode does not interleave conversation turns with full outbound arrays');
   const request=descendants(node('conversation')).find(item=>item.dataset.requestFocus==='reader:selection');request.focus();
   await descendants(node('conversation')).find(item=>item.tagName==='BUTTON' && item.textContent==='Refresh requests').click();
   assert.equal(descendants(node('conversation')).find(item=>item.dataset.requestFocus==='reader:selection').value,'a-run:1:1:0','Refreshing source preserves selected request');
   assert.equal(document.activeElement?.dataset.requestFocus,'reader:selection','Source refresh preserves keyboard focus on the request selector');
-  await detail('models',/actual system first/);assert.equal(node('composer').hidden,false,'Opening diagnostics from reader restores coherent conversation layout');assert.equal(node('send').hidden,false);assert.equal(node('conversation-column').className.includes('reading'),false);await openOriginal();
+  await detail('models',/actual instructions first/);assert.equal(node('composer').hidden,false,'Opening diagnostics from reader restores coherent conversation layout');assert.equal(node('send').hidden,false);assert.equal(node('conversation-column').className.includes('reading'),false);await openOriginal();
   assert.ok(descendants(node('conversation')).some(item=>item.tagName==='PRE' && item.textContent===source),'Changing the reading surface retains the same authoritative body and selection');
   timelineOverrides.set('a',{items:[...timeline('a').items,{...timeline('a').items[0],execution_id:'a-two',user_input:'Second question'}],next_cursor:null});
   await select('#session=a&execution=a-run');await openOriginal();
   networkFailures.add('GET /api/executions/a-two');node('request-turn').value='a-two';await node('request-turn').onchange();
   assert.equal(node('request-turn').value,'a-two');assert.match(node('conversation').textContent,/Runtime read unavailable/);
-  assert.doesNotMatch(node('conversation').textContent,/actual system first/,'Failed turn selection cannot retain another turn original bytes');
+  assert.doesNotMatch(node('conversation').textContent,/actual instructions first/,'Failed turn selection cannot retain another turn original bytes');
   assert.ok(!descendants(node('conversation')).some(item=>item.tagName==='BUTTON' && item.textContent==='Download original bytes'));
   networkFailures.clear();await select('#session=a&execution=a-run');
   node('chat-mode').click();assert.equal(node('composer').hidden,false);assert.equal(node('send').hidden,false);assert.match(node('conversation').textContent,/a answer/);assert.equal(node('request-context')?.hidden ?? true,true);

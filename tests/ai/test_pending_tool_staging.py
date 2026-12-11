@@ -15,7 +15,7 @@ from pydantic_ai.models.function import AgentInfo
 from sqlalchemy import event
 from sqlalchemy.engine import Connection
 
-from linktools.ai.capability import AgentContext
+from linktools.ai.capability import AgentContext, ToolResultsCapability
 from linktools.ai.core import CommitPolicy, ExecutionStatus, TaskStatus, ToolOperationStatus, agent_run_id, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import Execution, ExecutionRecord
@@ -57,6 +57,7 @@ class _ToolGate:
     finish: asyncio.Event = field(default_factory=asyncio.Event)
     effects: list[str] = field(default_factory=list)
     model_calls: int = 0
+    hook_events: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -98,6 +99,7 @@ class _ToolRuntime:
 async def _tool_runtime(
     tmp_path: Path, *, effect_policy: Literal["replay_safe", "non_replay_safe"] = "replay_safe",
     terminal: bool = True, fail_after_entry: bool = False, return_after_cancel: bool = False,
+    with_hooks: bool = False,
 ) -> AsyncIterator[_ToolRuntime]:
     gate = _ToolGate()
 
@@ -128,6 +130,18 @@ async def _tool_runtime(
         return ModelResponse(parts=[TextPart("done")])
 
     features = RuntimeFeatures("pending-tool-staging", defaults={"execution": {"retain_history": True}}, execution_commit=CommitPolicy.terminal() if terminal else CommitPolicy.sync())
+    if with_hooks:
+        class ObserveTool(ToolResultsCapability):
+            async def tool_call(self, context, tool, arguments):
+                assert tool.name == "work" and not gate.effects
+                gate.hook_events.append(("call", context.execution_id))
+
+            async def process_tool_result(self, context, tool, arguments, result):
+                assert result == "known result"
+                gate.hook_events.append(("result", context.execution_id))
+                return result
+
+        features.capability(ObserveTool(), id="observe-tool", scope="agent")
     features.tool(work, effect_policy=effect_policy)
     features.agent("default", model="default", allow_tools=("work",))
     storage = PersistenceStorage.sqlite(tmp_path / "state.db",
@@ -190,7 +204,7 @@ async def test_pending_replay_safe_tool_publishes_only_with_terminal_turn(
         return records
 
     monkeypatch.setattr(RuntimeToolOperationBridge, "list_operations", list_operations)
-    async with _tool_runtime(tmp_path) as case:
+    async with _tool_runtime(tmp_path, with_hooks=True) as case:
         with _source_write_commits(case.persistence) as commits:
             execution = await case.start()
             assert await case.source(execution.execution_id) is None
@@ -217,6 +231,7 @@ async def test_pending_replay_safe_tool_publishes_only_with_terminal_turn(
         assert replay.execution_id == execution.execution_id
         assert (await replay.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
         assert case.gate.effects == [execution.execution_id] and case.gate.model_calls == 2
+        assert case.gate.hook_events == [("call", execution.execution_id), ("result", execution.execution_id)]
 
 
 @pytest.mark.asyncio

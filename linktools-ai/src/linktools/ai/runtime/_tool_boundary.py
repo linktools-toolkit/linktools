@@ -22,6 +22,7 @@ from pydantic_ai.toolsets import AbstractToolset, ToolsetTool
 
 from ..capability import (
     AgentContext,
+    ToolCallIdentity,
     ToolClass,
     ToolEffectPolicy,
     is_tool_class,
@@ -40,7 +41,7 @@ from ..spec import CapabilityRef
 from ..workspace import SupportsFileTools, ToolPermissionPolicy
 from ._handoff import ToolEntryStopped, execution_handoff_scope
 from ._budget import RunBudgetContext
-from ..model.messages import bind_tool_return_attachments
+from ..model.messages import bind_tool_return_attachments, seal_attachment_completion, split_attachment_completion
 from ._harness import bind_tool_reference_origins
 from ._tool import (
     RuntimeToolOperationBridge, TOOL_CAPABILITY_REF_METADATA_KEY, ToolOperationBridge, ToolOperationDecision, tool_capability_ref,
@@ -298,7 +299,9 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             )
             if isinstance(bridge, RuntimeToolOperationBridge) else None
         )
-        processors = () if self._result_callbacks is None else self._result_callbacks.tool_results(ctx.tool_call_id)
+        callbacks = self._result_callbacks
+        processors = () if callbacks is None else callbacks.tool_results(ctx.tool_call_id)
+        guards = () if callbacks is None else callbacks.tool_calls(ctx.tool_call_id)
         if not isinstance(tool, _BoundaryTool) or tool.boundary is not self or tool.tool_def.name != name:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         descriptor = tool.descriptor
@@ -399,6 +402,10 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             if self._prepare_arguments is not None:
                 physical_args = await self._prepare_arguments(name, final_args, ctx, raw_tool)
 
+        async def prepare_call() -> None:
+            assert callbacks is not None
+            await callbacks.prepare_tool_call(guards, ctx.deps, tool.tool_def, final_args)
+
         async def invoke(args: dict[str, Any]) -> Any:
             if claimed_leaf is None:
                 try:
@@ -419,13 +426,24 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 # cached result, a staged split operation, or an unmanaged leaf.
                 assert decision is not None
                 result = await claimed_leaf(decision, call, args, ctx)
+            result, attachment_completion = split_attachment_completion(result)
             if processors:
                 if decision is None:
                     # Give projections the existing file occurrence to preserve;
                     # equal bytes alone do not identify a particular occurrence.
                     result = bind_tool_return_attachments(name, call_id, result)
+                projection_context = ctx.deps
+                if ctx.run_id is not None and ctx.tool_call_id is not None and ctx.tool_name is not None:
+                    projection_context = ctx.deps.with_tool_call(ToolCallIdentity.from_context(ctx), ctx.messages)
                 result = await ToolResultsCapability.process_results(
-                    processors, ctx.deps, tool.tool_def, args, result,
+                    processors, projection_context, tool.tool_def, args, result,
+                )
+                result, projected_completion = split_attachment_completion(result)
+                attachment_completion = projected_completion or attachment_completion
+            if attachment_completion is not None:
+                result = seal_attachment_completion(
+                    result, attachment_completion, execution_id=ctx.deps.execution_id,
+                    tool_call_id=call_id, tool_name=name,
                 )
             return bind_tool_reference_origins(ctx, result)
 
@@ -442,6 +460,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 tool.tool_def,
                 final_args,
                 invoke,
+                before_call=prepare_call if guards else None,
             )
             if bridge is not None and descriptor.effect_owner != "none":
                 await bridge.require_active()
@@ -482,6 +501,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     call, tool.tool_def, final_args, invoke, capture=capture,
                     preflight=(bridge.require_fresh_control
                                if split_approved is not None or self._budget is not None else None),
+                    before_call=prepare_call if guards else None,
                     entering=entering,
                 )
             except (
@@ -572,19 +592,27 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         *,
         capture: Callable[[Observation], None] | None = None,
         preflight: Callable[[], Awaitable[None]] | None = None,
+        before_call: Callable[[], Awaitable[None]] | None = None,
         entering: Callable[[], None] | None = None,
     ) -> Any:
         scope = execution_handoff_scope.get()
         if scope is not None:
             scope.require_accepting()
         async def enter_leaf(arguments: dict[str, Any]) -> Any:
+            if before_call is not None:
+                await before_call()
             if preflight is not None:
                 await preflight()
             if scope is not None:
                 scope.require_accepting()
             if entering is not None:
                 entering()
-            return await handler(arguments)
+            try:
+                return await handler(arguments)
+            except SkipToolExecution as error:
+                # A synthetic outcome is not an executed tool's acknowledgement.
+                error.result, _ = split_attachment_completion(error.result)
+                raise
 
         if self._tool_metrics is None:
             return await enter_leaf(args)

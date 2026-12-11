@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """Per-execution application context exposed to LinkTools tools."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Generic, TypeVar, TYPE_CHECKING
 
@@ -19,7 +19,10 @@ from ..core import (
 from ._services import AgentServices
 
 if TYPE_CHECKING:
+    from pydantic_ai.messages import ModelMessage
+
     from ..execution import ExecutionInputContext
+    from ..model import AttachmentScope
     from ..spec import CapabilityRef
     from ._tool_identity import ToolCallIdentity
 
@@ -56,6 +59,28 @@ class AgentContext(Generic[AppT]):
     original_input: Mapping[str, JsonValue] | None = field(default=None, repr=False)
     selected_capabilities: "tuple[CapabilityRef, ...]" = ()
     services: AgentServices = field(default_factory=AgentServices, repr=False, compare=False)
+
+    _tool_messages: "Sequence[ModelMessage]" = field(default=(), repr=False, compare=False)
+    _tool_frontier: int = field(default=0, repr=False, compare=False)
+
+    @property
+    def attachments(self) -> "AttachmentScope":
+        """Attachment actions and the current tool's reusable reference view."""
+        from ..model import AttachmentScope
+
+        identity = self.tool_call
+        return AttachmentScope(
+            self.execution_id,
+            None if identity is None else identity.tool_call_id,
+            None if identity is None else identity.tool_name,
+            None if identity is None else identity.agent_run_id,
+            self._tool_messages,
+            self._tool_frontier,
+        )
+
+    def with_tool_call(self, identity: "ToolCallIdentity", history: "Sequence[ModelMessage]") -> "AgentContext[AppT]":
+        """Bind a tool call to the already loaded request history without copying it."""
+        return replace(self, tool_call=identity, _tool_messages=history, _tool_frontier=len(history))
 
     def __post_init__(self) -> None:
         if self.deadline_at is not None and (

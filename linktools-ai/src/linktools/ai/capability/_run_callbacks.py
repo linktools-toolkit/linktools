@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from copy import copy
+from copy import copy, deepcopy
+from types import MappingProxyType
 from typing import Any, TYPE_CHECKING, cast
 
 from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, WrapperCapability, CapabilityOrdering
@@ -18,7 +19,8 @@ from ..errors import AIError, ErrorCode
 from ..model import ReferencedContent, ReferencedInputModel
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+    from ._context import AgentContext
     from ..spec import CapabilityRef
     from pydantic_ai.tools import RunContext, ToolDefinition
     from pydantic_ai.agent import AbstractAgent
@@ -32,7 +34,7 @@ class RunCallbacks:
     """Run-local borrowed references, never a lifecycle or persistence owner."""
 
     def __init__(self) -> None:
-        self._tools: dict[str, list[ToolResultsCapability[Any]]] = {}
+        self._tools: dict[str, list[tuple[ToolResultsCapability[Any], bool]]] = {}
         self._inputs: dict[CapabilityRef, tuple[AbstractCapability[Any], ReferencedInputsCapability[Any]]] = {}
         self.context: RunContext[Any] | None = None
         self._tool_request_sequence: Callable[[str], int | None] | None = None
@@ -45,9 +47,10 @@ class RunCallbacks:
         return None if lookup is None else lookup(call_id)
 
     @contextmanager
-    def tool_scope(self, call_id: str, processor: ToolResultsCapability[Any]) -> Iterator[None]:
+    def tool_scope(self, call_id: str, processor: ToolResultsCapability[Any], *, guard: bool | None = None) -> Iterator[None]:
         processors = self._tools.setdefault(call_id, [])
-        processors.append(processor)
+        processors.append((processor, type(processor).tool_call is not ToolResultsCapability.tool_call
+                           if guard is None else guard))
         try:
             yield
         finally:
@@ -56,7 +59,18 @@ class RunCallbacks:
                 del self._tools[call_id]
 
     def tool_results(self, call_id: str) -> tuple[ToolResultsCapability[Any], ...]:
-        return tuple(self._tools.get(call_id, ()))
+        return tuple(processor for processor, _ in self._tools.get(call_id, ()))
+
+    def tool_calls(self, call_id: str) -> tuple[ToolResultsCapability[Any], ...]:
+        return tuple(processor for processor, guard in self._tools.get(call_id, ()) if guard)
+
+    async def prepare_tool_call(
+        self, guards: Sequence[ToolResultsCapability[Any]], context: AgentContext[Any],
+        tool: ToolDefinition, arguments: Mapping[str, object],
+    ) -> None:
+        for capability in guards:
+            # A guard may reject a call, but it must not mutate admitted input.
+            await capability.tool_call(context, deepcopy(tool), MappingProxyType(deepcopy(dict(arguments))))
 
     def bind_input(self, source: CapabilityRef, proxy: AbstractCapability[Any],
                    loader: ReferencedInputsCapability[Any]) -> None:
@@ -121,6 +135,11 @@ class _CallbackAdapter(WrapperCapability[Any]):
         self.bound = bound
         self.source = source
         self.callbacks = callbacks
+        leaf = wrapped
+        while isinstance(leaf, WrapperCapability):
+            leaf = leaf.wrapped
+        self._tool = leaf if isinstance(leaf, ToolResultsCapability) else None
+        self._tool_guard = self._tool is not None and type(self._tool).tool_call is not ToolResultsCapability.tool_call
 
     def apply(self, visitor: Callable[[AbstractCapability[Any]], None]) -> None:
         self.wrapped.apply(visitor)
@@ -153,12 +172,9 @@ class _CallbackAdapter(WrapperCapability[Any]):
         self, ctx: RunContext[Any], *, call: ToolCallPart, tool_def: ToolDefinition,
         args: dict[str, Any], handler: WrapToolExecuteHandler,
     ) -> Any:
-        leaf = self.wrapped
-        while isinstance(leaf, WrapperCapability):
-            leaf = leaf.wrapped
-        if isinstance(leaf, ToolResultsCapability):
+        if self._tool is not None:
             callbacks = self.callbacks or _NativeExecutionScope.callbacks_for(ctx)
-            with callbacks.tool_scope(call.tool_call_id, leaf):
+            with callbacks.tool_scope(call.tool_call_id, self._tool, guard=self._tool_guard):
                 return await super().wrap_tool_execute(ctx, call=call, tool_def=tool_def, args=args, handler=handler)
         return await super().wrap_tool_execute(ctx, call=call, tool_def=tool_def, args=args, handler=handler)
 
@@ -219,6 +235,9 @@ class _NativeToolset(WrapperToolset[Any]):
         self, name: str, tool_args: dict[str, Any], ctx: RunContext[Any], tool: ToolsetTool[Any],
     ) -> Any:
         processors = self.callbacks.tool_results(ctx.tool_call_id)
+        guards = self.callbacks.tool_calls(ctx.tool_call_id)
+        if guards:
+            await self.callbacks.prepare_tool_call(guards, ctx.deps, tool.tool_def, tool_args)
         result = await super().call_tool(name, tool_args, ctx, tool)
         return await ToolResultsCapability.process_results(
             processors, ctx.deps, tool.tool_def, tool_args, result,

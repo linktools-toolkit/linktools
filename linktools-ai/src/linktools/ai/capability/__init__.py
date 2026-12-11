@@ -39,9 +39,11 @@ if TYPE_CHECKING:
     from ._persistence import TRACE_RUNS, TraceCapability, TraceRun
     from ._tool_responses import ToolResponseFixture, ToolResponsesCapability
     from ._tool_results import ToolResultsCapability
+    from ._agent_result import AgentResultCapability, AgentResultContext
     from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
     from ._referenced_inputs import MCPInputResolver, ReferencedInputResult, ReferencedInputsCapability
     from ._provider_messages import ProviderMessagesCapability
+    from ._agent_call import AgentCallCapability
     from ._asset import AssetCapability
     from ._tool_identity import ToolCallIdentity
     from ._declaration import AgentDeclarationLoader, capture_contributions
@@ -82,6 +84,7 @@ if TYPE_CHECKING:
     from ._session import SessionCapability
 
 __all__ = [
+    "AgentCallCapability",
     "BaseCapability",
     "ToolPromptCapability",
     "MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability", "ProviderMessagesCapability",
@@ -92,6 +95,7 @@ __all__ = [
     "TraceRun",
     "ToolResponsesCapability",
     "ToolResultsCapability",
+    "AgentResultCapability", "AgentResultContext",
     "RunCallbacks", "RunCallbackScope", "bind_run_callbacks",
     "AssetCapability",
     "FileSystemCapability",
@@ -173,12 +177,15 @@ _EXPORT_MODULES = {
     "ToolResponseFixture": "._tool_responses",
     "ToolResponsesCapability": "._tool_responses",
     "ToolResultsCapability": "._tool_results",
+    "AgentResultCapability": "._agent_result",
+    "AgentResultContext": "._agent_result",
     "RunCallbacks": "._run_callbacks",
     "RunCallbackScope": "._run_callbacks",
     "bind_run_callbacks": "._run_callbacks",
     "MCPInputResolver": "._referenced_inputs",
     "ReferencedInputResult": "._referenced_inputs",
     "ReferencedInputsCapability": "._referenced_inputs",
+    "AgentCallCapability": "._agent_call",
     "ProviderMessagesCapability": "._provider_messages",
     "AssetCapability": "._asset",
     "ToolCallIdentity": "._tool_identity",

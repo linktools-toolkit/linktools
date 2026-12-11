@@ -1951,6 +1951,7 @@ function nativeToolCalls(container,node,key) {
 
 function nativeMessages(container,projection,key,api) {
   if(api==='openai-responses'){
+    container.append(element('p','source-note','Responses top-level instructions and input are separate fields. Display order does not imply provider processing order.'));
     const inputs=projection.fields.filter(field=>['instructions','input'].includes(field.name));
     if(!inputs.length)container.append(element('p','muted','No instructions or input items were captured. Provider-side references may supply additional context; retained SDK history does not reconstruct it.'));
     for(const field of inputs){
@@ -1972,7 +1973,7 @@ function nativeMessages(container,projection,key,api) {
     return;
   }
   if(api==='anthropic')for(const field of projection.fields.filter(field=>field.name==='system')){
-    container.append(element('h3','','System content'));nativeContent(container,field.value);
+    container.append(element('h3','','Top-level system'),element('p','source-note','Separate from messages; blocks follow the captured system field order.'));nativeContent(container,field.value);
   }
   if(projection.root.kind!=='object' || !projection.messages.length){container.append(element('p','muted','This captured body has no messages field. Its original source is shown without inventing messages.'),element('pre','native-literal',projection.source));return;}
   if(projection.messages.length>1)container.append(element('p','source-warning','Multiple messages fields were captured. Each field is shown separately in source order; no effective field is guessed.'));
@@ -2291,6 +2292,22 @@ function traceItem(item) {
   if(row.child_execution_id){const child=button('Open subagent',async()=>state.view==='sessions'?selectExecution(row.child_execution_id):navigate(null,row.child_execution_id));child.dataset.requestFocus=`trace:${key}:child`;detail.append(child);}
   const raw=rawDetail(item,'Original event record');raw.children[0].dataset.requestFocus=`trace:${key}:raw`;detail.append(raw);node.append(detail);return node;
 }
+function* historyDisplayOrder(items) {
+  // The SDK field occupies a frozen History cursor slot before its message parts.
+  for(let index=0;index<items.length;index++){
+    const item=items[index];
+    if(item.item_kind==='instructions'){
+      let part=items[index+1];
+      while(part?.item_kind==='system' && part.execution_id===item.execution_id
+        && part.agent_run_seq===item.agent_run_seq && part.message_seq===item.message_seq){
+        yield part;
+        index++;
+        part=items[index+1];
+      }
+    }
+    yield item;
+  }
+}
 function renderDetails() {
   const content=$('inspector-content'),requestFocus=requestFocusWithin(content);
   if(state.tab==='trace' && nativeTurnInspector()){
@@ -2309,7 +2326,7 @@ function renderDetails() {
   clear('inspector-content');
   if(['history','transcript','sdkmodels'].includes(state.tab)) {
     const note=element('div','source-note');
-    const explanation=state.tab==='history' ? 'SDK structured records, not outbound messages. Instructions is a separate SDK request field, not an earlier system or developer message. Display order is not client message order.' : state.tab==='transcript' ? 'SDK text excerpts only: user text and assistant text. System, instructions, tools and other structured parts are omitted; this is not a complete model request.' : 'Retained SDK request and response content, not provider wire records. Missing input does not establish response provenance.';
+    const explanation=state.tab==='history' ? 'SDK structured records, not outbound messages. Instructions is a separate SDK request field, shown after its request’s system parts. Display order is not client message order.' : state.tab==='transcript' ? 'SDK text excerpts only: user text and assistant text. System, instructions, tools and other structured parts are omitted; this is not a complete model request.' : 'Retained SDK request and response content, not provider wire records. Missing input does not establish response provenance.';
     note.append(element('p','',state.tab==='transcript'?'SDK text excerpts, not a complete request.':'SDK records, not outbound messages.'));
     const about=element('details');about.append(element('summary','','About this SDK view'),element('p','',explanation));note.append(about);
     note.append(button('View model messages',async()=>{state.tab='models';await loadDetail();}));$('inspector-content').append(note);
@@ -2320,7 +2337,7 @@ function renderDetails() {
   }
   if(state.tab==='models'){renderNativeTimeline($('inspector-content'));restoreRequestFocus($('inspector-content'),requestFocus);return;}
   if(!state.details.length) $('inspector-content').append(element('p','empty',terminal(state.execution?.status)?'No records for this selection.':'No committed detail yet; live progress may arrive first.'));
-  state.details.forEach(item=>{
+  for(const item of state.tab==='history'?historyDisplayOrder(state.details):state.details){
     const card=element('div','detail-card');
     if(state.tab==='sdkmodels') {
       card.append(element('h3','',`SDK interaction ${item.model_request_seq} · ${item.status}`),element('p','',`${short(item.execution_id)} · ${modelLabel(item.model)} · ${recordedDuration(item)}`));
@@ -2329,7 +2346,7 @@ function renderDetails() {
       if(Array.isArray(item.request?.messages)){const layers=element('details');layers.append(element('summary','','SDK prompt architecture'),properties(Object.fromEntries(promptLayers(item.request))));card.append(layers);}
       card.append(rawDetail(item,'SDK prompt, response projection & metadata'));
     } else if(state.tab==='trace') {
-      $('inspector-content').append(traceItem(item));return;
+      $('inspector-content').append(traceItem(item));continue;
     } else if(state.tab==='recovery') {
       card.append(element('h3','',item.tool_name),element('p','',`Effect outcome unknown · ${item.tool_call_id}`),rawDetail(item));
       ['not_applied','applied','failed'].forEach(resolution=>card.append(button(resolution.replaceAll('_',' '),async()=>{
@@ -2349,7 +2366,7 @@ function renderDetails() {
     }
     if(state.tab==='history' && item.execution_id!==state.selectedExecution)card.append(button('Open subagent',async()=>selectExecution(item.execution_id)));
     $('inspector-content').append(card);
-  });
+  }
   restoreRequestFocus($('inspector-content'),requestFocus);
 }
 async function refreshSelected({turnId=null,active=false}={}) {
@@ -3000,6 +3017,81 @@ function chooseOrdinaryInspectionTurn() {
   select.value=selected || defaultOrdinaryTurn() || '';select.disabled=!options.size;
   return select.value;
 }
+function ordinarySubagentAction(inspection, key, callId) {
+  // A recorded delegation is a lookup hint, not permission or a child identifier.
+  const status=element('span','muted');
+  status.setAttribute('role','status');
+  const buttonNode=button('Open subagent',async()=>{
+    const generation=state.generation;
+    const current=()=>generation===state.generation && ordinaryInspection===inspection
+      && state.traceSelection===key && state.tab==='trace' && nativeTurnInspector()
+      && !$('inspector').hidden && buttonNode.isConnected;
+    buttonNode.disabled=true;status.textContent='Finding subagent…';
+    let cursor,child;
+    const cursors=new Set();
+    try {
+      do {
+        const query=new URLSearchParams({parent_execution_id:inspection.turnId,limit:'100'});
+        if(cursor)query.set('cursor',cursor);
+        const page=await api('/api/executions?'+query);
+        if(!current())return;
+        for(const item of page.items){
+          if(item.lineage_kind!=='SUBAGENT' || item.parent_execution_id!==inspection.turnId
+            || item.root_execution_id!==inspection.turnId || item.parent_invocation_id!==callId)continue;
+          if(child && child!==item.execution_id)throw new Error('Conflicting subagent executions');
+          child=item.execution_id;
+        }
+        cursor=page.next_cursor;
+        if(cursor && cursors.has(cursor))throw new Error('Repeated execution cursor');
+        if(cursor)cursors.add(cursor);
+      } while(cursor);
+      if(child)return navigate(null,child);
+      status.textContent='No accessible subagent execution.';
+    } catch(error) {
+      if(current())status.textContent='Could not open the subagent.';
+    } finally {
+      if(current())buttonNode.disabled=false;
+    }
+  },'trace-record-link');
+  buttonNode.dataset.requestFocus='trace:open-subagent';
+  return [buttonNode,status];
+}
+async function loadOrdinaryWire(inspection, key, seq) {
+  const wire={key};inspection.wire=wire;renderDetails();
+  const current=()=>ordinaryInspection===inspection && inspection.wire===wire
+    && state.traceSelection===key && nativeTurnInspector() && !$('inspector').hidden;
+  try {
+    const page=await api(sessionURL(inspection.session,'',{turn_id:inspection.turnId,models:'true',
+      include_client_requests:'true',model_request_seq:String(seq)}));
+    if(current())wire.items=page.items.filter(item=>item.turn_id===inspection.turnId
+      && item.model_request_seq===seq && item.client_requests_included===true);
+  } catch(error){if(current())wire.error=error.message;}
+  if(current())renderDetails();
+}
+
+function ordinaryWire(fields, wire, key) {
+  fields.append(element('p','source-note','Captured outbound HTTP, not SDK history or Trace events.'));
+  if(wire?.error){fields.append(element('p','source-warning',wire.error));return;}
+  if(!wire?.items){fields.append(element('p','muted','Loading captured HTTP…'));return;}
+  const attempts=wire.items.flatMap(item=>(item.client_requests || []).map((attempt,index)=>({item,attempt,index})));
+  if(!attempts.length){
+    const detail=!wire.items.length?'No matching model request was found.':
+      wire.items.some(item=>item.status==='RUNNING')?'Request still running. Select Original HTTP again to check.':
+      wire.items.every(item=>item.client_requests===null)?'Original HTTP was not recorded.':'No supported HTTP dispatch was observed.';
+    fields.append(element('p','muted',detail));return;
+  }
+  for(const {item,attempt,index} of attempts){
+    const identity=`${key}:${item.agent_run_seq}:${index}`;
+    fields.append(element('h3','',`Agent run ${item.agent_run_seq} · HTTP attempt ${index+1}`));
+    try {
+      const source=clientBodyText(attempt);
+      if(source===null)fields.append(element('p','muted',attempt.record_http_bodies===false?'HTTP body recording is disabled.':'Original body unavailable.'));
+      else nativeMessages(fields,capturedRequest(source),identity,attempt.api);
+    } catch(error){fields.append(element('p','muted',`Readable view unavailable: ${error.message}`));}
+    if(attempt.body!=null){const download=button('Download original bytes',async()=>downloadClientBody(attempt,`${identity}-request.bin`),'trace-record-link');fields.append(download);}
+  }
+}
+
 function renderOrdinaryTrace(container) {
   const inspection=ordinaryInspection;
   container.classList.add('turn-trace');
@@ -3090,7 +3182,7 @@ function renderOrdinaryTrace(container) {
     const select=button('',async()=>{
       if(selected && !(isModel && inspection.model?.seq===seq && inspection.model.error))return;
       state.traceSelection=key;
-      inspection.tab='Summary';
+      inspection.tab='Summary';inspection.wire=null;
       if(isModel && state.config.turn_model_messages && (inspection.model?.seq!==seq || !inspection.model.items)){
         const read={seq};inspection.model=read;renderDetails();
         const current=()=>ordinaryInspection===inspection && inspection.model===read
@@ -3127,8 +3219,15 @@ function renderOrdinaryTrace(container) {
       element('span','trace-log-count',`Turn${turn?.turn_no?' '+turn.turn_no:''}${first?' · #'+first.step_event_seq:''}`),close);
     pane.append(title);
     const tabs=element('div','trace-record-tabs'),active=inspection.tab || 'Summary';
-    for(const name of ['Summary','Preview','Raw']){
-      const tab=button(name,async()=>{inspection.tab=name;renderDetails();},'trace-record-tab');
+    for(const name of ['Summary','Preview','Raw',...(isModel && state.config.turn_model_messages?['Original HTTP']:[])]){
+      const tab=button(name,async()=>{
+        inspection.tab=name;
+        if(name==='Original HTTP' && (inspection.wire?.key!==key || inspection.wire?.error
+            || inspection.wire?.items?.some(item=>item.status==='RUNNING'))){
+          await loadOrdinaryWire(inspection,key,seq);return;
+        }
+        renderDetails();
+      },'trace-record-tab');
       tab.dataset.requestFocus=`trace:tab:${name}`;tab.setAttribute('aria-pressed',String(name===active));tabs.append(tab);
     }
     pane.append(tabs);
@@ -3139,11 +3238,22 @@ function renderOrdinaryTrace(container) {
       continue;
     }
     if(active==='Raw'){
-      fields.append(element('pre','native-literal',json(captured)));continue;
+      fields.append(element('p','source-note','Recorded Trace events, not outbound HTTP.'),element('pre','native-literal',json(captured)));continue;
     }
+    if(active==='Original HTTP'){ordinaryWire(fields,inspection.wire,key);continue;}
     if(active==='Summary'){
       fields.append(properties({Source:summary,Status:last.status,Duration:last.duration_ns==null?undefined:duration(last.duration_ns),
         Started:first.payload.occurred_at,'Error code':last.error_code,Tokens:last.token_usage?usageLabel(last.token_usage):undefined}));
+      if(last.delegate_result){
+        const {delivery,delivery_status,business_status}=last.delegate_result;
+        const details={};
+        if(delivery)details.Delivered=`${delivery.delivered} / ${delivery.requested}`;
+        if(delivery_status==='PARTIAL_SUCCESS')details.Delivery='Partial success';
+        if(business_status)details['Business status']=business_status.code;
+        fields.append(properties(details));
+      }
+      const call=captured.find(({payload:event})=>event.kind==='TOOL_CALL' && event.delegate_call===true)?.payload;
+      if(call?.tool_call_id)fields.append(...ordinarySubagentAction(inspection,key,call.tool_call_id));
       if(isModel || isTool)for(const {payload:event,step_event_seq:ordinal} of captured){
         const record=element('details','trace-record-event');
         record.append(element('summary','',`#${ordinal} · ${event.kind==='MODEL_REQUEST'?'Model input':event.kind==='MODEL_RESPONSE'?'Model response':event.kind.replaceAll('_',' ').toLowerCase()} · ${event.status}`),properties(event));

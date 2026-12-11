@@ -21,6 +21,8 @@ from ..core.defaults import DEFAULTS
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
 from ..steps import NativeStepSource
 from ..capability import (
+    AgentResultCapability,
+    AgentResultContext,
     AgentContext,
     AssetCapability,
     AssetSkillSource,
@@ -474,6 +476,7 @@ async def compose_runtime_components(
             skill_sources=skill_sources,
             current_agent=current_agent,
             current_binding_source=current_binding_source,
+            feature_source=source,
             prepare_runtime_capabilities=prepare_runtime_capabilities,
             prepare_session_step=prepare_session_step,
             current_policy=current_policy,
@@ -652,6 +655,7 @@ async def _build_local_components(
     skill_sources: SkillSourceRegistry,
     current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]],
     current_binding_source: Callable[[], Awaitable[tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]]],
+    feature_source: RuntimeFeaturesSource[AppT] | None,
     prepare_runtime_capabilities: Callable[[CompiledAgent], Awaitable[Sequence[AbstractCapability[AgentContext[AppT]]]]],
     prepare_session_step: Callable[[], Awaitable[StepPersistence]],
     current_policy: Callable[[], Awaitable[_RuntimeFeaturePolicy]],
@@ -802,12 +806,16 @@ async def _build_local_components(
             execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
             binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
         ) -> dict[str, JsonValue] | None:
-            if binding is None or not binding.agent_spec.record:
+            if binding is None:
                 return None
-            configured = binding.agent_spec.record
-            fields = [name for name, rule in configured.items() if execution_status.value.lower() in rule.return_on]
-            if not fields:
-                return {}
+            fields = [name for name, rule in binding.agent_spec.record.items()
+                      if execution_status.value.lower() in rule.return_on]
+            projectors = (
+                feature_source.agent_result_capabilities(binding.selected)
+                if feature_source is not None and binding.selected else ()
+            )
+            if not fields and projectors == ():
+                return None
             try:
                 child = child_record
                 if child is None:
@@ -821,15 +829,27 @@ async def _build_local_components(
                     or child.binding_digest != binding.binding_digest
                 ):
                     return {"data": None}
-                values = child.recorded_data
-                if values is None:
-                    restored = await binding_resolver.restore(binding)
-                    if restored.recording is None:
-                        return {"data": None}
-                    values = restored.recording.initial()
-                data = {name: values[name] for name in fields}
-                return {"data": data if len(canonical_json_bytes(data)) <= 16_384 else None}
+                data = None
+                if fields:
+                    values = child.recorded_data
+                    if values is None:
+                        restored = await binding_resolver.restore(binding)
+                        if restored.recording is not None:
+                            values = restored.recording.initial()
+                    if values is not None:
+                        data = {name: values[name] for name in fields}
             except AIError:
+                return {"data": None}
+            try:
+                if projectors is None:
+                    raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+                if projectors:
+                    data = await AgentResultCapability.project(
+                        projectors, AgentResultContext(execution_id, principal.tenant_id, execution_status, data),
+                    )
+                return {"data": data if data is not None and len(canonical_json_bytes(data)) <= 16_384 else None}
+            except AIError as error:
+                _logger.warning("Agent result data unavailable: execution=%s code=%s", execution_id, error.code.value)
                 return {"data": None}
 
         dispatcher = SubagentDispatcher(

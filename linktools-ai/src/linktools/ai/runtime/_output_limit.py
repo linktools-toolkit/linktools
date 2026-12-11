@@ -8,11 +8,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
-from pydantic_ai import CallToolsNode, ModelRequestNode
+from pydantic_ai import CallToolsNode, ModelRequestNode, UserPromptNode
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.capabilities.abstract import AgentNode, NodeResult, RawToolArgs, WrapNodeRunHandler
 from pydantic_ai.exceptions import OutputTokenLimitExceeded
-from pydantic_ai.messages import ModelMessage, ModelRequest, RetryFeedbackPart, RetryInfo, TextPart, ThinkingPart, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, RetryFeedbackPart, RetryInfo, TextPart, ThinkingPart, ToolCallPart
 from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.tools import RunContext, ToolDefinition
 
@@ -41,6 +41,23 @@ def _last_request(messages: Sequence[ModelMessage]) -> ModelRequest | None:
     return next((message for message in reversed(messages) if isinstance(message, ModelRequest)), None)
 
 
+def unconsumed_correction_start(messages: Sequence[ModelMessage], execution_id: str) -> int | None:
+    """Find the first request still needed by the active confirmed cutoff chain."""
+    index = len(messages) - 1
+    boundary = None
+    while index >= 2:
+        request, response, predecessor = messages[index], messages[index - 1], messages[index - 2]
+        marker = _correction(request, execution_id)
+        if (marker is None or marker.get("reason") != MODEL_OUTPUT_LIMIT_REASON
+                or marker.get("dispatched") is not (boundary is not None)
+                or not isinstance(response, ModelResponse) or response.state != "complete"
+                or response.finish_reason != "length" or not isinstance(predecessor, ModelRequest)):
+            break
+        boundary = index - 2
+        index -= 2
+    return boundary
+
+
 @dataclass(frozen=True, slots=True)
 class ModelOutputRetryPolicy:
     retries: int = DEFAULTS["execution"]["model_output_retries"]
@@ -65,8 +82,9 @@ class ModelOutputRetryPolicy:
 class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
     """Continue a native, checkpointed run without re-running any tool."""
 
-    def __init__(self, policy: ModelOutputRetryPolicy) -> None:
+    def __init__(self, policy: ModelOutputRetryPolicy, *, resume_pending_response: bool = False) -> None:
         self._policy = policy
+        self._resume_pending_response = resume_pending_response
 
     async def before_model_request(
         self, ctx: RunContext[AgentContext[object]], request_context: ModelRequestContext,
@@ -103,6 +121,14 @@ class OutputLimitCorrection(AbstractCapability[AgentContext[object]]):
             _last_request(ctx.messages), ctx.deps.execution_id,
         ) is not None
         result = await handler(node)
+        if (self._resume_pending_response and isinstance(node, UserPromptNode)
+                and node.user_prompt is None and node.deferred_tool_results is None
+                and isinstance(result, ModelRequestNode) and not result.request.parts
+                and ctx.messages and isinstance(response := ctx.messages[-1], ModelResponse)
+                and response.state == "complete" and response.finish_reason == "length"
+                and all(isinstance(part, (TextPart, ThinkingPart)) for part in response.parts)):
+            # A fresh instructions-only request would bypass native cutoff classification.
+            return CallToolsNode(response)
         if (correcting and isinstance(result, ModelRequestNode)
                 and _correction(result.request, ctx.deps.execution_id) is None):
             # A malformed correction must not reopen tools through another retry.

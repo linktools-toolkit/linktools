@@ -252,6 +252,13 @@ async def test_one_result_pipeline_precedes_persistence_for_every_managed_tool(
     arguments = {"path": filename} if kind == "read_file" else {"page": 1}
 
     class Project(ToolResultsCapability):
+        async def tool_call(self, context, tool, arguments):
+            assert context.principal == principal
+            if tool.name != "finish":
+                assert not calls and not pipeline
+                assert arguments["path"] == filename if kind == "read_file" else arguments["page"] == 1
+                pipeline.append("call")
+
         async def process_tool_result(self, context, tool, arguments, result):
             assert context.principal == principal
             if tool.name == "finish":
@@ -289,7 +296,7 @@ async def test_one_result_pipeline_precedes_persistence_for_every_managed_tool(
     class Observe(ToolResultsCapability):
         async def process_tool_result(self, context, tool, arguments, result):
             if tool.name != "finish":
-                assert pipeline == ["project"]
+                assert pipeline == ["call", "project"]
                 assert isinstance(result, ToolReturn)
                 attachment = result.return_value[1] if kind == "read_file" and media_type == "image/png" else result.content[0]
                 assert attachment.ref == reference.ref
@@ -378,7 +385,7 @@ async def test_one_result_pipeline_precedes_persistence_for_every_managed_tool(
             assert operations[0].status is ToolOperationStatus.COMPLETED
             assert operations[0].replay_safe is (kind in {"replay_safe", "mcp"})
     assert provider_counts == [0, 1, 0] and len(loads) == 1
-    assert pipeline == ["project", "observe"]
+    assert pipeline == ["call", "project", "observe"]
     assert len(after_hooks) == 2 and after_hooks[1] == "finish"
     if kind == "mcp":
         assert (tmp_path / "calls").read_text() == "render\n"
@@ -518,6 +525,9 @@ async def test_final_results_bypass_live_result_projections(tmp_path: Path, sour
     from .test_tool_response_fixture import _manifest, _store
 
     class Reject(ToolResultsCapability):
+        async def tool_call(self, context, tool, arguments):
+            raise AssertionError("Final results must not enter live call hooks")
+
         async def process_tool_result(self, context, tool, arguments, result):
             raise AssertionError("Final results must not be projected again")
 
@@ -567,8 +577,14 @@ async def test_final_results_bypass_live_result_projections(tmp_path: Path, sour
 
 
 @pytest.mark.asyncio
-async def test_projection_receives_validated_python_arguments_without_json_coercion() -> None:
+async def test_projection_receives_validated_python_arguments_without_json_coercion(monkeypatch) -> None:
     from datetime import datetime, timezone
+    from linktools.ai.capability import _run_callbacks
+
+    def forbid_copy(*_args):
+        pytest.fail("result-only capabilities must not copy tool-call arguments")
+
+    monkeypatch.setattr(_run_callbacks, "deepcopy", forbid_copy)
 
     expected = datetime(2026, 1, 2, tzinfo=timezone.utc)
     calls = []
@@ -656,6 +672,9 @@ async def test_authorization_precedes_tool_and_result_processing() -> None:
     from .test_tool_effect_semantics import _Bridge
 
     class Reject(ToolResultsCapability):
+        async def tool_call(self, context, tool, arguments):
+            raise AssertionError("An unapproved call must not enter live call hooks")
+
         async def process_tool_result(self, context, tool, arguments, result):
             raise AssertionError("An unapproved call must not reach result processing")
 
@@ -734,3 +753,46 @@ async def test_captured_execution_rebinds_result_capability_after_runtime_reopen
         assert (await execution.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
     assert processed == ["original", "reopened"] and calls == [principal, principal]
     assert _TEXT.encode() not in _stored_bytes(tmp_path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", ("none", "non_replay_safe"))
+async def test_call_hook_rejection_never_enters_tool_or_settles_an_effect(policy: str) -> None:
+    from pydantic_ai.toolsets import FunctionToolset
+    from linktools.ai.runtime._tool_boundary import BoundaryToolset, ManagedToolDescriptor
+    from ._runtime_test_helpers import tool_run_context, tool_with_metadata
+    from .test_tool_effect_semantics import _Bridge
+
+    rejection = ToolCallRetry("Correct options.label and retry")
+    progressed = []
+
+    class Guard(ToolResultsCapability):
+        async def tool_call(self, context, tool, arguments):
+            progressed.append("guard")
+            tool.name = "cannot change the bound definition"
+            arguments["options"]["label"] = "cannot change the admitted arguments"
+            raise rejection
+
+        async def process_tool_result(self, context, tool, arguments, result):
+            pytest.fail("rejected call cannot have a result")
+
+    async def execute(options: dict[str, str]) -> str:
+        pytest.fail("rejected call cannot enter the tool")
+
+    descriptor = ManagedToolDescriptor(
+        effect_owner="none" if policy == "none" else "tool_operation",
+        effect_policy=policy, tool_class="business",
+    )
+    bridge, callbacks = _Bridge(False), RunCallbacks()
+    boundary = BoundaryToolset((FunctionToolset([tool_with_metadata(execute, descriptor)]),),
+                               {"execute": descriptor}, id="call-guard", tool_operations=bridge,
+                               result_callbacks=callbacks)
+    context = tool_run_context()
+    args = {"options": {"label": "original"}}
+    tool = (await boundary.get_tools(context))["execute"]
+    with callbacks.tool_scope(context.tool_call_id, Guard()), pytest.raises(ToolCallRetry) as raised:
+        await boundary.call_tool("execute", args, context, tool)
+    assert tool.tool_def.name == "execute"
+    assert raised.value is rejection and progressed == ["guard"]
+    assert args == {"options": {"label": "original"}}
+    assert bridge.calls == ([] if policy == "none" else ["begin", "defer"])
