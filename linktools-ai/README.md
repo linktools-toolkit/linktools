@@ -462,7 +462,7 @@ def lookup_ticket(ctx: AgentContext[None], ticket_id: str) -> str:
 application.agent(
     "audit",
     model="default",
-    system_prompt="Review the supplied evidence carefully.",
+    instructions="Review the supplied evidence carefully.",
     allow_tools=("lookup_ticket",),
     allow_skills=("review",),
     allow_subagents=(),
@@ -1208,6 +1208,14 @@ Workspace-relative grants retain their own policy.
 
 ## 4. Agent selection and capability policy
 
+New Agents should normally set only `instructions`. Keep `system_prompt`
+when the Agent deliberately needs its system messages retained in conversation
+history, and leave existing Agent definitions unchanged. For changing
+application-owned instructions, consider Pydantic AI's
+[`on_change="append"`](https://github.com/pydantic/pydantic-ai/blob/v2.78.0/docs/agent.md#appending-instruction-changes)
+when supported and prefix reuse matters. This policy belongs to the dynamic
+instruction declaration, not to `AgentSpec.instructions`.
+
 `AgentSpec` contains declarative selection policy:
 
 ```python
@@ -1216,8 +1224,7 @@ from linktools.ai.spec import AgentSpec
 spec = AgentSpec(
     id="audit",
     model="default",
-    system_prompt="Audit the supplied change.",
-    instructions=("Cite concrete evidence.",),
+    instructions=("Audit the supplied change.", "Cite concrete evidence."),
     allow_tools=("read_file", "mcp:security:*"),
     allow_skills=("review",),
     allow_subagents=("triage",),

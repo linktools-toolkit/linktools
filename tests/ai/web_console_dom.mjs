@@ -1654,10 +1654,12 @@ if(process.argv[3]==='protocols') {
   await descendants(node('conversation')).find(value=>value.tagName==='BUTTON' && value.textContent==='Original HTTP diagnostics').click();
   let content=node('conversation').textContent;
   for(const value of ['response instructions','native input','call-r','tool output','brief summary','opaque-reasoning','unknown_input','resp-previous'])assert.ok(content.includes(value),value);
+  assert.match(content,/top-level instructions and input are separate fields/);assert.match(content,/Display order does not imply provider processing order/);
   assert.match(content,/Provider-returned reasoning summary/);assert.match(content,/not readable reasoning/);assert.doesNotMatch(content,/no messages field/);
   const picker=descendants(node('conversation')).find(value=>value.tagName==='SELECT' && value.className==='native-request');picker.value='a-run:1:1:1';picker.onchange();
   content=node('conversation').textContent;
   for(const value of ['anthropic system','public thought','signature-1','opaque-block','call-a','tool answer'])assert.ok(content.includes(value),value);
+  assert.match(content,/Top-level system/);assert.match(content,/Separate from messages/);
   assert.match(content,/Opaque provider thinking data/);
   console.log('Native Responses and Anthropic content preserve protocol blocks, references and opaque reasoning fields');process.exit(0);
 }
@@ -1919,7 +1921,7 @@ if(process.argv[3]==='guided') {
   assert.equal(node('conversation-heading').hidden,false);assert.equal(node('page-heading').hidden,true);
   assert.equal(node('inspector').hidden,true);assert.ok(!calls.some(call=>call.key.endsWith('/history')),'SDK records stay opt-in');
   assert.equal(calls.filter(call=>call.key.endsWith('/models')).length,0,'Default conversation does not fetch original or SDK request bodies');
-  const source='{ "messages": [{"role":"system","content":"actual system first"},{"role":"system","content":"actual instructions second"}],"untouched":9007199254740993 }';
+  const source='{ "messages": [{"role":"system","content":"actual instructions first"},{"role":"system","content":"actual system second"}],"untouched":9007199254740993 }';
   const original={execution_id:'a-run',agent_run_seq:1,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{},client_requests_included:true,client_requests:[{api:'openai.chat.completions',body:Buffer.from(source).toString('base64'),body_encoding:'base64',response:null}]};
   const instructions={execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:null,
     item_kind:'instructions',content:'Independent SDK instructions'};
@@ -1946,24 +1948,24 @@ if(process.argv[3]==='guided') {
   for(const value of [instructions.content,...systems.map(item=>item.content)])assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===value),'SDK field and part content remain unchanged');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View model messages').click();
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='Original HTTP diagnostics').click();
-  assert.deepEqual(descendants(node('inspector-content')).filter(item=>item.className==='native-text').map(item=>item.textContent),['actual system first','actual instructions second'],'Readable rows follow captured array order, never SDK projection order');
+  assert.deepEqual(descendants(node('inspector-content')).filter(item=>item.className==='native-text').map(item=>item.textContent),['actual instructions first','actual system second'],'Readable rows follow captured array order, never SDK projection order');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View raw').click();
   assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===source),'Raw remains exact after readable projection');
   assert.doesNotMatch(node('inspector-content').textContent,/Independent SDK instructions/);
-  node('inspector-close').click();await openOriginal();await until('independent model request mode',()=>node('conversation').textContent.includes('actual system first'));
+  node('inspector-close').click();await openOriginal();await until('independent model request mode',()=>node('conversation').textContent.includes('actual instructions first'));
   assert.equal(node('request-context').hidden,false);assert.equal(node('request-turn').value,'a-run');
   assert.doesNotMatch(node('conversation').textContent,/a question|a answer/,'Request mode does not interleave conversation turns with full outbound arrays');
   const request=descendants(node('conversation')).find(item=>item.dataset.requestFocus==='reader:selection');request.focus();
   await descendants(node('conversation')).find(item=>item.tagName==='BUTTON' && item.textContent==='Refresh requests').click();
   assert.equal(descendants(node('conversation')).find(item=>item.dataset.requestFocus==='reader:selection').value,'a-run:1:1:0','Refreshing source preserves selected request');
   assert.equal(document.activeElement?.dataset.requestFocus,'reader:selection','Source refresh preserves keyboard focus on the request selector');
-  await detail('models',/actual system first/);assert.equal(node('composer').hidden,false,'Opening diagnostics from reader restores coherent conversation layout');assert.equal(node('send').hidden,false);assert.equal(node('conversation-column').className.includes('reading'),false);await openOriginal();
+  await detail('models',/actual instructions first/);assert.equal(node('composer').hidden,false,'Opening diagnostics from reader restores coherent conversation layout');assert.equal(node('send').hidden,false);assert.equal(node('conversation-column').className.includes('reading'),false);await openOriginal();
   assert.ok(descendants(node('conversation')).some(item=>item.tagName==='PRE' && item.textContent===source),'Changing the reading surface retains the same authoritative body and selection');
   timelineOverrides.set('a',{items:[...timeline('a').items,{...timeline('a').items[0],execution_id:'a-two',user_input:'Second question'}],next_cursor:null});
   await select('#session=a&execution=a-run');await openOriginal();
   networkFailures.add('GET /api/executions/a-two');node('request-turn').value='a-two';await node('request-turn').onchange();
   assert.equal(node('request-turn').value,'a-two');assert.match(node('conversation').textContent,/Runtime read unavailable/);
-  assert.doesNotMatch(node('conversation').textContent,/actual system first/,'Failed turn selection cannot retain another turn original bytes');
+  assert.doesNotMatch(node('conversation').textContent,/actual instructions first/,'Failed turn selection cannot retain another turn original bytes');
   assert.ok(!descendants(node('conversation')).some(item=>item.tagName==='BUTTON' && item.textContent==='Download original bytes'));
   networkFailures.clear();await select('#session=a&execution=a-run');
   node('chat-mode').click();assert.equal(node('composer').hidden,false);assert.equal(node('send').hidden,false);assert.match(node('conversation').textContent,/a answer/);assert.equal(node('request-context')?.hidden ?? true,true);

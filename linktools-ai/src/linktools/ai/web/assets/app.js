@@ -1951,6 +1951,7 @@ function nativeToolCalls(container,node,key) {
 
 function nativeMessages(container,projection,key,api) {
   if(api==='openai-responses'){
+    container.append(element('p','source-note','Responses top-level instructions and input are separate fields. Display order does not imply provider processing order.'));
     const inputs=projection.fields.filter(field=>['instructions','input'].includes(field.name));
     if(!inputs.length)container.append(element('p','muted','No instructions or input items were captured. Provider-side references may supply additional context; retained SDK history does not reconstruct it.'));
     for(const field of inputs){
@@ -1972,7 +1973,7 @@ function nativeMessages(container,projection,key,api) {
     return;
   }
   if(api==='anthropic')for(const field of projection.fields.filter(field=>field.name==='system')){
-    container.append(element('h3','','System content'));nativeContent(container,field.value);
+    container.append(element('h3','','Top-level system'),element('p','source-note','Separate from messages; blocks follow the captured system field order.'));nativeContent(container,field.value);
   }
   if(projection.root.kind!=='object' || !projection.messages.length){container.append(element('p','muted','This captured body has no messages field. Its original source is shown without inventing messages.'),element('pre','native-literal',projection.source));return;}
   if(projection.messages.length>1)container.append(element('p','source-warning','Multiple messages fields were captured. Each field is shown separately in source order; no effective field is guessed.'));
