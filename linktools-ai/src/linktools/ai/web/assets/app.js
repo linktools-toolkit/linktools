@@ -3000,6 +3000,45 @@ function chooseOrdinaryInspectionTurn() {
   select.value=selected || defaultOrdinaryTurn() || '';select.disabled=!options.size;
   return select.value;
 }
+function ordinarySubagentAction(inspection, key, callId) {
+  // A recorded delegation is a lookup hint, not permission or a child identifier.
+  const status=element('span','muted');
+  status.setAttribute('role','status');
+  const buttonNode=button('Open subagent',async()=>{
+    const generation=state.generation;
+    const current=()=>generation===state.generation && ordinaryInspection===inspection
+      && state.traceSelection===key && state.tab==='trace' && nativeTurnInspector()
+      && !$('inspector').hidden && buttonNode.isConnected;
+    buttonNode.disabled=true;status.textContent='Finding subagent…';
+    let cursor,child;
+    const cursors=new Set();
+    try {
+      do {
+        const query=new URLSearchParams({parent_execution_id:inspection.turnId,limit:'100'});
+        if(cursor)query.set('cursor',cursor);
+        const page=await api('/api/executions?'+query);
+        if(!current())return;
+        for(const item of page.items){
+          if(item.lineage_kind!=='SUBAGENT' || item.parent_execution_id!==inspection.turnId
+            || item.root_execution_id!==inspection.turnId || item.parent_invocation_id!==callId)continue;
+          if(child && child!==item.execution_id)throw new Error('Conflicting subagent executions');
+          child=item.execution_id;
+        }
+        cursor=page.next_cursor;
+        if(cursor && cursors.has(cursor))throw new Error('Repeated execution cursor');
+        if(cursor)cursors.add(cursor);
+      } while(cursor);
+      if(child)return navigate(null,child);
+      status.textContent='No accessible subagent execution.';
+    } catch(error) {
+      if(current())status.textContent='Could not open the subagent.';
+    } finally {
+      if(current())buttonNode.disabled=false;
+    }
+  },'trace-record-link');
+  buttonNode.dataset.requestFocus='trace:open-subagent';
+  return [buttonNode,status];
+}
 function renderOrdinaryTrace(container) {
   const inspection=ordinaryInspection;
   container.classList.add('turn-trace');
@@ -3152,6 +3191,8 @@ function renderOrdinaryTrace(container) {
         if(business_status)details['Business status']=business_status.code;
         fields.append(properties(details));
       }
+      const call=captured.find(({payload:event})=>event.kind==='TOOL_CALL' && event.delegate_call===true)?.payload;
+      if(call?.tool_call_id)fields.append(...ordinarySubagentAction(inspection,key,call.tool_call_id));
       if(isModel || isTool)for(const {payload:event,step_event_seq:ordinal} of captured){
         const record=element('details','trace-record-event');
         record.append(element('summary','',`#${ordinal} · ${event.kind==='MODEL_REQUEST'?'Model input':event.kind==='MODEL_RESPONSE'?'Model response':event.kind.replaceAll('_',' ').toLowerCase()} · ${event.status}`),properties(event));

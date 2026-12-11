@@ -149,6 +149,12 @@ budget; the default is 1 MiB. It does not change shared stream retention.
 `trace.batch_size` and `trace.flush_interval` fill omitted batch timing on
 Trace declarations for independent Runtime executions; explicit commit timing
 takes precedence. Native Session Trace staging does not use these batch options.
+
+In a retained Session Trace, **Open subagent** resolves a recorded delegation
+against authorized child executions only when opened. It uses the exact parent
+turn and tool call, and does not depend on retained idempotency receipts. A
+recovered turn may have no captured Session Trace; this action does not
+reconstruct missing events.
 Runtime and standalone entry points read the same namespaced dictionary,
 `linktools.ai.core.defaults.DEFAULTS`. For example,
 `DEFAULTS["task"]["stream_reconnect_attempts"]` shows the SDK's built-in value.

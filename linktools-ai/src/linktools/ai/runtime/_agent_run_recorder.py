@@ -50,7 +50,7 @@ from ..model.messages import (
     MCP_CALL_SELECTORS_METADATA_KEY,
     THINKING_ELAPSED_MS_METADATA_KEY, THINKING_STARTED_AT_METADATA_KEY, TOOL_ARGUMENT_PREVIEWS_METADATA_KEY,
     TOOL_ELAPSED_MS_METADATA_KEY, TOOL_STARTED_AT_METADATA_KEY, freeze_model_messages, message_part_timing,
-    DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary, model_response_usage, tool_delivery_summary,
+    DELEGATE_CALL_METADATA_KEY, DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary, model_response_usage, tool_delivery_summary,
 )
 from ._run_context import RunContextProjection
 from ._trace_capture import ModelInteractionCapture, TraceStagingPort
@@ -629,6 +629,8 @@ class AgentRunRecorder:
             if model_request_seq is None
             else {MODEL_REQUEST_SEQ_METADATA_KEY: str(model_request_seq)}
         )
+        if part.tool_name in self._delegation_tool_names:
+            metadata[DELEGATE_CALL_METADATA_KEY] = "true"
         await self.record_event(
             "TOOL_CALL_STARTED",
             step_index,

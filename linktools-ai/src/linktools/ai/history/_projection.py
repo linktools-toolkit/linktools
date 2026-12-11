@@ -22,7 +22,7 @@ from pydantic_ai.messages import (
 from ..execution import tool_operation_references
 from ..capability import TOOL_MCP_SELECTOR_METADATA_KEY
 from ..spec import mcp_model_tool_identity
-from ..model.messages import MCP_CALL_SELECTORS_METADATA_KEY, DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary
+from ..model.messages import MCP_CALL_SELECTORS_METADATA_KEY, DELEGATE_CALL_METADATA_KEY, DELEGATE_RESULT_METADATA_KEY, TOOL_DELIVERY_METADATA_KEY, delegate_result_summary
 
 from ..core import (
     CursorSigner,
@@ -2607,6 +2607,8 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
         event.tool_name, event.metadata.get(TOOL_MCP_SELECTOR_METADATA_KEY),
     )) is not None:
         payload["mcp_selector"] = selector
+    if event.event_type == "TOOL_CALL_STARTED" and event.metadata.get(DELEGATE_CALL_METADATA_KEY) == "true":
+        payload["delegate_call"] = True
     if event.event_type == "TOOL_CALL_SUCCEEDED" and (delivery := event.metadata.get(TOOL_DELIVERY_METADATA_KEY)) is not None:
         payload["tool_delivery"] = delivery
     if (event.event_type in {"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"}

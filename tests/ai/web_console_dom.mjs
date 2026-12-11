@@ -146,6 +146,8 @@ globalThis.fetch=async(path,options={})=>{
   if(delays.has(method+' '+key)){const pending=delays.get(method+' '+key);pending.started();return pending.promise;}
   if(key==='/api/config')return response({asset_root:'/workspace/.linktools',runtime:{namespace:'actual-runtime',tenant_id:'actual-tenant',storage:[],metrics:{enabled:false}},read_only:readOnly,turn_sessions:turnSessions,turn_trace:turnTrace,turn_model_messages:turnTrace,memory_scope:'default',capabilities:[{kind:'agent',id:'default',revision:1}],metric_names:[]});
   if(key==='/api/sessions'&&method==='GET')return response({items:[...sessions.values()],next_cursor:null});
+  if(key==='/api/executions' && url.searchParams.has('parent_execution_id') && detailResponses.has(key))
+    return response(detailResponses.get(key)(url));
   if(key==='/api/executions' && endMode?.listError)throw new Error('list unavailable');
   if(key==='/api/executions')return response({items:[...executions.values()],next_cursor:null,recent_scan:url.searchParams.get('recent')==='true'});
   if(detailResponses.has(key)){const value=detailResponses.get(key),result=typeof value==='function'?value(url):value;return result instanceof Response?result:response(result);}
@@ -278,7 +280,8 @@ if(process.argv[3]==='snapshot-tail') {
   console.log('Successful SSE tail reuses metadata; transport/reconnect and observation errors reread authority');
   process.exit(0);
 }
-if(process.argv[3]==='native-model-messages') {
+if(['native-model-messages','native-subagent-navigation'].includes(process.argv[3])) {
+  const navigation=process.argv[3]==='native-subagent-navigation';
   turnSessions=true;turnTrace=true;
   await node('settings').click();node('settings-dialog').close();
   const id='b-current-turn',last='b-previous-turn',session=sessions.get('b');
@@ -305,7 +308,7 @@ if(process.argv[3]==='native-model-messages') {
   await first.requested;
   assert.equal(calls.at(-1).query.turn_id,id);assert.equal(calls.at(-1).query.trace,'true');
   first({items:[event(1,'MODEL_REQUEST','STARTED',{model_request_seq:1}),
-    event(2,'TOOL_CALL','STARTED',{tool_name:'delegate_task__reader',tool_call_id:'t1'})],next_cursor:'more-trace'});await open;
+    event(2,'TOOL_CALL','STARTED',{tool_name:'delegate_task__reader',tool_call_id:'t1',...(navigation?{delegate_call:true}:{})})],next_cursor:'more-trace'});await open;
   assert.equal(models().length,0,'opening Trace does not load model bodies');
   const timing=()=>descendants(node('inspector-content')).find(item=>item.className==='trace-bands');
   assert.match(timing().textContent,/Model.*In progress.*Tools.*In progress/s);
@@ -318,7 +321,7 @@ if(process.argv[3]==='native-model-messages') {
     event(5,'TOOL_ERROR','FAILED',{tool_name:'delegate_task__reader',tool_call_id:'t1',
       error_code:'TOOL_EXECUTION_FAILED',delegate_result:{delivery:{delivered:1,requested:3},
         delivery_status:'PARTIAL_SUCCESS',business_status:{code:'review.incomplete'}}}),
-    event(6,'TOOL_RESULT','SUCCEEDED',{tool_name:'delegate_task__unbound',tool_call_id:'t2'})],next_cursor:null});await more;
+    event(6,'TOOL_RESULT','SUCCEEDED',{tool_name:'delegate_task__unbound',tool_call_id:'t2',...(navigation?{child_execution_id:'forged-id'}:{})})],next_cursor:null});await more;
   assert.equal(models().length,0,'paging Trace does not load model bodies');
   assert.deepEqual(rows().map(row=>row.getAttribute('aria-label')),['Model request 1','delegate_task__reader','Model request 2','delegate_task__unbound']);
   const findClass=type=>descendants(node('inspector-content')).find(item=>item.className===type);
@@ -353,6 +356,61 @@ if(process.argv[3]==='native-model-messages') {
   assert.equal(node('conversation-view').scrollTop,24,'row selection keeps the outer scroll position');
   findClass('trace-record-body').scrollTop=44;
   assert.match(pane().textContent,/delegate_task__reader.*FAILED.*Delivered1 \/ 3.*Partial success.*review\.incomplete.*tool call.*tool error/s);
+  if(navigation){
+    const childRequests=()=>calls.filter(call=>call.key==='/api/executions' && call.query.parent_execution_id);
+    const action=()=>pane().querySelectorAll('.trace-record-link').find(node=>node.textContent==='Open subagent');
+    const originalHash=location.hash;
+    assert.equal(childRequests().length,0,'initial trace, paging and selecting a tool do not resolve children');
+    assert.ok(action());
+    await tab('Raw').click();
+    assert.match(pane().textContent,/TOOL_CALL.*delegate_call.*TOOL_ERROR.*FAILED/s);
+    assert.equal(childRequests().length,0);
+    await tab('Summary').click();
+    const late=deferred('GET /api/executions'),staleAction=action().click();
+    await late.requested;
+    assert.equal(childRequests().at(-1).query.parent_execution_id,id);
+    await rows()[3].click();
+    assert.equal(action(),undefined,'ordinary lookalike and injected child ID have no action');
+    await rows()[1].click();
+    late({items:[],next_cursor:'stale-next'});await staleAction;
+    assert.equal(childRequests().length,1,'leaving and reselecting the row invalidates the old request');
+    assert.equal(location.hash,originalHash);
+
+    const exact={execution_id:'child-exact',lineage_kind:'SUBAGENT',parent_execution_id:id,
+      root_execution_id:id,parent_invocation_id:'t1'};
+    const wrong=[
+      {...exact,execution_id:'wrong-parent',parent_execution_id:'another-turn'},
+      {...exact,execution_id:'wrong-root',root_execution_id:'another-root'},
+      {...exact,execution_id:'wrong-call',parent_invocation_id:'t2'},
+      {...exact,execution_id:'wrong-kind',lineage_kind:'RUN'},
+    ];
+    detailResponses.set('/api/executions',()=>({items:wrong,next_cursor:null}));
+    await action().click();
+    assert.equal(location.hash,originalHash);
+    assert.match(pane().textContent,/No accessible subagent execution/);
+    assert.match(pane().textContent,/FAILED.*Partial success.*review\.incomplete/s);
+
+    detailResponses.set('/api/executions',url=>url.searchParams.has('cursor')
+      ? {items:[{...exact,execution_id:'ambiguous-child'}],next_cursor:null}
+      : {items:[exact],next_cursor:'conflicting-next'});
+    await action().click();
+    assert.equal(location.hash,originalHash);
+    assert.match(pane().textContent,/Could not open the subagent/);
+
+    detailResponses.set('/api/executions',url=>{
+      if(!url.searchParams.has('cursor'))return {items:[],next_cursor:'sparse-next'};
+      assert.equal(url.searchParams.get('cursor'),'sparse-next');
+      return {items:[...wrong,exact],next_cursor:null};
+    });
+    const before=childRequests().length;
+    await action().click();await hashChanged;
+    assert.equal(childRequests().length-before,2,'empty page continues using its cursor');
+    assert.equal(new URLSearchParams(location.hash.slice(1)).get('execution'),exact.execution_id);
+    assert.equal(new URLSearchParams(location.hash.slice(1)).get('view'),'executions');
+    assert.equal(calls.filter(call=>call.key==='/api/executions/forged-id').length,0);
+    console.log('Native delegation navigation is click-only, exact, paged and stale-safe');
+    process.exit(0);
+  }
   assert.equal(pane().querySelectorAll('.trace-record-link').length,0,'summary does not imply child navigation');
   await rows()[3].click();
   assert.doesNotMatch(pane().textContent,/Delivered|Partial success|review\.incomplete/,'a name alone must not add delegation details');
