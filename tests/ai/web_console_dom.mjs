@@ -437,6 +437,25 @@ if(['native-model-messages','native-subagent-navigation'].includes(process.argv[
   await tab('Raw').click();
   assert.match(pane().textContent,/MODEL_REQUEST.*MODEL_RESPONSE/s);
   assert.doesNotMatch(pane().textContent,/Retained SDK prompt/);
+  assert.match(pane().textContent,/Recorded Trace events, not outbound HTTP/);
+  const ordered=['Framing first','System second','Instructions third','<system>Mid-turn</system>'];
+  const wireBody=JSON.stringify({messages:ordered.map((content,index)=>({role:index<3?'system':'user',content}))});
+  const matching={...model(1,'SDK only'),client_requests_included:true,client_requests:[{api:'openai-chat-completions',
+    body:Buffer.from(wireBody).toString('base64'),body_encoding:'base64'}]};
+  const wireCalls=()=>models().filter(call=>call.query.include_client_requests==='true');
+  assert.equal(wireCalls().length,0,'ordinary Trace does not read HTTP before explicit selection');
+  const wireReply=deferred('GET /api/sessions/b'),openingWire=tab('Original HTTP').click();
+  await wireReply.requested;
+  assert.equal(wireCalls().length,1);
+  assert.equal(wireCalls()[0].query.turn_id,id);assert.equal(wireCalls()[0].query.model_request_seq,'1');
+  assert.equal(wireCalls()[0].query.include_content,undefined);
+  wireReply({items:[{...matching,turn_id:'other-turn'},{...matching,model_request_seq:2},matching]});
+  await openingWire;
+  assert.deepEqual(descendants(pane()).filter(item=>item.className==='native-text').map(item=>item.textContent),ordered);
+  assert.doesNotMatch(pane().textContent,/SDK only/);
+  await tab('Raw').click();await tab('Original HTTP').click();
+  assert.equal(wireCalls().length,1,'the selected request remains cached within its Trace panel');
+  await tab('Raw').click();
   assert.equal(rows()[0].getAttribute('aria-pressed'),'true');
   assert.doesNotMatch(node('inspector-content').textContent,/Original HTTP diagnostics|Open subagent/);
 
@@ -475,6 +494,12 @@ if(['native-model-messages','native-subagent-navigation'].includes(process.argv[
   missingPage({items:[],next_cursor:null});await missing;
   await tab('Preview').click();
   assert.match(pane().textContent,/No model messages were captured for this request/);
+  const unavailableWire=deferred('GET /api/sessions/b'),openUnavailable=tab('Original HTTP').click();
+  await unavailableWire.requested;assert.equal(wireCalls().at(-1).query.turn_id,last);
+  unavailableWire({items:[{...matching,turn_id:last,model_request_seq:3,client_requests:[{body:null,record_http_bodies:false}]}]});
+  await openUnavailable;
+  assert.match(pane().textContent,/HTTP body recording is disabled/);
+  assert.doesNotMatch(pane().textContent,/Framing first|SDK only/);
   const input=rows().find(row=>row.getAttribute('aria-label')==='User input');
   await input.click();
   assert.match(pane().textContent,/Source: admitted user input.*Earlier question/s);

@@ -3056,6 +3056,42 @@ function ordinarySubagentAction(inspection, key, callId) {
   buttonNode.dataset.requestFocus='trace:open-subagent';
   return [buttonNode,status];
 }
+async function loadOrdinaryWire(inspection, key, seq) {
+  const wire={key};inspection.wire=wire;renderDetails();
+  const current=()=>ordinaryInspection===inspection && inspection.wire===wire
+    && state.traceSelection===key && nativeTurnInspector() && !$('inspector').hidden;
+  try {
+    const page=await api(sessionURL(inspection.session,'',{turn_id:inspection.turnId,models:'true',
+      include_client_requests:'true',model_request_seq:String(seq)}));
+    if(current())wire.items=page.items.filter(item=>item.turn_id===inspection.turnId
+      && item.model_request_seq===seq && item.client_requests_included===true);
+  } catch(error){if(current())wire.error=error.message;}
+  if(current())renderDetails();
+}
+
+function ordinaryWire(fields, wire, key) {
+  fields.append(element('p','source-note','Captured outbound HTTP, not SDK history or Trace events.'));
+  if(wire?.error){fields.append(element('p','source-warning',wire.error));return;}
+  if(!wire?.items){fields.append(element('p','muted','Loading captured HTTP…'));return;}
+  const attempts=wire.items.flatMap(item=>(item.client_requests || []).map((attempt,index)=>({item,attempt,index})));
+  if(!attempts.length){
+    const detail=!wire.items.length?'No matching model request was found.':
+      wire.items.some(item=>item.status==='RUNNING')?'Request still running. Select Original HTTP again to check.':
+      wire.items.every(item=>item.client_requests===null)?'Original HTTP was not recorded.':'No supported HTTP dispatch was observed.';
+    fields.append(element('p','muted',detail));return;
+  }
+  for(const {item,attempt,index} of attempts){
+    const identity=`${key}:${item.agent_run_seq}:${index}`;
+    fields.append(element('h3','',`Agent run ${item.agent_run_seq} · HTTP attempt ${index+1}`));
+    try {
+      const source=clientBodyText(attempt);
+      if(source===null)fields.append(element('p','muted',attempt.record_http_bodies===false?'HTTP body recording is disabled.':'Original body unavailable.'));
+      else nativeMessages(fields,capturedRequest(source),identity,attempt.api);
+    } catch(error){fields.append(element('p','muted',`Readable view unavailable: ${error.message}`));}
+    if(attempt.body!=null){const download=button('Download original bytes',async()=>downloadClientBody(attempt,`${identity}-request.bin`),'trace-record-link');fields.append(download);}
+  }
+}
+
 function renderOrdinaryTrace(container) {
   const inspection=ordinaryInspection;
   container.classList.add('turn-trace');
@@ -3146,7 +3182,7 @@ function renderOrdinaryTrace(container) {
     const select=button('',async()=>{
       if(selected && !(isModel && inspection.model?.seq===seq && inspection.model.error))return;
       state.traceSelection=key;
-      inspection.tab='Summary';
+      inspection.tab='Summary';inspection.wire=null;
       if(isModel && state.config.turn_model_messages && (inspection.model?.seq!==seq || !inspection.model.items)){
         const read={seq};inspection.model=read;renderDetails();
         const current=()=>ordinaryInspection===inspection && inspection.model===read
@@ -3183,8 +3219,15 @@ function renderOrdinaryTrace(container) {
       element('span','trace-log-count',`Turn${turn?.turn_no?' '+turn.turn_no:''}${first?' · #'+first.step_event_seq:''}`),close);
     pane.append(title);
     const tabs=element('div','trace-record-tabs'),active=inspection.tab || 'Summary';
-    for(const name of ['Summary','Preview','Raw']){
-      const tab=button(name,async()=>{inspection.tab=name;renderDetails();},'trace-record-tab');
+    for(const name of ['Summary','Preview','Raw',...(isModel && state.config.turn_model_messages?['Original HTTP']:[])]){
+      const tab=button(name,async()=>{
+        inspection.tab=name;
+        if(name==='Original HTTP' && (inspection.wire?.key!==key || inspection.wire?.error
+            || inspection.wire?.items?.some(item=>item.status==='RUNNING'))){
+          await loadOrdinaryWire(inspection,key,seq);return;
+        }
+        renderDetails();
+      },'trace-record-tab');
       tab.dataset.requestFocus=`trace:tab:${name}`;tab.setAttribute('aria-pressed',String(name===active));tabs.append(tab);
     }
     pane.append(tabs);
@@ -3195,8 +3238,9 @@ function renderOrdinaryTrace(container) {
       continue;
     }
     if(active==='Raw'){
-      fields.append(element('pre','native-literal',json(captured)));continue;
+      fields.append(element('p','source-note','Recorded Trace events, not outbound HTTP.'),element('pre','native-literal',json(captured)));continue;
     }
+    if(active==='Original HTTP'){ordinaryWire(fields,inspection.wire,key);continue;}
     if(active==='Summary'){
       fields.append(properties({Source:summary,Status:last.status,Duration:last.duration_ns==null?undefined:duration(last.duration_ns),
         Started:first.payload.occurred_at,'Error code':last.error_code,Tokens:last.token_usage?usageLabel(last.token_usage):undefined}));

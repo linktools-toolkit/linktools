@@ -498,11 +498,13 @@ class _OrdinarySessionHistory:
     async def turn_model_interactions(
         self, session_id: str, turn_id: str, *, principal: Principal, local_workspace: bool,
         source: StateStepArchive | None, cursor: str | None, limit: int,
-        include_content: bool, model_request_seq: int | None,
-    ) -> Page[dict[str, JsonValue]]:
+        include_content: bool, model_request_seq: int | None, include_client_requests: bool,
+    ) -> Page[dict[str, object]]:
         await self._authorize_exact_turn(session_id, turn_id, principal, local_workspace=local_workspace)
-        if include_content and not local_workspace:
+        if (include_content or include_client_requests) and not local_workspace:
             raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+        if include_client_requests and model_request_seq is None:
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "Client requests require an exact model request")
         limit = validate_page_limit(limit)
         kind = "SESSION_TURN_MODELS"
         digest = None
@@ -544,12 +546,24 @@ class _OrdinarySessionHistory:
                 )
             previous = value.model_request_seq
         selected = rows[:limit]
-        resolved = (await source.resolve_model_interactions(selected) if include_content else [None] * len(selected))
+        resolved = (
+            await source.resolve_model_interactions(
+                selected, include_content=include_content, include_client_requests=include_client_requests,
+            ) if include_content or include_client_requests else [None] * len(selected)
+        )
         items = []
         for value, body in zip(selected, resolved, strict=True):
-            projected = asdict(StepExecutionHistoryReader._project_model_interaction(
+            interaction = StepExecutionHistoryReader._project_model_interaction(
                 value, turn_id, 1, 0, body, include_content=include_content,
-            ))
+                include_client_requests=include_client_requests,
+            )
+            # Preserve the typed captures for the Web wire serializer (base64 and
+            # response decoding); recursively treating them as dicts loses that.
+            if interaction.client_requests is None:
+                projected = asdict(interaction)
+            else:
+                projected = asdict(replace(interaction, client_requests=None))
+                projected["client_requests"] = interaction.client_requests
             del projected["execution_id"]
             items.append({"turn_id": turn_id, **projected})
         next_cursor = (self._next_cursor(selected[-1].model_request_seq, kind, digest)

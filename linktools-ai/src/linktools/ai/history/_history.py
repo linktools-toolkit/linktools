@@ -447,13 +447,14 @@ class History:
     async def turn_model_interactions(
         self, session_id: str, turn_id: str, *, principal: Principal, local_workspace: bool = False,
         cursor: str | None = None, limit: int = 100, include_content: bool = False,
-        model_request_seq: int | None = None,
-    ) -> Page[dict[str, JsonValue]]:
-        """Read exact canonical turn Trace model interactions; bodies require the local workspace."""
+        model_request_seq: int | None = None, include_client_requests: bool = False,
+    ) -> Page[dict[str, object]]:
+        """Read canonical turn model interactions; captured HTTP requires one exact local request."""
         return await self._require_ordinary_sessions().turn_model_interactions(
             session_id, turn_id, principal=principal, local_workspace=local_workspace,
             source=self._session_trace_source, cursor=cursor, limit=limit,
             include_content=include_content, model_request_seq=model_request_seq,
+            include_client_requests=include_client_requests,
         )
 
     async def turn_result(
