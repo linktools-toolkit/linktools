@@ -40,6 +40,7 @@ from ..spec import CapabilityRef
 from ..workspace import SupportsFileTools, ToolPermissionPolicy
 from ._handoff import ToolEntryStopped, execution_handoff_scope
 from ._budget import RunBudgetContext
+from ..model import seal_attachment_completion, split_attachment_completion
 from ..model.messages import bind_tool_return_attachments
 from ._harness import bind_tool_reference_origins
 from ._tool import (
@@ -419,6 +420,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 # cached result, a staged split operation, or an unmanaged leaf.
                 assert decision is not None
                 result = await claimed_leaf(decision, call, args, ctx)
+            result, attachment_completion = split_attachment_completion(result)
             if processors:
                 if decision is None:
                     # Give projections the existing file occurrence to preserve;
@@ -426,6 +428,13 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     result = bind_tool_return_attachments(name, call_id, result)
                 result = await ToolResultsCapability.process_results(
                     processors, ctx.deps, tool.tool_def, args, result,
+                )
+                result, projected_completion = split_attachment_completion(result)
+                attachment_completion = projected_completion or attachment_completion
+            if attachment_completion is not None:
+                result = seal_attachment_completion(
+                    result, attachment_completion, execution_id=ctx.deps.execution_id,
+                    tool_call_id=call_id, tool_name=name,
                 )
             return bind_tool_reference_origins(ctx, result)
 
@@ -584,7 +593,12 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 scope.require_accepting()
             if entering is not None:
                 entering()
-            return await handler(arguments)
+            try:
+                return await handler(arguments)
+            except SkipToolExecution as error:
+                # A synthetic outcome is not an executed tool's acknowledgement.
+                error.result, _ = split_attachment_completion(error.result)
+                raise
 
         if self._tool_metrics is None:
             return await enter_leaf(args)

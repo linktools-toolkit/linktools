@@ -24,6 +24,16 @@ def _retirement_summary(value: str) -> str:
     return value
 
 
+def _is_attachment_group(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 128 and bool(value.strip())
+
+
+def _attachment_group(value: str) -> str:
+    if not _is_attachment_group(value):
+        raise ValueError("attachment group must be a nonblank string of at most 128 characters")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ReferencedInputOrigin:
     """Original tool producer coordinates, not an authorization grant.
@@ -106,15 +116,21 @@ class ReferencedContent(TextContent):
     representation: "Literal['binary', 'text']"
     identifier: str | None
     retirement_summary: str | None
+    attachment_group: str | None
     source_parameters: Mapping[str, object]
 
     def __eq__(self, other: object) -> bool:
         if type(other) is not type(self):
             return NotImplemented
-        return (self.ref, self.media_type, self.source, self.representation,
-                self.identifier, self.source_parameters, self.content, self.metadata, self.origin, self.retirement_summary) == (
-                    other.ref, other.media_type, other.source, other.representation,
-                    other.identifier, other.source_parameters, other.content, other.metadata, other.origin, other.retirement_summary)
+        return (
+            self.ref, self.media_type, self.source, self.representation, self.identifier,
+            self.source_parameters, self.content, self.metadata, self.origin,
+            self.retirement_summary, self.attachment_group,
+        ) == (
+            other.ref, other.media_type, other.source, other.representation, other.identifier,
+            other.source_parameters, other.content, other.metadata, other.origin,
+            other.retirement_summary, other.attachment_group,
+        )
 
     def __init__(
         self, ref: AssetVersionRef, *, media_type: str, source: CapabilityRef,
@@ -123,6 +139,7 @@ class ReferencedContent(TextContent):
         identifier: str | None = None,
         origin: ReferencedInputOrigin | None = None,
         retirement_summary: str | None = None,
+        attachment_group: str | None = None,
     ) -> None:
         if not isinstance(ref, AssetVersionRef):
             raise TypeError("referenced content requires an AssetVersionRef")
@@ -141,6 +158,7 @@ class ReferencedContent(TextContent):
         if origin is not None and not isinstance(origin, ReferencedInputOrigin):
             raise TypeError("referenced content origin must be ReferencedInputOrigin")
         self.retirement_summary = None if retirement_summary is None else _retirement_summary(retirement_summary)
+        self.attachment_group = None if attachment_group is None else _attachment_group(attachment_group)
         self.origin = origin
         self.source_parameters = ImmutableJsonMapping({} if source_parameters is None else source_parameters)
         self.ref = ref
@@ -155,12 +173,16 @@ class ReferencedContent(TextContent):
         ))
 
 
-    def with_presentation(self, *, summary: str, companion_text: Sequence[str] = ()) -> list[TextContent]:
+    def with_presentation(
+        self, *, summary: str, companion_text: Sequence[str] = (), group: str | None = None,
+    ) -> list[TextContent]:
         """Prepare media plus optional text that is retired alongside it.
 
         Pass the returned list to Session input or a native tool return. Companion
         text (such as OCR) is shown alongside the file until consumed. Preserve
-        the list order when adding unrelated input or tool results.
+        the list order when adding unrelated input or tool results. The optional
+        group is an opaque host-side key local to an execution, not a model argument,
+        file identity or permission. Omitting it keeps the existing group.
         """
         if not isinstance(companion_text, Sequence) or isinstance(companion_text, (str, bytes)):
             raise TypeError("companion_text must be a sequence of strings")
@@ -168,6 +190,8 @@ class ReferencedContent(TextContent):
             raise TypeError("companion_text must contain only strings")
         media = copy(self)
         media.retirement_summary = _retirement_summary(summary)
+        if group is not None:
+            media.attachment_group = _attachment_group(group)
         return [media, *(TextContent(text, metadata={_ATTACHMENT_COMPANION: distance})
                          for distance, text in enumerate(companion_text, 1))]
 
