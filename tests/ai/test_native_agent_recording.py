@@ -432,3 +432,27 @@ def test_agent_result_resolves_only_exact_projector_revision():
     # Existing runs must drain before the host removes that registration entirely.
     empty = RuntimeFeatures[None]().borrow()
     assert empty.agent_result_capabilities((CapabilityRef("capability", "test-result", 2),)) == ()
+
+
+@pytest.mark.asyncio
+async def test_agent_result_projection_detaches_input_and_accepts_mapping_output() -> None:
+    from types import MappingProxyType
+
+    original = {"items": ["stored"]}
+    payload = {"items": ["projected"]}
+
+    class MutateAndSkip(AgentResultCapability[None]):
+        async def agent_result(self, result: AgentResultContext):
+            result.data["items"].append("discard this")
+            return None
+
+    class Project(AgentResultCapability[None]):
+        async def agent_result(self, result: AgentResultContext):
+            assert result.data == original
+            return MappingProxyType(payload)
+
+    context = AgentResultContext("child", "tenant", ExecutionStatus.FAILED, original)
+    projected = await AgentResultCapability.project((MutateAndSkip(), Project()), context)
+    payload["items"].append("later change")
+    assert original == {"items": ["stored"]}
+    assert projected == {"items": ["projected"]}

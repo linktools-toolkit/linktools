@@ -4,14 +4,14 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, cast
 
 from pydantic_ai.capabilities import AbstractCapability
 
-from ..core import ExecutionStatus, JsonValue, canonical_json_bytes, normalize_json_value
+from ..core import ExecutionStatus, JsonValue, normalize_json_value
 from ..errors import AIError, ErrorCode
 from ._base import BaseCapability
 from ._context import AgentContext
@@ -64,12 +64,12 @@ class AgentResultCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
         try:
             for capability in capabilities:
                 # Do not lend writable children of authoritative data.
-                current = None if data is None else json.loads(canonical_json_bytes(data))
+                current = deepcopy(data)
                 projected = await capability.agent_result(replace(result, data=current))
                 if projected is not None:
                     if not isinstance(projected, Mapping):
                         raise TypeError("agent_result must return a mapping or None")
-                    data = json.loads(canonical_json_bytes(normalize_json_value(projected)))
+                    data = cast(dict[str, JsonValue], normalize_json_value(dict(projected)))
         except Exception as error:
             raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, safe_details={"phase": "agent_result"}) from error
         return data
