@@ -2291,6 +2291,22 @@ function traceItem(item) {
   if(row.child_execution_id){const child=button('Open subagent',async()=>state.view==='sessions'?selectExecution(row.child_execution_id):navigate(null,row.child_execution_id));child.dataset.requestFocus=`trace:${key}:child`;detail.append(child);}
   const raw=rawDetail(item,'Original event record');raw.children[0].dataset.requestFocus=`trace:${key}:raw`;detail.append(raw);node.append(detail);return node;
 }
+function* historyDisplayOrder(items) {
+  // The SDK field occupies a frozen History cursor slot before its message parts.
+  for(let index=0;index<items.length;index++){
+    const item=items[index];
+    if(item.item_kind==='instructions'){
+      let part=items[index+1];
+      while(part?.item_kind==='system' && part.execution_id===item.execution_id
+        && part.agent_run_seq===item.agent_run_seq && part.message_seq===item.message_seq){
+        yield part;
+        index++;
+        part=items[index+1];
+      }
+    }
+    yield item;
+  }
+}
 function renderDetails() {
   const content=$('inspector-content'),requestFocus=requestFocusWithin(content);
   if(state.tab==='trace' && nativeTurnInspector()){
@@ -2309,7 +2325,7 @@ function renderDetails() {
   clear('inspector-content');
   if(['history','transcript','sdkmodels'].includes(state.tab)) {
     const note=element('div','source-note');
-    const explanation=state.tab==='history' ? 'SDK structured records, not outbound messages. Instructions is a separate SDK request field, not an earlier system or developer message. Display order is not client message order.' : state.tab==='transcript' ? 'SDK text excerpts only: user text and assistant text. System, instructions, tools and other structured parts are omitted; this is not a complete model request.' : 'Retained SDK request and response content, not provider wire records. Missing input does not establish response provenance.';
+    const explanation=state.tab==='history' ? 'SDK structured records, not outbound messages. Instructions is a separate SDK request field, shown after its request’s system parts. Display order is not client message order.' : state.tab==='transcript' ? 'SDK text excerpts only: user text and assistant text. System, instructions, tools and other structured parts are omitted; this is not a complete model request.' : 'Retained SDK request and response content, not provider wire records. Missing input does not establish response provenance.';
     note.append(element('p','',state.tab==='transcript'?'SDK text excerpts, not a complete request.':'SDK records, not outbound messages.'));
     const about=element('details');about.append(element('summary','','About this SDK view'),element('p','',explanation));note.append(about);
     note.append(button('View model messages',async()=>{state.tab='models';await loadDetail();}));$('inspector-content').append(note);
@@ -2320,7 +2336,7 @@ function renderDetails() {
   }
   if(state.tab==='models'){renderNativeTimeline($('inspector-content'));restoreRequestFocus($('inspector-content'),requestFocus);return;}
   if(!state.details.length) $('inspector-content').append(element('p','empty',terminal(state.execution?.status)?'No records for this selection.':'No committed detail yet; live progress may arrive first.'));
-  state.details.forEach(item=>{
+  for(const item of state.tab==='history'?historyDisplayOrder(state.details):state.details){
     const card=element('div','detail-card');
     if(state.tab==='sdkmodels') {
       card.append(element('h3','',`SDK interaction ${item.model_request_seq} · ${item.status}`),element('p','',`${short(item.execution_id)} · ${modelLabel(item.model)} · ${recordedDuration(item)}`));
@@ -2329,7 +2345,7 @@ function renderDetails() {
       if(Array.isArray(item.request?.messages)){const layers=element('details');layers.append(element('summary','','SDK prompt architecture'),properties(Object.fromEntries(promptLayers(item.request))));card.append(layers);}
       card.append(rawDetail(item,'SDK prompt, response projection & metadata'));
     } else if(state.tab==='trace') {
-      $('inspector-content').append(traceItem(item));return;
+      $('inspector-content').append(traceItem(item));continue;
     } else if(state.tab==='recovery') {
       card.append(element('h3','',item.tool_name),element('p','',`Effect outcome unknown · ${item.tool_call_id}`),rawDetail(item));
       ['not_applied','applied','failed'].forEach(resolution=>card.append(button(resolution.replaceAll('_',' '),async()=>{
@@ -2349,7 +2365,7 @@ function renderDetails() {
     }
     if(state.tab==='history' && item.execution_id!==state.selectedExecution)card.append(button('Open subagent',async()=>selectExecution(item.execution_id)));
     $('inspector-content').append(card);
-  });
+  }
   restoreRequestFocus($('inspector-content'),requestFocus);
 }
 async function refreshSelected({turnId=null,active=false}={}) {

@@ -1921,23 +1921,35 @@ if(process.argv[3]==='guided') {
   assert.equal(calls.filter(call=>call.key.endsWith('/models')).length,0,'Default conversation does not fetch original or SDK request bodies');
   const source='{ "messages": [{"role":"system","content":"actual system first"},{"role":"system","content":"actual instructions second"}],"untouched":9007199254740993 }';
   const original={execution_id:'a-run',agent_run_seq:1,model_request_seq:1,purpose:'agent',status:'SUCCEEDED',model:{},client_requests_included:true,client_requests:[{api:'openai.chat.completions',body:Buffer.from(source).toString('base64'),body_encoding:'base64',response:null}]};
-  detailResponses.set('/api/executions/a-run/history',{items:[
-    {execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:null,item_kind:'instructions',content:'SDK instructions field first in projection'},
-    {execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:0,item_kind:'system',content:'SDK system part follows field metadata'},
-  ],next_cursor:null});
+  const instructions={execution_id:'a-run',message_seq:1,agent_run_seq:1,part_index:null,
+    item_kind:'instructions',content:'Independent SDK instructions'};
+  const systems=['First SDK system part','Second SDK system part'].map((content,part_index)=>
+    ({...instructions,part_index,item_kind:'system',content}));
+  const user={...instructions,part_index:2,item_kind:'user',content:'Original SDK user part'};
+  const independent={...instructions,execution_id:'child',content:'Independent child instructions'};
+  const other={...systems[0],agent_run_seq:2,content:'Other SDK run system part'};
+  detailResponses.set('/api/executions/a-run/history',url=>url.searchParams.has('cursor')
+    ? {items:[...systems,user,independent,other],next_cursor:null}
+    : {items:[instructions],next_cursor:'sdk-history-next'});
   detailResponses.set('/api/executions/a-run/models',{items:[original],next_cursor:null});
-  await detail('history',/SDK instructions field first in projection/);
+  await detail('history',/Independent SDK instructions/);
+  const historyContents=()=>node('inspector-content').children.filter(item=>item.classList &&
+    item.className.split(' ').includes('detail-card')).map(item=>item.children.find(child=>child.tagName==='PRE').textContent);
+  assert.deepEqual(historyContents(),[instructions.content]);
+  await node('detail-more').click();
+  assert.deepEqual(historyContents(),[...systems.map(item=>item.content),instructions.content,user.content,
+    independent.content,other.content],'SDK display groups only system parts of the same request before its instructions');
   assert.equal(node('detail-view').value,'history');
   assert.match(node('inspector-content').textContent,/not outbound messages/);assert.match(node('inspector-content').textContent,/Display order is not client message order/);
   assert.match(node('inspector-content').textContent,/SDK instructions field/);assert.match(node('inspector-content').textContent,/field metadata/);assert.match(node('inspector-content').textContent,/SDK system part/);
   assert.doesNotMatch(node('inspector-content').textContent,/Message 1/);
-  for(const value of ['SDK instructions field first in projection','SDK system part follows field metadata'])assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===value),'SDK field and part content remain unchanged');
+  for(const value of [instructions.content,...systems.map(item=>item.content)])assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===value),'SDK field and part content remain unchanged');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View model messages').click();
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='Original HTTP diagnostics').click();
   assert.deepEqual(descendants(node('inspector-content')).filter(item=>item.className==='native-text').map(item=>item.textContent),['actual system first','actual instructions second'],'Readable rows follow captured array order, never SDK projection order');
   await descendants(node('inspector-content')).find(item=>item.tagName==='BUTTON' && item.textContent==='View raw').click();
   assert.ok(descendants(node('inspector-content')).some(item=>item.tagName==='PRE' && item.textContent===source),'Raw remains exact after readable projection');
-  assert.doesNotMatch(node('inspector-content').textContent,/SDK instructions field first in projection/);
+  assert.doesNotMatch(node('inspector-content').textContent,/Independent SDK instructions/);
   node('inspector-close').click();await openOriginal();await until('independent model request mode',()=>node('conversation').textContent.includes('actual system first'));
   assert.equal(node('request-context').hidden,false);assert.equal(node('request-turn').value,'a-run');
   assert.doesNotMatch(node('conversation').textContent,/a question|a answer/,'Request mode does not interleave conversation turns with full outbound arrays');
