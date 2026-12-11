@@ -48,6 +48,10 @@ async def test_native_projections_use_initialized_run_instances_in_sdk_order(sha
                 events.append(("closed", self.id, self.run, id(self)))
                 self.ready = False
 
+        async def tool_call(self, context, tool, arguments):
+            assert self.ready and self.run == context.execution_id
+            events.append(("call", self.id, self.run, id(self)))
+
         async def process_tool_result(self, context, tool, arguments, result):
             assert self.ready and self.run == context.execution_id
             events.append(("project", self.id, self.run, id(self)))
@@ -83,7 +87,7 @@ async def test_native_projections_use_initialized_run_instances_in_sdk_order(sha
     for run in ("A", "B"):
         for name in ("first", "second"):
             subset = [event for event in events if event[1:3] == (name, run)]
-            assert {event[0] for event in subset} == {"bind", "project", "after", "closed"}
+            assert {event[0] for event in subset} == {"bind", "call", "project", "after", "closed"}
             assert len({event[3] for event in subset}) == 1
 
 

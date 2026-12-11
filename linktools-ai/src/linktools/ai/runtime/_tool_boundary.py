@@ -298,7 +298,9 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             )
             if isinstance(bridge, RuntimeToolOperationBridge) else None
         )
-        processors = () if self._result_callbacks is None else self._result_callbacks.tool_results(ctx.tool_call_id)
+        callbacks = self._result_callbacks
+        processors = () if callbacks is None else callbacks.tool_results(ctx.tool_call_id)
+        guards = () if callbacks is None else callbacks.tool_calls(ctx.tool_call_id)
         if not isinstance(tool, _BoundaryTool) or tool.boundary is not self or tool.tool_def.name != name:
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         descriptor = tool.descriptor
@@ -399,6 +401,10 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
             if self._prepare_arguments is not None:
                 physical_args = await self._prepare_arguments(name, final_args, ctx, raw_tool)
 
+        async def prepare_call() -> None:
+            assert callbacks is not None
+            await callbacks.prepare_tool_call(guards, ctx.deps, tool.tool_def, final_args)
+
         async def invoke(args: dict[str, Any]) -> Any:
             if claimed_leaf is None:
                 try:
@@ -450,6 +456,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                 tool.tool_def,
                 final_args,
                 invoke,
+                before_call=prepare_call if guards else None,
             )
             if bridge is not None and descriptor.effect_owner != "none":
                 await bridge.require_active()
@@ -490,6 +497,7 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
                     call, tool.tool_def, final_args, invoke, capture=capture,
                     preflight=(bridge.require_fresh_control
                                if split_approved is not None or self._budget is not None else None),
+                    before_call=prepare_call if guards else None,
                     entering=entering,
                 )
             except (
@@ -580,12 +588,15 @@ class BoundaryToolset(AbstractToolset[AgentContext[object]]):
         *,
         capture: Callable[[Observation], None] | None = None,
         preflight: Callable[[], Awaitable[None]] | None = None,
+        before_call: Callable[[], Awaitable[None]] | None = None,
         entering: Callable[[], None] | None = None,
     ) -> Any:
         scope = execution_handoff_scope.get()
         if scope is not None:
             scope.require_accepting()
         async def enter_leaf(arguments: dict[str, Any]) -> Any:
+            if before_call is not None:
+                await before_call()
             if preflight is not None:
                 await preflight()
             if scope is not None:

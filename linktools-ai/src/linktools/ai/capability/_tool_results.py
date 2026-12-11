@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Host-defined result projection after successful raw tool execution."""
+"""Host-defined hooks around an admitted tool call."""
 
 from types import MappingProxyType
 from typing import Generic, TypeVar, TYPE_CHECKING
@@ -18,17 +18,29 @@ AppT = TypeVar("AppT")
 
 
 class ToolResultsCapability(BaseCapability[AgentContext[AppT]], Generic[AppT]):
-    """Project successful live tool results through their execution owner.
+    """Guard live tool entry and project successful results through their owner.
 
     Register with ``scope='agent'`` to bind the behavior by id and revision.
     For native SDK execution, materialize the CapabilityContribution; mounting
     this callback alone does not install an execution boundary. Runtime invokes
     the same projection before the first durable receipt.
     Selected instances run in capability order. Completed-operation replay and
-    final response fixtures do not run these projections again. Returning a
+    final response fixtures do not run either hook again. Returning a
     reference requires an independently configured, authorized input loader.
     This hook does not invoke tools or change their external-effect policies.
     """
+
+    async def tool_call(
+        self,
+        context: AgentContext[AppT],
+        tool: "ToolDefinition",
+        arguments: "Mapping[str, object]",
+    ) -> None:
+        """Inspect or reject the admitted call before the tool can execute.
+
+        The arguments are isolated from the admitted input. An exception stops
+        leaf entry; the hook cannot grant permission or change effect policy.
+        """
 
     async def process_tool_result(
         self,

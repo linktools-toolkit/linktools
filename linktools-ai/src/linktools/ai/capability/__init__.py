@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from ._run_callbacks import RunCallbacks, RunCallbackScope, bind_run_callbacks
     from ._referenced_inputs import MCPInputResolver, ReferencedInputResult, ReferencedInputsCapability
     from ._provider_messages import ProviderMessagesCapability
+    from ._agent_call import AgentCallCapability
     from ._asset import AssetCapability
     from ._tool_identity import ToolCallIdentity
     from ._declaration import AgentDeclarationLoader, capture_contributions
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
     from ._session import SessionCapability
 
 __all__ = [
+    "AgentCallCapability",
     "BaseCapability",
     "ToolPromptCapability",
     "MCPInputResolver", "ReferencedInputResult", "ReferencedInputsCapability", "ProviderMessagesCapability",
@@ -179,6 +181,7 @@ _EXPORT_MODULES = {
     "MCPInputResolver": "._referenced_inputs",
     "ReferencedInputResult": "._referenced_inputs",
     "ReferencedInputsCapability": "._referenced_inputs",
+    "AgentCallCapability": "._agent_call",
     "ProviderMessagesCapability": "._provider_messages",
     "AssetCapability": "._asset",
     "ToolCallIdentity": "._tool_identity",
