@@ -379,6 +379,7 @@ def _decode_agent_mapping(raw: Mapping[str, object]) -> AgentSpec:
         "allow_skills": raw.get("allow_skills", ["*"]),
         "preload_skills": raw.get("preload_skills", []),
         "allow_subagents": raw.get("allow_subagents", ["*"]),
+        "allow_capabilities": raw.get("allow_capabilities", ["*"]),
         "input_schema": raw.get("input_schema"),
         "output_schema": raw.get("output_schema"),
         "output_retries": raw.get("output_retries"),

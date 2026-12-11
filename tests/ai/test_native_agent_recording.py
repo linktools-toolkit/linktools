@@ -190,10 +190,12 @@ async def _run_recording(
             assert isinstance(receipt, dict) and receipt["execution_id"] == child_view.execution_id
             if scenario == "failure":
                 assert outcome == "failed"
+                assert isinstance(receipt["error"], str) and "execution_status" not in receipt
                 assert receipt["status"] == "FAILED" and "output" not in receipt
                 assert receipt["error_code"] == "MODEL_UNAVAILABLE"
             elif scenario == "cancelled":
                 assert outcome == "failed"
+                assert isinstance(receipt["error"], str) and "execution_status" not in receipt
                 assert receipt["status"] == "CANCELLED" and "output" not in receipt
                 assert receipt["error_code"] == "EXECUTION_CANCELLED"
             else:
