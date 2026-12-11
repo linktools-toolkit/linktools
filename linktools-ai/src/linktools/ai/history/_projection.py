@@ -1699,8 +1699,7 @@ class StepExecutionHistoryReader:
             value[3] = "SUCCEEDED" if event.event_type == "TOOL_CALL_SUCCEEDED" else "FAILED"
             if value[3] == "SUCCEEDED":
                 value[5] = event.metadata.get(TOOL_DELIVERY_METADATA_KEY)
-            if value[3] in {"SUCCEEDED", "FAILED"} and event.tool_name == "delegate_task":
-                value[6] = delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))
+            value[6] = delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))
 
         return {
             call_id: (
@@ -2610,7 +2609,7 @@ def _trace_payload(event: StepEvent, *, agent_run_seq: int, depth: int) -> dict[
         payload["mcp_selector"] = selector
     if event.event_type == "TOOL_CALL_SUCCEEDED" and (delivery := event.metadata.get(TOOL_DELIVERY_METADATA_KEY)) is not None:
         payload["tool_delivery"] = delivery
-    if (event.event_type in {"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"} and event.tool_name == "delegate_task"
+    if (event.event_type in {"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"}
             and (delegate_result := delegate_result_summary(event.metadata.get(DELEGATE_RESULT_METADATA_KEY))) is not None):
         payload["delegate_result"] = delegate_result
     if event.event_type == "TOOL_CALL_FAILED" and tool_error_code is not None:

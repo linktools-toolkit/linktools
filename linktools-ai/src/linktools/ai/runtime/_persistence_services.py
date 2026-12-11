@@ -12,12 +12,12 @@ from pydantic_ai.capabilities import (
     AbstractCapability,
     CapabilityOrdering,
 )
-from pydantic_ai.messages import ToolCallPart
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.tools import DeferredToolRequests, ToolDefinition
 from pydantic_ai.tools import RunContext as PydanticRunContext
 
-from ..capability import AgentContext
+from ..capability import AgentContext, ToolCallFailed
 from ..errors import AIError, ErrorCode
 from ..observe.journal import (
     DURATION_NS_METADATA_KEY,
@@ -191,6 +191,10 @@ class TraceService(AbstractCapability[AgentContext[AppT]]):
         metadata[DURATION_NS_METADATA_KEY] = str(max(0, monotonic_ns() - started_ns))
         if isinstance(error, AIError):
             metadata[TOOL_ERROR_CODE_METADATA_KEY] = error.code.value
+
+        if isinstance(error, ToolCallFailed):
+            receipt = ToolReturnPart(call.tool_name, error.content, call.tool_call_id, outcome="failed")
+            metadata.update(self._capture.recorder.delegate_receipt_metadata(receipt))
 
         async def record_failure() -> None:
             await self._capture.recorder.record_event(

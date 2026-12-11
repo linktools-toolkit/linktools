@@ -90,11 +90,11 @@ DELEGATE_RESULT_METADATA_KEY = "linktools.ai.delegate_result"
 PARTIAL_SUCCESS = "PARTIAL_SUCCESS"
 
 
-def delegate_result_summary(value: object) -> dict[str, JsonValue] | None:
+def delegate_result_summary(value: object, *, tool_names: tuple[str, ...] = ("delegate_task",)) -> dict[str, JsonValue] | None:
     """Project only confirmed delivery counts and a public status code from a delegate receipt."""
     failed = False
     if isinstance(value, ToolReturnPart):
-        if value.tool_name != "delegate_task" or value.outcome not in ("success", "failed"):
+        if value.tool_name not in tool_names or value.outcome not in ("success", "failed"):
             return None
         failed = value.outcome == "failed"
         value = value.content

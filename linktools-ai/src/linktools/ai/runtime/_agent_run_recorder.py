@@ -92,6 +92,7 @@ class AgentRunRecorder:
         checkpoint_sink: Callable[[AgentRunCheckpoint], Awaitable[None]] | None = None,
         checkpoint_sink_accepts_frozen: bool = False,
         capture_interactions: bool = True,
+        delegation_tool_names: tuple[str, ...] = (),
     ) -> None:
         if not isinstance(agent_run_id, str) or not agent_run_id:
             raise ValueError("agent_run_id is required")
@@ -102,6 +103,7 @@ class AgentRunRecorder:
         self._checkpoint_sink = checkpoint_sink
         self._checkpoint_sink_accepts_frozen = checkpoint_sink_accepts_frozen
         self._agent_run_id = agent_run_id
+        self._delegation_tool_names = delegation_tool_names
         self._mcp_request_tools: tuple[int, dict[str, str]] | None = None
         self._mcp_calls: dict[tuple[str, str], str] = {}
         self._preview_tools: tuple[int, dict[str, str]] | None = None
@@ -599,6 +601,12 @@ class AgentRunRecorder:
             )
         self._tool_operation_ids[tool_call_id] = operation_id
 
+    def delegate_receipt_metadata(self, part: ToolReturnPart) -> dict[str, str]:
+        summary = delegate_result_summary(part, tool_names=self._delegation_tool_names)
+        return {} if summary is None else {
+            DELEGATE_RESULT_METADATA_KEY: canonical_json_bytes(summary).decode("utf-8"),
+        }
+
     def remember_tool_execution(
         self,
         tool_call_id: str,
@@ -694,8 +702,7 @@ class AgentRunRecorder:
         metadata.update(execution_metadata)
         if (delivery := tool_delivery_summary(part)) is not None:
             metadata[TOOL_DELIVERY_METADATA_KEY] = delivery
-        if (delegate_result := delegate_result_summary(part)) is not None:
-            metadata[DELEGATE_RESULT_METADATA_KEY] = canonical_json_bytes(delegate_result).decode("utf-8")
+        metadata.update(self.delegate_receipt_metadata(part))
         await self.record_tool_start(part, step_index)
         if not recorded.intersection({"TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED"}):
             succeeded = isinstance(part, ToolReturnPart) and part.outcome == "success"

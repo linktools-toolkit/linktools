@@ -1550,18 +1550,6 @@ async def _materialize_agent(
                 checkpoint, execution_id=execution_id,
             )
 
-    run_recorder = AgentRunRecorder(
-        scope.run_store,
-        execution_id=scope.context.execution_id,
-        agent_run_id=scope.agent_run_id,
-        initial_messages=scope.history,
-        initial_context=scope.initial_context,
-        initial_attachments=scope.initial_attachments,
-        history_boundary=commit_history_boundary,
-        checkpoint_sink=save_checkpoint,
-        checkpoint_sink_accepts_frozen=type(scope.run_store) is RuntimeAgentRunStore,
-        capture_interactions=scope.stage_session_trace or not (scope.regenerable or scope.canonical_step is not None),
-    )
     if tool_metrics is not None:
         capabilities.append(ToolMetricsCapability(tool_metrics))
     if scope.budget is not None:
@@ -1680,6 +1668,19 @@ async def _materialize_agent(
         tool_prompt.collect(subagent_capability)
         capabilities.append(subagent_capability)
 
+    run_recorder = AgentRunRecorder(
+        scope.run_store,
+        execution_id=scope.context.execution_id,
+        agent_run_id=scope.agent_run_id,
+        initial_messages=scope.history,
+        initial_context=scope.initial_context,
+        initial_attachments=scope.initial_attachments,
+        delegation_tool_names=delegation_names,
+        history_boundary=commit_history_boundary,
+        checkpoint_sink=save_checkpoint,
+        checkpoint_sink_accepts_frozen=type(scope.run_store) is RuntimeAgentRunStore,
+        capture_interactions=scope.stage_session_trace or not (scope.regenerable or scope.canonical_step is not None),
+    )
     for capability in bound_runtime_capabilities:
         tool_prompt.collect(capability, available=available_tools)
     if tool_prompt.has_contributions:
@@ -1838,6 +1839,7 @@ async def _materialize_agent(
         _event_stream_capability(
             scope.event_sink, run_recorder, scope.agent_run_seq, scope.tool_operations,
             streamed_output_bytes=scope.streamed_output_bytes,
+            delegation_tool_names=delegation_names,
             output_preview=None if scope.parent_agent_run_id is not None or scope.context.parent_execution_id is not None else OutputPreview.from_binding(
                 scope.binding.output_binding,
                 output_preview_field,
@@ -1915,6 +1917,7 @@ def _event_stream_capability(
     tool_operations: ToolOperationBridge | None = None,
     *, output_preview: OutputPreview | None = None,
     streamed_output_bytes: int | None = None,
+    delegation_tool_names: tuple[str, ...] = (),
 ) -> ProcessEventStream[AgentContext[object]]:
     remaining = streamed_output_bytes
 
@@ -1937,7 +1940,7 @@ def _event_stream_capability(
                 tool_duration_ms = None if started is None else (monotonic_ns() - started[1]) // 1_000_000
                 if started is not None:
                     position["started_at"] = started[0]
-            emission = _map_event(event)
+            emission = _map_event(event, delegation_tool_names=delegation_tool_names)
             if remaining is not None and isinstance(emission, LiveDelta):
                 content = emission.content
                 if len(content) > remaining or (remaining := remaining - len(content.encode("utf-8"))) < 0:
@@ -2030,7 +2033,7 @@ def _thinking_capability(thinking: ThinkingValue) -> Thinking:
     return Thinking(effort=thinking, id="linktools.ai.thinking")
 
 
-def _map_event(event: object) -> "AgentEmission | None":
+def _map_event(event: object, *, delegation_tool_names: tuple[str, ...] = ()) -> "AgentEmission | None":
     if (
         isinstance(event, PartStartEvent)
         and isinstance(event.part, TextPart)
@@ -2108,7 +2111,7 @@ def _map_event(event: object) -> "AgentEmission | None":
         if isinstance(part, ToolReturnPart):
             success = part.outcome == "success"
             delivery = tool_delivery_summary(part)
-            delegate_result = delegate_result_summary(part)
+            delegate_result = delegate_result_summary(part, tool_names=delegation_tool_names)
             return DurableBoundary(
                 ExecutionEventType.TOOL_CALL_FINISHED,
                 {
