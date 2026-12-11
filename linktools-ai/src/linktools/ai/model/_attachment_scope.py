@@ -27,7 +27,7 @@ class AttachmentScope:
     _frontier: int = 0
 
     @property
-    def recent(self) -> tuple[ReferencedContent, ...]:
+    def recent_references(self) -> tuple[ReferencedContent, ...]:
         """Return up to two reusable file references, most recent first, without I/O."""
         completed: set[str] = set()
         pending_completions: set[str] = set()
@@ -73,8 +73,8 @@ class AttachmentScope:
                 break
         return tuple(found)
 
-    def complete(self, group: str, *, result: object) -> ToolReturn:
-        """Finish a group with the ordinary successful tool result, once committed."""
+    def close_reuse_group(self, group: str, *, result: object) -> ToolReturn:
+        """Close earlier references for reuse when this tool result commits."""
         if self.tool_call_id is None or self.tool_name is None:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, safe_details={
                 "reason": "attachment_completion_requires_tool_invocation",

@@ -40,8 +40,7 @@ from ..spec import CapabilityRef
 from ..workspace import SupportsFileTools, ToolPermissionPolicy
 from ._handoff import ToolEntryStopped, execution_handoff_scope
 from ._budget import RunBudgetContext
-from ..model import seal_attachment_completion, split_attachment_completion
-from ..model.messages import bind_tool_return_attachments
+from ..model.messages import bind_tool_return_attachments, seal_attachment_completion, split_attachment_completion
 from ._harness import bind_tool_reference_origins
 from ._tool import (
     RuntimeToolOperationBridge, TOOL_CAPABILITY_REF_METADATA_KEY, ToolOperationBridge, ToolOperationDecision, tool_capability_ref,

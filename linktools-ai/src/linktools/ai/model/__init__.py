@@ -11,7 +11,6 @@ from ._contract import ModelBinding, ModelInputValidator
 if TYPE_CHECKING:
     from pydantic_ai.messages import AudioMediaType, DocumentMediaType, ImageMediaType, VideoMediaType
 
-    from ._attachment_completion import seal_attachment_completion, split_attachment_completion
     from ._attachment_scope import AttachmentScope
     from ._client_request import ModelClientRequest, ModelClientRequestRecorder, ModelClientResponse
     from ._errors import model_binding_error, model_request_error
@@ -39,7 +38,7 @@ if TYPE_CHECKING:
 __all__ = [
     "capture_plain_text_input", "plain_text_input_content",
     "capture_native_graph_input", "native_graph_input_content", "native_graph_input_metadata",
-    "model_input_content", "AttachmentScope", "seal_attachment_completion", "split_attachment_completion",
+    "model_input_content", "AttachmentScope",
     "project_model_attempts", "project_model_response_attempts",
     "ReferencedContent", "ReferencedInputOrigin", "ReferencedInputModel", "ModelInputValidator", "model_request_error",
     "StoredUserInput",
@@ -72,8 +71,6 @@ _EXPORT_MODULES = {
     "FallbackBinding": "._fallback",
     "model_input_content": "._input",
     "AttachmentScope": "._attachment_scope",
-    "seal_attachment_completion": "._attachment_completion",
-    "split_attachment_completion": "._attachment_completion",
     "validate_model_input": "._input",
     "validate_model_inputs": "._input",
     "ReferencedContent": "._referenced_content",

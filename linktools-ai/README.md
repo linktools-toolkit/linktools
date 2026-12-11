@@ -692,11 +692,11 @@ in later model requests after the file has been consumed. Companion text
 retires with that occurrence; unrelated text and the original recorded result
 are unchanged.
 
-In a tool, `ctx.attachments.recent` yields up to two delivered binary
+In a tool, `ctx.attachments.recent_references` yields up to two delivered binary
 references for explicit reuse, newest first. It does not load or resend the
 file bytes; reuse still requires the normal authorization. An optional
 `group` is an execution-local key for this reuse view. Return
-`ctx.attachments.complete(evidence_id, result={"saved": True})` after your
+`ctx.attachments.close_reuse_group(evidence_id, result={"saved": True})` after your
 business save succeeds. Once the successful tool result commits, earlier
 references in that group stop appearing in the reuse view. This call does not
 save business data or decide when model-facing files become summaries.

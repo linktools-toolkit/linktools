@@ -12,8 +12,10 @@ from pydantic_ai.models.function import AgentInfo
 
 from linktools.ai.capability import AgentContext, ReferencedInputsCapability, SessionCapability, TraceCapability
 from linktools.ai.core import ExecutionStatus
-from linktools.ai.model import AttachmentScope, ReferencedContent, model_input_content, seal_attachment_completion, split_attachment_completion
-from linktools.ai.model.messages import decode_model_messages, encode_model_messages
+from linktools.ai.model import AttachmentScope, ReferencedContent, model_input_content
+from linktools.ai.model.messages import (
+    decode_model_messages, encode_model_messages, seal_attachment_completion, split_attachment_completion,
+)
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 
@@ -48,8 +50,8 @@ async def test_successful_completion_drops_only_preexisting_group_from_reuse(
         ])
 
     async def save(ctx: AgentContext[None]) -> ToolReturn:
-        assert tuple(ref.identifier for ref in ctx.attachments.recent) == ("unrelated", "before")
-        return ctx.attachments.complete("group-a", result={"saved": True})
+        assert tuple(ref.identifier for ref in ctx.attachments.recent_references) == ("unrelated", "before")
+        return ctx.attachments.close_reuse_group("group-a", result={"saved": True})
 
     async def read_later(ctx: AgentContext[None]) -> ToolReturn:
         parts = _media("after", "group-a")
@@ -58,7 +60,7 @@ async def test_successful_completion_drops_only_preexisting_group_from_reuse(
         return ToolReturn(return_value=parts)
 
     async def inspect(ctx: AgentContext[None]) -> str:
-        checked.append(tuple(ref.identifier for ref in ctx.attachments.recent))
+        checked.append(tuple(ref.identifier for ref in ctx.attachments.recent_references))
         return "checked"
 
     async def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -116,7 +118,7 @@ def test_cold_split_tool_batch_preserves_new_siblings_of_a_group_completion() ->
         for name, group in (("before", "group-a"), ("unrelated", "group-b"), ("after", "group-a"))
     )
     scope = AttachmentScope("run", tool_call_id="save-once", tool_name="save")
-    value, intent = split_attachment_completion(scope.complete("group-a", result={"saved": True}))
+    value, intent = split_attachment_completion(scope.close_reuse_group("group-a", result={"saved": True}))
     sealed = seal_attachment_completion(
         value, intent, execution_id="run", tool_call_id="save-once", tool_name="save",
     )
@@ -128,5 +130,5 @@ def test_cold_split_tool_batch_preserves_new_siblings_of_a_group_completion() ->
         ModelResponse(parts=[TextPart("done")]),
     ]
     cold = decode_model_messages(encode_model_messages(history))
-    recent = AttachmentScope("run", _messages=cold, _frontier=len(cold)).recent
+    recent = AttachmentScope("run", _messages=cold, _frontier=len(cold)).recent_references
     assert tuple(ref.retirement_summary for ref in recent) == ("after", "unrelated")
