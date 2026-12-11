@@ -24,7 +24,6 @@ from ..core import (
     canonical_sha256,
 )
 from ..errors import AIError, ErrorCode
-from ..inputs import stored_user_input_view
 from ..model import UserPromptInput, normalize_input_files
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.turns import SessionTurnKey, SqlSessionTurns
@@ -55,6 +54,18 @@ def _delegation_prompt(task: str, input: Mapping[str, JsonValue] | None) -> str 
     if input is None:
         return task
     return task, "Subagent input (JSON):\n" + canonical_json_bytes(dict(input)).decode("utf-8")
+
+
+def _child_request(
+    binding: AgentBindingContract, *, principal: Principal, idempotency_key: str,
+    mode: ExecutionMode, memory_scope: str | None, user_prompt: UserPromptInput, files: tuple[str, ...],
+) -> ExecutionRequest:
+    spec = binding.agent_spec
+    return ExecutionRequest(
+        user_prompt=user_prompt, principal=principal, idempotency_key=idempotency_key,
+        memory_scope=memory_scope, mode=mode, planning=mode == "plan" or spec.planning,
+        thinking=spec.thinking, files=files,
+    )
 
 
 def _typed_child_bindings(binding: AgentBindingContract) -> dict[str, AgentBindingContract]:
@@ -229,26 +240,22 @@ class SubagentDispatcher:
                 safe_details={"phase": "subagent_recovery", "reason": "frozen_child_binding_missing"},
             )
         agent_id = frozen.agent_spec.id
-        prompt = _delegation_prompt(task.strip(), input)
-        prompt_view = ({"kind": "text", "text": prompt} if isinstance(prompt, str)
-                       else {"kind": "items", "items": [{"kind": "text", "text": item} for item in prompt]})
-        files = normalize_input_files(args.get("files", ()))
         invocation_id = original.tool_call_id
-        child = await self._execution._load_native_child(
-            key=_child_request_key(key.turn_id, invocation_id), principal=principal,
+        child_mode = "plan" if mode == "plan" else "run"
+        request = _child_request(
+            frozen, principal=principal, idempotency_key=_child_request_key(key.turn_id, invocation_id),
+            mode=child_mode, memory_scope=None, user_prompt=_delegation_prompt(task.strip(), input),
+            files=normalize_input_files(args.get("files", ())),
         )
-        view = stored_user_input_view(child.stored_user_input)
-        captured_files = view.get("files")
+        child = await self._execution._load_native_child(
+            request, frozen.binding_digest, parent_execution_id=key.turn_id, invocation_id=invocation_id,
+        )
         if (child.lineage_kind is not ExecutionLineageKind.SUBAGENT
                 or (child.parent_execution_id, child.root_execution_id, child.parent_invocation_id)
                    != (key.turn_id, key.turn_id, invocation_id)
                 or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
                 or child.binding_digest != frozen.binding_digest
-                or child.mode != ("plan" if mode == "plan" else "run")
-                or view.get("prompt") != prompt_view
-                or not isinstance(captured_files, list)
-                or any(not isinstance(item, Mapping) for item in captured_files)
-                or tuple(item.get("path") for item in captured_files) != files):
+                or child.mode != child_mode):
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         child, result = await self._execution._wait_native_child_result(
             child, key=key, principal=principal, original=original, timeout_seconds=timeout_seconds, reserved=reserved,
@@ -423,21 +430,9 @@ class SubagentDispatcher:
                 )
             child_binding = (self._compiler.restore(frozen_binding) if self._restore_binding is None
                              else await self._restore_binding(frozen_binding))
-        compiled_agent = child_binding.compiled_agent
-        child_planning = (
-            True
-            if child_mode == "plan"
-            else compiled_agent.spec.planning
-        )
-        request = ExecutionRequest(
-            user_prompt=user_prompt,
-            principal=principal,
-            idempotency_key=idempotency_key,
-            memory_scope=memory_scope,
-            mode=child_mode,
-            planning=child_planning,
-            thinking=compiled_agent.spec.thinking,
-            files=files,
+        request = _child_request(
+            child_binding.binding_contract, principal=principal, idempotency_key=idempotency_key,
+            mode=child_mode, memory_scope=memory_scope, user_prompt=user_prompt, files=files,
         )
         try:
             child = await self._execution.start_subagent(

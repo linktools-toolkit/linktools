@@ -178,3 +178,65 @@ async def test_session_agent_call_keeps_caller_intent_and_persists_prepared_inpu
 
     assert calls == [(principal, "default", caller if isinstance(caller, str) else tuple(caller))]
     assert sent == [prepared if isinstance(prepared, str) else tuple(prepared)]
+
+
+@pytest.mark.asyncio
+async def test_unattached_task_agent_call_keeps_graph_input_original_and_replays_without_adapting(tmp_path):
+    from linktools.ai.core import TenantAuthorizationPolicy
+    from linktools.ai.inputs import AgentTaskInput, InputCaptures
+    from linktools.ai.task import Task, TaskGraph, TaskNode, TaskStatus
+    from linktools.ai.task.engine import TaskEngine
+
+    calls = []
+    sent = []
+
+    def prepare(principal, agent_id, prompt):
+        calls.append((principal, agent_id, prompt))
+        return "prepared task input"
+
+    async def model(messages, _info):
+        sent.extend(part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart))
+        return ModelResponse(parts=[TextPart("done")])
+
+    features = RuntimeFeatures("graph-agent-call")
+    features.capability(AgentCallCapability(prepare), id="prepare-input", scope="agent")
+    features.agent("default", allow_tools=())
+    features = model_features(_Models(_UsageFunctionModel(model)), features)
+    storage = PersistenceStorage.sqlite(tmp_path / "state.db")
+
+    async with Persistence.open("graph-agent-call", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, features=features,
+    ) as runtime, TaskEngine.open(persistence=persistence) as engine:
+        principal = runtime.default_principal
+        task = Task.from_agent("answer", runtime.agents.get())
+        definition = TaskGraph("graph-agent-call", (TaskNode("node", task=task, input=AgentTaskInput("original task input")),))
+        graph = await engine.with_definitions(task).start(definition, principal=principal, idempotency_key="once")
+        result = await graph.wait(timeout_seconds=10)
+        assert result.result.status is TaskStatus.SUCCEEDED
+        execution_id = (await graph.execution("node")).execution_id
+        record = await persistence.execution.executions.get(execution_id, tenant_id=principal.tenant_id)
+        assert record is not None and record.requires_task_invocation_capture
+        assert record.stored_user_input.payload.decode() == "prepared task input"
+        snapshot = await graph.state(include_content=True)
+        assert AgentTaskInput.from_mapping(snapshot.nodes[0].input).prompt == "original task input"
+        captures = InputCaptures.from_persistence(
+            persistence, authorization=TenantAuthorizationPolicy(), execution=runtime.executions,
+        )
+        graph_id, frozen_node = await captures.read_invocation_node(execution_id, principal=principal)
+        assert graph_id == definition.graph_id and frozen_node.node_id == "node"
+        assert AgentTaskInput.from_mapping(frozen_node.input).prompt == "original task input"
+
+    async with Persistence.open("graph-agent-call", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, features=features,
+    ) as runtime, TaskEngine.open(persistence=persistence) as engine:
+        task = Task.from_agent("answer", runtime.agents.get())
+        replay = await engine.with_definitions(task).start(definition, principal=principal, idempotency_key="once")
+        assert (await replay.wait(timeout_seconds=10)).result.status is TaskStatus.SUCCEEDED
+        assert (await replay.execution("node")).execution_id == execution_id
+        altered = TaskGraph(definition.graph_id, (TaskNode("node", task=task, input=AgentTaskInput("prepared task input")),))
+        with pytest.raises(AIError) as mismatch:
+            await engine.with_definitions(task).start(altered, principal=principal, idempotency_key="once")
+        assert mismatch.value.code is ErrorCode.IDEMPOTENCY_CONFLICT
+
+    assert calls == [(principal, "default", "original task input")]
+    assert sent == ["prepared task input"]

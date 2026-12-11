@@ -1035,13 +1035,29 @@ class DefaultExecutionService(TaskExecutionService):
             resolved_binding=resolved_binding, _native_parent=_native_parent,
         )
 
-    async def _load_native_child(self, *, key: str, principal: Principal) -> ExecutionRecord:
+    async def _load_native_child(
+        self, request: ExecutionRequest, binding_digest: str, *, parent_execution_id: str, invocation_id: str,
+    ) -> ExecutionRecord:
         """Read the original reservation identity without starting or joining a producer."""
-        existing = await self._state.idempotency.get("execution.subagent", key, tenant_id=principal.tenant_id)
+        principal = request.principal
+        existing = await self._state.idempotency.get(
+            "execution.subagent", request.idempotency_key, tenant_id=principal.tenant_id,
+        )
         if existing is None:
             raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
                           safe_details={"recovery_stage": "subagent", "reason": "native_child_reservation_missing"})
-        return await self.load_authorized(existing.resource_id, principal, AuthorizationAction.EXECUTION_READ)
+        child = await self.load_authorized(existing.resource_id, principal, AuthorizationAction.EXECUTION_READ)
+        # Memory scope is inherited by the child, not supplied by the delegate tool.
+        context = await self._canonicalize_request(replace(request, memory_scope=child.memory_scope))
+        digest = _request_digest(
+            context.request, binding_digest, session_id=None, previous_execution_id=None,
+            fork_base_execution_id=None, parent_execution_id=parent_execution_id,
+            root_execution_id=parent_execution_id, parent_invocation_id=invocation_id,
+            lineage_kind=ExecutionLineageKind.SUBAGENT, request_intent_digest=context.request_intent_digest,
+        )
+        if existing.request_digest != digest:
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        return child
 
     async def _wait_native_child_result(
         self, child: ExecutionRecord, *, key: "SessionTurnKey", principal: Principal,
@@ -1623,8 +1639,9 @@ class DefaultExecutionService(TaskExecutionService):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         await self._validate_tool_response_input(request.tool_response_ref, session_id=session_id, fixture=fixture)
-        if (scope == "execution.run" and session_id is None and graph_task is None
-                and parent_execution_id is None and not requires_task_invocation_capture):
+        if (lineage_kind is ExecutionLineageKind.SUBAGENT
+                or (scope == "execution.run" and session_id is None and graph_task is None
+                    and parent_execution_id is None)):
             prepared_prompt = request.user_prompt
             for feature in binding.compiled_agent.selected_capabilities:
                 for leaf in runtime_feature_leaves(feature.value):
