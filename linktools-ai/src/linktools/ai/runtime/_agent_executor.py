@@ -80,6 +80,7 @@ from pydantic_ai.usage import RunUsage, UsageLimitExceeded, UsageLimits
 from ..agent import AgentBinding, CompiledAgent, AssistantTextOutput, output_validation_error
 from ..asset import AssetMaterializer, AssetStoreReader, AssetVersionRef
 from ..capability import (
+    AgentCallCapability,
     AgentContext,
     COMMAND_JOBS,
     FILE_TOOLS,
@@ -452,6 +453,7 @@ class AgentExecutor:
                     and type(item.value) not in (ReferencedInputsCapability, ProviderMessagesCapability)
                     and not isinstance(item.value, ToolResultsCapability))
                 for item in compiled.selected_capabilities
+                if item.tool_members is not None or type(item.value) is not AgentCallCapability
             )),
             ("skills", compiled.skill_definitions and (not canonical_step or split_step)),
             ("mcp", compiled.mcp_servers and (not canonical_step or split_step)),
@@ -1451,6 +1453,8 @@ async def _materialize_agent(
         if not isinstance(candidate.value, AbstractCapability):
             raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID)
         capability = candidate.value
+        if scope.regenerable and candidate.tool_members is None and type(capability) is AgentCallCapability:
+            continue
         tool_prompt.collect(
             capability, available=available_tools if not candidate.contract["defer_loading"] else frozenset(),
         )

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from sqlalchemy.exc import IntegrityError
 
 from ..agent import AgentBindingContract, bind_output, restore_output
-from ..capability import AgentContext
+from ..capability import AgentCallCapability, AgentContext
 from ..core import AuthorizationAction, ExecutionDeltaType, ExecutionEventType, ImmutableJsonMapping, JsonValue, Principal, ResourceKind, ResourceRef, ToolOperationStatus, canonical_json_bytes
 from ..errors import AIError, ErrorCode
 from ..execution import ExecutionInputContext
@@ -46,6 +46,7 @@ from ._repository_instructions import (
     _discover_repository_overlay, _instruction_paths, _merge_repository_instructions,
 )
 from ._feature_policy import _runtime_feature_policy
+from ._capabilities import runtime_feature_leaves
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -609,9 +610,11 @@ class _RegenerableTurnRunner:
                 ResourceRef(ResourceKind.EXECUTION, identity, tenant_id, request["principal"]["principal_id"]),
             )
             normalized_files = await self._input_materializer.canonicalize_files(files) if files else ()
-            if isinstance(prompt, str):
+            if request.get("input_intent") is not None:
+                same_input = request["input_intent"] == self._input_materializer.intent(prompt, normalized_files).digest
+            elif isinstance(prompt, str):
                 prior_input = self._stored_input(request)
-                prior_files = () if prior_input is None or "input_intent" in request else tuple(
+                prior_files = () if prior_input is None else tuple(
                     item["path"] for item in stored_input_attachment_views(prior_input)
                 )
                 if prior_input is not None and prior_input.codec == "text":
@@ -620,7 +623,7 @@ class _RegenerableTurnRunner:
                 else:
                     same_input = request["prompt"] == prompt and prior_files == normalized_files
             else:
-                same_input = request.get("input_intent") == self._input_materializer.intent(prompt, normalized_files).digest
+                same_input = False
             if same_input and not isinstance(prompt, str):
                 stored = self._stored_input(request)
                 saved_names = () if stored is None else tuple(
@@ -1949,6 +1952,17 @@ class _RegenerableTurnRunner:
         )
         if await self.canonicalize_cwd(cwd) != cwd:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "cwd"})
+        input_intent = None
+        prepared_prompt = prompt
+        for feature in binding.compiled_agent.selected_capabilities:
+            for leaf in runtime_feature_leaves(feature.value):
+                if not isinstance(leaf, AgentCallCapability):
+                    continue
+                if input_intent is None:
+                    input_intent = self._input_materializer.intent(prompt, files).digest
+                projected = leaf.agent_call(context.principal, binding.compiled_agent.spec.id, prepared_prompt)
+                prepared_prompt = await self._input_materializer.canonicalize_input(projected)
+        prompt = prepared_prompt
         instruction_resolver = self._resolver_for(binding)
         frozen_binding = binding.binding_contract.to_payload()
         # A nonempty scalar owns its own text. A multipart sequence has one
@@ -1988,7 +2002,8 @@ class _RegenerableTurnRunner:
             materialized = await self._input_materializer.materialize(prompt, files)
             validate_model_inputs(binding.compiled_agent.model, materialized)
             repository_instructions = await _resolve_initial_instruction_scopes(
-                instruction_resolver, cwd, instruction_scopes, materialized.view.get("files", ()),
+                instruction_resolver, cwd, instruction_scopes,
+                materialized.view.get("files", ()) if isinstance(materialized, MaterializedUserContent) else (),
             )
             model_prompt = tuple(materialized)
             captured = self._input_materializer.capture(materialized)
@@ -2011,7 +2026,8 @@ class _RegenerableTurnRunner:
                 stored = await self._input_materializer.materialize_payload(captured, tenant_id=context.principal.tenant_id)
             input_size, media_bytes = self._input_usage("", stored)
             request["input"] = encode_domain(stored)
-            request["input_intent"] = self._input_materializer.intent(prompt, files).digest
+            if input_intent is None:
+                input_intent = self._input_materializer.intent(prompt, files).digest
         elif files:
             materialized = await self._input_materializer.materialize(prompt, files)
             validate_model_inputs(binding.compiled_agent.model, materialized)
@@ -2036,6 +2052,8 @@ class _RegenerableTurnRunner:
             attachments = stored_input_attachment_views(stored)
         else:
             repository_instructions = await _resolve_initial_instruction_scopes(instruction_resolver, cwd, instruction_scopes)
+        if input_intent is not None:
+            request["input_intent"] = input_intent
         request["repository_instructions"] = None if repository_instructions is None else repository_instructions.to_payload()
         scopes = _merging_instruction_scopes(instruction_scopes, repository_instructions)
         terminal_bytes = _TURN_BYTES - len(canonical_json_bytes({**request, "binding": frozen_binding}))
