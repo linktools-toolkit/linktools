@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+import anyio
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturn, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo
 from pydantic_ai_harness.step_persistence import StepPersistence
@@ -15,7 +16,7 @@ from sqlalchemy import event, literal, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.agent import AgentRecordRule
-from linktools.ai.capability import AgentContext
+from linktools.ai.capability import AgentContext, AgentResultCapability, AgentResultContext
 from linktools.ai.core import ExecutionStatus, JsonValue
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import CancelExecutionRequest
@@ -23,7 +24,8 @@ from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.persistence.contracts import ExecutionCancelRequestCommit
 from linktools.ai.runtime import Runtime, RuntimeFeatures
-from linktools.ai.spec import AgentRecordRef
+from linktools.ai.runtime._execution import DefaultExecutionService
+from linktools.ai.spec import AgentRecordRef, CapabilityRef
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel
 from .test_execution_recorded_data import _configured
@@ -50,6 +52,8 @@ def test_recording_sql_counter_includes_cte_reads() -> None:
 async def _run_recording(
     tmp_path: Path, scenario: str, *, effect_policy: Literal["none", "non_replay_safe"] = "none",
     wrapped_result: bool = False, inherited: bool = False,
+    projection: Literal["on", "error", "disabled", "file", "missing"] | None = None,
+    deny_result: pytest.MonkeyPatch | None = None,
 ) -> dict[str, Counter[str]]:
     namespace = "native-agent-recording"
     saved: list[str] = []
@@ -58,6 +62,32 @@ async def _run_recording(
     release = asyncio.Event()
     values_seen_before_terminal: list[JsonValue] = []
     feedback: list[tuple[str, JsonValue]] = []
+    projected_results: list[AgentResultContext] = []
+
+    class AuditResult(AgentResultCapability[None]):
+        id = "audit-result"
+
+        async def agent_result(self, result: AgentResultContext):
+            projected_results.append(result)
+            assert result.status.value == ("FAILED" if scenario == "failure" else "SUCCEEDED")
+            assert result.tenant_id == "default"
+            if projection in {"file", "missing"}:
+                assert result.data is None
+                matches = [path async for path in anyio.Path(tmp_path).glob(f"{result.execution_id}.*.txt")]
+                if not matches:
+                    return None
+                return {"saved_names": sorted([await path.read_text() for path in matches])}
+            if scenario == "filtered":
+                assert result.data is None
+                return None
+            assert set(result.data) == ({"refs", "failure_count"} if scenario == "failure" else {"refs"})
+            refs = result.data["refs"]
+            assert isinstance(refs, list)
+            refs.append("only-in-provided-copy")
+            if projection == "error":
+                raise RuntimeError("sensitive failure details must not reach the model")
+            return {"saved_count": len(refs) - 1}
+
     phase: str | None = None
     sql: dict[str, Counter[str]] = {"tools": Counter(), "handoff": Counter()}
 
@@ -68,6 +98,8 @@ async def _run_recording(
     async def save(ctx: AgentContext[None], name: str) -> dict[str, str] | ToolReturn:
         save_execution_ids.add(ctx.execution_id)
         saved.append(name)
+        if projection == "file":
+            await anyio.Path(tmp_path / f"{ctx.execution_id}.{name}.txt").write_text(name)
         if wrapped_result and name == "bar":
             return ToolReturn(return_value={"ref": name}, content="preview", metadata={"host_only": "ignored"})
         return {"ref": name}
@@ -128,6 +160,20 @@ async def _run_recording(
             "delegate_task", args, tool_call_id="delegate-child",
         )])
 
+    denied_requests = []
+
+    if deny_result is not None:
+        original_load = DefaultExecutionService.load_authorized
+
+        async def deny_child_record(service, execution_id, principal, action, **kwargs):
+            if execution_id in save_execution_ids:
+                assert action.value == "execution.read"
+                denied_requests.append(execution_id)
+                raise AIError(ErrorCode.AUTHORIZATION_DENIED)
+            return await original_load(service, execution_id, principal, action, **kwargs)
+
+        deny_result.setattr(DefaultExecutionService, "load_authorized", deny_child_record)
+
     tmp_path.mkdir(exist_ok=True)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'recording.db'}")
     try:
@@ -139,6 +185,8 @@ async def _run_recording(
         features.model("parent", _Models(_UsageFunctionModel(parent)))
         features.model("child", _Models(_UsageFunctionModel(child)))
         features.tool(save, effect_policy=effect_policy)
+        if projection is not None:
+            features.capability(AuditResult(), scope="agent")
         features.record(AgentRecordRule(
             id="saved-refs",
             schema={"type": "array", "items": {"type": "string"}},
@@ -163,10 +211,11 @@ async def _run_recording(
         features.agent(
             "default", model="parent", allow_tools=("save",) if inherited else (),
             allow_skills=(), allow_subagents=("child",), record=configured if inherited else {},
+            allow_capabilities=(),
         )
         features.agent(
             "child", model="child", allow_tools=("save",), allow_skills=(), allow_subagents=(),
-            record=configured,
+            record=configured, allow_capabilities=("audit-result",) if projection in {"on", "error", "file", "missing"} else (),
         )
         async with Persistence.open(namespace, storage=PersistenceStorage.sql(engine)) as persistence, Runtime.open(
             persistence=persistence, features=features,
@@ -205,7 +254,15 @@ async def _run_recording(
             if scenario in {"unconfigured", "unmatched"}:
                 assert recorded_while_running is None
                 if scenario == "unconfigured":
-                    assert "data" not in receipt
+                    if projection == "file" and deny_result is not None:
+                        assert receipt["data"] is None
+                        assert denied_requests == [child_view.execution_id]
+                    elif projection == "file":
+                        assert receipt["data"] == {"saved_names": ["bar", "foo"]}
+                    elif projection == "missing":
+                        assert receipt["data"] is None
+                    else:
+                        assert "data" not in receipt
                 else:
                     assert receipt["data"] == {"unused": 0}
                 operations = await persistence.checkpoint.tools.list_by_execution(
@@ -221,9 +278,15 @@ async def _run_recording(
                 if scenario not in {"single", "filtered"}:
                     assert recorded_while_running["failure_count"] == 2
                 if scenario == "filtered":
-                    assert "data" not in receipt
-                elif scenario == "unavailable":
+                    if projection == "on":
+                        assert receipt["data"] is None
+                    else:
+                        assert "data" not in receipt
+                elif scenario == "unavailable" or projection == "error":
                     assert receipt["data"] is None
+                    assert "sensitive failure details" not in repr(receipt)
+                elif projection == "on":
+                    assert receipt["data"] == {"saved_count": 2}
                 else:
                     data = receipt["data"]
                     assert isinstance(data, dict)
@@ -232,6 +295,18 @@ async def _run_recording(
                         assert data["failure_count"] == 2
                     else:
                         assert "failure_count" not in data
+            if projection in {"on", "error", "file", "missing"} and deny_result is None:
+                (projected_result,) = projected_results
+                assert projected_result.execution_id == child_view.execution_id
+                record = await persistence.execution.executions.get(child_view.execution_id, tenant_id="default")
+                assert record is not None
+                if scenario == "unconfigured":
+                    assert record.recorded_data is None
+                else:
+                    assert record.recorded_data is not None
+                    assert sorted(record.recorded_data["refs"]) == ["bar", "foo"]
+            else:
+                assert not projected_results
         return sql
     finally:
         await engine.dispose()
@@ -312,3 +387,48 @@ async def test_stale_recording_observation_does_not_overwrite_or_reopen_current_
         current = await executions.get("execution", tenant_id="tenant")
         assert current is not None and current.status is ExecutionStatus.CANCELLING
         assert current.recorded_data == third.value.recorded_data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scenario", "projection"), (
+    ("success", "on"), ("failure", "on"), ("success", "error"),
+    ("success", "disabled"),
+))
+async def test_agent_result_only_projects_selected_authorized_recorded_data(tmp_path, scenario, projection):
+    expected = await _run_recording(tmp_path / "baseline", scenario)
+    assert await _run_recording(tmp_path / "projected", scenario, projection=projection) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("projection", ("file", "missing"))
+async def test_agent_result_assembles_data_from_local_store_without_legacy_record(tmp_path, projection, record_property):
+    baseline = await _run_recording(tmp_path / "baseline", "unconfigured")
+    projected = await _run_recording(tmp_path / "projected", "unconfigured", projection=projection)
+    record_property("agent_result_sql", repr((baseline, projected)))
+    assert projected["tools"] == baseline["tools"]
+    assert projected["handoff"]["SELECT"] <= baseline["handoff"]["SELECT"] + 1
+    assert {key: value for key, value in projected["handoff"].items() if key not in {"SELECT", "content_prefetch"}} == {
+        key: value for key, value in baseline["handoff"].items() if key not in {"SELECT", "content_prefetch"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_agent_result_does_not_invoke_host_before_authorization(tmp_path, monkeypatch):
+    await _run_recording(tmp_path / "denied", "unconfigured", projection="file", deny_result=monkeypatch)
+
+
+
+def test_agent_result_resolves_only_exact_projector_revision():
+    class Result(AgentResultCapability[None]):
+        id = "test-result"
+
+    features = RuntimeFeatures[None]()
+    capability = Result()
+    features.capability(capability, scope="agent", revision=2)
+    source = features.borrow()
+    assert source.agent_result_capabilities((CapabilityRef("capability", "test-result", 2),)) == (capability,)
+    assert source.agent_result_capabilities((CapabilityRef("capability", "test-result", 1),)) is None
+    # A frozen reference alone cannot identify a removed AgentResult capability.
+    # Existing runs must drain before the host removes that registration entirely.
+    empty = RuntimeFeatures[None]().borrow()
+    assert empty.agent_result_capabilities((CapabilityRef("capability", "test-result", 2),)) == ()

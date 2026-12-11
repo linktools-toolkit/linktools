@@ -37,6 +37,7 @@ from ..spec import (
 from ..storage import StorageRevision
 from ..workspace import LocalWorkspaceBackend, Workspace
 from ..capability import (
+    AgentResultCapability,
     ToolCallIdentity,
     AgentContext,
     AssetCapability,
@@ -159,6 +160,24 @@ class RuntimeFeaturesSource(Generic[AppT]):
 
     async def resolve(self) -> "RuntimeFeaturesResolution[AppT]":
         return await self.declaration.resolve()
+
+    def agent_result_capabilities(
+        self, refs: Sequence[CapabilityRef],
+    ) -> tuple[AgentResultCapability[AppT], ...] | None:
+        """Find selected custom result hooks without resolving any asset sources."""
+        registered = {
+            (item.kind, item.id): item for item in self.declaration._contributions
+            if item.kind == "capability" and item.scope == "agent"
+        }
+        projectors: list[AgentResultCapability[AppT]] = []
+        for ref in refs:
+            item = registered.get((ref.kind, ref.id))
+            if item is not None and isinstance(item.value, AbstractCapability):
+                hooks = AgentResultCapability.collect(item.value)
+                if hooks and item.revision != ref.revision:
+                    return None
+                projectors.extend(hooks)
+        return tuple(projectors)
 
 
 class RuntimeFeatures(Generic[AppT]):
@@ -403,6 +422,10 @@ class RuntimeFeatures(Generic[AppT]):
                 if isinstance(value, RepositoryInstructionDocument):
                     instruction_documents.append(value)
                 else:
+                    if value.kind == "capability" and isinstance(value.value, AbstractCapability):
+                        if AgentResultCapability.collect(value.value):
+                            raise AIError(ErrorCode.CAPABILITY_RESOLUTION_INVALID,
+                                          "AgentResultCapability requires direct host registration")
                     contributions.append(value)
             source_revision = context.source_revision
             asset_reader = context.asset_reader

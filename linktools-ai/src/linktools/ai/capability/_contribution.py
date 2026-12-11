@@ -21,6 +21,7 @@ from ..spec import (
     capability_ref_payload,
 )
 from ._agent_call import AgentCallCapability
+from ._agent_result import AgentResultCapability
 from ._context import AgentContext
 from ._skill_source import SkillDefinition
 from ._tool_metadata import durable_tool_metadata, validate_tool_metadata
@@ -303,7 +304,7 @@ def _freeze_contribution(
 
 
 def _validate_runtime_capability(capability: AbstractCapability[object]) -> None:
-    if isinstance(capability, (AgentCallCapability, ToolResultsCapability)):
+    if isinstance(capability, (AgentCallCapability, AgentResultCapability, ToolResultsCapability)):
         raise AIError(
             ErrorCode.CAPABILITY_RESOLUTION_INVALID, f"{type(capability).__name__} requires Agent scope",
         )

@@ -8,12 +8,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from traceback import extract_tb
 
+import anyio
 import httpx
 import pytest
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 
-from linktools.ai.capability import AgentContext, SessionCapability, SubagentCapability, TraceCapability
+from linktools.ai.capability import (
+    AgentContext, AgentResultCapability, AgentResultContext, SessionCapability, SubagentCapability, TraceCapability,
+)
 from linktools.ai.core import (
     ApprovalDecision, ApprovalStatus, ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus, service_principal,
 )
@@ -122,6 +125,16 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     if typed:
         child_failure = False
     delegate_name = "delegate_task__reviewer" if typed else "delegate_task"
+
+    result_projections: list[str] = []
+
+    class ReviewerResult(AgentResultCapability[None]):
+        id = "reviewer-result"
+
+        async def agent_result(self, result: AgentResultContext):
+            result_projections.append(result.execution_id)
+            assert result.data is None
+            return {"verified": await anyio.Path(tmp_path / f"{result.execution_id}.txt").read_text()}
     format_exhausted = child_failure == "format-exhausted"
 
     if wrapped_cancel:
@@ -172,6 +185,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         except asyncio.CancelledError:
             tool_cancelled.set()
             raise
+        if typed:
+            await anyio.Path(tmp_path / f"{context.execution_id}.txt").write_text(_CHILD_OUTPUT)
         return _CHILD_OUTPUT
 
     async def ordinary_effect(_context: AgentContext[None]) -> str:
@@ -241,6 +256,8 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
                 assert result.outcome == "success"
                 assert result.content["status"] == "SUCCEEDED"
                 assert result.content["output"] == {"text": _CHILD_OUTPUT}
+                if typed:
+                    assert result.content["data"] == {"verified": _CHILD_OUTPUT}
                 assert {"delivery", "delivery_status", "business_status"}.isdisjoint(result.content)
                 returned_ids.append(result.content["execution_id"])
             return ModelResponse(parts=[TextPart(_ANSWER)])
@@ -283,12 +300,15 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
     configure_execution(features, retain_history=True)
     features.capability(SessionCapability(checkpoints=True), scope="runtime")
     features.tool(lookup, effect_policy="none")
+    if typed:
+        features.capability(ReviewerResult(), scope="agent")
     if ordinary:
         features.tool(ordinary_effect, effect_policy="non_replay_safe")
     features.agent("default", model="parent", allow_subagents=("reviewer",),
                    allow_tools=("ordinary_effect",) if ordinary else ("lookup",) if inherit else (),
-                   allow_skills=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
+                   allow_skills=(), allow_capabilities=(), instructions="INHERITED-AGENT-RULE" if inherit else "")
     features.agent("reviewer", model="child", allow_subagents=(), allow_tools=("lookup",), allow_skills=(),
+                   allow_capabilities=("reviewer-result",) if typed else (),
                    input_schema={
                        "type": "object", "properties": {"entry": {"type": "string"}}, "required": ["entry"],
                    } if typed else None,
@@ -434,6 +454,9 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
             parent_tools = {item.payload.get("tool_call_id") for item in parent_trace.items
                             if item.payload["kind"] == "TOOL_RESULT"}
             assert parent_tools == {_DELEGATE_CALL}
+    if typed:
+        # A retained receipt is authoritative even when ephemeral host data is gone.
+        await anyio.Path(tmp_path / f"{child_id}.txt").unlink()
     async with open_host() as (state, runtime, _, http):
         if recover:
             key = SessionTurnKey(_SESSION, turn_id)
@@ -466,6 +489,7 @@ async def test_ai_web_native_delegation_replays_exact_turn_without_relaunch(
         if not cancel:
             assert_answer(published)
         assert calls == expected_calls and child_ids == [child_id]
+        assert result_projections == ([child_id] if typed else [])
         assert returned_ids == ([] if cancel else [child_id])
         if child_failure and not cancel:
             failed_child = await runtime.executions.result(child_id, principal=runtime.default_principal)
