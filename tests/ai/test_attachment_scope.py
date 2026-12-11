@@ -274,3 +274,89 @@ async def test_reopened_cutoff_keeps_the_admitted_group_projection_and_new_media
     await CompactionCapability(None, limits=PromptLimits(), execution_id="run").wrap_model_request(
         ctx, request_context=request, handler=handler,
     )
+
+
+@pytest.mark.asyncio
+async def test_attachment_cutoff_correction_keeps_current_media_without_replaying_save(tmp_path, monkeypatch):
+    import json
+    import httpx2
+
+    from linktools.ai.capability import ToolResultsCapability
+    from linktools.ai.model import _anthropic, create_model_binding
+
+    from .test_anthropic_output_limit_correction import _response
+    from .test_output_limit_correction import Answer
+
+    requests = []
+    effects = []
+    loaded = []
+
+    async def load(ctx, item):
+        loaded.append(item.identifier)
+        return _IMAGE
+
+    def grouped(name):
+        ref = _reference()
+        ref.origin = None
+        ref.identifier = name
+        return ref.with_presentation(summary=f"Summary: {name}", group="a", retire_on="group_completion")
+
+    async def read(ctx: AgentContext[None]) -> ToolReturn:
+        return ToolReturn(return_value="original", content=grouped("old"))
+
+    async def save(ctx: AgentContext[None]) -> dict[str, bool]:
+        effects.append("saved")
+        return {"saved": True}
+
+    class ResultHook(ToolResultsCapability[None]):
+        async def process_tool_result(self, context, tool, arguments, result):
+            if tool.name == "save":
+                return context.attachments.complete_group("a", result=ToolReturn(return_value=result, content=grouped("new")))
+            return result
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        step = len(requests)
+        if step in (3, 4):
+            return _response(block={"type": "text", "text": ""},
+                             delta={"type": "text_delta", "text": '{"value":'},
+                             stop="max_tokens", sequence=step, output_tokens=32768)
+        # Return the new media together with the save receipt on the cutoff frontier.
+        name = {1: "read", 2: "save", 5: "final_result"}[step]
+        return _response(block={"type": "tool_use", "name": name, "id": f"call-{step}", "input": {}},
+                         delta={"type": "input_json_delta", "partial_json": '{"value":7}' if step == 5 else "{}"},
+                         stop="tool_use", sequence=step)
+
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **kwargs:
+                        httpx2.AsyncClient(transport=httpx2.MockTransport(handler), **kwargs))
+    features = RuntimeFeatures("attachment-cutoff", defaults={
+        "execution": {"retain_history": True, "checkpoints": True, "model_output_retries": 2},
+    })
+    features.capability(SessionCapability(checkpoints=True), scope="runtime")
+    features.capability(ReferencedInputsCapability(load), id=_SOURCE.id, revision=_SOURCE.revision, scope="agent")
+    features.capability(ResultHook(), id="material-result", scope="agent")
+    features.tool(read, effect_policy="replay_safe")
+    features.tool(save, effect_policy="non_replay_safe")
+    features.model("default", create_model_binding(
+        api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
+        api_key="synthetic", input_types=("image",), max_retries=0, model_settings={"max_tokens": 32768},
+    ))
+    features.agent("default", allow_tools=("read", "save"), output_schema=Answer.model_json_schema())
+    storage = PersistenceStorage.sqlite(tmp_path / "state.db")
+    async with Persistence.open("attachment-cutoff", storage=storage) as persistence, Runtime.open(
+        persistence=persistence, features=features, authorization=Authorization(),
+    ) as runtime:
+        execution = await runtime.agents.get().start("Inspect")
+        result = (await execution.wait(timeout_seconds=15)).result
+        assert result.status is ExecutionStatus.SUCCEEDED, result
+    assert effects == ["saved"]
+    assert loaded == ["old", "new", "new", "new"]
+    assert len(requests) == 5
+    texts = [json.dumps(request["messages"]) for request in requests]
+    assert '"type": "image"' in texts[1]
+    for correction in requests[3:]:
+        assert [tool["name"] for tool in correction["tools"]] == ["final_result"]
+    for message in texts[2:]:
+        assert message.count('"type": "image"') == 1
+        assert "Summary: old" in message
