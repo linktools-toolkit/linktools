@@ -16,13 +16,13 @@ from ..core import (
     validate_memory_scope,
     validate_persistence_namespace,
 )
-from ..model import AttachmentScope
 from ._services import AgentServices
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage
 
     from ..execution import ExecutionInputContext
+    from ..model import AttachmentScope
     from ..spec import CapabilityRef
     from ._tool_identity import ToolCallIdentity
 
@@ -64,8 +64,10 @@ class AgentContext(Generic[AppT]):
     _tool_frontier: int = field(default=0, repr=False, compare=False)
 
     @property
-    def attachments(self) -> AttachmentScope:
+    def attachments(self) -> "AttachmentScope":
         """Attachment actions and the current tool's reusable reference view."""
+        from ..model import AttachmentScope
+
         identity = self.tool_call
         return AttachmentScope(
             self.execution_id,
