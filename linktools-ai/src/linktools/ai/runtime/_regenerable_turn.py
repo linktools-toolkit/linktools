@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 
 from linktools.core import environ
-from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolApproved
 from threading import BoundedSemaphore
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -26,7 +26,10 @@ from ..execution import ExecutionInputContext
 from ..inputs import stored_input_attachment_views
 from ..model.messages import binary_content_usage, encode_model_messages, restore_turn_context
 from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
-from ..model import MaterializedUserContent, StoredUserInput, native_graph_input_content, normalize_input_files, validate_model_inputs
+from ..model import (
+    MaterializedUserContent, StoredUserInput, native_graph_input_content, native_graph_prompt_for_preparation,
+    normalize_input_files, preserve_native_graph_files, validate_model_inputs,
+)
 from ..persistence.codec import decode_domain, encode_domain
 from ..persistence.contracts import ToolOperationRecord
 from ..persistence.repositories import ToolRepositoryImpl
@@ -1856,6 +1859,35 @@ class _RegenerableTurnRunner:
         if (native_input is None or (native_input != prompt if isinstance(prompt, str)
                                     else isinstance(native_input, str) or tuple(native_input) != tuple(prompt))):
             raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+        original_capture = captured
+        guards = tuple(
+            leaf for feature in binding.compiled_agent.selected_capabilities
+            for leaf in runtime_feature_leaves(feature.value) if isinstance(leaf, AgentCallCapability)
+        )
+        if guards and await commands._prepare_fresh_canonical_graph_start(
+            reservation, task_repository=task_repository, task_lease=lease,
+        ):
+            prepared_prompt = native_graph_prompt_for_preparation(captured, native_input)
+            for guard in guards:
+                projected = guard.agent_call(principal, binding.compiled_agent.spec.id, prepared_prompt)
+                prepared_prompt = await self._input_materializer.canonicalize_input(projected)
+            materialized = await self._input_materializer.materialize(prepared_prompt, ())
+            validate_model_inputs(binding.compiled_agent.model, materialized)
+            try:
+                captured = preserve_native_graph_files(
+                    captured, native_input, self._input_materializer.capture(materialized),
+                )
+            except ValueError as error:
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING) from error
+            native_input = native_graph_input_content(captured)
+            if native_input is None:
+                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
+            count, size = binary_content_usage((ModelRequest(parts=[UserPromptPart(content=native_input)]),))
+            if (count > self.attachment_limits.max_binary_input_parts
+                    or size > self.attachment_limits.max_binary_input_bytes):
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "prompt"})
+            execution = replace(execution, stored_user_input=captured)
+            reservation = replace(reservation, execution=execution)
         text = native_input if isinstance(native_input, str) else ""
         stored_input = None if isinstance(native_input, str) else encode_domain(captured)
         instruction_scopes = decode_instruction_scopes(config)
@@ -1888,7 +1920,10 @@ class _RegenerableTurnRunner:
         }))
         if terminal_bytes < _TERMINAL_RESERVE:
             raise AIError(ErrorCode.PROMPT_TOO_LARGE)
-        input_bytes, media_bytes = self._input_usage(text, captured if stored_input is not None else None)
+        input_bytes, media_bytes = self._input_usage(
+            text, captured if stored_input is not None else None,
+            content=() if captured is original_capture or isinstance(native_input, str) else native_input,
+        )
         context_from, history, _, _, _ = await self._admission_history(
             key, through=through, lineage=lineage, session_context=execution.session_context,
             remaining=_CONTEXT_BYTES - input_bytes,

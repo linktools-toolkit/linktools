@@ -21,7 +21,10 @@ if TYPE_CHECKING:
     from ._referenced_content import ReferencedContent, ReferencedInputOrigin
     from ._referenced_input import ReferencedInputModel
     from ._response import project_model_attempts, project_model_response_attempts
-    from ._graph_input import capture_native_graph_input, native_graph_input_content, native_graph_input_metadata
+    from ._graph_input import (
+        capture_native_graph_input, native_graph_input_content, native_graph_input_metadata,
+        native_graph_prompt_for_preparation, preserve_native_graph_files,
+    )
     from ._user_input import (
         CanonicalUserInput,
         MaterializedUserContent,
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
 __all__ = [
     "capture_plain_text_input", "plain_text_input_content",
     "capture_native_graph_input", "native_graph_input_content", "native_graph_input_metadata",
+    "native_graph_prompt_for_preparation", "preserve_native_graph_files",
     "model_input_content", "AttachmentScope",
     "project_model_attempts", "project_model_response_attempts",
     "ReferencedContent", "ReferencedInputOrigin", "ReferencedInputModel", "ModelInputValidator", "model_request_error",
@@ -81,6 +85,8 @@ _EXPORT_MODULES = {
     "capture_native_graph_input": "._graph_input",
     "native_graph_input_content": "._graph_input",
     "native_graph_input_metadata": "._graph_input",
+    "native_graph_prompt_for_preparation": "._graph_input",
+    "preserve_native_graph_files": "._graph_input",
     "capture_plain_text_input": "._user_input",
     "plain_text_input_content": "._user_input",
     "StoredUserInput": "._user_input",

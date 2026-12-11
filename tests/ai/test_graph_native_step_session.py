@@ -186,3 +186,162 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
         assert all(set(item) == {"attachment_id", "source", "media_type", "size", "position"} for item in projected)
     assert calls == (2 if attachment == "cwd" else 1)
     assert seen == ([b"previous attachment"] if attachment == "cwd" else expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ("unconfigured", "prepared", "prepared-with-file", "rejected"))
+async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path, monkeypatch, outcome):
+    from contextlib import asynccontextmanager
+
+    from sqlalchemy import event
+
+    from linktools.ai.capability import AgentCallCapability
+    from linktools.ai.errors import AIError, ErrorCode
+    from linktools.ai.inputs import InputCaptures
+    from linktools.ai.persistence._task_repository import TaskRepositoryImpl
+
+    namespace = "graph-agent-call"
+    with_file = outcome == "prepared-with-file"
+    source_file = tmp_path / "source.txt"
+    if with_file:
+        source_file.write_bytes(b"original frozen file")
+    storage = PersistenceStorage.from_root(tmp_path, exclusive_writer=True)
+    class Authorization(TenantAuthorizationPolicy):
+        pass
+
+    authorization = Authorization()
+    projected, sent, preflights, hydrated = [], [], [], []
+    start = LocalExecutionBackend._start_attached_graph
+    original_start = None
+
+    def prepare(principal, agent_id, prompt):
+        projected.append((principal, agent_id, prompt))
+        if outcome == "rejected":
+            raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"field": "prompt"})
+        if with_file:
+            assert prompt == "original Graph prompt"
+            source_file.unlink()  # Any second read would now fail.
+        return "adapted Graph prompt"
+
+    async def model(messages, _info):
+        sent.extend(part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart))
+        return ModelResponse(parts=[TextPart("done")])
+
+    check_lease = TaskRepositoryImpl._require_unbound_task_lease
+
+    async def count_preflight(repository, lease):
+        preflights.append(lease.node_id)
+        return await check_lease(repository, lease)
+
+    monkeypatch.setattr(TaskRepositoryImpl, "_require_unbound_task_lease", count_preflight)
+    async def remember_start(backend, request, reservation, **kwargs):
+        nonlocal original_start
+        original_start = (backend, request, reservation, kwargs)
+        return await start(backend, request, reservation, **kwargs)
+
+    monkeypatch.setattr(LocalExecutionBackend, "_start_attached_graph", remember_start)
+    dispatch = LocalExecutionBackend._dispatch_attached_graph
+
+    async def cold_read_before_dispatch(backend, request, execution, identity, turn, **kwargs):
+        if outcome == "prepared":
+            # Admission committed but the selected producer has not claimed its generation.
+            old_backend, old_request, old_reservation, old_kwargs = original_start
+            with pytest.raises(AIError) as replay:
+                await start(old_backend, old_request, old_reservation, **old_kwargs)
+            assert replay.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+            assert len(projected) == 1
+        runner = kwargs["runner"]
+        reloaded = await backend._hydrate_attached_graph_recovery(
+            execution, turn.key, turn.generation, runner=runner, principal=request.principal,
+            authorization=authorization,
+        )
+        assert reloaded.prompt == turn.prompt
+        hydrated.append(reloaded.model_prompt or reloaded.prompt)
+        return await dispatch(backend, request, execution, identity, reloaded, **kwargs)
+
+    monkeypatch.setattr(LocalExecutionBackend, "_dispatch_attached_graph", cold_read_before_dispatch)
+
+    @asynccontextmanager
+    async def components():
+        async with AsyncExitStack() as stack:
+            state = await stack.enter_async_context(Persistence.open(namespace, storage=storage))
+            native = await state.create_step_store()
+            stack.push_async_callback(native.close)
+            features = (workspace_features(namespace, workspace=Workspace.load(tmp_path))
+                        if with_file else RuntimeFeatures(namespace))
+            configure_execution(features, retain_history=True)
+            features.capability(StepPersistence(store=native, capture_frontier=True), scope="runtime")
+            if outcome != "unconfigured":
+                features.capability(AgentCallCapability(prepare), id="prepare-input", scope="agent")
+            features.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
+            model_features(_Models(_UsageFunctionModel(model)), features)
+            runtime = await stack.enter_async_context(Runtime.open(
+                persistence=state, features=features, authorization=authorization,
+            ))
+            task = Task.from_agent("native.agent", runtime.agents.get())
+            engine = await stack.enter_async_context(TaskEngine.open(
+                task, persistence=state, context=runtime.context, authorization=authorization,
+            ))
+            yield state, runtime, task, engine
+
+    async with components() as (state, runtime, task, engine):
+        principal = runtime.default_principal
+        session = await runtime.sessions.create(CreateSessionRequest(principal, "graph-session", "create"))
+        graph = TaskGraph("source-graph", (TaskNode(
+            "node", task=task, input=AgentTaskInput("original Graph prompt", files=("source.txt",) if with_file else (),
+                                                 session_id=session.session_id),
+        ),))
+        # Instrument only SELECTs attributable to the opt-in preflight, rather than unrelated Graph polls.
+        from linktools.ai.persistence.commands import StateCommands
+        preflight = StateCommands._prepare_fresh_canonical_graph_start
+        sql = []
+        sync_engine = state.execution.executions.state_store.storage_group.context.engine.sync_engine
+
+        async def count_sql(commands, *args, **kwargs):
+            def executed(_conn, _cursor, stmt, _parameters, _context, _many):
+                if stmt.lstrip().upper().startswith("SELECT"):
+                    sql.append(stmt)
+            event.listen(sync_engine, "after_cursor_execute", executed)
+            try:
+                return await preflight(commands, *args, **kwargs)
+            finally:
+                event.remove(sync_engine, "after_cursor_execute", executed)
+
+        monkeypatch.setattr(StateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
+        run = await engine.start(graph, principal=principal, idempotency_key="once")
+        finished = (await run.wait(timeout_seconds=15)).result
+        if outcome == "rejected":
+            assert finished.node_states[0].error_code == ErrorCode.REQUEST_FIELD_INVALID.value
+            assert (await (await runtime.sessions.get(session.session_id, principal=principal)).timeline())["items"] == []
+            assert sent == [] and hydrated == []
+            assert len(projected) == 1 and preflights == ["node"]
+            return
+        assert finished.status is TaskStatus.SUCCEEDED, finished
+        execution_id = (await run.execution("node")).execution_id
+        captures = InputCaptures.from_persistence(state, authorization=authorization, execution=runtime.executions)
+        graph_id, frozen = await captures.read_invocation_node(execution_id, principal=principal)
+        assert graph_id == graph.graph_id
+        original = AgentTaskInput.from_mapping(frozen.input)
+        if with_file:
+            assert original.stored_prompt.view["prompt"] == {"kind": "text", "text": "original Graph prompt"}
+            assert [item["path"] for item in original.stored_prompt.view["files"]] == ["source.txt"]
+        else:
+            assert original.prompt == "original Graph prompt"
+
+    async with components() as (_state, _runtime, _task, engine):
+        replay = await engine.start(graph, principal=principal, idempotency_key="once")
+        assert (await replay.wait(timeout_seconds=15)).result.status is TaskStatus.SUCCEEDED
+        assert (await replay.execution("node")).execution_id == execution_id
+
+    if with_file:
+        for content in (sent[0], hydrated[0]):
+            assert content[-1] == "adapted Graph prompt"
+            assert [item.data for item in content if isinstance(item, BinaryContent)] == [b"original frozen file"]
+    else:
+        assert sent == hydrated == ["original Graph prompt" if outcome == "unconfigured" else "adapted Graph prompt"]
+    assert projected == ([] if outcome == "unconfigured" else [(principal, "default", "original Graph prompt")])
+    assert preflights == ([] if outcome == "unconfigured" else ["node"])
+    if outcome == "unconfigured":
+        assert not sql
+    else:
+        assert len(sql) == (3 if with_file else 4), sql  # 3 fresh, 1 more for an exact observed replay.

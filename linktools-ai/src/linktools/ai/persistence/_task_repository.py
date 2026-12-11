@@ -1615,6 +1615,21 @@ class TaskRepositoryImpl(RepositoryBase):
         if await transaction.guard_record_revision(key, expected_storage_revision=record.storage_revision) is None:
             raise AIError(ErrorCode.TASK_FENCE_STALE)
 
+    async def _require_unbound_task_lease(self, lease: TaskLease) -> None:
+        _validate_task_lease_scope(lease, self._tenant_id)
+
+        async def read(transaction: StateTransaction) -> None:
+            record = await transaction.get_record(self._state_key(lease.graph_id, lease.node_id))
+            if record is None:
+                raise AIError(ErrorCode.TASK_FENCE_STALE)
+            self._validate_state_record(record, lease.graph_id, lease.node_id)
+            node = await self._decode(record, TaskNodeView)
+            _require_live_task_lease(node, lease, await transaction.now())
+            if node.execution_id is not None:
+                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
+
+        await self.state_store.read(read)
+
     async def bind_execution(
         self,
         lease: TaskLease,

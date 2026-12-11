@@ -12,7 +12,7 @@ from ._context import AgentContext
 
 
 class AgentCallCapability(BaseCapability[AgentContext[object]]):
-    """Prepare a fresh standalone Agent input, or reject it by raising.
+    """Prepare a fresh authorized Agent input, or reject it by raising.
 
     The callback is pure: concurrent fresh contenders can evaluate it before
     admission chooses an owner. Only the prepared input becomes model input;
