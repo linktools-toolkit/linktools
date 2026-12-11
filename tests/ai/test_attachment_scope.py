@@ -277,7 +277,8 @@ async def test_reopened_cutoff_keeps_the_admitted_group_projection_and_new_media
 
 
 @pytest.mark.asyncio
-async def test_attachment_cutoff_correction_keeps_current_media_without_replaying_save(tmp_path, monkeypatch):
+@pytest.mark.parametrize("throttle", (False, True))
+async def test_attachment_cutoff_correction_keeps_current_media_without_replaying_save(tmp_path, monkeypatch, throttle):
     import json
     import httpx2
 
@@ -288,6 +289,7 @@ async def test_attachment_cutoff_correction_keeps_current_media_without_replayin
     from .test_output_limit_correction import Answer
 
     requests = []
+    rejected_bytes = []
     effects = []
     loaded = []
 
@@ -315,6 +317,13 @@ async def test_attachment_cutoff_correction_keeps_current_media_without_replayin
             return result
 
     def handler(request):
+        if throttle and len(requests) == 2:
+            if not rejected_bytes:
+                rejected_bytes.append(request.content)
+                return httpx2.Response(429, headers={"Retry-After": "0"}, json={"type": "error", "error": {
+                    "type": "rate_limit_error", "message": "synthetic throttle",
+                }})
+            assert request.content == rejected_bytes[0]
         body = json.loads(request.content)
         requests.append(body)
         step = len(requests)
@@ -340,7 +349,8 @@ async def test_attachment_cutoff_correction_keeps_current_media_without_replayin
     features.tool(save, effect_policy="non_replay_safe")
     features.model("default", create_model_binding(
         api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
-        api_key="synthetic", input_types=("image",), max_retries=0, model_settings={"max_tokens": 32768},
+        api_key="synthetic", input_types=("image",), max_retries=int(throttle), retry_delay=0,
+        model_settings={"max_tokens": 32768},
     ))
     features.agent("default", allow_tools=("read", "save"), output_schema=Answer.model_json_schema())
     storage = PersistenceStorage.sqlite(tmp_path / "state.db")
@@ -352,7 +362,7 @@ async def test_attachment_cutoff_correction_keeps_current_media_without_replayin
         assert result.status is ExecutionStatus.SUCCEEDED, result
     assert effects == ["saved"]
     assert loaded == ["old", "new", "new", "new"]
-    assert len(requests) == 5
+    assert len(requests) == 5 and len(rejected_bytes) == int(throttle)
     texts = [json.dumps(request["messages"]) for request in requests]
     assert '"type": "image"' in texts[1]
     for correction in requests[3:]:
