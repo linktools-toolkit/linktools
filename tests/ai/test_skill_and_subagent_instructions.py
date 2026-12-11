@@ -152,6 +152,31 @@ def test_tool_prompt_can_be_shared_without_runtime() -> None:
     assert rendered == prompt.render()
 
 
+def test_tool_guide_places_discovery_first_without_sorting_other_sections_by_name() -> None:
+    from linktools.ai.capability import BaseCapability, ToolPrompt, ToolUsage
+
+    class ExampleUsage(BaseCapability[object]):
+        def __init__(self, title: str) -> None:
+            self.title = title
+
+        def get_tool_usage(self) -> ToolUsage:
+            return ToolUsage(title=self.title, tools={"write_example": "Write it.", "read_example": "Read it."})
+
+    async def delegate(*args, **kwargs):
+        raise AssertionError("Rendering tool guidance must not delegate")
+
+    prompt = ToolPrompt()
+    prompt.collect(ExampleUsage("zulu"))
+    prompt.collect(SubagentCapability((SubagentRef("agent", "reviewer"),), delegate))
+    prompt.collect(ExampleUsage("alpha"))
+    prompt.collect(SkillCapability((_skill("guide", "body"),), SkillSourceRegistry()))
+    rendered = prompt.render()
+    assert rendered is not None
+    sections = [line for line in rendered.splitlines() if line.startswith("### ")]
+    assert sections == ["### Available skills", "### Available subagents", "### zulu", "### alpha"]
+    assert rendered.index("`write_example`") < rendered.index("`read_example`")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("generic", "dedicated", "inherit_default"),

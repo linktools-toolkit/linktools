@@ -409,6 +409,7 @@ class SubagentCapability(BaseCapability[AgentContext[object]]):
             tools["list_subagents"] = discovery
         return ToolUsage(
             title="Available subagents",
+            order=-10,
             description="Delegate when another Agent is better suited to the task.",
             tools=tools,
         )

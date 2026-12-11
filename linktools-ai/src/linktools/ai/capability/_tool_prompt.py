@@ -10,11 +10,12 @@ from typing import Protocol, runtime_checkable
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ToolUsage:
-    """One capability section. Tool notes use exact registered names."""
+    """One capability section. Lower orders come first; ties keep registration order."""
 
     title: str
     description: str = ""
     tools: Mapping[str, str] = field(default_factory=dict)
+    order: int = 0
 
 
 @runtime_checkable
@@ -27,7 +28,7 @@ class ToolPrompt:
     """Combine the sections for one Agent without changing any capability."""
 
     has_contributions: bool = field(default=False, init=False)
-    _sections: list[str] = field(default_factory=list, init=False)
+    _sections: list[tuple[int, str]] = field(default_factory=list, init=False)
 
     def collect(self, capability: object, *, available: Set[str] | None = None) -> None:
         """Collect a section, filtering against the host's selection when supplied."""
@@ -36,7 +37,7 @@ class ToolPrompt:
         self.has_contributions = True
         tools = [
             f"- `{name}`: {note}"
-            for name, value in sorted(usage.tools.items())
+            for name, value in usage.tools.items()
             if (available is None or name in available) and (note := value.strip())
         ]
         if not tools:
@@ -45,10 +46,13 @@ class ToolPrompt:
         if description := usage.description.strip():
             parts.append(description)
         parts.append("**Tools**\n" + "\n".join(tools))
-        self._sections.append("\n\n".join(parts))
+        self._sections.append((usage.order, "\n\n".join(parts)))
 
     def render(self) -> str | None:
-        return "\n\n".join(("## Tool usage", *self._sections)) if self._sections else None
+        if not self._sections:
+            return None
+        sections = sorted(self._sections, key=lambda section: section[0])
+        return "\n\n".join(("## Tool usage", *(text for _, text in sections)))
 
 
 __all__ = ["ToolPrompt", "ToolUsage"]

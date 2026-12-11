@@ -183,6 +183,7 @@ class SkillCapability(BaseCapability[AgentContext[object]]):
             description += "\n\n" + "\n".join(lines)
         return ToolUsage(
             title="Available skills",
+            order=-20,
             description=description,
             tools={
                 "list_skills": "Find current skill IDs when you do not know the exact ID.",
