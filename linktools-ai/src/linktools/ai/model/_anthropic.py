@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Anthropic Messages model assembly."""
 
+from dataclasses import replace
 from types import TracebackType
 
 try:
@@ -11,6 +12,7 @@ except ModuleNotFoundError as error:
         raise
     raise ImportError('Anthropic model adapters require pip install "linktools-ai[anthropic]"') from error
 from httpx2 import AsyncClient, Limits
+from pydantic_ai.messages import ModelMessage, ModelResponse, ThinkingPart
 from pydantic_ai.models import Model, ModelRequestParameters, ModelSettings
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -55,6 +57,22 @@ class _OutputOnlyAnthropicModel(AnthropicModel):
         ), parameters
 
 
+class _NativeThinkingAnthropicModel(_OutputOnlyAnthropicModel):
+    def prepare_messages(
+        self, messages: list[ModelMessage], model_request_parameters: ModelRequestParameters | None = None,
+    ) -> list[ModelMessage]:
+        # Strip only non-replayable thinking from the outgoing copy, never from history.
+        projected = []
+        for message in messages:
+            if isinstance(message, ModelResponse):
+                parts = [part for part in message.parts if not isinstance(part, ThinkingPart)
+                         or part.signature and self.accepts_stateless_artifacts(message, part)]
+                if len(parts) != len(message.parts):
+                    message = replace(message, parts=parts)
+            projected.append(message)
+        return super().prepare_messages(projected, model_request_parameters)
+
+
 class _CapturedAnthropicProvider(AnthropicProvider):
     def __init__(self, *, base_url: str | None, api_key: str | None) -> None:
         self._http_owner = HttpClientOwner(self._new_client)
@@ -86,6 +104,9 @@ class _AnthropicModelBinding(_ProviderModelBinding):
     _provider = "anthropic"
 
     def _build_model(self, settings: ModelSettings) -> Model:
+        replay = settings.pop("anthropic_thinking_replay", "compatible")
+        if replay not in ("compatible", "native_only"):
+            raise ValueError("anthropic_thinking_replay must be compatible or native_only")
+        model_type = _NativeThinkingAnthropicModel if replay == "native_only" else _OutputOnlyAnthropicModel
         provider = _CapturedAnthropicProvider(base_url=self.base_url, api_key=self.api_key)
-        return _OutputOnlyAnthropicModel(self.model, provider=provider, settings=settings or None,
-                                        profile=self._sdk_profile())
+        return model_type(self.model, provider=provider, settings=settings or None, profile=self._sdk_profile())

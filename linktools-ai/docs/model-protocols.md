@@ -349,6 +349,13 @@ binding = create_model_binding(
 )
 ```
 
+Anthropic bindings also accept `model_settings={"anthropic_thinking_replay": "native_only"}`.
+Use this only for a route verified to continue tool calls without reasoning that
+cannot be replayed natively. It removes that reasoning from the outgoing request
+rather than replaying it as tagged text. Signed thinking accepted by the SDK,
+tool calls and their receipts, and saved model history remain unchanged. The
+default `"compatible"` keeps SDK behavior. This route setting is not sent to the provider.
+
 The manual budget applies only to models supporting that control; adaptive-thinking
 models may use different settings. The custom body field is illustrative and must
 be supported by the endpoint. For raw thinking fields use
