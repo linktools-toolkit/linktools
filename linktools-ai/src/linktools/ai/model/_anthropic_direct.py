@@ -10,7 +10,7 @@ from typing import Any
 
 from anthropic import APIConnectionError, APIStatusError
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior, UserError
-from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponseStreamEvent, ThinkingPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponseStreamEvent
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.settings import ModelSettings, merge_model_settings
@@ -18,7 +18,8 @@ from pydantic_ai.usage import RequestUsage
 
 from ._anthropic_messages import (
     ANTHROPIC_REQUEST_FIELDS, ANTHROPIC_REQUEST_SETTING_FIELDS,
-    anthropic_usage, assemble_anthropic_messages, decode_anthropic_compaction, decode_anthropic_response,
+    anthropic_response_details, anthropic_usage, assemble_anthropic_messages,
+    decode_anthropic_compaction, decode_anthropic_response, decode_anthropic_thinking,
 )
 from ._binding import _ProviderModelBinding
 
@@ -84,17 +85,9 @@ class _DirectAnthropicStream(StreamedResponse):
                     self.current_usage = anthropic_usage(counters)
                 elif event.type == "content_block_start":
                     block = event.content_block
-                    if block.type == "thinking":
+                    if block.type in ("thinking", "redacted_thinking"):
                         yield self._parts_manager.handle_part(
-                            vendor_part_id=event.index,
-                            part=ThinkingPart(content=block.thinking, signature=block.signature,
-                                              provider_name="anthropic"),
-                        )
-                    elif block.type == "redacted_thinking":
-                        yield self._parts_manager.handle_part(
-                            vendor_part_id=event.index,
-                            part=ThinkingPart(content="", signature=block.data,
-                                              provider_name="anthropic", id="redacted_thinking"),
+                            vendor_part_id=event.index, part=decode_anthropic_thinking(block),
                         )
                     elif block.type == "text":
                         for item in self._parts_manager.handle_text_delta(vendor_part_id=event.index,
@@ -135,11 +128,10 @@ class _DirectAnthropicStream(StreamedResponse):
                         vendor_part_id=event.index, part=decode_anthropic_compaction(event.content_block),
                     )
                 elif event.type == "message_stop":
-                    reply = decode_anthropic_response(event.message, route=self.route, endpoint=self.endpoint,
-                                                     model=self.configured_model)
-                    self.provider_details = reply.provider_details
-                    self.finish_reason = reply.finish_reason
-                    self.current_usage = reply.usage
+                    self.provider_details, self.finish_reason = anthropic_response_details(
+                        event.message, route=self.route, model=self.configured_model,
+                    )
+                    self.current_usage = anthropic_usage(event.message.usage.model_dump(exclude_unset=True))
                     self.state = "complete"
 
 

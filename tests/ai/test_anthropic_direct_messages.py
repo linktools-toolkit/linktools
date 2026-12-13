@@ -75,7 +75,8 @@ async def test_direct_anthropic_continuation_keeps_original_blocks_and_real_rece
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize("with_retry", [False, True])
-async def test_direct_model_executes_continuation_via_pydantic_agent(streaming, with_retry, monkeypatch):
+@pytest.mark.parametrize("signature", ["", "fixture-signature"], ids=["unsigned", "signed-with-redaction"])
+async def test_direct_model_executes_continuation_via_pydantic_agent(streaming, with_retry, signature, monkeypatch):
     from pydantic_ai import Agent
     from linktools.ai.model import _anthropic
     from .test_anthropic_thinking_replay import _stream
@@ -83,9 +84,11 @@ async def test_direct_model_executes_continuation_via_pydantic_agent(streaming, 
     model, endpoint = "fixture", "https://fixture.invalid"
     requests, invoked = [], []
     original = [
-        {"type": "thinking", "thinking": "remember this", "signature": ""},
+        {"type": "thinking", "thinking": "remember this", "signature": signature},
         {"type": "tool_use", "id": "toolu_first", "name": "lookup", "input": {}},
     ]
+    if signature:
+        original.insert(1, {"type": "redacted_thinking", "data": "fixture-opaque"})
 
     def respond(request):
         body = json.loads(request.content)

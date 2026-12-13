@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import RequestUsage
 
 if TYPE_CHECKING:
-    from anthropic.types.beta import BetaCompactionBlock, BetaMessage
+    from anthropic.types.beta import BetaCompactionBlock, BetaMessage, BetaRedactedThinkingBlock, BetaThinkingBlock
 
 
 # These are ownership names, not a serializer or an extension allowlist. Unified
@@ -207,6 +207,12 @@ def assemble_anthropic_messages(
     return AnthropicMessages(messages=messages, system=system)
 
 
+def decode_anthropic_thinking(block: "BetaThinkingBlock | BetaRedactedThinkingBlock") -> ThinkingPart:
+    if block.type == "redacted_thinking":
+        return ThinkingPart(content="", signature=block.data, provider_name="anthropic", id="redacted_thinking")
+    return ThinkingPart(content=block.thinking, signature=block.signature, provider_name="anthropic")
+
+
 def decode_anthropic_compaction(block: "BetaCompactionBlock") -> CompactionPart:
     details = block.model_dump(include={"encrypted_content", "signature"}, exclude_none=True)
     return CompactionPart(content=block.content, provider_name="anthropic", provider_details=details or None)
@@ -219,12 +225,8 @@ def decode_anthropic_response(message: "BetaMessage", *, route: str, endpoint: s
     for block in message.content:
         if block.type == "text":
             parts.append(TextPart(content=block.text))
-        elif block.type == "thinking":
-            parts.append(ThinkingPart(content=block.thinking, signature=block.signature,
-                                      provider_name="anthropic"))
-        elif block.type == "redacted_thinking":
-            parts.append(ThinkingPart(content="", signature=block.data, provider_name="anthropic",
-                                      id="redacted_thinking"))
+        elif block.type in ("thinking", "redacted_thinking"):
+            parts.append(decode_anthropic_thinking(block))
         elif block.type == "tool_use":
             parts.append(ToolCallPart(tool_name=block.name, args=block.input, tool_call_id=block.id))
         elif block.type == "compaction":
@@ -232,17 +234,22 @@ def decode_anthropic_response(message: "BetaMessage", *, route: str, endpoint: s
         else:
             raise UnexpectedModelBehavior(f"Unsupported native Anthropic reply block: {block.type}")
 
+    details, finish = anthropic_response_details(message, route=route, model=model)
+    return ModelResponse(
+        parts=parts, model_name=message.model, provider_name="anthropic", provider_url=endpoint,
+        provider_response_id=message.id, provider_details=details, finish_reason=finish,
+        usage=anthropic_usage(message.usage.model_dump(exclude_unset=True)),
+    )
+
+
+def anthropic_response_details(
+    message: "BetaMessage", *, route: str, model: str,
+) -> tuple[dict[str, Any], FinishReason | None]:
     finish = cast("FinishReason | None", {
         "end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
         "tool_use": "tool_call", "refusal": "content_filter",
     }.get(message.stop_reason))
-    return ModelResponse(
-        parts=parts, model_name=message.model, provider_name="anthropic", provider_url=endpoint,
-        provider_response_id=message.id,
-        provider_details={"linktools.anthropic_route": [route, model], "finish_reason": message.stop_reason},
-        finish_reason=finish,
-        usage=anthropic_usage(message.usage.model_dump(exclude_unset=True)),
-    )
+    return {"linktools.anthropic_route": [route, model], "finish_reason": message.stop_reason}, finish
 
 
 def anthropic_usage(counters: dict[str, Any]) -> RequestUsage:
