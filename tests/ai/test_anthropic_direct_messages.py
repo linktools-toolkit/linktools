@@ -396,3 +396,36 @@ async def test_direct_adapter_requires_explicit_native_thinking_if_requested(mon
                 [ModelRequest(parts=[UserPromptPart(content="Hello")])], {"thinking": thinking}, ModelRequestParameters(),
             )
     assert hits == []
+
+
+@pytest.mark.asyncio
+async def test_direct_token_count_passes_allowed_request_extensions(monkeypatch):
+    from pydantic_ai.models import ModelRequestParameters
+    from linktools.ai.model import _anthropic
+
+    requests = []
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if request.url.path.endswith("/count_tokens"):
+            return httpx2.Response(200, json={"input_tokens": 4})
+        return httpx2.Response(200, json={
+            "id": "msg-fixture", "type": "message", "role": "assistant", "model": "fixture",
+            "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 4, "output_tokens": 1},
+        })
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1",
+                            "anthropic_cache_instructions": True},
+        ).materialize()
+        args = ([ModelRequest(parts=[UserPromptPart(content="Hello")], instructions="Standing")],
+                {"extra_body": {"speed": "fast"}}, ModelRequestParameters())
+        assert (await model.count_tokens(*args)).input_tokens == 4
+        assert (await model.request(*args)).usage.input_tokens == 4
+    counted, dispatched = requests
+    assert counted == {key: value for key, value in dispatched.items() if key != "max_tokens"}
+    assert counted["speed"] == "fast"
+    assert counted["system"][-1]["cache_control"] == {"type": "ephemeral", "ttl": "5m"}

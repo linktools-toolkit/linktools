@@ -242,7 +242,7 @@ class DirectAnthropicModel(Model):
         payload, _ = self._parameters(messages, model_settings, model_request_parameters)
         request = {key: payload[key] for key in (
             "model", "messages", "system", "tools", "thinking", "tool_choice",
-            "output_config", "cache_control", "extra_headers", "timeout",
+            "output_config", "cache_control", "extra_body", "extra_headers", "timeout",
         ) if key in payload}
         with _api_errors(self.model_name):
             usage = await self.provider.client.beta.messages.count_tokens(**request)
