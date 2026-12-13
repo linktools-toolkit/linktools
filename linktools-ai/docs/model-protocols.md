@@ -384,6 +384,9 @@ middleware support (verified with 1.17.0). It restores the blocks before the SDK
 encodes the request to JSON; the HTTP client and wire capture are unchanged.
 Routing headers are fixed on the
 binding: per-request changes are rejected in this mode, before sending a request.
+This mode is for stateless Messages; do not combine it with
+`anthropic_previous_message_id` message threads. After model-produced
+compaction, only the remaining window is eligible; the SDK still owns trimming.
 
 For a completed tool response with an original unsigned thinking prefix and
 matching tool receipts, LinkTools sends those exact blocks (including the empty

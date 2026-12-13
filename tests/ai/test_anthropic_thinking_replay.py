@@ -309,3 +309,93 @@ async def test_native_opt_in_preserves_each_tool_step_and_real_framing(monkeypat
             assert body["system"][0]["text"].startswith("Mid-conversation system messages")
         else:
             assert body["system"] == outbound[0]["system"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["request", "count", "lost_pair", "threads"])
+async def test_unsigned_thinking_respects_native_compaction_window(monkeypatch, mode):
+    from pydantic_ai.exceptions import UnexpectedModelBehavior, UserError
+    from pydantic_ai.messages import (
+        CompactionPart, ModelRequest, ModelResponse, ThinkingPart, ToolCallPart, ToolReturnPart, UserPromptPart,
+    )
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.tools import ToolDefinition
+
+    model, url, route = "fixture", "https://anthropic.invalid", "fixture-v1"
+    output = []
+    clients = []
+
+    def respond(request):
+        output.append(json.loads(request.content))
+        if mode == "count":
+            return httpx2.Response(200, json={"input_tokens": 9})
+        return httpx2.Response(200, json={
+            "id": "msg-fixture", "type": "message", "role": "assistant", "model": model,
+            "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn",
+            "stop_sequence": None, "usage": {"input_tokens": 8, "output_tokens": 1},
+        })
+
+    def client(**kwargs):
+        value = httpx2.AsyncClient(transport=httpx2.MockTransport(respond), **kwargs)
+        clients.append(value)
+        return value
+
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", client)
+
+    def tool_turn(id):
+        return [
+            ModelResponse(
+                parts=[ThinkingPart(content=f"thinking {id}", signature="", provider_name="anthropic"),
+                       ToolCallPart(tool_name="lookup", args={}, tool_call_id=id)],
+                model_name=model, provider_name="anthropic", provider_url=url, finish_reason="tool_call",
+                provider_details={_anthropic._REPLAY_ORIGIN: [route, model]},
+            ),
+            ModelRequest(parts=[ToolReturnPart(tool_name="lookup", content="ACK", tool_call_id=id)]),
+        ]
+
+    binding = _anthropic._AnthropicModelBinding(
+        model=model, base_url=url, api_key="fixture", max_retries=0,
+        model_settings={"anthropic_unsigned_thinking_route": route,
+                        "anthropic_thinking": {"type": "enabled", "budget_tokens": 1024}},
+    ).materialize()
+    history = [
+        ModelRequest(parts=[UserPromptPart(content="fixed")]), *tool_turn("toolu_before"),
+        ModelResponse(parts=[CompactionPart(content="compacted earlier history", provider_name="anthropic")],
+                      model_name=model, provider_name="anthropic", provider_url=url),
+        ModelRequest(parts=[UserPromptPart(content="continue")]), *tool_turn("toolu_after"),
+    ]
+    params = ModelRequestParameters(function_tools=[
+        ToolDefinition(name="lookup", description="Fixture.", parameters_json_schema={"type": "object"}),
+    ])
+    try:
+        ready = binding.prepare_messages(history, params)
+        if mode == "count":
+            assert (await binding.count_tokens(ready, None, params)).input_tokens == 9
+        elif mode == "threads":
+            with pytest.raises(UserError, match="requires stateless Messages"):
+                await binding.request(ready, {"anthropic_previous_message_id": "auto"}, params)
+            assert output == []
+            return
+        elif mode == "lost_pair":
+            ready[-1] = ModelRequest(parts=[
+                ToolReturnPart(tool_name="lookup", content="ACK", tool_call_id="toolu_wrong"),
+            ])
+            with pytest.raises(UnexpectedModelBehavior, match="lost its tool pairing"):
+                await binding.request(ready, None, params)
+            assert output == []
+            return
+        else:
+            await binding.request(ready, None, params)
+    finally:
+        for value in clients:
+            await value.aclose()
+
+    payload, = output
+    assert "toolu_before" not in json.dumps(payload["messages"])
+    assistants = [msg["content"] for msg in payload["messages"] if msg["role"] == "assistant"]
+    assert assistants[0][0]["type"] == "compaction"
+    assert assistants[-1] == [
+        {"type": "thinking", "thinking": "thinking toolu_after", "signature": ""},
+        {"type": "tool_use", "id": "toolu_after", "name": "lookup", "input": {}},
+    ]
+    assert payload["messages"][-1]["content"][0]["tool_use_id"] == "toolu_after"

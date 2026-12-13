@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.exceptions import UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import (
-    ModelMessage, ModelRequest, ModelResponse, RetryPromptPart, ThinkingPart, ToolCallPart, ToolReturnPart,
+    CompactionPart, ModelMessage, ModelRequest, ModelResponse,
+    RetryPromptPart, ThinkingPart, ToolCallPart, ToolReturnPart,
 )
 from pydantic_ai.usage import RequestUsage
 
@@ -130,15 +131,30 @@ class _NativeContinuationAnthropicModel(_OutputOnlyAnthropicModel):
         self._replay_url = provider.base_url
 
     def _require_route(self, settings: ModelSettings | None) -> None:
+        if (merge_model_settings(self.settings, settings) or {}).get("anthropic_previous_message_id"):
+            raise UserError("Unsigned Anthropic replay requires stateless Messages, not message threads")
         # Dynamic headers can select a different backend after history preparation.
         if "extra_headers" in (settings or {}) and (settings or {})["extra_headers"] != (
             self.settings or {}
         ).get("extra_headers"):
             raise UnexpectedModelBehavior("Cannot override routing headers with unsigned Anthropic replay enabled")
 
+    @classmethod
+    def _replay_window_start(cls, messages: list[ModelMessage]) -> int:
+        # Only the suffix after a model-produced summary can require native
+        # replay. Let the SDK decide whether to trim the untouched prefix.
+        for index in range(len(messages) - 1, -1, -1):
+            message = messages[index]
+            if isinstance(message, ModelResponse) and any(isinstance(part, CompactionPart)
+                                                          for part in message.parts):
+                return index + 1
+        return 0
+
     def _project_history(self, messages: list[ModelMessage]) -> list[ModelMessage]:
         projected = None
-        for index, (reply, receipt) in enumerate(zip(messages, messages[1:])):
+        start = self._replay_window_start(messages)
+        for index in range(start, len(messages) - 1):
+            reply, receipt = messages[index], messages[index + 1]
             if (not isinstance(reply, ModelResponse) or not isinstance(receipt, ModelRequest)
                     or reply.finish_reason != "tool_call" or reply.provider_name != "anthropic"
                     or reply.provider_url != self._replay_url
@@ -175,7 +191,8 @@ class _NativeContinuationAnthropicModel(_OutputOnlyAnthropicModel):
         self._require_route(settings)
         outbound = self._project_history(messages)
         prefixes = {}
-        for message in outbound:
+        for index in range(self._replay_window_start(outbound), len(outbound)):
+            message = outbound[index]
             if isinstance(message, ModelResponse) and (prefix := (message.provider_details or {}).get(_REPLAY_PREFIX)):
                 ids = tuple(part.tool_call_id for part in message.parts if isinstance(part, ToolCallPart))
                 if ids in prefixes:
