@@ -39,6 +39,7 @@ from .test_evaluation_consumers import (
 )
 from .test_evaluation_evidence_read_reuse import Policy, completed, report_count
 from .test_evaluation_evidence_read_reuse import completed_source_copy as completed_source_copy
+from .test_evaluation_evidence_read_reuse import completed_single_source_copy as completed_single_source_copy
 from .test_evaluation_retention import Offline
 from ._sqlite_failure_timeline import sqlite_failure_evidence
 
@@ -401,8 +402,11 @@ async def test_current_reads_enforce_selected_evidence_authorization(tmp_path: P
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("field", ("metadata_expires_at", "content_expires_at"))
-async def test_current_reads_reject_expired_evidence_sources(tmp_path: Path, field: str) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+async def test_current_reads_reject_expired_evidence_sources(
+    tmp_path: Path, field: str, completed_single_source_copy: Callable[[Path], Awaitable[str]],
+) -> None:
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         record = await storage.evaluation.records.update(run.experiment_id, lambda value: replace(
             value, **{field: datetime.now(timezone.utc) - timedelta(seconds=1)}))
@@ -418,8 +422,10 @@ async def test_current_reads_reject_expired_evidence_sources(tmp_path: Path, fie
 @pytest.mark.parametrize("fault", ("digest", "attachment_missing", "attachment_corrupt"))
 async def test_current_reads_validate_selected_evidence_and_attachment_integrity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         repository = storage.evaluation.records
         if fault == "digest":
@@ -480,8 +486,10 @@ async def test_unselected_bad_attachment_does_not_block_current_window_or_direct
 @pytest.mark.parametrize("mutation", ("purge", "revoke"))
 async def test_current_window_rechecks_sources_before_returning_after_concurrent_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         reference = await _add_attachment(storage, run.experiment_id, 0)
         objects = storage.object_store(PersistenceDomain.EVALUATION)

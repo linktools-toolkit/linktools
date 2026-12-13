@@ -100,13 +100,26 @@ async def completed(
 def completed_source_copy(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Callable[[Path], Awaitable[str]]:
+    return _completed_source_copy(tmp_path_factory, count=2)
+
+
+@pytest.fixture(scope="module")
+def completed_single_source_copy(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Path], Awaitable[str]]:
+    return _completed_source_copy(tmp_path_factory, count=1)
+
+
+def _completed_source_copy(
+    tmp_path_factory: pytest.TempPathFactory, *, count: int,
+) -> Callable[[Path], Awaitable[str]]:
     frozen: tuple[Path, str] | None = None
 
     async def prepare(destination: Path) -> str:
         nonlocal frozen
         if frozen is None:
             source = tmp_path_factory.mktemp("completed-evidence-writer")
-            async with completed(source) as (_evaluations, _storage, run, _scorer, _policy):
+            async with completed(source, count=count) as (_evaluations, _storage, run, _scorer, _policy):
                 experiment_id = run.experiment_id
             # All writers are closed. Moving their directory makes accidental
             # reads through the original physical location fail.
