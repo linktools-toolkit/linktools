@@ -849,7 +849,16 @@ class TaskGraphRun(Generic[AppT]):
                         raise error
                 dirty = models.changed(done)
                 if reconciliation in done:
-                    dirty.update(models.views)
+                    # A drained tree with complete, settled history needs no
+                    # fallback polling. Keep reconciliation for live trees and
+                    # any model rows still waiting for authoritative history.
+                    unsettled = {execution_id for execution_id, _, _ in models.active}
+                    dirty.update(
+                        execution_id for execution_id, (node_id, _, _) in models.views.items()
+                        if node_id in execution_streams
+                        or execution_id in unsettled
+                        or not models.boundaries[execution_id].durable_history_available
+                    )
                     reconciliation = asyncio.create_task(asyncio.sleep(self._model_refresh_interval_seconds))
                 for execution_id in sorted(dirty):
                     async for node_id, projection in models.refresh(execution_id):
