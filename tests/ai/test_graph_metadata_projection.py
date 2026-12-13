@@ -581,12 +581,15 @@ async def test_graph_final_metadata_remains_available_without_live_notifications
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("delay_durability", [False, True])
+@pytest.mark.parametrize("boundary_case", ["durable", "staging", "recoverable"])
 async def test_graph_timer_stops_polling_drained_durable_model_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay_durability: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary_case: str,
 ) -> None:
+    from linktools.ai.core import ExecutionEventType, ExecutionStatus
     from linktools.ai.task.engine._history import TaskHistory
 
+    delay_durability = boundary_case == "staging"
+    recoverable = boundary_case == "recoverable"
     parked = asyncio.Event()
     release_model = asyncio.Event()
     publish_history = asyncio.Event()
@@ -615,6 +618,31 @@ async def test_graph_timer_stops_polling_drained_durable_model_history(
             old_id = (await run.execution("old")).execution_id
             live_id = (await run.execution("live")).execution_id
             original_updates = TaskHistory.read_model_interaction_updates
+            if recoverable:
+                # Model a stream that stopped at a recoverable boundary even
+                # though every previously observed model row is durable.
+                original_capture = type(run)._capture_replay
+                original_watch = run._watch_tree
+
+                async def capture(self, *args, **kwargs):
+                    result = await original_capture(self, *args, **kwargs)
+                    node_id, view, depth, cutoff = result[old_id]
+                    result[old_id] = (
+                        node_id, replace(view, status=ExecutionStatus.RECOVERY_REQUIRED), depth, cutoff,
+                    )
+                    return result
+
+                async def watch(execution_id, **kwargs):
+                    from contextlib import aclosing
+                    async with aclosing(original_watch(execution_id, **kwargs)) as stream:
+                        async for event in stream:
+                            if (event.execution_id == old_id
+                                    and event.event.event_type == ExecutionEventType.EXECUTION_SUCCEEDED):
+                                break
+                            yield event
+
+                monkeypatch.setattr(type(run), "_capture_replay", capture)
+                run = replace(run, _watch_tree=watch)
 
             async def updates(self, execution_id, **kwargs):
                 nonlocal old_reads
@@ -660,7 +688,10 @@ async def test_graph_timer_stops_polling_drained_durable_model_history(
                 before = old_reads
                 for _ in range(4):
                     await asyncio.wait_for(live_reads.get(), 10)
-                assert old_reads == before
+                if recoverable:
+                    assert old_reads > before
+                else:
+                    assert old_reads == before
 
                 release_model.set()
                 await asyncio.wait_for(watcher, 10)

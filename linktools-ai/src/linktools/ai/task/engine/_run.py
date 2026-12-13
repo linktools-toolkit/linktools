@@ -14,7 +14,7 @@ from linktools.core import environ
 from linktools.types import MISSING, MissingType
 
 from ...core.defaults import DEFAULTS
-from ...core import BudgetUsage, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
+from ...core import BudgetUsage, ExecutionEventType, ExecutionStatus, JsonValue, Page, Principal, TaskStatus, canonical_json_bytes
 from ...errors import AIError, ErrorCode, ObservationError
 from ...task import (
     CancelGraphRequest,
@@ -675,6 +675,7 @@ class TaskGraphRun(Generic[AppT]):
         execution_ids: dict[str, str] = {}
         execution_streams: dict[str, AsyncIterator[ExecutionTreeEvent]] = {}
         execution_tasks: dict[str, asyncio.Task[ExecutionTreeEvent]] = {}
+        terminal_executions: set[str] = set()
         models = ModelProjection(self._engine._history, self._principal)
         reconciliation: asyncio.Task[None] | None = None
 
@@ -814,6 +815,8 @@ class TaskGraphRun(Generic[AppT]):
                     await start_execution(node_id, state.execution_id)
             captured = await self._capture_replay(graph_state, cursor=last_delivered_cursor(), include_content=include_content)
             for execution_id, (node_id, view, _, depth) in captured.items():
+                if view.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+                    terminal_executions.add(execution_id)
                 await models.add(node_id, view, depth)
             for execution_id in tuple(models.views):
                 async for node_id, projection in models.refresh(execution_id):
@@ -849,13 +852,13 @@ class TaskGraphRun(Generic[AppT]):
                         raise error
                 dirty = models.changed(done)
                 if reconciliation in done:
-                    # A drained tree with complete, settled history needs no
-                    # fallback polling. Keep reconciliation for live trees and
-                    # any model rows still waiting for authoritative history.
+                    # Tree EOF also occurs at recoverable observation boundaries.
+                    # Retire only durably terminal executions with settled model history.
                     unsettled = {execution_id for execution_id, _, _ in models.active}
                     dirty.update(
                         execution_id for execution_id, (node_id, _, _) in models.views.items()
                         if node_id in execution_streams
+                        or execution_id not in terminal_executions
                         or execution_id in unsettled
                         or not models.boundaries[execution_id].durable_history_available
                     )
@@ -956,6 +959,12 @@ class TaskGraphRun(Generic[AppT]):
                                 safe_details={"phase": "graph_watch", "reason": "durable_node_sequence_regressed"},
                             )
                         node_sequences[event.execution_id] = durable_seq
+                        if event.event.event_type in {
+                            ExecutionEventType.EXECUTION_SUCCEEDED,
+                            ExecutionEventType.EXECUTION_FAILED,
+                            ExecutionEventType.EXECUTION_CANCELLED,
+                        }:
+                            terminal_executions.add(event.execution_id)
                     node_sequences = next_execution_event_seqs.get(node_id, {})
                     event_with_cursor = replace(
                         event,
