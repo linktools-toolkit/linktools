@@ -29,6 +29,10 @@ def _stream(model, blocks, stop_reason):
         elif block["type"] == "tool_use":
             deltas.append({"type": "input_json_delta", "partial_json": json.dumps(start.pop("input"))})
             start["input"] = {}
+        elif block["type"] == "compaction":
+            deltas.append({"type": "compaction_delta", "content": start.pop("content"),
+                           "encrypted_content": start.pop("encrypted_content", None)})
+            start["content"] = None
         elif block["type"] == "text":
             deltas.append({"type": "text_delta", "text": start.pop("text")})
             start["text"] = ""

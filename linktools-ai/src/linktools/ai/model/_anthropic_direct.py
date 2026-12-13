@@ -18,7 +18,7 @@ from pydantic_ai.usage import RequestUsage
 
 from ._anthropic_messages import (
     ANTHROPIC_REQUEST_FIELDS, ANTHROPIC_REQUEST_SETTING_FIELDS,
-    anthropic_usage, assemble_anthropic_messages, decode_anthropic_response,
+    anthropic_usage, assemble_anthropic_messages, decode_anthropic_compaction, decode_anthropic_response,
 )
 from ._binding import _ProviderModelBinding
 
@@ -106,7 +106,7 @@ class _DirectAnthropicStream(StreamedResponse):
                             tool_call_id=block.id, args=block.input or None,
                         ):
                             yield item
-                    else:
+                    elif block.type != "compaction":
                         raise UnexpectedModelBehavior(f"Unsupported native Anthropic stream block: {block.type}")
                 elif event.type == "content_block_delta":
                     delta = event.delta
@@ -124,10 +124,16 @@ class _DirectAnthropicStream(StreamedResponse):
                         items = self._parts_manager.handle_tool_call_delta_events(
                             vendor_part_id=event.index, args=delta.partial_json,
                         )
+                    elif delta.type == "compaction_delta":
+                        continue  # The official SDK has assembled it by content_block_stop.
                     else:
                         raise UnexpectedModelBehavior(f"Unsupported native Anthropic stream delta: {delta.type}")
                     for item in items:
                         yield item
+                elif event.type == "content_block_stop" and event.content_block.type == "compaction":
+                    yield self._parts_manager.handle_part(
+                        vendor_part_id=event.index, part=decode_anthropic_compaction(event.content_block),
+                    )
                 elif event.type == "message_stop":
                     reply = decode_anthropic_response(event.message, route=self.route, endpoint=self.endpoint,
                                                      model=self.configured_model)

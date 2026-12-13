@@ -256,3 +256,50 @@ async def test_direct_counting_honors_native_compaction_and_existing_route_histo
     assert payload["messages"][-2]["content"][0] == {
         "type": "thinking", "thinking": "remaining reasoning", "signature": "",
     }
+
+
+@pytest.mark.asyncio
+async def test_direct_stream_retains_gateway_compaction_block(monkeypatch):
+    from pydantic_ai.messages import CompactionPart
+    from pydantic_ai.models import ModelRequestParameters
+    from linktools.ai.model import _anthropic
+    from .test_anthropic_thinking_replay import _stream
+
+    requests, clients = [], []
+    summary = {"type": "compaction", "content": "Retain only this summary.",
+               "encrypted_content": "fixture-opaque", "signature": "fixture-signature"}
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        if request.url.path.endswith("/count_tokens"):
+            return httpx2.Response(200, json={"input_tokens": 4})
+        return _stream("fixture", [summary, {"type": "text", "text": "done"}], "end_turn")
+
+    def client(**kwargs):
+        value = httpx2.AsyncClient(transport=httpx2.MockTransport(respond), **kwargs)
+        clients.append(value)
+        return value
+
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", client)
+    model = _anthropic._AnthropicModelBinding(
+        model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+        model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+    ).materialize()
+    params = ModelRequestParameters()
+    initial = ModelRequest(parts=[UserPromptPart(content="old raw history")], instructions="Standing.")
+    try:
+        async with model.request_stream([initial], None, params) as stream:
+            async for _ in stream:
+                pass
+            reply = stream.get()
+        first, second = reply.parts
+        assert isinstance(first, CompactionPart)
+        assert first.content == summary["content"] and second.content == "done"
+        persisted = decode_model_messages(encode_model_messages([initial, reply]))
+        await model.count_tokens([*persisted, ModelRequest(parts=[UserPromptPart(content="continue")])], None, params)
+    finally:
+        for client in clients:
+            await client.aclose()
+    assert requests[-1]["messages"][0]["content"] == [summary, {"type": "text", "text": "done"}]
+    assert requests[-1]["system"] == [{"type": "text", "text": "Standing."}]
+    assert "old raw history" not in json.dumps(requests[-1])

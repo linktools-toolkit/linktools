@@ -16,7 +16,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.usage import RequestUsage
 
 if TYPE_CHECKING:
-    from anthropic.types.beta import BetaMessage
+    from anthropic.types.beta import BetaCompactionBlock, BetaMessage
 
 
 # These are ownership names, not a serializer or an extension allowlist. Unified
@@ -207,6 +207,11 @@ def assemble_anthropic_messages(
     return AnthropicMessages(messages=messages, system=system)
 
 
+def decode_anthropic_compaction(block: "BetaCompactionBlock") -> CompactionPart:
+    details = block.model_dump(include={"encrypted_content", "signature"}, exclude_none=True)
+    return CompactionPart(content=block.content, provider_name="anthropic", provider_details=details or None)
+
+
 def decode_anthropic_response(message: "BetaMessage", *, route: str, endpoint: str,
                               model: str) -> ModelResponse:
     """Translate one completed native reply without changing block order or signature."""
@@ -223,9 +228,7 @@ def decode_anthropic_response(message: "BetaMessage", *, route: str, endpoint: s
         elif block.type == "tool_use":
             parts.append(ToolCallPart(tool_name=block.name, args=block.input, tool_call_id=block.id))
         elif block.type == "compaction":
-            details = block.model_dump(include={"encrypted_content", "signature"}, exclude_none=True)
-            parts.append(CompactionPart(content=block.content, provider_name="anthropic",
-                                        provider_details=details or None))
+            parts.append(decode_anthropic_compaction(block))
         else:
             raise UnexpectedModelBehavior(f"Unsupported native Anthropic reply block: {block.type}")
 
