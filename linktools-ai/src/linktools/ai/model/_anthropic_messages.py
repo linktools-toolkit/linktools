@@ -249,7 +249,8 @@ def anthropic_response_details(
     message: "BetaMessage", *, route: str, model: str,
 ) -> tuple[dict[str, Any], FinishReason | None]:
     finish = cast("FinishReason | None", {
-        "end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
+        "end_turn": "stop", "stop_sequence": "stop", "compaction": "stop",
+        "max_tokens": "length", "model_context_window_exceeded": "length",
         "tool_use": "tool_call", "refusal": "content_filter",
     }.get(message.stop_reason))
     return {"linktools.anthropic_route": [route, model], "finish_reason": message.stop_reason}, finish

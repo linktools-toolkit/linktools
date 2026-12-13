@@ -476,3 +476,47 @@ async def test_unsigned_thinking_replay_requires_a_terminal_provider_event(termi
             with pytest.raises(UserError, match="matching route provenance"):
                 await model.count_tokens(history, None, params)
     assert len(observed) == (2 if terminal_event else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(("stop_reason", "expected"), [
+    ("model_context_window_exceeded", "length"), ("compaction", "stop"),
+])
+async def test_direct_model_preserves_native_finish_reason(streaming, stop_reason, expected, monkeypatch):
+    from pydantic_ai.models import ModelRequestParameters
+
+    from linktools.ai.model import _anthropic
+
+    from .test_anthropic_thinking_replay import _stream
+
+    blocks = [{"type": "text", "text": "partial answer"}]
+    if stop_reason == "compaction":
+        blocks.insert(0, {"type": "compaction", "content": "summary"})
+
+    def respond(request):
+        if streaming:
+            return _stream("fixture", blocks, stop_reason)
+        return httpx2.Response(200, json={
+            "id": "msg-fixture", "type": "message", "role": "assistant", "model": "fixture",
+            "content": blocks, "stop_reason": stop_reason, "stop_sequence": None,
+            "usage": {"input_tokens": 6, "output_tokens": 7},
+        })
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **kwargs: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize()
+        messages = [ModelRequest(parts=[UserPromptPart(content="Continue.")])]
+        parameters = ModelRequestParameters()
+        if streaming:
+            async with model.request_stream(messages, None, parameters) as response:
+                async for _ in response:
+                    pass
+                reply = response.get()
+        else:
+            reply = await model.request(messages, None, parameters)
+    assert reply.finish_reason == expected
+    assert reply.provider_details["finish_reason"] == stop_reason
