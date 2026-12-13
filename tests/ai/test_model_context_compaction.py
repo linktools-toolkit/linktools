@@ -12,6 +12,7 @@ from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import (
     BinaryContent,
+    CompactionPart,
     InstructionPart,
     ModelMessage,
     ModelRequest,
@@ -274,3 +275,15 @@ async def test_repeated_automatic_summaries_preserve_raw_history_and_request_ide
         assert len(captured[0].messages) < len(messages)
         messages = captured[0].messages
     assert observed == [(1, "started"), (1, "completed"), (2, "started"), (2, "completed")]
+
+
+@pytest.mark.asyncio
+async def test_tool_result_clearing_preserves_tool_pairing_without_a_summary_boundary() -> None:
+    projected = await _project(TestModel(), target=300)
+    parts = [part for message in projected for part in message.parts]
+    calls = [part.tool_call_id for part in parts if isinstance(part, ToolCallPart)]
+    results = [part for part in parts if isinstance(part, ToolReturnPart)]
+    assert calls == [part.tool_call_id for part in results] == [f"call-{index}" for index in range(5)]
+    assert results[0].content == "[tool result cleared]"
+    assert results[-1].content == "x" * 400
+    assert not any(isinstance(part, CompactionPart) for part in parts)
