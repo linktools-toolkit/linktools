@@ -429,3 +429,50 @@ async def test_direct_token_count_passes_allowed_request_extensions(monkeypatch)
     assert counted == {key: value for key, value in dispatched.items() if key != "max_tokens"}
     assert counted["speed"] == "fast"
     assert counted["system"][-1]["cache_control"] == {"type": "ephemeral", "ttl": "5m"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal_event", [True, False], ids=["complete", "eof-before-message-stop"])
+async def test_unsigned_thinking_replay_requires_a_terminal_provider_event(terminal_event, monkeypatch):
+    from pydantic_ai.models import ModelRequestParameters
+    from linktools.ai.model import _anthropic
+    from .test_anthropic_thinking_replay import _stream
+
+    observed = []
+    thinking = {"type": "thinking", "thinking": "Read the saved count.", "signature": ""}
+    tool = {"type": "tool_use", "id": "toolu_read", "name": "lookup", "input": {}}
+
+    def respond(request):
+        observed.append(json.loads(request.content))
+        if len(observed) > 1:
+            return httpx2.Response(200, json={"input_tokens": 10})
+        stream = _stream("fixture", [thinking, tool], "tool_use")
+        if terminal_event:
+            return stream
+        unfinished, _, _ = stream.content.rpartition(b"event: message_stop\n")
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=unfinished)
+
+    initial = ModelRequest(parts=[UserPromptPart(content="Check count.")])
+    receipt = ModelRequest(parts=[ToolReturnPart(tool_name="lookup", tool_call_id="toolu_read", content="42")])
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize()
+        params = ModelRequestParameters()
+        async with model.request_stream([initial], None, params) as stream:
+            async for _ in stream:
+                pass
+            reply = stream.get()
+        history = decode_model_messages(encode_model_messages([initial, reply, receipt]))
+        if terminal_event:
+            assert reply.state == "complete"
+            await model.count_tokens(history, None, params)
+            assert observed[-1]["messages"][1]["content"] == [thinking, tool]
+        else:
+            assert reply.state == "incomplete"
+            assert reply.parts[0].signature == ""
+            with pytest.raises(UserError, match="matching route provenance"):
+                await model.count_tokens(history, None, params)
+    assert len(observed) == (2 if terminal_event else 1)
