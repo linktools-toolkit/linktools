@@ -175,8 +175,8 @@ async def test_opt_in_replays_unsigned_thinking_only_for_same_tool_route(monkeyp
         clients.append(client)
         return client
 
-    client_type = _anthropic._NativeContinuationClient
-    monkeypatch.setattr(_anthropic, "_NativeContinuationClient", mock_client)
+    client_type = _anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", mock_client)
 
     def make(selected_route):
         agent = Agent(_anthropic._AnthropicModelBinding(
@@ -262,7 +262,7 @@ async def test_native_opt_in_preserves_each_tool_step_and_real_framing(monkeypat
          {"type": "tool_use", "id": f"toolu_{i}", "name": "lookup", "input": {}}]
         for i in range(2)
     ]
-    client_type = _anthropic._NativeContinuationClient
+    client_type = _anthropic.DefaultAsyncHttpxClient
 
     def respond(request):
         outbound.append(json.loads(request.content))
@@ -279,7 +279,7 @@ async def test_native_opt_in_preserves_each_tool_step_and_real_framing(monkeypat
         clients.append(value)
         return value
 
-    monkeypatch.setattr(_anthropic, "_NativeContinuationClient", client)
+    monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", client)
     agent = Agent(_anthropic._AnthropicModelBinding(
         model=model, base_url="https://anthropic.invalid", api_key="fixture", max_retries=0,
         model_settings={"anthropic_unsigned_thinking_route": "fixture-v1",

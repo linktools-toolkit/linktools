@@ -379,7 +379,10 @@ replay unsigned native blocks, set `model_settings.anthropic_unsigned_thinking_r
 to a stable, non-secret route identifier and provide an explicit `base_url`.
 This setting is consumed by LinkTools, not sent to the API. Change the identifier
 when the effective upstream route or authentication scope changes; the same URL
-and model name do not establish route identity. Routing headers are fixed on the
+and model name do not establish route identity. This opt-in requires Anthropic SDK
+middleware support (verified with 1.17.0). It restores the blocks before the SDK
+encodes the request to JSON; the HTTP client and wire capture are unchanged.
+Routing headers are fixed on the
 binding: per-request changes are rejected in this mode, before sending a request.
 
 For a completed tool response with an original unsigned thinking prefix and

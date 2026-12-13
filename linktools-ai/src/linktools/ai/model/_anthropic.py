@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Anthropic Messages model assembly."""
 
-import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -10,7 +9,7 @@ from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import (
     ModelMessage, ModelRequest, ModelResponse, RetryPromptPart, ThinkingPart, ToolCallPart, ToolReturnPart,
 )
@@ -22,7 +21,7 @@ except ModuleNotFoundError as error:
     if error.name != "anthropic":
         raise
     raise ImportError('Anthropic model adapters require pip install "linktools-ai[anthropic]"') from error
-from httpx2 import AsyncClient, Limits, Request, Response, URL
+from httpx2 import AsyncClient, Limits, URL
 from pydantic_ai.models import Model, ModelRequestParameters, ModelSettings, StreamedResponse
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
@@ -33,6 +32,7 @@ from ._binding import _ProviderModelBinding
 from ._http import HttpClientOwner, capture_request, capture_response
 
 if TYPE_CHECKING:
+    from anthropic import APIRequest, AsyncAPIResponse, AsyncCallNext
     from pydantic_ai.models import ModelRequestContext
     from pydantic_ai.models.batch import BatchRequest, EncodedBatchRequest
 
@@ -65,17 +65,12 @@ class _UnsignedToolReplay:
     endpoint: URL
     prefixes: dict[tuple[str, ...], list[dict[str, Any]]]
 
-    def _apply(self, request: Request) -> Request:
-        if (request.url.scheme, request.url.host, request.url.port) != (
-            self.endpoint.scheme, self.endpoint.host, self.endpoint.port,
-        ):
-            raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation changed endpoint")
-        body = json.loads(request.content)
-        messages = body.get("messages", ())
-        remaining = self.prefixes.copy()
-        if body.get("model") != self.model:
+    def _apply(self, body: object) -> dict[str, Any]:
+        if not isinstance(body, dict) or body.get("model") != self.model:
             raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation changed model")
-        for assistant, receipt in zip(messages, messages[1:]):
+        messages = list(body["messages"])
+        remaining = self.prefixes.copy()
+        for index, (assistant, receipt) in enumerate(zip(messages, messages[1:])):
             if assistant["role"] != "assistant" or receipt["role"] != "user":
                 continue
             blocks, returned = assistant["content"], receipt["content"]
@@ -86,12 +81,10 @@ class _UnsignedToolReplay:
                 continue
             if set(ids) != {block["tool_use_id"] for block in returned if block.get("type") == "tool_result"}:
                 raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation lost its tool pairing")
-            assistant["content"] = remaining.pop(ids) + blocks
+            messages[index] = {**assistant, "content": remaining.pop(ids) + blocks}
         if remaining:
             raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation was not serialized")
-        headers = request.headers.copy()
-        headers.pop("content-length", None)
-        return Request(request.method, request.url, headers=headers, json=body, extensions=request.extensions)
+        return {**body, "messages": messages}
 
 
 _UNSIGNED_TOOL_REPLAY: ContextVar[_UnsignedToolReplay | None] = ContextVar(
@@ -99,14 +92,16 @@ _UNSIGNED_TOOL_REPLAY: ContextVar[_UnsignedToolReplay | None] = ContextVar(
 )
 
 
-class _NativeContinuationClient(DefaultAsyncHttpxClient):
-    async def send(self, request: Request, **kwargs: Any) -> Response:
-        replay = _UNSIGNED_TOOL_REPLAY.get()
-        if replay is not None and request.method == "POST":
-            if not request.url.path.endswith(("/messages", "/messages/count_tokens")):
-                raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation requires a Messages request")
-            request = replay._apply(request)
-        return await super().send(request, **kwargs)
+async def _restore_thinking(request: "APIRequest", call_next: "AsyncCallNext") -> "AsyncAPIResponse[Any]":
+    replay = _UNSIGNED_TOOL_REPLAY.get()
+    if replay is not None and request.method.upper() == "POST":
+        url = URL(request.url)
+        if ((url.is_absolute_url and (url.scheme, url.host, url.port) != (
+                replay.endpoint.scheme, replay.endpoint.host, replay.endpoint.port))
+                or not url.path.endswith(("/messages", "/messages/count_tokens"))):
+            raise UnexpectedModelBehavior("Anthropic unsigned thinking continuation requires the admitted Messages endpoint")
+        request = request.copy(body=replay._apply(request.json))
+    return await call_next(request)
 
 
 class _OutputOnlyAnthropicModel(AnthropicModel):
@@ -251,14 +246,18 @@ class _NativeContinuationAnthropicModel(_OutputOnlyAnthropicModel):
 
 class _CapturedAnthropicProvider(AnthropicProvider):
     def __init__(self, *, base_url: str | None, api_key: str | None, native_continuation: bool = False) -> None:
-        self._native_continuation = native_continuation
         self._http_owner = HttpClientOwner(self._new_client)
         super().__init__(base_url=base_url, api_key=api_key, http_client=self._http_owner.client)
         self.client.max_retries = 0
+        if native_continuation:
+            with_middleware = getattr(self.client, "with_middleware", None)
+            if not callable(with_middleware):
+                raise UserError("Unsigned Anthropic replay requires an Anthropic SDK with middleware support")
+            super().__init__(anthropic_client=with_middleware(_restore_thinking))
 
-    def _new_client(self) -> DefaultAsyncHttpxClient:
-        client = _NativeContinuationClient if self._native_continuation else DefaultAsyncHttpxClient
-        return client(
+    @staticmethod
+    def _new_client() -> DefaultAsyncHttpxClient:
+        return DefaultAsyncHttpxClient(
             limits=Limits(), follow_redirects=False,
             event_hooks={"request": [capture_request], "response": [capture_response]},
         )
