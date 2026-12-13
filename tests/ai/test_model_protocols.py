@@ -409,6 +409,7 @@ def test_generic_factory_forwards_all_options(monkeypatch, kind, api, model_name
         return sentinel
     monkeypatch.setattr(module, name, construct)
     options = dict(model=model_name, input_types=("image",), model_settings={"extra_body": {"custom": True}, "timeout": 9, "max_tokens": 99},
+                   profile={"mimics_assistant_message_formatting": False},
                    base_url="https://model.invalid/v1", api_key="fixture-secret",
                    max_retries=3, retry_delay=0.2, retry_max_delay=120, retry_backoff_factor=4, context_window=131072)
     assert create_model_binding(api=api, **options) is sentinel
@@ -424,3 +425,91 @@ def test_generic_factory_rejects_invalid_api_without_echoing_values(api):
     assert caught.value.safe_details == {"reason": "unsupported_model_api"}
     assert 'fixture-secret' not in str(caught.value)
     assert 'unknown-secret' not in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,api,name", PROTOCOLS)
+async def test_factory_overrides_profile_without_replacing_sdk_defaults(monkeypatch, kind, api, name):
+    default, _ = model_binding(monkeypatch, kind, name, lambda _: pytest.fail("unexpected request"))
+    profile = {"mimics_assistant_message_formatting": False, "supports_json_schema_output": False}
+    binding, _ = model_binding(
+        monkeypatch, kind, name, lambda _: pytest.fail("unexpected request"),
+        profile=profile, context_window=65536,
+    )
+    profile["mimics_assistant_message_formatting"] = True
+    contract = json.loads(json.dumps(binding.contract))
+    assert contract["profile"] == {
+        "mimics_assistant_message_formatting": False, "supports_json_schema_output": False,
+    }
+    assert contract["context_window"] == 65536
+    assert "profile" not in default.contract and "profile" not in contract["settings"]
+    binding.contract["profile"]["mimics_assistant_message_formatting"] = True
+    async with default.materialize() as original, binding.materialize() as custom:
+        assert custom.profile["mimics_assistant_message_formatting"] is False
+        assert custom.profile["supports_json_schema_output"] is False
+        assert custom.context_window == 65536
+        assert custom.profile["supports_tools"] == original.profile["supports_tools"]
+
+
+def test_profile_does_not_redeclare_context_window_or_accept_non_json_objects():
+    with pytest.raises(ValueError, match="profile.context_window"):
+        create_model_binding(api="anthropic", model="fixture", profile={"context_window": 65536})
+    with pytest.raises(TypeError, match="JSON"):
+        create_model_binding(api="anthropic", model="fixture", profile={"override": object()})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "profile,signature,role,block_type",
+    [
+        (None, "", "user", "text"),
+        ({"mimics_assistant_message_formatting": False}, "", "assistant", "text"),
+        ({"mimics_assistant_message_formatting": False}, "fixture-signature", "assistant", "thinking"),
+    ],
+)
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_anthropic_profile_places_replayed_thinking_in_assistant(
+    monkeypatch, profile, signature, role, block_type, streaming,
+):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            initial = response("anthropic", tool=True)
+            initial["content"][0]["signature"] = signature
+            if not signature:
+                initial["content"].pop(1)
+            return httpx2.Response(200, json=initial)
+        if streaming:
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                                   content=b"".join(stream_events("anthropic")))
+        return httpx2.Response(200, json=response("anthropic"))
+
+    binding, _ = model_binding(
+        monkeypatch, "anthropic", "claude-opus-4-5", handler,
+        profile=profile,
+    )
+    messages = [ModelRequest(parts=[UserPromptPart("check")])]
+    params = ModelRequestParameters(function_tools=[
+        ToolDefinition(name="lookup", parameters_json_schema={"type": "object"}),
+    ])
+    async with binding.materialize() as model:
+        first = await model.request(messages, None, params)
+        call, = (part for part in first.parts if isinstance(part, ToolCallPart))
+        messages += [first, ModelRequest(parts=[ToolReturnPart("lookup", "found", tool_call_id=call.tool_call_id)])]
+        if streaming:
+            async with model.request_stream(messages, None, params) as result:
+                async for _ in result:
+                    pass
+                final = result.get()
+        else:
+            final = await model.request(messages, None, params)
+    assert final.parts[0].content == "answer"
+    blocks = [(m["role"], b) for m in sent[-1]["messages"] for b in m["content"]]
+    assert [(r, b["type"]) for r, b in blocks
+            if "returned thinking" in b.get("text", "") or b.get("thinking") == "returned thinking"] == [
+        (role, block_type),
+    ]
+    assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
+    assert "profile" not in sent[-1]

@@ -16,9 +16,25 @@ from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.settings import merge_model_settings
 
-from ._anthropic_messages import ANTHROPIC_REQUEST_FIELDS, ANTHROPIC_REQUEST_SETTING_FIELDS
 from ._binding import _ProviderModelBinding
 from ._http import HttpClientOwner, capture_request, capture_response
+
+
+# These are ownership names, not a serializer or an extension allowlist. Unified
+# thinking/cache remain SDK fallbacks; only explicit native controls own these objects.
+_REQUEST_SETTING_FIELDS = {
+    "max_tokens": "max_tokens", "temperature": "temperature", "top_p": "top_p",
+    "top_k": "top_k", "stop_sequences": "stop_sequences",
+    "service_tier": "service_tier", "anthropic_service_tier": "service_tier",
+    "anthropic_metadata": "metadata", "anthropic_thinking": "thinking",
+    "anthropic_effort": "output_config", "anthropic_task_budget": "output_config",
+    "anthropic_speed": "speed",
+    "anthropic_cache": "cache_control", "anthropic_cache_diagnostics": "diagnostics",
+}
+_REQUEST_FIELDS = (
+    "model", "messages", "system", "tools", "tool_choice", "mcp_servers", "stream",
+    "container", "context_management",
+)
 
 
 class _OutputOnlyAnthropicModel(AnthropicModel):
@@ -27,7 +43,7 @@ class _OutputOnlyAnthropicModel(AnthropicModel):
     ) -> tuple[ModelSettings | None, ModelRequestParameters]:
         _ProviderModelBinding.validate_request_owners(
             merge_model_settings(self.settings, model_settings),
-            wire_fields=ANTHROPIC_REQUEST_SETTING_FIELDS, request_fields=ANTHROPIC_REQUEST_FIELDS,
+            wire_fields=_REQUEST_SETTING_FIELDS, request_fields=_REQUEST_FIELDS,
         )
         settings, parameters = super().prepare_request(model_settings, model_request_parameters)
         if parameters.output_mode == "native":
@@ -70,14 +86,6 @@ class _AnthropicModelBinding(_ProviderModelBinding):
     _provider = "anthropic"
 
     def _build_model(self, settings: ModelSettings) -> Model:
-        route = settings.pop("anthropic_unsigned_thinking_route", None)
-        if route is not None and (not isinstance(route, str) or not route.strip() or not self.base_url):
-            raise ValueError("anthropic_unsigned_thinking_route requires a route ID and an explicit base_url")
         provider = _CapturedAnthropicProvider(base_url=self.base_url, api_key=self.api_key)
-        if route is not None:
-            from ._anthropic_direct import DirectAnthropicModel
-
-            return DirectAnthropicModel(self.model, route=route, provider=provider, settings=settings,
-                                        profile=self._sdk_profile())
         return _OutputOnlyAnthropicModel(self.model, provider=provider, settings=settings or None,
                                         profile=self._sdk_profile())

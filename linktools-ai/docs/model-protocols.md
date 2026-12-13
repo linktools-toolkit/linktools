@@ -65,8 +65,7 @@ features.model("default", lambda: create_model_binding(
 length or a provider capacity upgrade. A non-null explicit value overrides the
 SDK's inferred context window and is recorded in `contract["context_window"]`.
 `None` leaves the SDK default unchanged. Explicit values must be positive integers,
-not booleans. SDK-inferred capability profiles remain internal to the adapter;
-`create_model_binding` does not expose a profile override.
+not booleans. Use this dedicated argument rather than `profile.context_window`.
 
 `model_settings["max_tokens"]` reserves output tokens. Compaction uses a known context window minus
 the effective output reserve and current instruction/tool/output-schema overhead.
@@ -329,10 +328,28 @@ interaction projections do not add those amounts again. A custom candidate bindi
 built-in HTTP recorder or transport retries; absent physical requests are not
 evidence that no provider call occurred.
 
-## SDK model settings and native request fields
+## SDK profile and request settings
 
-`create_model_binding(..., model_settings={...})` is the single JSON extension point for
-SDK common and provider-specific settings across Chat Completions, Responses and
+Use `profile=` to set JSON-valued Pydantic AI model profile overrides on any built-in
+binding. The SDK merges these with its provider defaults. Explicit overrides are
+captured under `contract["profile"]`; an omitted or empty profile keeps the
+existing contract unchanged. The profile is not a request setting or a wire field.
+
+```python
+binding = create_model_binding(
+    api="anthropic",
+    model="gateway-model",
+    profile={"mimics_assistant_message_formatting": False},
+)
+```
+
+For Anthropic, this example puts unsupported thinking replay in assistant text
+instead of inserting a user message. It does not turn unsigned thinking into a
+native thinking block. This option does not change attachment authorization
+(`input_types`) or server capabilities.
+
+`create_model_binding(..., model_settings={...})` accepts JSON-valued
+SDK common and provider-specific request settings across Chat Completions, Responses and
 Anthropic Messages. `max_tokens` and `timeout` live only in this mapping, not in
 duplicate factory arguments. LinkTools does not translate proprietary switches;
 the selected SDK adapter owns their interpretation. An unknown SDK settings key is not automatically a body field.
@@ -372,34 +389,6 @@ explicit include settings, raw `include` remains available. Chat streaming owns
 for its native option. This restriction does not apply to a non-streaming request.
 Output-only `parallel_tool_calls=False` remains a default: a raw-only `True` can
 replace it, just as an explicit standard setting can.
-### Direct Anthropic Messages on a verified compatible gateway
-
-The ordinary Anthropic binding is unchanged. A separate direct adapter is
-selected by `model_settings.anthropic_unsigned_thinking_route` with an explicit
-`base_url`. The route identifier must be non-secret and identify one effective
-upstream route and credential scope. Change it when that scope changes. The
-identifier is stored with responses for safe continuation, not sent in the
-provider request. Routing headers must be fixed on the binding; changing them
-per call is rejected.
-
-This adapter assembles Messages directly from typed history and calls the
-official Anthropic SDK. The assistant's native thinking, signature (including
-an endpoint-issued empty string), and tool calls are emitted in their original
-order. The next user message carries the corresponding tool receipts. It does
-not project thinking out of SDK history and then restore it, or rewrite an
-encoded HTTP request. Keep the normal runtime tool execution and retry
-ownership; the adapter owns Anthropic request and response shapes.
-
-Start a new session on the new binding rather than assuming old thinking
-without route provenance can be replayed natively. On an unverified gateway
-keep the default binding. Before enabling this adapter, verify the actual
-gateway supports the needed media, structured outputs and the relevant
-history/stream features. The direct adapter implements stateless Messages;
-server-message threads and native server tools are not implicit fallbacks.
-Select thinking explicitly with `anthropic_thinking` on a direct binding.
-Unified `thinking` alone is rejected rather than silently changing how the
-gateway runs or what it retains.
-
 SDK session controls are not raw extension fields: configure Anthropic `container`
 through `anthropic_container` and context management through `anthropic_context_management`,
 and Responses `previous_response_id` / `conversation`
@@ -472,13 +461,9 @@ Migrate the removed pre-release APIs directly; no compatibility aliases remain:
   `create_model_binding(..., max_retries=0)` instead. Leaving the factory default `2` now
   permits up to three attempts on a retryable failure; SDK zero no longer selects
   a separate retry owner.
-- Remove `create_model_binding(profile=...)`. Move a declared `context_window` to the
-  dedicated argument; its contract location is now top-level `context_window`,
-  not `profile.context_window`. Do not move the old profile wholesale into
-  `model_settings` or `extra_body`: SDK capability/encoding switches such as
-  `openai_chat_supports_document_input` are not wire fields. Their automatic SDK
-  inference remains in effect; body extensions cannot enable unsupported SDK
-  encoding or teach an adapter a new capability.
+- Move a declared `profile.context_window` to the dedicated `context_window=`
+  argument. Keep JSON-valued SDK profile switches in `profile=`, not in
+  `model_settings` or `extra_body`.
 - Replace native wire options with `model_settings={"extra_body": {...}}`, using endpoint field names,
   not SDK profile keys such as `supports_thinking`. For ordinary thinking use
   Agent/run `thinking=` instead. SDK capability inference remains automatic;

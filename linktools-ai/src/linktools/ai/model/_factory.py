@@ -16,6 +16,7 @@ def create_model_binding(
     model: str,
     input_types: Sequence[str] = (),
     model_settings: Mapping[str, JsonValue] | None = None,
+    profile: Mapping[str, JsonValue] | None = None,
     base_url: "str | None" = None,
     api_key: "str | None" = None,
     max_retries: int = DEFAULTS["model_transport"]["max_retries"],
@@ -28,7 +29,9 @@ def create_model_binding(
 
     ``api`` selects openai, openai-responses or anthropic.
     ``model_settings`` accepts JSON-valued SDK settings, including provider-specific
-    settings and ``extra_body`` for native fields. Request limits and timeouts
+    settings and ``extra_body`` for native fields. ``profile`` accepts JSON-valued
+    SDK profile overrides; use ``context_window`` for the declared window.
+    Request limits and timeouts
     belong only to ``model_settings``. Transport retries belong to this factory;
     ``model_settings.max_retries`` may only be omitted or zero. Authentication
     stays in connection parameters;
@@ -51,6 +54,7 @@ def create_model_binding(
         model=model,
         input_types=input_types,
         model_settings={} if model_settings is None else model_settings,
+        profile={} if profile is None else profile,
         base_url=base_url,
         api_key=api_key,
         max_retries=max_retries,

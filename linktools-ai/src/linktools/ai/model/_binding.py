@@ -47,6 +47,7 @@ class _ProviderModelBinding:
 
     context_window: int | None = None
     model_settings: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
+    profile: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
     input_types: InitVar[Sequence[str]] = ()
     _input_mime_types: tuple[str, ...] = field(init=False)
 
@@ -54,6 +55,11 @@ class _ProviderModelBinding:
         _validate_positive_integer("context_window", self.context_window)
         if not isinstance(self.model_settings, Mapping):
             raise TypeError("model_settings must be a JSON mapping")
+        if not isinstance(self.profile, Mapping):
+            raise TypeError("profile must be a JSON mapping")
+        if "context_window" in self.profile:
+            raise ValueError("Use context_window= instead of profile.context_window")
+        object.__setattr__(self, "profile", ImmutableJsonMapping(self.profile))
         settings = ImmutableJsonMapping(self.model_settings)
         object.__setattr__(self, "model_settings", settings)
         _validate_sdk_retry_settings(settings)
@@ -95,6 +101,8 @@ class _ProviderModelBinding:
             result["api"] = self.api
         if self.context_window is not None:
             result["context_window"] = self.context_window
+        if self.profile:
+            result["profile"] = dict(self.profile)
         return result
 
     def materialize(self) -> Model:
@@ -127,7 +135,10 @@ class _ProviderModelBinding:
 
 
     def _sdk_profile(self) -> dict[str, object] | None:
-        return {"context_window": self.context_window} if self.context_window is not None else None
+        profile: dict[str, object] = dict(self.profile)
+        if self.context_window is not None:
+            profile["context_window"] = self.context_window
+        return profile or None
 
     def _build_model(self, settings: ModelSettings) -> Model:
         raise NotImplementedError
