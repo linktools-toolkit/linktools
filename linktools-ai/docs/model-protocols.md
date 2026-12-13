@@ -372,6 +372,27 @@ explicit include settings, raw `include` remains available. Chat streaming owns
 for its native option. This restriction does not apply to a non-streaming request.
 Output-only `parallel_tool_calls=False` remains a default: a raw-only `True` can
 replace it, just as an explicit standard setting can.
+### Unsigned Anthropic tool continuation on a compatible gateway
+
+The default Anthropic adapter is unchanged. For a gateway explicitly verified to
+replay unsigned native blocks, set `model_settings.anthropic_unsigned_thinking_route`
+to a stable, non-secret route identifier and provide an explicit `base_url`.
+This setting is consumed by LinkTools, not sent to the API. Change the identifier
+when the effective upstream route or authentication scope changes; the same URL
+and model name do not establish route identity. Routing headers are fixed on the
+binding: per-request changes are rejected in this mode, before sending a request.
+
+For a completed tool response with an original unsigned thinking prefix and
+matching tool receipts, LinkTools sends those exact blocks (including the empty
+signature) in the assistant message, before its original content. Preparation
+does not turn those blocks into user text, but still renders genuine tool and
+retry notes. Only responses recorded on the same admitted route are eligible;
+older history without provenance, signed or opaque blocks, and unsupported
+layouts keep their existing SDK semantics. No credentials become message
+metadata. Wire capture records the final payload. This option is not intended for
+direct Anthropic endpoints unless the endpoint explicitly supports the shape.
+Normal tool and retry policies remain unchanged.
+
 SDK session controls are not raw extension fields: configure Anthropic `container`
 through `anthropic_container` and context management through `anthropic_context_management`,
 and Responses `previous_response_id` / `conversation`
