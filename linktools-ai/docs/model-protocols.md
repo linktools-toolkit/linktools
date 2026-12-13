@@ -372,32 +372,30 @@ explicit include settings, raw `include` remains available. Chat streaming owns
 for its native option. This restriction does not apply to a non-streaming request.
 Output-only `parallel_tool_calls=False` remains a default: a raw-only `True` can
 replace it, just as an explicit standard setting can.
-### Unsigned Anthropic tool continuation on a compatible gateway
+### Direct Anthropic Messages on a verified compatible gateway
 
-The default Anthropic adapter is unchanged. For a gateway explicitly verified to
-replay unsigned native blocks, set `model_settings.anthropic_unsigned_thinking_route`
-to a stable, non-secret route identifier and provide an explicit `base_url`.
-This setting is consumed by LinkTools, not sent to the API. Change the identifier
-when the effective upstream route or authentication scope changes; the same URL
-and model name do not establish route identity. This opt-in requires Anthropic SDK
-middleware support (verified with 1.17.0). It restores the blocks before the SDK
-encodes the request to JSON; the HTTP client and wire capture are unchanged.
-Routing headers are fixed on the
-binding: per-request changes are rejected in this mode, before sending a request.
-This mode is for stateless Messages; do not combine it with
-`anthropic_previous_message_id` message threads. After model-produced
-compaction, only the remaining window is eligible; the SDK still owns trimming.
+The ordinary Anthropic binding is unchanged. A separate direct adapter is
+selected by `model_settings.anthropic_unsigned_thinking_route` with an explicit
+`base_url`. The route identifier must be non-secret and identify one effective
+upstream route and credential scope. Change it when that scope changes. The
+identifier is stored with responses for safe continuation, not sent in the
+provider request. Routing headers must be fixed on the binding; changing them
+per call is rejected.
 
-For a completed tool response with an original unsigned thinking prefix and
-matching tool receipts, LinkTools sends those exact blocks (including the empty
-signature) in the assistant message, before its original content. Preparation
-does not turn those blocks into user text, but still renders genuine tool and
-retry notes. Only responses recorded on the same admitted route are eligible;
-older history without provenance, signed or opaque blocks, and unsupported
-layouts keep their existing SDK semantics. No credentials become message
-metadata. Wire capture records the final payload. This option is not intended for
-direct Anthropic endpoints unless the endpoint explicitly supports the shape.
-Normal tool and retry policies remain unchanged.
+This adapter assembles Messages directly from typed history and calls the
+official Anthropic SDK. The assistant's native thinking, signature (including
+an endpoint-issued empty string), and tool calls are emitted in their original
+order. The next user message carries the corresponding tool receipts. It does
+not project thinking out of SDK history and then restore it, or rewrite an
+encoded HTTP request. Keep the normal runtime tool execution and retry
+ownership; the adapter owns Anthropic request and response shapes.
+
+Start a new session on the new binding rather than assuming old thinking
+without route provenance can be replayed natively. On an unverified gateway
+keep the default binding. Before enabling this adapter, verify the actual
+gateway supports the needed media, structured outputs and the relevant
+history/stream features. The direct adapter implements stateless Messages;
+server-message threads and native server tools are not implicit fallbacks.
 
 SDK session controls are not raw extension fields: configure Anthropic `container`
 through `anthropic_container` and context management through `anthropic_context_management`,
