@@ -260,9 +260,17 @@ def anthropic_usage(counters: dict[str, Any]) -> RequestUsage:
     """Translate per-request cumulative counters; cache is part of normalized total input."""
     cache_keys = ("cache_read_input_tokens", "cache_creation_input_tokens")
     read, write = (counters.get(key) or 0 for key in cache_keys)
+    # A final streaming update can change the write total without sending the TTL split again.
+    one_hour = min((counters.get("cache_creation") or {}).get("ephemeral_1h_input_tokens", 0), write)
+    thinking = (counters.get("output_tokens_details") or {}).get("thinking_tokens") or 0
+    details = {key: counters[key] for key in cache_keys if counters.get(key) is not None}
+    if one_hour:
+        details["ephemeral_1h_input_tokens"] = one_hour
+    if thinking:
+        details["thinking_tokens"] = thinking
     return RequestUsage(
         input_tokens=(counters.get("input_tokens") or 0) + read + write,
-        output_tokens=counters.get("output_tokens") or 0,
-        cache_read_tokens=read, cache_write_tokens=write,
-        details={key: counters[key] for key in cache_keys if counters.get(key) is not None},
+        output_tokens=counters.get("output_tokens") or 0, output_reasoning_tokens=thinking,
+        cache_read_tokens=read, cache_write_tokens=write, cache_write_1h_tokens=one_hour,
+        details=details,
     )

@@ -567,3 +567,52 @@ async def test_direct_agent_does_not_execute_tool_after_incomplete_stream(monkey
         assert failure.value.in_stream
     assert effects == []
     assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_direct_anthropic_retains_cache_ttl_and_thinking_usage(streaming):
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    from linktools.ai.model._anthropic_direct import DirectAnthropicModel
+
+    from .test_anthropic_thinking_replay import _stream
+
+    model_name = "fixture"
+    blocks = [{"type": "text", "text": "done"}]
+    start_usage = {
+        "input_tokens": 7, "output_tokens": 0, "cache_read_input_tokens": 40,
+        "cache_creation_input_tokens": 13,
+        "cache_creation": {"ephemeral_5m_input_tokens": 4, "ephemeral_1h_input_tokens": 9},
+    }
+    final_usage = {"output_tokens": 12, "output_tokens_details": {"thinking_tokens": 8}}
+
+    def respond(request):
+        if streaming:
+            return _stream(model_name, blocks, "end_turn", start_usage=start_usage, final_usage=final_usage)
+        return httpx2.Response(200, json={
+            "id": "msg-fixture", "type": "message", "role": "assistant", "model": model_name,
+            "content": blocks, "stop_reason": "end_turn", "stop_sequence": None,
+            "usage": start_usage | final_usage,
+        })
+
+    async with AsyncAnthropic(
+        api_key="fixture", base_url="https://fixture.invalid", max_retries=0,
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
+    ) as client:
+        model = DirectAnthropicModel(model_name, route="fixture", provider=AnthropicProvider(anthropic_client=client))
+        args = ([ModelRequest(parts=[UserPromptPart(content="Check.")])], None, ModelRequestParameters())
+        if streaming:
+            async with model.request_stream(*args) as stream:
+                async for _ in stream:
+                    pass
+                reply = stream.get()
+        else:
+            reply = await model.request(*args)
+
+    for response in (reply, decode_model_messages(encode_model_messages([reply]))[0]):
+        usage = response.usage
+        assert (usage.input_tokens, usage.output_tokens) == (60, 12)
+        assert (usage.cache_read_tokens, usage.cache_write_tokens) == (40, 13)
+        assert (usage.cache_write_1h_tokens, usage.output_reasoning_tokens) == (9, 8)

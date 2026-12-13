@@ -13,11 +13,11 @@ from linktools.ai.model import _anthropic
 from linktools.ai.model.messages import decode_model_messages, encode_model_messages
 
 
-def _stream(model, blocks, stop_reason):
+def _stream(model, blocks, stop_reason, *, start_usage=None, final_usage=None):
     events = [{"type": "message_start", "message": {
         "id": "msg-test", "type": "message", "role": "assistant",
         "model": model, "content": [], "stop_reason": None, "stop_sequence": None,
-        "usage": {"input_tokens": 8, "output_tokens": 0},
+        "usage": start_usage or {"input_tokens": 8, "output_tokens": 0},
     }}]
     for index, block in enumerate(blocks):
         start = dict(block)
@@ -41,7 +41,7 @@ def _stream(model, blocks, stop_reason):
         events.append({"type": "content_block_stop", "index": index})
     events.extend([
         {"type": "message_delta", "delta": {"stop_reason": stop_reason, "stop_sequence": None},
-         "usage": {"output_tokens": 6}},
+         "usage": final_usage or {"output_tokens": 6}},
         {"type": "message_stop"},
     ])
     return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content="".join(
