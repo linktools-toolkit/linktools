@@ -154,11 +154,14 @@ async def test_covered_remote_observation_needs_no_periodic_tree_or_model_reads(
     tmp_path, monkeypatch, viewer_counts,
 ) -> None:
     from collections import deque
+    from time import time
     from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
     from linktools.ai.capability import AgentContext, TraceCapability
-    from linktools.ai.execution import TaskModelProjection, events as execution_events
+    from linktools.ai.execution import TaskModelProjection, events as execution_events, stream as execution_stream
     from ._runtime_test_helpers import _UsageFunctionModel
 
+    # Keep a full one-second observer check between real producer heartbeats.
+    monkeypatch.setattr(execution_stream, "_OBSERVATION_INTERVAL", 1.25)
     calling = asyncio.Event()
     first_release = asyncio.Event()
     second_entered = asyncio.Event()
@@ -191,6 +194,9 @@ async def test_covered_remote_observation_needs_no_periodic_tree_or_model_reads(
     watcher_ready = [asyncio.Event() for _ in range(sum(viewer_counts))]
     first_finished = [asyncio.Event() for _ in watcher_ready]
     diagnostics = deque(maxlen=96)
+    coverage_since = float("inf")
+    coverage_viewers = set()
+    coverage_received = asyncio.Event()
     phase = "attach"
     deliver = execution_events.deliver_shared_observation
 
@@ -198,6 +204,14 @@ async def test_covered_remote_observation_needs_no_periodic_tree_or_model_reads(
         result = deliver(execution_id, position, record)
         now = asyncio.get_running_loop().time()
         deadline = record.get("authority_deadline")
+        if (
+            record.get("kind") == "coverage" and record.get("model") is True
+            and record.get("tree") is True and deadline is not None and deadline > now
+            and record["published_at"] > coverage_since
+        ):
+            coverage_viewers.add(asyncio.current_task())
+            if len(coverage_viewers) == len(watcher_ready):
+                coverage_received.set()
         diagnostics.append((
             phase, "frame", record.get("kind"), record.get("producer_generation"), position,
             record.get("model"), record.get("tree"),
@@ -247,11 +261,19 @@ async def test_covered_remote_observation_needs_no_periodic_tree_or_model_reads(
                 for _ in range(viewers):
                     watcher_tasks.append(asyncio.create_task(watch(remote, len(watcher_tasks))))
             await asyncio.wait_for(asyncio.gather(*(ready.wait() for ready in watcher_ready)), 5)
-            # Allow the first producer coverage tick to reach every Web Runtime.
-            await asyncio.sleep(2.5)
+            async def wait_coverage(*, idle_seconds: float = 0) -> None:
+                nonlocal coverage_since
+                coverage_since = time() + idle_seconds
+                coverage_viewers.clear()
+                coverage_received.clear()
+                await asyncio.wait_for(coverage_received.wait(), 5)
+
+            # The first coverage starts discovery; the next confirms steady state.
+            await wait_coverage()
+            await wait_coverage()
             baseline = tuple(readers)
             phase = "covered idle"
-            await asyncio.sleep(2.5)
+            await wait_coverage(idle_seconds=1.0)
             assert tuple(readers) == baseline, tuple(diagnostics)
             phase = "first model → tool → second model"
             first_release.set()
