@@ -91,10 +91,14 @@ async def test_tool_failure_trace_is_durable_and_does_not_fabricate_a_return(fai
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("outcome", ("success", "failure", "cancel"))
-async def test_terminal_seal_and_retention_release_outlast_pending_observation_flush(outcome: str) -> None:
+async def test_terminal_seal_and_retention_release_outlast_pending_observation_flush(
+    outcome: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import asyncio
+    from unittest.mock import AsyncMock
 
-    from linktools.ai.core import ExecutionStatus
+    from linktools.ai.core import CommitPolicy, ExecutionStatus
+    from linktools.ai.storage import InMemoryCacheBackend
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -108,13 +112,25 @@ async def test_terminal_seal_and_retention_release_outlast_pending_observation_f
         return ModelResponse(parts=[TextPart("finished")])
 
     group = RuntimeFeatures("observation-terminal-drain")
-    group.capability(TraceCapability(), scope="runtime")
+    buffer = InMemoryCacheBackend(max_bytes=65536)
+    append = AsyncMock(wraps=buffer.append)
+    monkeypatch.setattr(buffer, "append", append)
+    group.capability(
+        TraceCapability(commit=CommitPolicy.batch(buffer=buffer, flush_interval=60)),
+        scope="runtime",
+    )
     group.agent("default", model="default", allow_tools=())
     storage = PersistenceStorage.in_memory()
     async with Persistence.open('observation-terminal-drain', storage=storage) as persistence_97, Runtime.open(persistence=persistence_97, features=model_features(_Models(_UsageFunctionModel(model)), group)) as runtime:
         execution = await runtime.agents.get("default").start("finish")
         try:
             await asyncio.wait_for(entered.wait(), 5)
+            producer = runtime._run_store.trace_persistence
+            scopes = {call.args[0] for call in append.await_args_list}
+            assert scopes
+            assert any([await buffer.read_batch(scope, limit=1) for scope in scopes])
+            timer = producer._timer
+            assert timer is not None and not timer.cancelled()
             if outcome == "cancel":
                 await execution.cancel()
         finally:
@@ -140,7 +156,9 @@ async def test_terminal_seal_and_retention_release_outlast_pending_observation_f
         assert [item.content for item in history.items if item.item_kind == "user"] == ["finish"]
         # The deferred observation deadline must not resurrect released staging
         # or mutate a sealed execution after its terminal result was handed off.
-        await asyncio.sleep(1.1)
+        assert timer.cancelled()
+        for scope in scopes:
+            assert await buffer.read_batch(scope, limit=1) == ()
         assert await runtime._state.execution.executions.get(
             execution.execution_id, tenant_id=runtime.default_principal.tenant_id,
         ) == head
