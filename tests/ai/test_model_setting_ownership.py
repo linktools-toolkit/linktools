@@ -326,10 +326,8 @@ async def test_prompted_output_owns_wire_format_only_when_profile_generates_it(
     sent = []
     _capture(monkeypatch, protocol, sent)
     binding = create_model_binding(api=protocol, model="gpt-4o", api_key="mock-only", max_retries=0,
-                           settings={"extra_body": {wire_field: raw, "vendor_flag": False}})
-    monkeypatch.setattr(type(binding), "_sdk_profile", lambda self: {
-        "supports_json_object_output": supports_json_object,
-    })
+                           settings={"extra_body": {wire_field: raw, "vendor_flag": False}},
+                           profile={"supports_json_object_output": supports_json_object})
     parameters = ModelRequestParameters(
         output_mode="prompted",
         output_object=OutputObjectDefinition(name="answer", json_schema={"type": "object", "properties": {}}),
