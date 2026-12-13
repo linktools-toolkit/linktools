@@ -130,7 +130,7 @@ async def test_summary_tail_preserves_retry_dependency_occurrences() -> None:
     retry = ModelRequest(parts=[retry_part])
     source = [old_call, old_return, ModelRequest(parts=[UserPromptPart('task')]), call, retry]
     original = encode_model_messages(source)
-    compact = RuntimeSummarizingCompaction(model=model, max_messages=1, keep_messages=1)
+    compact = RuntimeSummarizingCompaction(model=model, keep_messages=1)
     result = await compact.compact(source, ctx)
     assert result[-2] is call and result[-1] is retry
     assert old_call not in result and old_return not in result
@@ -151,7 +151,6 @@ async def test_summary_options_keep_the_complete_history_for_sdk_processing(
     monkeypatch: pytest.MonkeyPatch, options: dict[str, object],
 ) -> None:
     from pydantic_ai.models.test import TestModel
-    from pydantic_ai_harness.compaction import SummarizingCompaction
 
     source = _history()
     original = encode_model_messages(source)
@@ -164,8 +163,8 @@ async def test_summary_options_keep_the_complete_history_for_sdk_processing(
             assert getattr(self, name) == value
         return messages
 
-    monkeypatch.setattr(SummarizingCompaction, 'compact', inspect)
-    adapter = RuntimeSummarizingCompaction(model=model, max_messages=1, keep_messages=2, **options)
+    monkeypatch.setattr(RuntimeSummarizingCompaction, '_project_summary', inspect)
+    adapter = RuntimeSummarizingCompaction(model=model, keep_messages=2, **options)
     assert await adapter.compact(source, ctx) is source
     assert encode_model_messages(source) == original
 
@@ -224,7 +223,6 @@ async def test_unverifiable_compaction_does_not_publish_or_mutate_context(
     monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
     from pydantic_ai.models.test import TestModel
-    from pydantic_ai_harness.compaction import SummarizingCompaction
 
     model = TestModel()
     source = [ModelRequest(parts=[SummaryPromptPart('previous-summary'), UserPromptPart('task')]),
@@ -245,8 +243,8 @@ async def test_unverifiable_compaction_does_not_publish_or_mutate_context(
             parts.append(source[0].parts[0])
         return [ModelRequest(parts=parts), tail]
 
-    monkeypatch.setattr(SummarizingCompaction, 'compact', unsupported)
-    adapter = RuntimeSummarizingCompaction(model=model, max_messages=1, keep_messages=1)
+    monkeypatch.setattr(RuntimeSummarizingCompaction, '_project_summary', unsupported)
+    adapter = RuntimeSummarizingCompaction(model=model, keep_messages=1)
     ctx = RunContext(deps=None, model=model, usage=RunUsage(), messages=list(source))
     with pytest.raises(AIError):
         await adapter.compact(source, ctx)
@@ -259,7 +257,6 @@ async def test_native_summary_preserves_request_role_without_claiming_provider_o
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pydantic_ai.models.test import TestModel
-    from pydantic_ai_harness.compaction import SummarizingCompaction
 
     source = [ModelRequest(parts=[UserPromptPart('original task')]),
               ModelResponse(parts=[TextPart('old answer')]),
@@ -270,9 +267,9 @@ async def test_native_summary_preserves_request_role_without_claiming_provider_o
     async def compact(self, messages, ctx):
         return [ModelRequest(parts=[summary]), source[-1]]
 
-    monkeypatch.setattr(SummarizingCompaction, 'compact', compact)
+    monkeypatch.setattr(RuntimeSummarizingCompaction, '_project_summary', compact)
     model = TestModel()
-    adapter = RuntimeSummarizingCompaction(model=model, max_messages=1, keep_messages=1)
+    adapter = RuntimeSummarizingCompaction(model=model, keep_messages=1)
     ctx = RunContext(deps=None, model=model, usage=RunUsage())
     result = await adapter.compact(source, ctx)
     assert result[0].parts == [summary] and result[0].parts[0] is summary

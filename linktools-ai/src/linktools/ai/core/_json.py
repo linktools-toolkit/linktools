@@ -7,7 +7,7 @@ import math
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime
 from enum import Enum
-from typing import TypeAlias, cast
+from typing import TypeAlias
 
 JsonValue: TypeAlias = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 
@@ -66,6 +66,8 @@ class ImmutableJsonMapping(Mapping[str, JsonValue]):
 
     __slots__ = ("_payload",)
 
+    _payload: bytes | dict[str, JsonValue]
+
     def __init__(
         self,
         value: Mapping[str, JsonValue],
@@ -90,13 +92,10 @@ class ImmutableJsonMapping(Mapping[str, JsonValue]):
 
     def _decode(self) -> "dict[str, JsonValue]":
         if isinstance(self._payload, bytes):
-            value = json.loads(self._payload.decode("utf-8"))
-            if not isinstance(value, dict):
-                raise ValueError(
-                    "immutable JSON mapping payload must be an object"
-                )  # noqa: TRY004
-            self._payload = cast("dict[str, JsonValue]", value)
-        return cast("dict[str, JsonValue]", self._payload)
+            value: dict[str, JsonValue] = json.loads(self._payload.decode("utf-8"))
+            self._payload = value
+            return value
+        return self._payload
 
 
 def _normalize_mapping(

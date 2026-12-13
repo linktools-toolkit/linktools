@@ -45,19 +45,25 @@ class _ProviderModelBinding:
     retry_max_delay: "int | float" = DEFAULTS["model_transport"]["retry_max_delay"]
     retry_backoff_factor: "int | float" = DEFAULTS["model_transport"]["retry_backoff_factor"]
 
-    context_window: int | None = None
     model_settings: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
+    profile: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
     input_types: InitVar[Sequence[str]] = ()
     _input_mime_types: tuple[str, ...] = field(init=False)
 
     def __post_init__(self, input_types: Sequence[str]) -> None:
-        _validate_positive_integer("context_window", self.context_window)
         if not isinstance(self.model_settings, Mapping):
-            raise TypeError("model_settings must be a JSON mapping")
+            raise TypeError("settings must be a JSON mapping")
+        if not isinstance(self.profile, Mapping):
+            raise TypeError("profile must be a JSON mapping")
+        profile = ImmutableJsonMapping(self.profile)
+        _validate_positive_integer("profile.context_window", profile.get("context_window"))
+        object.__setattr__(self, "profile", profile)
         settings = ImmutableJsonMapping(self.model_settings)
+        if "context_window" in settings:
+            raise ValueError("Use profile.context_window instead of settings.context_window")
         object.__setattr__(self, "model_settings", settings)
         _validate_sdk_retry_settings(settings)
-        _validate_positive_number("model_settings.request_timeout", settings.get("request_timeout"))
+        _validate_positive_number("settings.request_timeout", settings.get("request_timeout"))
         model = self.model.strip().removeprefix(f"{self.provider}:")
         if not model:
             raise ValueError("model binding is incomplete")
@@ -66,12 +72,12 @@ class _ProviderModelBinding:
         object.__setattr__(self, "base_url", _normalize_base_url(self.base_url))
         if self.api_key is not None and not self.api_key.strip():
             object.__setattr__(self, "api_key", None)
-        _validate_positive_number("model_settings.timeout", settings.get("timeout"))
+        _validate_positive_number("settings.timeout", settings.get("timeout"))
         _validate_non_negative_integer("max_retries", self.max_retries)
         _validate_non_negative_number("retry_delay", self.retry_delay)
         _validate_finite_number_at_least("retry_max_delay", self.retry_max_delay, 0)
         _validate_finite_number_at_least("retry_backoff_factor", self.retry_backoff_factor, 1)
-        _validate_positive_integer("model_settings.max_tokens", settings.get("max_tokens"))
+        _validate_positive_integer("settings.max_tokens", settings.get("max_tokens"))
 
     @property
     def provider(self) -> str:
@@ -93,8 +99,8 @@ class _ProviderModelBinding:
         result["input_mime_types"] = list(self._input_mime_types)
         if self.api != "openai":
             result["api"] = self.api
-        if self.context_window is not None:
-            result["context_window"] = self.context_window
+        if self.profile:
+            result["profile"] = dict(self.profile)
         return result
 
     def materialize(self) -> Model:
@@ -125,9 +131,6 @@ class _ProviderModelBinding:
             input_binding=self,
         )
 
-
-    def _sdk_profile(self) -> dict[str, object] | None:
-        return {"context_window": self.context_window} if self.context_window is not None else None
 
     def _build_model(self, settings: ModelSettings) -> Model:
         raise NotImplementedError
@@ -190,7 +193,7 @@ def _validate_sdk_retry_settings(settings: Mapping[str, object] | None) -> None:
         if type(value) is not int or value != 0:
             raise AIError(
                 ErrorCode.MODEL_CONFIG_INVALID,
-                "model_settings.max_retries must be 0 or omitted; "
+                "SDK max_retries must be 0 or omitted; "
                 "configure transport retries with create_model_binding(max_retries=...)",
                 retryable=False, safe_details={"field": "max_retries", "owner": "model_binding"},
             )
@@ -208,7 +211,7 @@ def _validate_positive_number(name: str, value: "int | float | None") -> None:
         raise ValueError(f"{name} must be a finite positive number")
 
 
-def _validate_positive_integer(name: str, value: "int | None") -> None:
+def _validate_positive_integer(name: str, value: object) -> None:
     if value is None:
         return
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:

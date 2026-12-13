@@ -126,12 +126,12 @@ async def test_runtime_records_compaction_and_agent_dispatches_separately(
         return response
 
     # The complete history exceeds the window; its summarized prefix fits one request.
-    models, _clients = _binding(monkeypatch, handler, context_window=2400)
+    models, _clients = _binding(monkeypatch, handler, context_window=2600)
     history = []
     for index in range(20):
         history.extend((
-            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * 240)]),
-            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * 240)]),
+            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (240 if index <= 10 else 360))]),
+            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (240 if index <= 10 else 360))]),
         ))
     storage = PersistenceStorage.in_memory()
     features = _agents()

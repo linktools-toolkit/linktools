@@ -88,4 +88,4 @@ class _AnthropicModelBinding(_ProviderModelBinding):
     def _build_model(self, settings: ModelSettings) -> Model:
         provider = _CapturedAnthropicProvider(base_url=self.base_url, api_key=self.api_key)
         return _OutputOnlyAnthropicModel(self.model, provider=provider, settings=settings or None,
-                                        profile=self._sdk_profile())
+                                        profile=dict(self.profile) or None)

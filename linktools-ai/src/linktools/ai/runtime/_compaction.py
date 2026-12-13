@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from linktools.core import environ
+from pydantic_ai import capabilities as sdk_capabilities
 from pydantic_ai.capabilities import AbstractCapability, WrapModelRequestHandler
 from pydantic_ai.exceptions import RunCancelled
 from pydantic_ai.messages import (
@@ -51,6 +52,7 @@ from ._output_limit import unconsumed_correction_start
 from ..model import model_input_content, project_model_response_attempts
 from ..model.messages import SummaryPromptPart, binary_content_usage, project_transient_binary_content
 
+_HAS_COMPACTION_HOOK = not hasattr(SummarizingCompaction, "compact")
 _KEEP_COMPLETED_PAIRS = 3
 _SUMMARY_TAIL_MESSAGES = 20
 _UNIFIED_READ_POLICY = "workspace_file_read_v1"
@@ -170,8 +172,8 @@ class RuntimeSummarizingCompaction(SummarizingCompaction):
             summary_input = messages[:start + 1]
             suffix = messages[start + 1:]
             retained = 1
-        adapter = replace(self, keep_messages=retained, preserve_first_user_message=False)
-        result = [*await SummarizingCompaction.compact(adapter, summary_input, ctx), *suffix]
+        adapter = replace(self, keep_messages=retained)
+        result = [*await adapter._project_summary(summary_input, ctx), *suffix]
         if result == messages:
             return messages
         original = {id(part) for message in messages for part in message.parts}
@@ -226,6 +228,34 @@ class RuntimeSummarizingCompaction(SummarizingCompaction):
             )
             identified.insert(summary_index + 1, replace(request, parts=parts))
         return identified
+
+    async def _project_summary(
+        self, messages: list[ModelMessage], ctx: PydanticRunContext[Any],
+    ) -> list[ModelMessage]:
+        if not _HAS_COMPACTION_HOOK:
+            legacy = replace(self, max_messages=1, preserve_first_user_message=False)
+            return await SummarizingCompaction.compact(legacy, messages, ctx)
+        request = _compaction_request(messages, ctx.model, ctx.model_settings, ModelRequestParameters())
+        result = await super().compact_history(ctx, request)
+        if result is None:
+            return messages
+        # The public hook leaves successful summary tokens for the caller to count.
+        ctx.usage.incr(result.usage)
+        return result.messages
+
+
+def _compaction_request(
+    messages: list[ModelMessage], model: Model, settings: ModelSettings | None,
+    parameters: ModelRequestParameters,
+) -> sdk_capabilities.CompactionRequest:
+    return sdk_capabilities.CompactionRequest(
+        # Match the explicit projection's existing error propagation.
+        reason="manual",
+        messages=messages,
+        conversation_request=sdk_capabilities.CompactionModelRequest(
+            model=model, settings=settings, parameters=parameters,
+        ),
+    )
 
 
 class _ObservedCompactionModel(WrapperModel):
@@ -517,31 +547,27 @@ class CompactionCapability(AbstractCapability[None]):
                     record_http_bodies=(self._allow_http_bodies
                                         and record_http_bodies_enabled(ctx.capabilities.values())),
                 )
-            tiered = TieredCompaction(
-                tiers=(
-                    self._deduplicate,
-                    ClearToolResults(
-                        max_tokens=1,
-                        keep_pairs=_KEEP_COMPLETED_PAIRS,
-                        exclude_tools=self._keep_result_tools | frozenset(
-                            name for name, policy in self._context_dedupe_by_tool.items()
-                            if policy == _UNIFIED_READ_POLICY
-                        ),
-                    ),
-                    RuntimeSummarizingCompaction(
-                        model=summary_model,
-                        max_messages=1,
-                        keep_messages=_SUMMARY_TAIL_MESSAGES,
-                    ),
+            clear = ClearToolResults(
+                keep_pairs=_KEEP_COMPLETED_PAIRS,
+                exclude_tools=self._keep_result_tools | frozenset(
+                    name for name, policy in self._context_dedupe_by_tool.items()
+                    if policy == _UNIFIED_READ_POLICY
                 ),
-                target_tokens=target_tokens,
-                skip_on=(),
+                **({} if _HAS_COMPACTION_HOOK else {"max_tokens": 1}),
+            )
+            summarize = RuntimeSummarizingCompaction(
+                model=summary_model, keep_messages=_SUMMARY_TAIL_MESSAGES,
             )
             try:
-                projected_context = await tiered.before_model_request(
-                    projected_run_context,
-                    projected_context,
-                )
+                if _HAS_COMPACTION_HOOK:
+                    projected_context = await self._project_compaction(
+                        projected_run_context, projected_context, target_tokens, clear, summarize,
+                    )
+                else:
+                    tiered = TieredCompaction(
+                        tiers=(self._deduplicate, clear, summarize), target_tokens=target_tokens, skip_on=(),
+                    )
+                    projected_context = await tiered.before_model_request(projected_run_context, projected_context)
             except Exception as error:
                 # The Harness summary Agent shares parent usage and must see
                 # native fallback errors before terminal diagnostics replace them.
@@ -560,6 +586,45 @@ class CompactionCapability(AbstractCapability[None]):
                 None if projected == source else projected,
             )
         return await handler(projected_context)
+
+    async def _project_compaction(
+        self, ctx: PydanticRunContext[Any], context: ModelRequestContext, target: int,
+        clear: ClearToolResults, summarize: RuntimeSummarizingCompaction,
+    ) -> ModelRequestContext:
+        messages = list(context.messages)
+        parameters = context.model_request_parameters
+        baseline = estimate_context_tokens(messages, model_request_parameters=parameters)
+        if baseline <= target:
+            return context
+        original = estimate_token_count(messages)
+
+        def above_target(projected: list[ModelMessage]) -> bool:
+            current = estimate_token_count(projected)
+            return max(baseline - (original - current), current) > target
+
+        ctx = replace(ctx, model=context.model, model_settings=context.model_settings)
+        messages = await self._deduplicate.compact(messages, ctx)
+        if above_target(messages):
+            request = _compaction_request(messages, context.model, context.model_settings, parameters)
+            if result := await clear.compact_history(ctx, request):
+                # ClearToolResults can add a compaction anchor and regroup the
+                # standing prompt. Apply only its tool-return replacements.
+                returns = iter(
+                    part for message in result.messages if isinstance(message, ModelRequest)
+                    for part in message.parts if isinstance(part, ToolReturnPart)
+                )
+                updated = []
+                for message in messages:
+                    if isinstance(message, ModelRequest):
+                        parts = [next(returns) if isinstance(part, ToolReturnPart) else part
+                                 for part in message.parts]
+                        if any(a is not b for a, b in zip(parts, message.parts)):
+                            message = replace(message, parts=parts)
+                    updated.append(message)
+                messages = updated
+        if above_target(messages):
+            messages = await summarize.compact(messages, ctx)
+        return replace(context, messages=messages)
 
     def _request_target(self, request: ModelRequestContext) -> int | None:
         target = self._target_tokens

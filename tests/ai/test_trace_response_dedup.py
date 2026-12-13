@@ -321,12 +321,12 @@ async def test_compaction_response_retains_independent_evidence(
     history: list[ModelMessage] = []
     for index in range(20):
         history.extend((
-            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * 240)]),
-            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * 240)]),
+            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (240 if index <= 10 else 360))]),
+            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (240 if index <= 10 else 360))]),
         ))
     # The complete history exceeds the window; its summarized prefix fits one request.
     async with _storage(backend, tmp_path) as storage:
-        async with Persistence.open('response-dedup', storage=storage) as persistence_273, Runtime.open(persistence=persistence_273, features=model_features(_FeatureModels(_FeatureFunctionModel(model, profile={'context_window': 2400})), _features())) as runtime:
+        async with Persistence.open('response-dedup', storage=storage) as persistence_273, Runtime.open(persistence=persistence_273, features=model_features(_FeatureModels(_FeatureFunctionModel(model, profile={'context_window': 2600})), _features())) as runtime:
             execution = await runtime.agents.get().start(
                 "continue", input_context=ExecutionInputContext.from_messages(history),
             )

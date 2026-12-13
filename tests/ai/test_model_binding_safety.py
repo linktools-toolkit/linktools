@@ -30,9 +30,9 @@ def test_model_binding_contract_excludes_secret_material() -> None:
 
 @pytest.mark.parametrize("setting", ["timeout", "request_timeout", "first_event_timeout"])
 def test_request_deadlines_do_not_change_durable_model_semantics(setting: str) -> None:
-    first = create_model_binding(api="openai", model="gpt-test", model_settings={setting: 1.0, "temperature": 0.2})
-    later = create_model_binding(api="openai", model="gpt-test", model_settings={setting: 9.0, "temperature": 0.2})
-    semantic = create_model_binding(api="openai", model="gpt-test", model_settings={setting: 1.0, "temperature": 0.5})
+    first = create_model_binding(api="openai", model="gpt-test", settings={setting: 1.0, "temperature": 0.2})
+    later = create_model_binding(api="openai", model="gpt-test", settings={setting: 9.0, "temperature": 0.2})
+    semantic = create_model_binding(api="openai", model="gpt-test", settings={setting: 1.0, "temperature": 0.5})
     assert first.contract == later.contract
     assert first.contract != semantic.contract
     assert setting not in first.contract["settings"]
@@ -50,7 +50,7 @@ def test_static_connection_values_are_normalized() -> None:
 def test_static_connection_and_request_settings_are_validated(field, value) -> None:
     with pytest.raises(ValueError):
         create_model_binding(api="openai", model="gpt-test",
-                     **({"model_settings": {field: value}} if field in {"max_tokens", "timeout"} else {field: value}))
+                     **({"settings": {field: value}} if field in {"max_tokens", "timeout"} else {field: value}))
 
 
 def test_model_route_capture_keeps_shared_binding_when_source_map_changes() -> None:

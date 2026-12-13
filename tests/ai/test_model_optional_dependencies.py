@@ -74,7 +74,7 @@ async def test_installed_adapter_projects_native_transport_errors(
         model='fixture',
         api_key='fixture-secret',
         max_retries=0,
-        model_settings={'max_tokens': 128},
+        settings={'max_tokens': 128},
     )
     async with models.materialize() as model:
         with pytest.raises(ModelAPIError) as caught:

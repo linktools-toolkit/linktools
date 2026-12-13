@@ -183,12 +183,16 @@ class _ModelOptions:
 
         if not self.model:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, "model is required")
+        limits = dict(self.limits)
+        context_window = limits.pop("context_window", None)
+        settings = {name: limits.pop(name) for name in ("max_tokens", "timeout") if name in limits}
         try:
             return create_model_binding(
                 api=self.api, model=self.model, input_types=self.input_types,
                 base_url=self.base_url, api_key=self.api_key,
-                model_settings={name: value for name, value in self.limits.items() if name in {"max_tokens", "timeout"}},
-                **{name: value for name, value in self.limits.items() if name not in {"max_tokens", "timeout"}},
+                profile={"context_window": context_window} if context_window is not None else None,
+                settings=settings,
+                **limits,
             )
         except (TypeError, ValueError) as error:
             raise AIError(ErrorCode.MODEL_CONFIG_INVALID, "Invalid local model configuration",
