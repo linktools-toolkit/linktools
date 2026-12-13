@@ -45,22 +45,22 @@ class _ProviderModelBinding:
     retry_max_delay: "int | float" = DEFAULTS["model_transport"]["retry_max_delay"]
     retry_backoff_factor: "int | float" = DEFAULTS["model_transport"]["retry_backoff_factor"]
 
-    context_window: int | None = None
     model_settings: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
     profile: Mapping[str, JsonValue] = field(default_factory=dict, repr=False)
     input_types: InitVar[Sequence[str]] = ()
     _input_mime_types: tuple[str, ...] = field(init=False)
 
     def __post_init__(self, input_types: Sequence[str]) -> None:
-        _validate_positive_integer("context_window", self.context_window)
         if not isinstance(self.model_settings, Mapping):
             raise TypeError("model_settings must be a JSON mapping")
         if not isinstance(self.profile, Mapping):
             raise TypeError("profile must be a JSON mapping")
-        if "context_window" in self.profile:
-            raise ValueError("Use context_window= instead of profile.context_window")
-        object.__setattr__(self, "profile", ImmutableJsonMapping(self.profile))
+        profile = ImmutableJsonMapping(self.profile)
+        _validate_positive_integer("profile.context_window", profile.get("context_window"))
+        object.__setattr__(self, "profile", profile)
         settings = ImmutableJsonMapping(self.model_settings)
+        if "context_window" in settings:
+            raise ValueError("Use profile.context_window instead of model_settings.context_window")
         object.__setattr__(self, "model_settings", settings)
         _validate_sdk_retry_settings(settings)
         _validate_positive_number("model_settings.request_timeout", settings.get("request_timeout"))
@@ -99,8 +99,6 @@ class _ProviderModelBinding:
         result["input_mime_types"] = list(self._input_mime_types)
         if self.api != "openai":
             result["api"] = self.api
-        if self.context_window is not None:
-            result["context_window"] = self.context_window
         if self.profile:
             result["profile"] = dict(self.profile)
         return result
@@ -133,12 +131,6 @@ class _ProviderModelBinding:
             input_binding=self,
         )
 
-
-    def _sdk_profile(self) -> dict[str, object] | None:
-        profile: dict[str, object] = dict(self.profile)
-        if self.context_window is not None:
-            profile["context_window"] = self.context_window
-        return profile or None
 
     def _build_model(self, settings: ModelSettings) -> Model:
         raise NotImplementedError
@@ -219,7 +211,7 @@ def _validate_positive_number(name: str, value: "int | float | None") -> None:
         raise ValueError(f"{name} must be a finite positive number")
 
 
-def _validate_positive_integer(name: str, value: "int | None") -> None:
+def _validate_positive_integer(name: str, value: object) -> None:
     if value is None:
         return
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:

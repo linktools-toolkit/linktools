@@ -182,7 +182,7 @@ class _OpenAIModelBinding(_ProviderModelBinding):
         provider = _CapturedOpenAIProvider(base_url=self.base_url, api_key=self.api_key)
         model_type = _OutputOnlyOpenAIChatModel if self.api == "openai" else _OutputOnlyOpenAIResponsesModel
         return model_type(self.model, provider=provider, settings=settings or None,
-                          profile=self._sdk_profile())
+                          profile=dict(self.profile) or None)
 
 
 class _OpenAIResponsesModelBinding(_OpenAIModelBinding):

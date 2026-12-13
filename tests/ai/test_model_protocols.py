@@ -409,9 +409,9 @@ def test_generic_factory_forwards_all_options(monkeypatch, kind, api, model_name
         return sentinel
     monkeypatch.setattr(module, name, construct)
     options = dict(model=model_name, input_types=("image",), model_settings={"extra_body": {"custom": True}, "timeout": 9, "max_tokens": 99},
-                   profile={"mimics_assistant_message_formatting": False},
+                   profile={"mimics_assistant_message_formatting": False, "context_window": 131072},
                    base_url="https://model.invalid/v1", api_key="fixture-secret",
-                   max_retries=3, retry_delay=0.2, retry_max_delay=120, retry_backoff_factor=4, context_window=131072)
+                   max_retries=3, retry_delay=0.2, retry_max_delay=120, retry_backoff_factor=4)
     assert create_model_binding(api=api, **options) is sentinel
     assert received == options
 
@@ -431,17 +431,17 @@ def test_generic_factory_rejects_invalid_api_without_echoing_values(api):
 @pytest.mark.parametrize("kind,api,name", PROTOCOLS)
 async def test_factory_overrides_profile_without_replacing_sdk_defaults(monkeypatch, kind, api, name):
     default, _ = model_binding(monkeypatch, kind, name, lambda _: pytest.fail("unexpected request"))
-    profile = {"mimics_assistant_message_formatting": False, "supports_json_schema_output": False}
+    profile = {"mimics_assistant_message_formatting": False, "supports_json_schema_output": False, "context_window": 65536}
     binding, _ = model_binding(
         monkeypatch, kind, name, lambda _: pytest.fail("unexpected request"),
-        profile=profile, context_window=65536,
+        profile=profile,
     )
     profile["mimics_assistant_message_formatting"] = True
     contract = json.loads(json.dumps(binding.contract))
     assert contract["profile"] == {
-        "mimics_assistant_message_formatting": False, "supports_json_schema_output": False,
+        "mimics_assistant_message_formatting": False, "supports_json_schema_output": False, "context_window": 65536,
     }
-    assert contract["context_window"] == 65536
+    assert "context_window" not in contract
     assert "profile" not in default.contract and "profile" not in contract["settings"]
     binding.contract["profile"]["mimics_assistant_message_formatting"] = True
     async with default.materialize() as original, binding.materialize() as custom:
@@ -451,9 +451,12 @@ async def test_factory_overrides_profile_without_replacing_sdk_defaults(monkeypa
         assert custom.profile["supports_tools"] == original.profile["supports_tools"]
 
 
-def test_profile_does_not_redeclare_context_window_or_accept_non_json_objects():
-    with pytest.raises(ValueError, match="profile.context_window"):
-        create_model_binding(api="anthropic", model="fixture", profile={"context_window": 65536})
+def test_context_window_is_not_a_request_setting():
+    with pytest.raises(ValueError, match=r"Use profile\.context_window"):
+        create_model_binding(api="anthropic", model="fixture", model_settings={"context_window": 65536})
+
+
+def test_profile_rejects_non_json_objects():
     with pytest.raises(TypeError, match="JSON"):
         create_model_binding(api="anthropic", model="fixture", profile={"override": object()})
 
@@ -488,7 +491,7 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
 
     binding, _ = model_binding(
         monkeypatch, "anthropic", "claude-opus-4-5", handler,
-        profile=profile,
+        profile={"context_window": 65536, **(profile or {})},
     )
     messages = [ModelRequest(parts=[UserPromptPart("check")])]
     params = ModelRequestParameters(function_tools=[
@@ -512,4 +515,4 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
         (role, block_type),
     ]
     assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
-    assert "profile" not in sent[-1]
+    assert all("profile" not in body and "context_window" not in body for body in sent)

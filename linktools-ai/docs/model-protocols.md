@@ -55,17 +55,17 @@ Keep connection/capacity options separate from request settings. For example:
 ```python
 features.model("default", lambda: create_model_binding(
     api="openai", model="gateway-model",
-    context_window=131072, model_settings={"max_tokens": 8192, "timeout": 45},
+    profile={"context_window": 131072},
+    model_settings={"max_tokens": 8192, "timeout": 45},
     max_retries=3, retry_delay=5, retry_max_delay=120,
     retry_backoff_factor=4,
 ))
 ```
 
-`context_window` is the total context capacity in tokens, not the maximum output
-length or a provider capacity upgrade. A non-null explicit value overrides the
-SDK's inferred context window and is recorded in `contract["context_window"]`.
-`None` leaves the SDK default unchanged. Explicit values must be positive integers,
-not booleans. Use this dedicated argument rather than `profile.context_window`.
+`profile["context_window"]` is the total context capacity in tokens, not the maximum
+output length or a provider capacity upgrade. A positive integer overrides the
+SDK's inferred context window and is recorded in `contract["profile"]`. Omit the
+key for SDK inference; explicit `None` declares the capacity unknown.
 
 `model_settings["max_tokens"]` reserves output tokens. Compaction uses a known context window minus
 the effective output reserve and current instruction/tool/output-schema overhead.
@@ -78,8 +78,8 @@ replace the provider's actual input limit.
 The same seven numeric names are accepted in workspace `.linktools/config.yaml`:
 `context_window`, `max_tokens`, `timeout`, `max_retries`, `retry_delay`,
 `retry_max_delay`, `retry_backoff_factor`. The CLI adapter places `max_tokens` and
-`timeout` in `model_settings` when constructing the binding; they are not duplicate
-factory arguments. Configuration names use snake_case;
+`timeout` in `model_settings` and `context_window` in `profile` when constructing
+the binding. Configuration names use snake_case;
 all three local commands use corresponding kebab-case flags such as
 `--context-window` and `--retry-max-delay`. Existing LinkTools configuration uses
 `MODEL_CONTEXT_WINDOW`, `MODEL_MAX_TOKENS`, `MODEL_TIMEOUT`, `MODEL_MAX_RETRIES`,
@@ -461,9 +461,9 @@ Migrate the removed pre-release APIs directly; no compatibility aliases remain:
   `create_model_binding(..., max_retries=0)` instead. Leaving the factory default `2` now
   permits up to three attempts on a retryable failure; SDK zero no longer selects
   a separate retry owner.
-- Move a declared `profile.context_window` to the dedicated `context_window=`
-  argument. Keep JSON-valued SDK profile switches in `profile=`, not in
-  `model_settings` or `extra_body`.
+- Move factory `context_window=` or a misplaced `model_settings["context_window"]`
+  into `profile={"context_window": ...}`. Keep SDK profile switches in `profile=`,
+  not in `model_settings` or `extra_body`.
 - Replace native wire options with `model_settings={"extra_body": {...}}`, using endpoint field names,
   not SDK profile keys such as `supports_thinking`. For ordinary thinking use
   Agent/run `thinking=` instead. SDK capability inference remains automatic;

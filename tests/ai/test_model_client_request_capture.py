@@ -72,7 +72,7 @@ def _binding(
     registry = create_model_binding(api='openai',
         model="gpt-4o", base_url="https://capture.invalid/v1",
         api_key="connection-secret-never-captured", max_retries=retries,
-        retry_delay=0, context_window=context_window,
+        retry_delay=0, profile={"context_window": context_window} if context_window is not None else None,
     )
     return registry, clients
 

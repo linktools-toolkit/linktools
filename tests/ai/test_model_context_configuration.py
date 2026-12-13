@@ -25,13 +25,14 @@ def test_context_window_is_one_explicit_contract_field(protocol, explicit):
         api=protocol,
         model='synthetic',
         api_key='synthetic',
-        context_window=explicit,
+        profile={"context_window": explicit},
         model_settings={'max_tokens': 8192},
     )
     model = binding.materialize()
     assert model.context_window == explicit
     assert model.settings["max_tokens"] == 8192
-    assert binding.contract["context_window"] == explicit
+    assert binding.contract["profile"] == {"context_window": explicit}
+    assert "context_window" not in binding.contract and "context_window" not in model.settings
     request = ModelRequestContext(model=model, messages=[], model_settings=None,
                                   model_request_parameters=ModelRequestParameters())
     assert CompactionCapability(None, limits=PromptLimits())._request_target(request) == explicit - 8192
@@ -40,17 +41,25 @@ def test_context_window_is_one_explicit_contract_field(protocol, explicit):
 @pytest.mark.parametrize("value", (True, False, 0, -1, 1.5, "131072"))
 def test_explicit_context_window_rejects_non_positive_integer_tokens(value):
     with pytest.raises(ValueError, match="context_window"):
-        create_model_binding(api="openai", model="synthetic", context_window=value)
+        create_model_binding(api="openai", model="synthetic", profile={"context_window": value})
 
 
 def test_context_window_defaults_and_fallback_use_native_profile_resolution():
     default = create_model_binding(api="openai", model="synthetic", api_key="synthetic")
-    assert "context_window" not in default.contract
+    assert "profile" not in default.contract
     assert default.materialize().context_window is None
-    candidates = [create_model_binding(api="openai", model="synthetic", api_key="synthetic", context_window=size)
+    candidates = [create_model_binding(api="openai", model="synthetic", api_key="synthetic", profile={"context_window": size})
                   for size in (131072, 32768)]
     assert FallbackBinding(*candidates, default).materialize().context_window == 32768
     assert FallbackBinding(default).materialize().context_window is None
+
+
+def test_explicit_unknown_profile_window_overrides_sdk_inference():
+    options = {"api": "openai", "model": "gpt-4o", "api_key": "synthetic"}
+    assert create_model_binding(**options).materialize().context_window > 0
+    binding = create_model_binding(**options, profile={"context_window": None})
+    assert binding.materialize().context_window is None
+    assert binding.contract["profile"] == {"context_window": None}
 
 
 @pytest.mark.parametrize(("command", "arguments"), ((run_command, ["hello"]), (acp_command, []), (web_command, [])))
@@ -65,7 +74,7 @@ def test_cli_numeric_options_override_config_environment_and_workspace(monkeypat
     monkeypatch.setenv("LINKTOOLS_MODEL_CONTEXT_WINDOW", "65536")
     args = command.create_parser().parse_args(arguments + ["--model", "synthetic", "--api-key", "synthetic"])
     binding = _ModelOptions.load(workspace, args).create_model_binding()
-    assert binding.contract["context_window"] == 65536
+    assert binding.contract["profile"]["context_window"] == 65536
     assert binding.model_settings["max_tokens"] == 8192 and binding.model_settings["timeout"] == 45
     assert binding.max_retries == 3 and binding.retry_delay == 5
     assert binding.retry_max_delay == 120 and binding.retry_backoff_factor == 4
@@ -73,7 +82,7 @@ def test_cli_numeric_options_override_config_environment_and_workspace(monkeypat
     for name, value in values.items():
         options.extend(("--" + name.replace("_", "-"), str(value)))
     args = command.create_parser().parse_args(arguments + ["--model", "synthetic", "--api-key", "synthetic", *options])
-    assert _ModelOptions.load(workspace, args).create_model_binding().contract["context_window"] == 131072
+    assert _ModelOptions.load(workspace, args).create_model_binding().contract["profile"]["context_window"] == 131072
 
 
 @pytest.mark.parametrize(("name", "value"), (("context_window", True), ("max_tokens", 0), ("timeout", -1),
@@ -92,7 +101,7 @@ def test_missing_generic_configuration_keeps_library_defaults(monkeypatch, tmp_p
     for option in ("context_window", "max_tokens", "timeout", "max_retries", "retry_delay", "retry_max_delay", "retry_backoff_factor"):
         monkeypatch.delenv("LINKTOOLS_MODEL_" + option.upper(), raising=False)
     binding = _ModelOptions.load(Workspace(tmp_path, {"model": "synthetic"}), Namespace(api_key="synthetic")).create_model_binding()
-    assert "context_window" not in binding.contract
+    assert "profile" not in binding.contract
     assert "max_tokens" not in binding.model_settings and "timeout" not in binding.model_settings
     assert (binding.max_retries, binding.retry_delay, binding.retry_max_delay, binding.retry_backoff_factor) == (2, 1, 60, 2)
 
@@ -122,9 +131,9 @@ def test_persisted_model_limit_is_read_before_workspace_without_copying_it(monke
     monkeypatch.delenv("LINKTOOLS_MODEL_CONTEXT_WINDOW", raising=False)
     workspace = Workspace(tmp_path, {"model": "synthetic", "context_window": 32768})
     binding = _ModelOptions.load(workspace, Namespace(api_key="synthetic")).create_model_binding()
-    assert binding.contract["context_window"] == 65536
+    assert binding.contract["profile"]["context_window"] == 65536
     monkeypatch.setenv("LINKTOOLS_MODEL_CONTEXT_WINDOW", "131072")
-    assert _ModelOptions.load(workspace, Namespace(api_key="synthetic")).create_model_binding().contract["context_window"] == 131072
+    assert _ModelOptions.load(workspace, Namespace(api_key="synthetic")).create_model_binding().contract["profile"]["context_window"] == 131072
     assert persistent.get("MODEL_CONTEXT_WINDOW") == (65536, True)
     assert workspace.config["context_window"] == 32768
 
