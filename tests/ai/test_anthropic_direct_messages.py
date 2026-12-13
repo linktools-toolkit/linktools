@@ -434,6 +434,10 @@ async def test_direct_token_count_passes_allowed_request_extensions(monkeypatch)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal_event", [True, False], ids=["complete", "eof-before-message-stop"])
 async def test_unsigned_thinking_replay_requires_a_terminal_provider_event(terminal_event, monkeypatch):
+    from contextlib import nullcontext
+
+    from pydantic_ai.exceptions import ModelAPIError
+
     from pydantic_ai.models import ModelRequestParameters
     from linktools.ai.model import _anthropic
     from .test_anthropic_thinking_replay import _stream
@@ -462,8 +466,9 @@ async def test_unsigned_thinking_replay_requires_a_terminal_provider_event(termi
         ).materialize()
         params = ModelRequestParameters()
         async with model.request_stream([initial], None, params) as stream:
-            async for _ in stream:
-                pass
+            with (nullcontext() if terminal_event else pytest.raises(ModelAPIError, match="ended before message_stop")):
+                async for _ in stream:
+                    pass
             reply = stream.get()
         history = decode_model_messages(encode_model_messages([initial, reply, receipt]))
         if terminal_event:
@@ -520,3 +525,45 @@ async def test_direct_model_preserves_native_finish_reason(streaming, stop_reaso
             reply = await model.request(messages, None, parameters)
     assert reply.finish_reason == expected
     assert reply.provider_details["finish_reason"] == stop_reason
+
+
+@pytest.mark.asyncio
+async def test_direct_agent_does_not_execute_tool_after_incomplete_stream(monkeypatch):
+    from pydantic_ai import Agent
+    from pydantic_ai.exceptions import ModelAPIError
+
+    from linktools.ai.model import _anthropic
+
+    from .test_anthropic_thinking_replay import _stream
+
+    requests, effects = [], []
+
+    def respond(request):
+        requests.append(request)
+        assert len(requests) == 1
+        stream = _stream("fixture", [
+            {"type": "thinking", "thinking": "Read the count.", "signature": ""},
+            {"type": "tool_use", "id": "toolu_read", "name": "lookup", "input": {}},
+        ], "tool_use")
+        unfinished, _, _ = stream.content.rpartition(b"event: message_stop\n")
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=unfinished)
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        agent = Agent(_anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize())
+
+        @agent.tool_plain
+        def lookup() -> str:
+            effects.append("lookup")
+            return "42"
+
+        with pytest.raises(ModelAPIError, match="ended before message_stop") as failure:
+            async with agent.run_stream_events("Check count.") as events:
+                async for _ in events:
+                    pass
+        assert failure.value.in_stream
+    assert effects == []
+    assert len(requests) == 1

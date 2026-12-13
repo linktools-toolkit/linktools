@@ -133,6 +133,8 @@ class _DirectAnthropicStream(StreamedResponse):
                     )
                     self.current_usage = anthropic_usage(event.message.usage.model_dump(exclude_unset=True))
                     self.state = "complete"
+            if self.state != "complete":
+                raise ModelAPIError(self.configured_model, "Anthropic stream ended before message_stop", in_stream=True)
 
 
 class DirectAnthropicModel(Model):
