@@ -25,48 +25,70 @@ from linktools.ai.persistence.runs import AgentRunCheckpoint, StagingAgentRunSto
     "change",
     ("none", "instructions", "parts", "prefix", "projection", "timestamp", "metadata", "request_state"),
 )
-async def test_native_frontier_preserves_prepared_request_without_mutating_prior_snapshot(change: str) -> None:
+async def test_runtime_frontier_preserves_prepared_request_without_mutating_prior_snapshot(change: str) -> None:
     from copy import deepcopy
     from pydantic_ai.models.test import TestModel
     from pydantic_ai.tools import RunContext
     from pydantic_ai.usage import RunUsage
-    from tests.ai._runtime_test_helpers import native_checkpoint
+    from pydantic_ai_harness.step_persistence import InMemoryStepStore
+    from sqlalchemy.ext.asyncio import create_async_engine
 
-    checkpoint = native_checkpoint()
-    first = ModelRequest(parts=[UserPromptPart("work")])
-    response = ModelResponse(parts=[ToolCallPart("work", {}, "call")])
-    pending = ModelRequest(parts=[ToolReturnPart("work", "original", "call")])
-    ctx = RunContext(
-        deps=None, model=TestModel(), usage=RunUsage(),
-        messages=[first, response, pending], run_id="run",
-        conversation_id="conversation", run_step=1,
-        _event_stream_buffer=[], _capability=checkpoint,
-    )
-    await checkpoint.before_run(ctx)
-    await checkpoint.before_model_request(ctx, SimpleNamespace())
-    previous = await checkpoint.store.latest_snapshot(run_id="run", include_interrupted=True)
-    original = deepcopy(ctx.messages)
-    assert previous is not None and previous.messages == original
-    ctx.run_step = 2
-    if change == "instructions":
-        pending.instructions = "new repository instructions"
-    elif change == "parts":
-        pending.parts.append(UserPromptPart("new queued content"))
-    elif change == "prefix":
-        first.parts.append(UserPromptPart("changed history"))
-    elif change == "projection":
-        ctx.messages[0] = ModelRequest(parts=[UserPromptPart("summary")])
-    elif change == "timestamp":
-        pending.timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    elif change == "metadata":
-        pending.metadata = {"new": "fact"}
-    elif change == "request_state":
-        pending.state = "interrupted"
-    await checkpoint.before_model_request(ctx, SimpleNamespace())
-    latest = await checkpoint.store.latest_snapshot(run_id="run", include_interrupted=True)
-    assert latest is not None and latest.messages == ctx.messages
-    assert previous.messages == original
-    assert (latest.messages == original) is (change == "none")
+    from linktools.ai.capability.steps import AtomicStepPersistence
+    from linktools.ai.persistence import SqlStepStore
+    from linktools.ai.runtime._step_store import RuntimeStepStore
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    store = SqlStepStore(engine, namespace="steps", tenant_id="one", tool_effect_store=InMemoryStepStore())
+    try:
+        await store.initialize(local=True)
+        checkpoint = AtomicStepPersistence(
+            store=RuntimeStepStore(store, InMemoryStepStore()), run_id="run", capture_frontier=True,
+        )
+
+        async def publish(ctx):
+            request_context = await checkpoint.prepare_model_request(ctx, SimpleNamespace())
+            await checkpoint.before_model_request(ctx, request_context)
+            assert await checkpoint.publish_model_boundary(checkpoint.get_wrapper_model(ctx.model)) is ctx.model
+
+        first = ModelRequest(parts=[UserPromptPart("work")])
+        response = ModelResponse(parts=[ToolCallPart("work", {}, "call")])
+        pending = ModelRequest(parts=[ToolReturnPart("work", "original", "call")])
+        ctx = RunContext(
+            deps=None, model=TestModel(), usage=RunUsage(),
+            messages=[first, response, pending], run_id="run",
+            conversation_id="conversation", run_step=1,
+            _event_stream_buffer=[], _capability=checkpoint,
+        )
+        await checkpoint.before_run(ctx)
+        await publish(ctx)
+        previous = await checkpoint.store.latest_snapshot(run_id="run", include_interrupted=True)
+        original = deepcopy(ctx.messages)
+        assert previous is not None and previous.messages == original
+        ctx.run_step = 2
+        if change == "instructions":
+            pending.instructions = "new repository instructions"
+        elif change == "parts":
+            pending.parts.append(UserPromptPart("new queued content"))
+        elif change == "prefix":
+            first.parts.append(UserPromptPart("changed history"))
+        elif change == "projection":
+            ctx.messages[0] = ModelRequest(parts=[UserPromptPart("summary")])
+        elif change == "timestamp":
+            pending.timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        elif change == "metadata":
+            pending.metadata = {"new": "fact"}
+        elif change == "request_state":
+            pending.state = "interrupted"
+        await publish(ctx)
+        latest = await checkpoint.store.latest_snapshot(run_id="run", include_interrupted=True)
+        assert latest is not None and latest.messages == ctx.messages
+        if change != "none":
+            assert latest.step_index == 2
+        assert previous.messages == original
+        assert (latest.messages == original) is (change == "none")
+    finally:
+        await store.close()
+        await engine.dispose()
 
 
 _SCRIPT = r"""
