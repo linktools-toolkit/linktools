@@ -80,7 +80,7 @@ async def test_anthropic_max_tokens_uses_receipt_without_replaying_tool(
                         httpx2.AsyncClient(transport=httpx2.MockTransport(handler), **kwargs))
     binding = create_model_binding(
         api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
-        api_key="synthetic", max_retries=0, model_settings={"max_tokens": 32768},
+        api_key="synthetic", max_retries=0, settings={"max_tokens": 32768},
     )
     policy = _RecoverySessionPolicy()
     prompts = {"output_token_limit_exceeded": _CUTOFF_PROMPT} if custom_prompt else None
@@ -153,7 +153,7 @@ async def test_runtime_retries_only_configured_application_reason(monkeypatch, t
                         httpx2.AsyncClient(transport=httpx2.MockTransport(handler), **kwargs))
     binding = create_model_binding(
         api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
-        api_key="synthetic", max_retries=0, model_settings={"max_tokens": 1024},
+        api_key="synthetic", max_retries=0, settings={"max_tokens": 1024},
     )
     prompts = {"application_summary_missing": _CUSTOM_PROMPT} if allow_reason else {}
     async with _http_runtime(

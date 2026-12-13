@@ -62,7 +62,7 @@ async def test_correction_retains_reasoning_and_tool_receipt(monkeypatch, tmp_pa
     binding = create_model_binding(
         api="openai", model="deepseek-v4-flash", base_url="https://offline.invalid/v1",
         api_key="synthetic", max_retries=0,
-        model_settings={"max_tokens": 32768, "extra_body": {"thinking": {"type": "enabled"}}},
+        settings={"max_tokens": 32768, "extra_body": {"thinking": {"type": "enabled"}}},
     )
     policy = _RecoverySessionPolicy()
     async with _http_runtime(

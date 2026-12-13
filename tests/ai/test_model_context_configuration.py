@@ -26,7 +26,7 @@ def test_context_window_is_one_explicit_contract_field(protocol, explicit):
         model='synthetic',
         api_key='synthetic',
         profile={"context_window": explicit},
-        model_settings={'max_tokens': 8192},
+        settings={'max_tokens': 8192},
     )
     model = binding.materialize()
     assert model.context_window == explicit

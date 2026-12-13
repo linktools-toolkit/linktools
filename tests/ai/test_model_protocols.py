@@ -56,7 +56,7 @@ def model_binding(monkeypatch: pytest.MonkeyPatch, kind: str, model: str, handle
         base_url='https://model.invalid/v1',
         max_retries=options.pop('max_retries', 0),
         retry_delay=0,
-        model_settings={'max_tokens': 128, **options.pop('model_settings', {})},
+        settings={'max_tokens': 128, **options.pop('settings', {})},
         **options,
     ), clients
 
@@ -151,7 +151,7 @@ def test_extension_body_is_explicit_frozen_and_contract_owned():
     expected = {'provider': 'openai', 'model_identity': 'openai:same', 'settings': {}, 'input_mime_types': []}
     assert create_model_binding(api="openai", model='same').contract == expected
     declaration = {'thinking': {'type': 'enabled', 'budget_tokens': 2048}}
-    binding = create_model_binding(api="openai", model='same', model_settings={"extra_body": declaration})
+    binding = create_model_binding(api="openai", model='same', settings={"extra_body": declaration})
     declaration['thinking']['budget_tokens'] = 4096
     assert binding.contract['settings']['extra_body']['thinking']['budget_tokens'] == 2048
     exposed = binding.contract
@@ -161,7 +161,7 @@ def test_extension_body_is_explicit_frozen_and_contract_owned():
     assert _ModelResolver({'default': binding}).resolve('default') is binding
     for invalid in ({'value': object()}, {'value': float('nan')}):
         with pytest.raises((TypeError, ValueError)):
-            create_model_binding(api="openai", model='same', model_settings={"extra_body": invalid})
+            create_model_binding(api="openai", model='same', settings={"extra_body": invalid})
 
 
 @pytest.mark.parametrize('kind,accepted,rejected', [
@@ -329,7 +329,7 @@ async def test_native_cancelled_stream_preserves_partial_observation(monkeypatch
 
 
 def test_model_declaration_inspection_does_not_open_connections(monkeypatch):
-    binding = create_model_binding(api="openai", model="gpt-5", api_key="secret", model_settings={"extra_body": {"custom": True}})
+    binding = create_model_binding(api="openai", model="gpt-5", api_key="secret", settings={"extra_body": {"custom": True}})
     monkeypatch.setattr(_openai, "DefaultAsyncHttpxClient", lambda **kwargs: pytest.fail("declaration read created client"))
     resolver = _ModelResolver({"default": binding, "alias": binding})
     assert resolver.resolve("alias").contract == binding.contract
@@ -408,12 +408,12 @@ def test_generic_factory_forwards_all_options(monkeypatch, kind, api, model_name
         received.update(kwargs)
         return sentinel
     monkeypatch.setattr(module, name, construct)
-    options = dict(model=model_name, input_types=("image",), model_settings={"extra_body": {"custom": True}, "timeout": 9, "max_tokens": 99},
+    options = dict(model=model_name, input_types=("image",), settings={"extra_body": {"custom": True}, "timeout": 9, "max_tokens": 99},
                    profile={"mimics_assistant_message_formatting": False, "context_window": 131072},
                    base_url="https://model.invalid/v1", api_key="fixture-secret",
                    max_retries=3, retry_delay=0.2, retry_max_delay=120, retry_backoff_factor=4)
     assert create_model_binding(api=api, **options) is sentinel
-    assert received == options
+    assert received == {**{k: v for k, v in options.items() if k != "settings"}, "model_settings": options["settings"]}
 
 
 @pytest.mark.parametrize('api', ['', 'openai-chat', 'anthropic-messages', 'unknown-secret', None, {}])
@@ -453,7 +453,7 @@ async def test_factory_overrides_profile_without_replacing_sdk_defaults(monkeypa
 
 def test_context_window_is_not_a_request_setting():
     with pytest.raises(ValueError, match=r"Use profile\.context_window"):
-        create_model_binding(api="anthropic", model="fixture", model_settings={"context_window": 65536})
+        create_model_binding(api="anthropic", model="fixture", settings={"context_window": 65536})
 
 
 def test_profile_rejects_non_json_objects():

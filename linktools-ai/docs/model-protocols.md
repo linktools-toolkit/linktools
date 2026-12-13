@@ -28,7 +28,7 @@ from linktools.ai.persistence import PersistenceStorage
 features = RuntimeFeatures()
 features.model("default", create_model_binding(api="openai-responses", model="gpt-5"))
 features.model("messages", create_model_binding(api="anthropic", model="claude-sonnet-4-5"))
-features.model("compatible", create_model_binding(api="openai", model="gateway-model", model_settings={
+features.model("compatible", create_model_binding(api="openai", model="gateway-model", settings={
     "extra_body": {"enable_thinking": True},
 }))
 
@@ -56,7 +56,7 @@ Keep connection/capacity options separate from request settings. For example:
 features.model("default", lambda: create_model_binding(
     api="openai", model="gateway-model",
     profile={"context_window": 131072},
-    model_settings={"max_tokens": 8192, "timeout": 45},
+    settings={"max_tokens": 8192, "timeout": 45},
     max_retries=3, retry_delay=5, retry_max_delay=120,
     retry_backoff_factor=4,
 ))
@@ -67,7 +67,7 @@ output length or a provider capacity upgrade. A positive integer overrides the
 SDK's inferred context window and is recorded in `contract["profile"]`. Omit the
 key for SDK inference; explicit `None` declares the capacity unknown.
 
-`model_settings["max_tokens"]` reserves output tokens. Compaction uses a known context window minus
+`settings["max_tokens"]` reserves output tokens. Compaction uses a known context window minus
 the effective output reserve and current instruction/tool/output-schema overhead.
 If the SDK has no known window and no explicit compaction target exists, Runtime
 does not invent one. Native fallback uses the smallest **known** candidate window;
@@ -78,7 +78,7 @@ replace the provider's actual input limit.
 The same seven numeric names are accepted in workspace `.linktools/config.yaml`:
 `context_window`, `max_tokens`, `timeout`, `max_retries`, `retry_delay`,
 `retry_max_delay`, `retry_backoff_factor`. The CLI adapter places `max_tokens` and
-`timeout` in `model_settings` and `context_window` in `profile` when constructing
+`timeout` in `settings` and `context_window` in `profile` when constructing
 the binding. Configuration names use snake_case;
 all three local commands use corresponding kebab-case flags such as
 `--context-window` and `--retry-max-delay`. Existing LinkTools configuration uses
@@ -96,7 +96,7 @@ remain timeout/output/context unspecified, two retries, initial delay 1, maximum
 delay 60, and factor 2. The `api` value `openai-responses`, existing
 `LINKTOOLS_MODEL_API`, and provider-native `OPENAI_*` / `ANTHROPIC_*` connection
 variables retain their meanings. These generic options do not expose arbitrary
-headers or `model_settings` JSON through the CLI.
+headers or `settings` JSON through the CLI.
 
 For delayed configuration, register a synchronous zero-argument function returning
 an existing `ModelBinding`:
@@ -348,7 +348,7 @@ instead of inserting a user message. It does not turn unsigned thinking into a
 native thinking block. This option does not change attachment authorization
 (`input_types`) or server capabilities.
 
-`create_model_binding(..., model_settings={...})` accepts JSON-valued
+`create_model_binding(..., settings={...})` accepts JSON-valued
 SDK common and provider-specific request settings across Chat Completions, Responses and
 Anthropic Messages. `max_tokens` and `timeout` live only in this mapping, not in
 duplicate factory arguments. LinkTools does not translate proprietary switches;
@@ -358,7 +358,7 @@ Use nested `extra_body` for native endpoint fields:
 ```python
 binding = create_model_binding(
     api="anthropic", model="claude-opus-4-5",
-    model_settings={
+    settings={
         "max_tokens": 8192,
         "anthropic_thinking": {"type": "enabled", "budget_tokens": 4096},
         "extra_body": {"custom_endpoint_option": True},
@@ -369,7 +369,7 @@ binding = create_model_binding(
 The manual budget applies only to models supporting that control; adaptive-thinking
 models may use different settings. The custom body field is illustrative and must
 be supported by the endpoint. For raw thinking fields use
-`model_settings={"extra_body": {"thinking": {"type": "enabled", "budget_tokens": 4096}}}`.
+`settings={"extra_body": {"thinking": {"type": "enabled", "budget_tokens": 4096}}}`.
 A native setting and `extra_body` cannot both own the same provider request object.
 Conflicts fail before sending, including explicit `None` values: for example,
 `anthropic_effort="low"` plus `extra_body.output_config` is ambiguous even if the
@@ -422,7 +422,7 @@ belongs in connection parameters, not in body fields. Semantic settings and
 `extra_body` are contract-captured data, not a secret store. Excluding headers from
 the contract does not make arbitrary request logging safe for secrets.
 
-A host can forward its parsed JSON/YAML `model_settings` mapping directly to
+A host can forward its parsed JSON/YAML `settings` mapping directly to
 `create_model_binding`; configuring these settings does not require writing a custom
 `ModelBinding`. This is a Python construction interface, not an automatic new
 workspace/CLI configuration loader. Recovery still resolves the current binding
@@ -453,21 +453,24 @@ requested setting. Input MIME authorization and actual protocol encoding remain
 separate requirements; neither thinking nor a body extension grants attachment
 support.
 
-Migrate the removed pre-release APIs directly; no compatibility aliases remain:
+Migrate factory arguments directly; no compatibility aliases remain:
 
-- Move factory `max_tokens=` and `timeout=` into `model_settings`; no aliases remain.
+- Rename factory `model_settings=` to `settings=`. Agent per-run overrides still use
+  `model_settings=` and are not affected.
+
+- Move factory `max_tokens=` and `timeout=` into `settings`; no aliases remain.
   Keep transport retry parameters on the factory and remove SDK retry-owner overrides.
-  If an old `model_settings={"max_retries": 0}` meant no transport retries, use
+  If an old `settings={"max_retries": 0}` meant no transport retries, use
   `create_model_binding(..., max_retries=0)` instead. Leaving the factory default `2` now
   permits up to three attempts on a retryable failure; SDK zero no longer selects
   a separate retry owner.
-- Move factory `context_window=` or a misplaced `model_settings["context_window"]`
+- Move factory `context_window=` or a misplaced `settings["context_window"]`
   into `profile={"context_window": ...}`. Keep SDK profile switches in `profile=`,
-  not in `model_settings` or `extra_body`.
-- Replace native wire options with `model_settings={"extra_body": {...}}`, using endpoint field names,
+  not in `settings` or `extra_body`.
+- Replace native wire options with `settings={"extra_body": {...}}`, using endpoint field names,
   not SDK profile keys such as `supports_thinking`. For ordinary thinking use
   Agent/run `thinking=` instead. SDK capability inference remains automatic;
-  SDK common/provider settings go directly in `model_settings`; only custom model
+  SDK common/provider settings go directly in `settings`; only custom model
   construction needs a `ModelBinding`. The former top-level `extra_body=` argument
   is removed, not retained as an alias.
 - Remove imports/calls of `model_thinking_control` and custom `thinking_control()`
@@ -493,7 +496,7 @@ honor the provider field; no token reduction is inferred from the setting alone.
 ## Transport retries
 
 The model binding is the sole owner of transport retries; native SDK retries
-remain zero for every attempt. `model_settings["max_retries"]` may be omitted or
+remain zero for every attempt. `settings["max_retries"]` may be omitted or
 exactly integer `0`; `None`, nonzero values and booleans are configuration errors,
 both at binding construction and for per-request settings. A request override
 cannot hide an invalid binding value. SDK zero does **not** disable LinkTools retries:

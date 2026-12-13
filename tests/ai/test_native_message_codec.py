@@ -87,7 +87,7 @@ async def test_provider_continuation_still_detects_changed_history_after_restore
     binding = create_model_binding(
         api="openai-responses", model="gpt-5", api_key="test-key",
         base_url="https://continuation.invalid/v1", max_retries=0,
-        model_settings={"openai_previous_response_id": "auto"},
+        settings={"openai_previous_response_id": "auto"},
     )
     original = [sdk.ModelRequest(parts=[sdk.UserPromptPart("original", timestamp=_STAMP)])]
     parameters = ModelRequestParameters()

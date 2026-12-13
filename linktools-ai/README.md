@@ -247,7 +247,7 @@ Useful options:
 - Model selection order is explicit nonempty CLI value, selected-protocol LinkTools configuration, workspace `model`, then the selected-protocol native fallback. Standard LinkTools configuration itself reads both native and `LINKTOOLS_`-prefixed environment variables. Connection settings use explicit CLI value, selected-protocol LinkTools configuration, then the native fallback. Empty connection values retain the native SDK fallback to the selected protocol's environment; they do not disable environment credentials. Credentials are secret fields and are not persisted by configuration resolution.
 - Install `linktools-ai[anthropic]` for Anthropic Messages, or `linktools-ai[openai]` for either OpenAI API; add `web` for `ai-web`, for example `linktools-ai[anthropic,web]`. Missing provider extras produce an installation hint before a Runtime is opened.
 - Endpoint paths retain native SDK semantics: OpenAI normally uses a base ending in `/v1`; Anthropic normally uses the server root and appends `/v1/messages` itself. Configure a gateway according to its supported API, not by copying an OpenAI endpoint.
-- Arbitrary `model_settings` JSON is a Python binding option, not a CLI option. It accepts SDK common/provider settings and nested `extra_body` for endpoint request fields; thinking translation uses the SDK directly, independently of whether a response contains thinking parts.
+- Arbitrary `settings` JSON is a Python binding option, not a CLI option. It accepts SDK common/provider settings and nested `extra_body` for endpoint request fields; thinking translation uses the SDK directly, independently of whether a response contains thinking parts.
 - Generic limits use `--context-window`, `--max-tokens`, `--timeout`, `--max-retries`, `--retry-delay`, `--retry-max-delay`, and `--retry-backoff-factor`. Workspace keys use the same words with underscores; environment configuration uses `LINKTOOLS_MODEL_CONTEXT_WINDOW`, etc. Context/output limits are tokens; timeout/delays are seconds. Explicit CLI values override LinkTools configuration/environment, then workspace values, then library defaults. See the [model configuration guide](docs/model-protocols.md#generic-limits-and-configuration-names).
 - `--planning` enables planning for the execution.
 - `--thinking` requests model thinking when supported.
@@ -413,11 +413,11 @@ it. Concurrent runs do not share mutable loader results. Client resources are
 created and released per run. See [model protocols](docs/model-protocols.md) for
 custom bindings, request-body extensions, restore boundaries and trace semantics.
 
-`create_model_binding(..., model_settings={"extra_body": {"enable_thinking": True}})`
+`create_model_binding(..., settings={"extra_body": {"enable_thinking": True}})`
 forwards native body fields when the endpoint supports them. Common and
-provider-specific SDK settings go directly in `model_settings`; unknown keys are
+provider-specific SDK settings go directly in `settings`; unknown keys are
 not automatically body fields. A host can pass its JSON/YAML mapping without a
-custom `ModelBinding`. Output limits and timeouts belong in `model_settings`, not
+custom `ModelBinding`. Output limits and timeouts belong in `settings`, not
 in duplicate factory arguments. An explicit SDK setting and `extra_body` cannot
 both own the same request object, including token limits; conflicts fail before
 sending rather than silently overriding or deep-merging values. Keep credentials
@@ -426,7 +426,7 @@ in connection configuration, not contract-captured semantic values. Operational
 the semantic contract.
 
 Transport retries belong only to `create_model_binding(max_retries=...)`; native SDK
-retries stay disabled. Omit `model_settings["max_retries"]`; its only accepted
+retries stay disabled. Omit `settings["max_retries"]`; its only accepted
 explicit value is integer `0`, which does **not** disable LinkTools retries.
 Use `create_model_binding(..., max_retries=0)` for no transport retries. The default `2`
 permits up to three attempts on a retryable failure, including when an old settings

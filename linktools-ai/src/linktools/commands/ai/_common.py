@@ -191,7 +191,7 @@ class _ModelOptions:
                 api=self.api, model=self.model, input_types=self.input_types,
                 base_url=self.base_url, api_key=self.api_key,
                 profile={"context_window": context_window} if context_window is not None else None,
-                model_settings=settings,
+                settings=settings,
                 **limits,
             )
         except (TypeError, ValueError) as error:

@@ -350,7 +350,7 @@ async def test_attachment_cutoff_correction_keeps_current_media_without_replayin
     features.model("default", create_model_binding(
         api="anthropic", model="fixture", base_url="https://offline.invalid/v1",
         api_key="synthetic", input_types=("image",), max_retries=int(throttle), retry_delay=0,
-        model_settings={"max_tokens": 32768},
+        settings={"max_tokens": 32768},
     ))
     features.agent("default", allow_tools=("read", "save"), output_schema=Answer.model_json_schema())
     storage = PersistenceStorage.sqlite(tmp_path / "state.db")

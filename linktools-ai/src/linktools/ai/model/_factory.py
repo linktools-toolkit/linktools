@@ -15,7 +15,7 @@ def create_model_binding(
     api: str,
     model: str,
     input_types: Sequence[str] = (),
-    model_settings: Mapping[str, JsonValue] | None = None,
+    settings: Mapping[str, JsonValue] | None = None,
     profile: Mapping[str, JsonValue] | None = None,
     base_url: "str | None" = None,
     api_key: "str | None" = None,
@@ -27,11 +27,11 @@ def create_model_binding(
     """Construct a binding without creating a client or resolving credentials.
 
     ``api`` selects openai, openai-responses or anthropic.
-    ``model_settings`` accepts JSON-valued SDK settings, including provider-specific
+    ``settings`` accepts JSON-valued SDK settings, including provider-specific
     settings and ``extra_body`` for native fields. ``profile`` accepts JSON-valued
     SDK profile overrides, including ``context_window``. Request limits and
-    timeouts belong only to ``model_settings``. Transport retries belong to this factory;
-    ``model_settings.max_retries`` may only be omitted or zero. Authentication
+    timeouts belong only to ``settings``. Transport retries belong to this factory;
+    ``settings.max_retries`` may only be omitted or zero. Authentication
     stays in connection parameters;
     request-body values are durable configuration and must not contain secrets.
     """
@@ -51,7 +51,7 @@ def create_model_binding(
     return binding_type(
         model=model,
         input_types=input_types,
-        model_settings={} if model_settings is None else model_settings,
+        model_settings={} if settings is None else settings,
         profile={} if profile is None else profile,
         base_url=base_url,
         api_key=api_key,

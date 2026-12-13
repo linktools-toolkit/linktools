@@ -357,7 +357,7 @@ def test_registered_model_identity_is_independent_of_configuration(protocol) -> 
     from linktools.ai.spec import AgentSpec
 
     state = {"binding": create_model_binding(api="openai", model="original",
-                                     model_settings={"extra_body": {"custom": False}})}
+                                     settings={"extra_body": {"custom": False}})}
     spec = AgentSpec("agent", model="registered")
     compiler = AgentCompiler(models={"registered": lambda: state["binding"]}, candidates=(), agents={"agent": spec})
     compiled = compiler.compile(spec)
@@ -365,7 +365,7 @@ def test_registered_model_identity_is_independent_of_configuration(protocol) -> 
     state["binding"] = create_model_binding(
         api=protocol,
         model='replacement',
-        model_settings={'max_tokens': 4096, 'extra_body': {'custom': True}},
+        settings={'max_tokens': 4096, 'extra_body': {'custom': True}},
     )
     current = compiler.bind(compiled)
     assert current.binding_digest == original.binding_digest

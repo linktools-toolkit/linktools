@@ -132,7 +132,7 @@ def _model(
         api_key='synthetic',
         base_url='https://offline.invalid/v1',
         max_retries=0,
-        model_settings={} if max_tokens is None else {'max_tokens': max_tokens},
+        settings={} if max_tokens is None else {'max_tokens': max_tokens},
     ).materialize()
     return model, bodies
 
