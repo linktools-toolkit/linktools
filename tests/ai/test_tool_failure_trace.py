@@ -224,8 +224,6 @@ async def test_pause_handoff_drains_only_its_execution_while_another_run_is_live
                 "read-call" if handoff == "deferred" else "broken-call",
             ]
             assert [item.content for item in paused_history.items if item.item_kind == "user"] == ["pause this run"]
-            await asyncio.sleep(1.1)
-            assert (await paused.history(include_content=True)).items == paused_history.items
             held_record = await runtime._state.execution.executions.get(held.execution_id, tenant_id=runtime.tenant_id)
             assert held_record is not None and held_record.status is ExecutionStatus.STARTED
             checkpoint = await runtime._state.execution.executions.get(held.execution_id, tenant_id=runtime.tenant_id)
@@ -234,6 +232,7 @@ async def test_pause_handoff_drains_only_its_execution_while_another_run_is_live
             await runtime._run_store.flush_execution_projection(
                 checkpoint.recovery.agent_run_id, execution_id=held.execution_id, producer_generation=held_record.producer_generation,
             )
+            assert (await paused.history(include_content=True)).items == paused_history.items
             held_history = await held.history(include_content=True)
             assert [item.content for item in held_history.items if item.item_kind == "user"] == ["hold this run"]
             assert not any(item.item_kind == "tool_call" for item in held_history.items)
