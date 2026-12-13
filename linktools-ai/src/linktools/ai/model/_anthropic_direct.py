@@ -11,7 +11,7 @@ from typing import Any
 from anthropic import APIConnectionError, APIStatusError
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior, UserError
 from pydantic_ai.messages import ModelMessage, ModelResponse, ModelResponseStreamEvent
-from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse, check_allow_model_requests
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.settings import ModelSettings, merge_model_settings
 from pydantic_ai.usage import RequestUsage
@@ -182,8 +182,13 @@ class DirectAnthropicModel(Model):
             raise UserError("Direct Anthropic does not yet implement server-managed context or containers")
         if parameters.native_tools or parameters.output_mode not in {"text", "tool", "native"}:
             raise UserError("This direct Anthropic adapter does not support the requested model capabilities")
+        native_thinking = settings.get("anthropic_thinking")
+        if parameters.thinking is not None and not native_thinking:
+            raise UserError("On a direct Anthropic binding, configure anthropic_thinking instead of unified thinking")
+        current_instructions = parameters.instruction_parts
         message = assemble_anthropic_messages(
             history, route=self._route, endpoint=self.base_url, model=self.model_name,
+            current_instructions=None if current_instructions is None else [part.content for part in current_instructions],
         )
         result: dict[str, Any] = {"model": self.model_name, "messages": message.messages,
                                   "max_tokens": settings.get("max_tokens") or 4096}
@@ -202,8 +207,8 @@ class DirectAnthropicModel(Model):
                 result[key] = settings[key]
         if tools and settings.get("parallel_tool_calls") is False:
             result["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        if thinking := settings.get("anthropic_thinking"):
-            result["thinking"] = thinking
+        if native_thinking:
+            result["thinking"] = native_thinking
         if effort := settings.get("anthropic_effort"):
             result["output_config"] = {"effort": effort}
         if metadata := settings.get("anthropic_metadata"):
@@ -225,6 +230,7 @@ class DirectAnthropicModel(Model):
 
     async def request(self, messages: list[ModelMessage], model_settings: ModelSettings | None,
                       model_request_parameters: ModelRequestParameters) -> ModelResponse:
+        check_allow_model_requests()
         payload, _ = self._parameters(messages, model_settings, model_request_parameters)
         with _api_errors(self.model_name):
             message = await self.provider.client.beta.messages.create(**payload)
@@ -232,6 +238,7 @@ class DirectAnthropicModel(Model):
 
     async def count_tokens(self, messages: list[ModelMessage], model_settings: ModelSettings | None,
                            model_request_parameters: ModelRequestParameters) -> RequestUsage:
+        check_allow_model_requests()
         payload, _ = self._parameters(messages, model_settings, model_request_parameters)
         request = {key: payload[key] for key in (
             "model", "messages", "system", "tools", "thinking", "tool_choice",
@@ -246,6 +253,7 @@ class DirectAnthropicModel(Model):
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters, run_context: Any = None,
     ) -> AsyncIterator[StreamedResponse]:
+        check_allow_model_requests()
         payload, parameters = self._parameters(messages, model_settings, model_request_parameters)
         with _api_errors(self.model_name):
             async with self.provider.client.beta.messages.stream(**payload) as stream:

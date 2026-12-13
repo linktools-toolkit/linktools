@@ -306,3 +306,93 @@ async def test_direct_stream_retains_gateway_compaction_block(monkeypatch):
     assert requests[-1]["messages"][0]["content"] == [summary, {"type": "text", "text": "done"}]
     assert requests[-1]["system"] == [{"type": "text", "text": "Standing."}]
     assert "old raw history" not in json.dumps(requests[-1])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["request", "stream", "count"])
+async def test_direct_adapter_honors_model_request_guard(entry, monkeypatch):
+    from pydantic_ai.models import ModelRequestParameters, override_allow_model_requests
+    from linktools.ai.model import _anthropic
+    from .test_anthropic_thinking_replay import _stream
+
+    hits = []
+    def respond(request):
+        hits.append(request.url.path)
+        if entry == "count":
+            return httpx2.Response(200, json={"input_tokens": 4})
+        if entry == "stream":
+            return _stream("fixture", [{"type": "text", "text": "ok"}], "end_turn")
+        return httpx2.Response(200, json={
+            "id": "msg-fixture", "type": "message", "role": "assistant", "model": "fixture",
+            "content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 2, "output_tokens": 1},
+        })
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize()
+        args = ([ModelRequest(parts=[UserPromptPart(content="Hello")])], None, ModelRequestParameters())
+        with override_allow_model_requests(False), pytest.raises(RuntimeError, match="Model requests are not allowed"):
+            if entry == "stream":
+                async with model.request_stream(*args) as stream:
+                    async for _ in stream:
+                        pass
+            elif entry == "request":
+                await model.request(*args)
+            else:
+                await model.count_tokens(*args)
+    assert hits == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("instructions", [None, [], ["Current one.", "Current two."]])
+async def test_direct_adapter_uses_current_instruction_parts(monkeypatch, instructions):
+    from pydantic_ai.models import InstructionPart, ModelRequestParameters
+    from linktools.ai.model import _anthropic
+
+    requests = []
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx2.Response(200, json={"input_tokens": 4})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize()
+        params = ModelRequestParameters(instruction_parts=None if instructions is None else [
+            InstructionPart(content=text) for text in instructions
+        ])
+        await model.count_tokens(
+            [ModelRequest(parts=[UserPromptPart(content="Hello")], instructions="Historical.")], None, params,
+        )
+    expected = ["Historical."] if instructions is None else instructions
+    assert requests[0].get("system", []) == [{"type": "text", "text": text} for text in expected]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("thinking", [False, "medium"])
+async def test_direct_adapter_requires_explicit_native_thinking_if_requested(monkeypatch, thinking):
+    from pydantic_ai.models import ModelRequestParameters
+    from linktools.ai.model import _anthropic
+
+    hits = []
+    def respond(request):
+        hits.append(request.url.path)
+        return httpx2.Response(200, json={"input_tokens": 4})
+
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(respond)) as client:
+        monkeypatch.setattr(_anthropic, "DefaultAsyncHttpxClient", lambda **_: client)
+        model = _anthropic._AnthropicModelBinding(
+            model="fixture", base_url="https://fixture.invalid", api_key="fixture", max_retries=0,
+            model_settings={"anthropic_unsigned_thinking_route": "fixture-v1"},
+        ).materialize()
+        with pytest.raises(UserError, match="configure anthropic_thinking"):
+            await model.count_tokens(
+                [ModelRequest(parts=[UserPromptPart(content="Hello")])], {"thinking": thinking}, ModelRequestParameters(),
+            )
+    assert hits == []

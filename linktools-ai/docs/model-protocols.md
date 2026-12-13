@@ -396,6 +396,9 @@ keep the default binding. Before enabling this adapter, verify the actual
 gateway supports the needed media, structured outputs and the relevant
 history/stream features. The direct adapter implements stateless Messages;
 server-message threads and native server tools are not implicit fallbacks.
+Select thinking explicitly with `anthropic_thinking` on a direct binding.
+Unified `thinking` alone is rejected rather than silently changing how the
+gateway runs or what it retains.
 
 SDK session controls are not raw extension fields: configure Anthropic `container`
 through `anthropic_container` and context management through `anthropic_context_management`,

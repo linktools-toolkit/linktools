@@ -129,6 +129,7 @@ def _assistant_blocks(reply: ModelResponse, *, same_route: bool) -> list[dict[st
 
 def assemble_anthropic_messages(
     history: Sequence[ModelMessage], *, route: str, endpoint: str, model: str,
+    current_instructions: Sequence[str] | None = None,
 ) -> AnthropicMessages:
     """Keep native thinking in assistant content and receipts immediately after their tool calls."""
     messages: list[dict[str, Any]] = []
@@ -202,7 +203,9 @@ def assemble_anthropic_messages(
             expected.clear()
     if expected:
         raise UserError("Anthropic assistant turn is missing its tool receipts")
-    if instructions:
+    if current_instructions is not None:
+        system.extend({"type": "text", "text": text} for text in current_instructions if text)
+    elif instructions:
         system.append({"type": "text", "text": instructions})
     return AnthropicMessages(messages=messages, system=system)
 
