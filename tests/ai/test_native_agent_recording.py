@@ -3,6 +3,7 @@
 """Native Agent recording reaches the parent model through a real delegation."""
 
 import asyncio
+import shutil
 from collections import Counter
 from pathlib import Path
 from typing import Literal
@@ -54,6 +55,7 @@ async def _run_recording(
     wrapped_result: bool = False, inherited: bool = False,
     projection: Literal["on", "error", "disabled", "file", "missing"] | None = None,
     deny_result: pytest.MonkeyPatch | None = None,
+    empty_database: Path | None = None,
 ) -> dict[str, Counter[str]]:
     namespace = "native-agent-recording"
     saved: list[str] = []
@@ -175,9 +177,13 @@ async def _run_recording(
         deny_result.setattr(DefaultExecutionService, "load_authorized", deny_child_record)
 
     tmp_path.mkdir(exist_ok=True)
-    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'recording.db'}")
+    database = tmp_path / "recording.db"
+    if empty_database is not None:
+        shutil.copyfile(empty_database, database)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
     try:
-        await provision_database(engine)
+        if empty_database is None:
+            await provision_database(engine)
         event.listen(engine.sync_engine, "after_cursor_execute", executed)
         native = SqlStepStore(engine, namespace=namespace, tenant_id="default")
         features = RuntimeFeatures(namespace)
@@ -342,8 +348,14 @@ async def test_cancelled_child_reports_confirmed_recorded_data_to_live_parent(tm
 async def test_recording_sql_does_not_scale_with_slot_count(
     tmp_path: Path, record_property, effect_policy: Literal["none", "non_replay_safe"],
 ) -> None:
+    empty_database = tmp_path / "empty.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{empty_database}")
+    try:
+        await provision_database(engine)
+    finally:
+        await engine.dispose()
     results = {
-        name: await _run_recording(tmp_path / name, name, effect_policy=effect_policy)
+        name: await _run_recording(tmp_path / name, name, effect_policy=effect_policy, empty_database=empty_database)
         for name in ("unconfigured", "unmatched", "single", "success", "filtered")
     }
     record_property("recording_sql_statements", repr(results))
