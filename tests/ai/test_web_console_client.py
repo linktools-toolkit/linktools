@@ -8,6 +8,7 @@ from ._runtime_test_helpers import model_features
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -101,11 +102,16 @@ def test_web_dom_interactions_ignore_stale_work_and_preserve_mutation_identity()
     root = Path(__file__).parents[2]
     script = Path(__file__).with_name("web_console_dom.mjs")
     assets = root / "linktools-ai/src/linktools/ai/web/assets"
-    for mode in ("writable", "readonly", "workspace", "races", "navigation", "native", "sdk", "protocols", "diagnostics", "tools", "guided", "details", "minimal", "resume", "streaming", "attempts", "unavailable", "session-sync", "session-open-active", "snapshot-tail", "session-published-turn", "native-model-messages", "native-subagent-navigation"):
-        result = subprocess.run([node, str(script), str(assets), mode], capture_output=True, text=True, timeout=20, check=False)
-        if result.returncode:
-            error = re.sub(r"data:text/javascript;base64,[A-Za-z0-9+/=]+", "<web module>", result.stderr)
-            pytest.fail(f"{mode}: {error}", pytrace=False)
+    modes = ("writable", "readonly", "workspace", "races", "navigation", "native", "sdk", "protocols", "diagnostics", "tools", "guided", "details", "minimal", "resume", "streaming", "attempts", "unavailable", "session-sync", "session-open-active", "snapshot-tail", "session-published-turn", "native-model-messages", "native-subagent-navigation")
+
+    def run_mode(mode: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([node, str(script), str(assets), mode], capture_output=True, text=True, timeout=20, check=False)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        for mode, result in zip(modes, executor.map(run_mode, modes), strict=True):
+            if result.returncode:
+                error = re.sub(r"data:text/javascript;base64,[A-Za-z0-9+/=]+", "<web module>", result.stderr)
+                pytest.fail(f"{mode}: {error}", pytrace=False)
 
 
 def test_native_stop_displays_cancelling_until_terminal() -> None:
