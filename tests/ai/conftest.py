@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import faulthandler
 import hashlib
 import signal
 import sys
@@ -18,21 +19,27 @@ pytest_plugins = (
 _TIMEOUT_SECONDS = 90
 
 
-def _raise_timeout(signum: int, frame: FrameType | None) -> None:
-    del signum, frame
-    raise KeyboardInterrupt("diagnostic per-test timeout")
-
-
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_protocol(
     item: pytest.Item,
     nextitem: pytest.Item | None,
 ) -> Generator[None, None, None]:
-    del item, nextitem
+    del nextitem
     if sys.platform == "win32":
         yield
         return
-    previous = signal.signal(signal.SIGALRM, _raise_timeout)
+    capture = item.config.pluginmanager.getplugin("capturemanager")
+
+    def raise_timeout(signum: int, frame: FrameType | None) -> None:
+        del signum, frame
+        if capture is None:
+            faulthandler.dump_traceback()
+        else:
+            with capture.global_and_fixture_disabled():
+                faulthandler.dump_traceback()
+        raise KeyboardInterrupt("diagnostic per-test timeout")
+
+    previous = signal.signal(signal.SIGALRM, raise_timeout)
     signal.alarm(_TIMEOUT_SECONDS)
     try:
         yield
