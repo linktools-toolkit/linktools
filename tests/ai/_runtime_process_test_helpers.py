@@ -102,11 +102,11 @@ def _runtime_process(
                 tenant = runtime.default_principal.tenant_id
                 execution = await runtime._state.execution.executions.get(execution_id, tenant_id=tenant)
                 assert execution is not None
-                checkpoint = await runtime._state.execution.executions.get(execution_id, tenant_id=tenant)
+                recovery = execution.recovery
                 session = (await runtime._state.conversation.sessions.get("session", tenant_id=tenant)
                            if mode == "session" else None)
                 return {
-                    "handoff_phase": None if checkpoint is None or checkpoint.recovery is None else checkpoint.recovery.handoff_phase.value,
+                    "handoff_phase": None if recovery is None else recovery.handoff_phase.value,
                     "active_execution_id": None if session is None else session.active_execution_id,
                     "execution_id": execution_id, "status": execution.status.value,
                     "revision": execution.revision, "generation": execution.producer_generation,
