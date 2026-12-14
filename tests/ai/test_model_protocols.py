@@ -466,6 +466,8 @@ def test_profile_rejects_non_json_objects():
     "profile,signature,role,block_type",
     [
         (None, "", "user", "text"),
+        ({"anthropic_replay_unsigned_thinking": True}, "", "assistant", "thinking"),
+        ({"anthropic_replay_unsigned_thinking": True}, "fixture-signature", "assistant", "thinking"),
         ({"mimics_assistant_message_formatting": False}, "", "assistant", "text"),
         ({"mimics_assistant_message_formatting": False}, "fixture-signature", "assistant", "thinking"),
     ],
@@ -516,3 +518,71 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     ]
     assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
     assert all("profile" not in body and "context_window" not in body for body in sent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified"])
+async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(monkeypatch, source):
+    from dataclasses import replace
+    from pydantic_ai.messages import ThinkingPart
+
+    initial = response("anthropic", tool=True)
+    tool = initial["content"][-1]
+    events = [
+        {"type": "message_start", "message": {**initial, "content": [], "stop_reason": None}},
+        {"type": "content_block_start", "index": 0,
+         "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "gateway thought"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": tool},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+         "usage": {"output_tokens": 3}},
+        {"type": "message_stop"},
+    ]
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            payload = "".join("event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n" for event in events)
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=payload.encode())
+        return httpx2.Response(200, json=response("anthropic"))
+
+    binding, _ = model_binding(monkeypatch, "anthropic", "claude-opus-4-5", handler,
+                               profile={"anthropic_replay_unsigned_thinking": True})
+    params = ModelRequestParameters(function_tools=[
+        ToolDefinition(name="lookup", parameters_json_schema={"type": "object"}),
+    ])
+    messages = [ModelRequest(parts=[UserPromptPart("check")])]
+    async with binding.materialize() as model:
+        async with model.request_stream(messages, None, params) as stream:
+            async for _ in stream:
+                pass
+            first = stream.get()
+        think, = (p for p in first.parts if isinstance(p, ThinkingPart))
+        call, = (p for p in first.parts if isinstance(p, ToolCallPart))
+        assert think.content == "gateway thought" and not think.signature
+        assert first.provider_url
+        previous = replace(first, **{
+            "same": {}, "other-url": {"provider_url": "https://another.invalid/v1"},
+            "other-model": {"model_name": "another-model"}, "unverified": {"provider_url": None},
+        }[source])
+        await model.request([*messages, previous, ModelRequest(parts=[
+            ToolReturnPart(call.tool_name, "found", tool_call_id=call.tool_call_id),
+        ])], None, params)
+    wire = bodies[-1]["messages"]
+    thinking = [(m["role"], p["thinking"]) for m in wire for p in m["content"] if p["type"] == "thinking"]
+    assert thinking == ([("assistant", "gateway thought")] if source == "same" else [])
+    assert [(m["role"], p["tool_use_id"]) for m in wire for p in m["content"] if p["type"] == "tool_result"] == [
+        ("user", call.tool_call_id),
+    ]
+    assert first.parts[0] is think
+
+
+@pytest.mark.parametrize("base_url", [None, "https://api.anthropic.com/v1", "https://api.anthropic.com./v1"])
+def test_unsigned_thinking_opt_in_requires_a_compatible_gateway(base_url):
+    binding = create_model_binding(api="anthropic", model="test", api_key="fixture-key", base_url=base_url,
+                                   profile={"anthropic_replay_unsigned_thinking": True})
+    with pytest.raises(ValueError, match="explicit Anthropic-compatible gateway"):
+        binding.materialize()

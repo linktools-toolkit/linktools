@@ -29,7 +29,11 @@ def create_model_binding(
     ``api`` selects openai, openai-responses or anthropic.
     ``settings`` accepts JSON-valued SDK settings, including provider-specific
     settings and ``extra_body`` for native fields. ``profile`` accepts JSON-valued
-    SDK profile overrides, including ``context_window``. Request limits and
+    SDK profile overrides, including ``context_window``. For a verified
+    Anthropic-compatible gateway, opt in with
+    ``profile={"anthropic_replay_unsigned_thinking": True}`` and an explicit
+    gateway ``base_url``. Original thinking is replayed only to its source model
+    on that gateway. Request limits and
     timeouts belong only to ``settings``. Transport retries belong to this factory;
     ``settings.max_retries`` may only be omitted or zero. Authentication
     stays in connection parameters;
