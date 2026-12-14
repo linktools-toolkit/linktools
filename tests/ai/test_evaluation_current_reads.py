@@ -140,8 +140,10 @@ async def test_current_pages_hydrate_only_the_manifest_window(
 @pytest.mark.asyncio
 async def test_current_reads_reload_native_recovery_state_without_updating_evaluation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         owner = evaluations
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
@@ -372,8 +374,12 @@ async def test_current_reads_preserve_frozen_trial_and_score_pages(
 
 
 @pytest.mark.asyncio
-async def test_current_reads_enforce_selected_evidence_authorization(tmp_path: Path) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+async def test_current_reads_enforce_selected_evidence_authorization(
+    tmp_path: Path,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
+) -> None:
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         first = next(item for item in record.evidence
@@ -569,8 +575,12 @@ async def test_get_case_preserves_owner_expiry_and_missing_boundaries(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_current_reads_preserve_dataset_authorization(tmp_path: Path) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+async def test_current_reads_preserve_dataset_authorization(
+    tmp_path: Path,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
+) -> None:
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         for boundary in ("dataset", "owner"):
