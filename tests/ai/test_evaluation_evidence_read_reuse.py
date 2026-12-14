@@ -144,8 +144,10 @@ async def report_count(storage: Persistence) -> int:
 @pytest.mark.asyncio
 async def test_public_read_evidence_fetches_its_source_once_on_every_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         repository = storage.evaluation.records
         record = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
@@ -250,8 +252,12 @@ async def test_snapshot_full_source_reads_are_bounded_and_source_owner_is_preser
 
 @pytest.mark.asyncio
 @sqlite_failure_evidence
-async def test_snapshot_checks_each_evidence_policy_after_revocation(tmp_path: Path) -> None:
-    async with completed(tmp_path) as (evaluations, storage, run, _scorer, policy):
+async def test_snapshot_checks_each_evidence_policy_after_revocation(
+    tmp_path: Path,
+    completed_source_copy: Callable[[Path], Awaitable[str]],
+) -> None:
+    experiment_id = await completed_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         second = record.evidence[1].evidence_ref.evidence_id
@@ -397,8 +403,10 @@ async def test_snapshot_keeps_evidence_integrity_checks_with_reused_source(
 @pytest.mark.asyncio
 async def test_snapshot_checks_retained_attachment_integrity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         repository = storage.evaluation.records
         record = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
