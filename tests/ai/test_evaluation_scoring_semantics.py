@@ -12,7 +12,8 @@ from ._runtime_test_helpers import workspace_features
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+import shutil
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -46,43 +47,73 @@ def capabilities() -> RuntimeFeatures[None]:
     return group
 
 
+@pytest.fixture(scope="module")
+def completed_rescore_source(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Path, bool], Awaitable[tuple[str, list[JsonValue]]]]:
+    frozen: dict[bool, tuple[Path, str, list[JsonValue]]] = {}
+
+    async def prepare(destination: Path, live: bool) -> tuple[str, list[JsonValue]]:
+        if live not in frozen:
+            source = tmp_path_factory.mktemp("completed-rescore-source")
+            target_calls: list[JsonValue] = []
+
+            async def answer(context: TaskNodeContext[None]) -> JsonValue:
+                target_calls.append(context.input["answer"])
+                return context.input["answer"]
+
+            target = Task("semantics.environment-target", answer, effect_policy="none")
+            initial_scores: list[ScoringInput] = []
+            scorer = _rescore_environment_scorer(initial_scores)
+            async with (
+                Persistence.open("rescore-environment",
+                    storage=PersistenceStorage.from_root(source, exclusive_writer=True),
+                    tenant_id=PRINCIPAL.tenant_id) as persistence,
+                TaskEngine.open(target, scorer, persistence=persistence, context=CONTEXT) as engine,
+                Evaluations.open(engine) as evaluations,
+            ):
+                dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("environment", 1), (
+                    CaseSpec.task(CaseRef("environment", "one", 1), input={"answer": "yes"}),
+                )), principal=PRINCIPAL, idempotency_key="dataset")
+                run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
+                    (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),),
+                    policy=EvaluationPolicy(external_effects="live" if live else "deny")), PRINCIPAL, "start"))
+                assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+                assert len(initial_scores) == 1 and target_calls == ["yes"]
+                experiment_id = run.experiment_id
+            frozen[live] = source, experiment_id, target_calls
+
+        # The initial run is closed. Each test reopens its own SQLite and durable objects.
+        source, experiment_id, target_calls = frozen[live]
+        shutil.copytree(source, destination)
+        return experiment_id, target_calls
+
+    return prepare
+
+
+def _rescore_environment_scorer(received: list[ScoringInput]) -> Task[None]:
+    async def score(context: TaskNodeContext[None]) -> JsonValue:
+        received.append(ScoringInput.from_mapping(context.input))
+        return ScoreBundle(dimensions={"exact_match": 1.0}).to_mapping()
+
+    return Task("semantics.environment-score", score, effect_policy="none")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("environment,live", (
     ("bare", True), ("app", True), ("workspace", True), ("both", True),
     ("app", False), ("workspace", False),
 ))
 async def test_rescore_reuses_targets_in_each_reopened_runtime_environment(
-    tmp_path: Path, environment: str, live: bool,
+    tmp_path: Path,
+    environment: str,
+    live: bool,
+    completed_rescore_source: Callable[[Path, bool], Awaitable[tuple[str, list[JsonValue]]]],
 ) -> None:
-    received: list[ScoringInput] = []
-    target_calls: list[JsonValue] = []
-
-    async def answer(context: TaskNodeContext[None]) -> JsonValue:
-        target_calls.append(context.input["answer"])
-        return context.input["answer"]
-
-    async def score(context: TaskNodeContext[None]) -> JsonValue:
-        received.append(ScoringInput.from_mapping(context.input))
-        return ScoreBundle(dimensions={"exact_match": 1.0}).to_mapping()
-
-    target = Task("semantics.environment-target", answer, effect_policy="none")
-    scorer = Task("semantics.environment-score", score, effect_policy="none")
     state = tmp_path / "state"
-    async with (
-        Persistence.open('rescore-environment', storage=PersistenceStorage.from_root(state, exclusive_writer=True), tenant_id='evaluation-consumers') as persistence_64,
-        TaskEngine.open(target, scorer, persistence=persistence_64, context=CONTEXT) as engine,
-        Evaluations.open(engine) as evaluations,
-    ):
-        dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("environment", 1), (
-            CaseSpec.task(CaseRef("environment", "one", 1), input={"answer": "yes"}),
-        )), principal=PRINCIPAL, idempotency_key="dataset")
-        run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
-            (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),),
-            policy=EvaluationPolicy(external_effects="live" if live else "deny")), PRINCIPAL, "start"))
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
-        experiment_id = run.experiment_id
-        assert len(received) == 1
-    received.clear()
+    experiment_id, target_calls = await completed_rescore_source(state, live)
+    received: list[ScoringInput] = []
+    scorer = _rescore_environment_scorer(received)
 
     features = None
     if environment in {"workspace", "both"}:
