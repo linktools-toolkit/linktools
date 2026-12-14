@@ -103,8 +103,9 @@ async def test_capture_reprojects_inline_and_file_attachments_without_live_reads
                     (candidate,), (rule_scorer(scorer),), input_mode=input_mode,
                     policy=EvaluationPolicy(allow_volatile=True, model_fixtures=(models.contract,))),
                     PRINCIPAL, f"{capture_kind}-{input_mode}"))
-                assert (await run.wait(timeout_seconds=20)).result.completion == "complete", (capture_kind, input_mode)
-                assert (await run.create_report()).scores[0].valid == 1, (capture_kind, input_mode)
+                view = (await run.wait(timeout_seconds=20)).result
+                assert view.completion == "complete", (capture_kind, input_mode)
+                assert view.progress.valid_scores == 1, (capture_kind, input_mode)
                 assert models.attachments[-len(expected):] == expected, (capture_kind, input_mode)
             assert models.attachments[attachment_offset:] == expected * 2, capture_kind
             assert models.prompts[prompt_offset] == models.prompts[0], capture_kind
@@ -160,8 +161,9 @@ async def test_irreversible_projection_keeps_fixed_capture_and_rejects_reproject
             fixed = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (candidate,), (rule_scorer(scorer),), policy=EvaluationPolicy(model_fixtures=(models.contract,))),
                 PRINCIPAL, "fixed"))
-            assert (await fixed.wait(timeout_seconds=20)).result.completion == "complete"
-            assert (await fixed.create_report()).scores[0].valid == 1
+            view = (await fixed.wait(timeout_seconds=20)).result
+            assert view.completion == "complete"
+            assert view.progress.valid_scores == 1
             with pytest.raises(AIError) as raised:
                 await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                     (candidate,), (rule_scorer(scorer),), input_mode="reproject_input",
