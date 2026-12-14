@@ -585,14 +585,6 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
     assert first.parts[0] is think
 
 
-@pytest.mark.parametrize("base_url", [None, "https://api.anthropic.com/v1", "https://api.anthropic.com./v1"])
-def test_unsigned_thinking_opt_in_requires_a_compatible_gateway(base_url):
-    binding = create_model_binding(api="anthropic", model="test", api_key="fixture-key", base_url=base_url,
-                                   profile={"anthropic_replay_unsigned_thinking": True})
-    with pytest.raises(ValueError, match="explicit Anthropic-compatible gateway"):
-        binding.materialize()
-
-
 @pytest.mark.asyncio
 async def test_gateway_unsigned_replay_rejects_server_thread_mode(monkeypatch):
     def handler(_request):

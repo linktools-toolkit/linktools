@@ -6,7 +6,6 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import Any
-from urllib.parse import urlsplit
 
 try:
     from anthropic import DefaultAsyncHttpxClient
@@ -128,9 +127,6 @@ class _AnthropicModelBinding(_ProviderModelBinding):
         allow_unsigned_thinking = profile.pop("anthropic_replay_unsigned_thinking", False)
         if not isinstance(allow_unsigned_thinking, bool):
             raise TypeError("profile.anthropic_replay_unsigned_thinking must be a boolean")
-        hostname = urlsplit(self.base_url or "").hostname
-        if allow_unsigned_thinking and (not hostname or hostname.rstrip(".") == "api.anthropic.com"):
-            raise ValueError("An explicit Anthropic-compatible gateway base_url is required")
         replay = UnsignedThinkingAuth() if allow_unsigned_thinking else None
         provider = _CapturedAnthropicProvider(base_url=self.base_url, api_key=self.api_key, replay=replay)
         if replay is not None:
