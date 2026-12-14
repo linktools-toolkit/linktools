@@ -61,17 +61,21 @@ class UnsignedThinkingAuth(Auth):
             yield request
             return
         body = json.loads(request.content)
-        restored = set()
+        changed = False
         for message in body["messages"]:
-            if message["role"] != "assistant" or not isinstance(message["content"], list):
+            if not isinstance(message["content"], list):
                 continue
             for i, part in enumerate(message["content"]):
                 if part["type"] != "text" or (marker := part["text"]) not in blocks:
                     continue
+                if message["role"] != "assistant":
+                    raise RuntimeError("Unsigned thinking must stay in the assistant message")
                 message["content"][i] = blocks[marker]
-                restored.add(marker)
-        if restored != blocks.keys():
-            raise RuntimeError("Anthropic unsigned thinking projection did not match the request")
+                changed = True
+        # The SDK can drop older history entirely when it applies provider compaction.
+        if not changed:
+            yield request
+            return
         headers = request.headers.copy()
         headers.pop("content-length", None)
         yield Request(request.method, request.url, headers=headers, json=body, extensions=request.extensions)
