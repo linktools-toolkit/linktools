@@ -182,49 +182,49 @@ def _native_features():
     return model_features(_Models(_UsageFunctionModel(answer)), group)
 
 
-@pytest.mark.parametrize("body", (False, True))
-async def test_native_session_inspect_skips_body_sql_and_refresh_is_authoritative(tmp_path, body):
+async def test_native_session_inspect_skips_body_sql_and_refresh_is_authoritative(tmp_path):
     cache = _Cache()
     storage = PersistenceStorage.sqlite(tmp_path / "native.db", cache=cache)
     async with Persistence.open("display", storage=storage, tenant_id="tenant") as state, Runtime.open(
         persistence=state, features=_native_features(), authorization=_HostAuthorization(),
     ) as runtime:
-        await runtime.sessions.create_turn_session("session", principal=_PRINCIPAL)
-        if body:
-            turn = await runtime.sessions.start_turn(
-                "session", "first", principal=_PRINCIPAL, agent="default", idempotency_key="turn-1",
-            )
-            assert (await turn.wait_final(timeout_seconds=5)).status is ExecutionStatus.SUCCEEDED
-
-        engine = state.session_turns._context.engine.sync_engine
-        statements = []
-
-        def capture(_connection, _cursor, statement, *_args):
-            if statement.lstrip().upper().startswith(("SELECT", "WITH")):
-                statements.append(statement)
-
-        event.listen(engine, "before_cursor_execute", capture)
-        try:
-            first = await runtime.sessions.inspect("session", principal=_PRINCIPAL)
-            assert len(statements) == 1 and "ai_messages" not in statements[0]
-            statements.clear()
-            page = await runtime.sessions.refresh("session", principal=_PRINCIPAL)
-            assert len(page["timeline"]["items"]) == int(body)
-            assert any("ai_messages" in statement for statement in statements) is body
+        for body, session_id in ((False, "empty-session"), (True, "populated-session")):
+            await runtime.sessions.create_turn_session(session_id, principal=_PRINCIPAL)
             if body:
-                assert page["timeline"]["items"][0]["output"] == {"text": "answer"}
-            with pytest.raises(AIError) as denied:
-                await runtime.sessions.inspect("session", principal=Principal("foreign", "other-tenant"))
-            assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
-            with pytest.raises(ValueError, match="max_age=0"):
-                await runtime.sessions.refresh("session", principal=_PRINCIPAL, max_age=3)
-            assert await runtime.sessions.update_turn_session(
-                "session", principal=_PRINCIPAL, expected_revision=first["revision"], metadata={"value": "fresh"},
-            )
-            assert (await runtime.sessions.refresh("session", principal=_PRINCIPAL))["session"]["metadata"] == {"value": "fresh"}
-            assert not any(key.startswith("session-display:") for key in cache.keys)
-        finally:
-            event.remove(engine, "before_cursor_execute", capture)
+                turn = await runtime.sessions.start_turn(
+                    session_id, "first", principal=_PRINCIPAL, agent="default", idempotency_key="turn-1",
+                )
+                assert (await turn.wait_final(timeout_seconds=5)).status is ExecutionStatus.SUCCEEDED
+
+            engine = state.session_turns._context.engine.sync_engine
+            statements = []
+
+            def capture(_connection, _cursor, statement, *_args):
+                if statement.lstrip().upper().startswith(("SELECT", "WITH")):
+                    statements.append(statement)
+
+            event.listen(engine, "before_cursor_execute", capture)
+            try:
+                first = await runtime.sessions.inspect(session_id, principal=_PRINCIPAL)
+                assert len(statements) == 1 and "ai_messages" not in statements[0]
+                statements.clear()
+                page = await runtime.sessions.refresh(session_id, principal=_PRINCIPAL)
+                assert len(page["timeline"]["items"]) == int(body)
+                assert any("ai_messages" in statement for statement in statements) is body
+                if body:
+                    assert page["timeline"]["items"][0]["output"] == {"text": "answer"}
+                with pytest.raises(AIError) as denied:
+                    await runtime.sessions.inspect(session_id, principal=Principal("foreign", "other-tenant"))
+                assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
+                with pytest.raises(ValueError, match="max_age=0"):
+                    await runtime.sessions.refresh(session_id, principal=_PRINCIPAL, max_age=3)
+                assert await runtime.sessions.update_turn_session(
+                    session_id, principal=_PRINCIPAL, expected_revision=first["revision"], metadata={"value": "fresh"},
+                )
+                assert (await runtime.sessions.refresh(session_id, principal=_PRINCIPAL))["session"]["metadata"] == {"value": "fresh"}
+                assert not any(key.startswith("session-display:") for key in cache.keys)
+            finally:
+                event.remove(engine, "before_cursor_execute", capture)
 
 
 async def test_display_cache_rechecks_policy_and_deletion_after_authorization(monkeypatch):
