@@ -6,6 +6,7 @@ from linktools.ai.persistence import Persistence
 
 import hashlib
 import json
+import asyncio
 import subprocess
 import sys
 from dataclasses import fields
@@ -400,18 +401,20 @@ async def _runtime_deferred_session(
             (Path(root) / "expected.json").write_bytes(encode_model_messages(messages))
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ["local_sqlite", "sqlite"])
 @pytest.mark.parametrize("requires_approval", (False, True))
-def test_runtime_fresh_process_reopen_retains_instructions_and_deferred_activation(
+async def test_runtime_fresh_process_reopen_retains_instructions_and_deferred_activation(
     tmp_path: Path, backend: str, requires_approval: bool,
 ) -> None:
+    await _runtime_deferred_session(str(tmp_path), False, backend, requires_approval=requires_approval)
     script = ("import asyncio, sys; from tests.ai.test_instruction_message_contract import _runtime_deferred_session; "
-              "asyncio.run(_runtime_deferred_session(sys.argv[1], sys.argv[2] == 'reopen', sys.argv[3], requires_approval=sys.argv[4] == 'True'))")
-    for phase in ("write", "reopen"):
-        result = subprocess.run([sys.executable, "-c", script, str(tmp_path), phase, backend, str(requires_approval)],
-                                capture_output=True, text=True, timeout=35)
-        assert result.returncode == 0, result.stdout + result.stderr
-
+              "asyncio.run(_runtime_deferred_session(sys.argv[1], True, sys.argv[2], requires_approval=sys.argv[3] == 'True'))")
+    result = await asyncio.to_thread(
+        subprocess.run, [sys.executable, "-c", script, str(tmp_path), backend, str(requires_approval)],
+        capture_output=True, text=True, timeout=35,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.asyncio
