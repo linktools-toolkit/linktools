@@ -639,23 +639,30 @@ def test_resident_runtime_finishes_prepared_result_without_model_replay(tmp_path
 def test_concurrent_finalizing_takeover_keeps_one_result_and_replay_receipt(
     tmp_path: Path, synchronized: bool, ordered_publication: bool,
 ) -> None:
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait
     import multiprocessing
     from ._runtime_process_test_helpers import _RuntimeProcess
 
     owner = _RuntimeProcess(tmp_path / "race.db", mode="standalone", phase="finalizing")
-    successors = []
     context = multiprocessing.get_context("spawn")
     barrier = context.Barrier(2) if synchronized else None
     publication_events = tuple(context.Event() for _ in range(3)) if ordered_publication else ()
+
+    def start_successor(role: str) -> _RuntimeProcess:
+        return _RuntimeProcess(tmp_path / "race.db", mode="standalone", phase="finalizing",
+            execution_id=owner.initial["execution_id"], auto_recover=False, recovery_barrier=barrier,
+            publication_order=(role, *publication_events) if ordered_publication else None)
+
+    successors = []
     try:
-        for role in ("delayed", "first"):
-            successors.append(_RuntimeProcess(tmp_path / "race.db", mode="standalone", phase="finalizing",
-                execution_id=owner.initial["execution_id"], auto_recover=False, recovery_barrier=barrier,
-                publication_order=(role, *publication_events) if ordered_publication else None))
-        owner.process.kill()
-        owner.process.join(10)
         with ThreadPoolExecutor(max_workers=2) as pool:
+            startup = [pool.submit(start_successor, role) for role in ("delayed", "first")]
+            wait(startup)
+            successors = [future.result() for future in startup if future.exception() is None]
+            for future in startup:
+                future.result()
+            owner.process.kill()
+            owner.process.join(10)
             results = list(pool.map(lambda runtime: runtime.request("try_recover_keyed"), successors))
         assert any(result.get("status") == "SUCCEEDED" for result in results), results
         for result in results:
