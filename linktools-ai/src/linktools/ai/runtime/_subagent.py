@@ -504,13 +504,20 @@ class SubagentDispatcher:
                 # logical child, which a new parent may explicitly resume.
                 raise
             if (
-                isinstance(primary, asyncio.CancelledError)
-                and scope is not None
+                scope is not None
                 and scope.stopping
                 and not scope.cancelled
             ):
                 # Worker handoff abandons this observer, not the logical child.
-                raise
+                if isinstance(primary, asyncio.CancelledError):
+                    raise
+                # A failed storage rollback may replace the interruption with its own exception.
+                if (
+                    isinstance(primary, Exception)
+                    and waiter is not None and waiter.cancelling()
+                    and isinstance(primary.__cause__ or primary.__context__, asyncio.CancelledError)
+                ):
+                    raise asyncio.CancelledError from primary
             cleanup = asyncio.create_task(
                 self.cancel_child(
                     execution_id,
