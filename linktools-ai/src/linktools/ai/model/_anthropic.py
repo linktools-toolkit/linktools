@@ -67,6 +67,14 @@ class _GatewayAnthropicModel(_OutputOnlyAnthropicModel):
         self._replay = replay
         super().__init__(model_name, **kwargs)
 
+    def prepare_request(
+        self, model_settings: ModelSettings | None, model_request_parameters: ModelRequestParameters,
+    ) -> tuple[ModelSettings | None, ModelRequestParameters]:
+        settings = merge_model_settings(self.settings, model_settings) or {}
+        if settings.get("anthropic_previous_message_id") == "auto":
+            raise ValueError("Unsigned thinking replay requires full Anthropic message history")
+        return super().prepare_request(model_settings, model_request_parameters)
+
     async def request(
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,

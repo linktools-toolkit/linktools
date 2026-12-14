@@ -45,9 +45,8 @@ class UnsignedThinkingAuth(Auth):
                     prefix = uuid4().hex
                 marker = f"linktools-unsigned-thinking:{prefix}:{len(blocks)}"
                 # A private, per-request structural position. No marker reaches the gateway.
-                blocks[marker] = {"type": "thinking", "thinking": part.content}
-                if part.signature is not None:
-                    blocks[marker]["signature"] = part.signature
+                # Claude Code sends an empty field for unsigned streamed thinking, even if the response omitted it.
+                blocks[marker] = {"type": "thinking", "thinking": part.content, "signature": ""}
                 parts.append(TextPart(marker))
             projected.append(replace(message, parts=parts))
         token = self._wire_blocks.set(blocks or None)

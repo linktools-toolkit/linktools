@@ -522,7 +522,10 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified"])
-async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(monkeypatch, source):
+@pytest.mark.parametrize("has_empty_signature", [False, True])
+async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(
+    monkeypatch, source, has_empty_signature,
+):
     from dataclasses import replace
     from pydantic_ai.messages import ThinkingPart
 
@@ -531,7 +534,7 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
     events = [
         {"type": "message_start", "message": {**initial, "content": [], "stop_reason": None}},
         {"type": "content_block_start", "index": 0,
-         "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+         "content_block": {"type": "thinking", "thinking": "", **({"signature": ""} if has_empty_signature else {})}},
         {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "gateway thought"}},
         {"type": "content_block_stop", "index": 0},
         {"type": "content_block_start", "index": 1, "content_block": tool},
@@ -572,8 +575,10 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
             ToolReturnPart(call.tool_name, "found", tool_call_id=call.tool_call_id),
         ])], None, params)
     wire = bodies[-1]["messages"]
-    thinking = [(m["role"], p["thinking"]) for m in wire for p in m["content"] if p["type"] == "thinking"]
-    assert thinking == ([("assistant", "gateway thought")] if source == "same" else [])
+    thinking = [(m["role"], p) for m in wire for p in m["content"] if p["type"] == "thinking"]
+    assert thinking == ([
+        ("assistant", {"type": "thinking", "thinking": "gateway thought", "signature": ""}),
+    ] if source == "same" else [])
     assert [(m["role"], p["tool_use_id"]) for m in wire for p in m["content"] if p["type"] == "tool_result"] == [
         ("user", call.tool_call_id),
     ]
@@ -586,3 +591,18 @@ def test_unsigned_thinking_opt_in_requires_a_compatible_gateway(base_url):
                                    profile={"anthropic_replay_unsigned_thinking": True})
     with pytest.raises(ValueError, match="explicit Anthropic-compatible gateway"):
         binding.materialize()
+
+
+@pytest.mark.asyncio
+async def test_gateway_unsigned_replay_rejects_server_thread_mode(monkeypatch):
+    def handler(_request):
+        pytest.fail("thread conflict must be rejected before send")
+
+    binding, _ = model_binding(
+        monkeypatch, "anthropic", "claude-sonnet-4-6", handler,
+        profile={"anthropic_replay_unsigned_thinking": True},
+    )
+    async with binding.materialize() as model:
+        with pytest.raises(ValueError, match="requires full Anthropic message history"):
+            await model.request([ModelRequest(parts=[UserPromptPart("check")])],
+                                {"anthropic_previous_message_id": "auto"}, ModelRequestParameters())

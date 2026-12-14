@@ -33,7 +33,7 @@ def create_model_binding(
     Anthropic-compatible gateway, opt in with
     ``profile={"anthropic_replay_unsigned_thinking": True}`` and an explicit
     gateway ``base_url``. Original thinking is replayed only to its source model
-    on that gateway. Request limits and
+    on that gateway; use full message history, not Anthropic message threads. Request limits and
     timeouts belong only to ``settings``. Transport retries belong to this factory;
     ``settings.max_retries`` may only be omitted or zero. Authentication
     stays in connection parameters;
