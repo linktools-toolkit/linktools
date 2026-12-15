@@ -41,14 +41,15 @@ class _FinalizeAnswer(AbstractCapability):
 
 
 @asynccontextmanager
-async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
+async def _http_runtime(db, binding, tool, policy, *, custom_finalization, initialize_schema: bool,
                         model_output_retries=None, output_retries=None,
                         retry_prompts=None, output_capability=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
     async with engine.connect() as connection:
         mode = (await connection.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one()
         assert mode == "wal"
-    await provision_database(engine)
+    if initialize_schema:
+        await provision_database(engine)
     execution_defaults = {"retain_history": True, "checkpoints": True}
     if model_output_retries is not None:
         execution_defaults["model_output_retries"] = model_output_retries
@@ -159,7 +160,7 @@ async def _worker(send, db, boundary, owner, count, monkeypatch):
     # Disable new corrections after restart; an already dispatched request must still be fenced.
     retries = 2 if multiple_corrections else (0 if not owner and boundary == "accepted" else None)
     async with _http_runtime(db, binding(), work, policy, custom_finalization=custom_finalization,
-                             model_output_retries=retries) as (runtime, state):
+                             initialize_schema=owner, model_output_retries=retries) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())
