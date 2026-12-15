@@ -579,3 +579,134 @@ async def test_graph_final_metadata_remains_available_without_live_notifications
         assert checkpoint.phase == "final"
         assert checkpoint.coverage is not None and checkpoint.coverage.state_complete
         assert not runtime._observation_sessions
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary_case", ["durable", "staging", "recoverable"])
+async def test_graph_timer_stops_polling_drained_durable_model_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary_case: str,
+) -> None:
+    from linktools.ai.core import ExecutionEventType, ExecutionStatus
+    from linktools.ai.task.engine._history import TaskHistory
+
+    delay_durability = boundary_case == "staging"
+    recoverable = boundary_case == "recoverable"
+    parked = asyncio.Event()
+    release_model = asyncio.Event()
+    publish_history = asyncio.Event()
+    old_seen = asyncio.Event()
+    durable_seen = asyncio.Event()
+    live_reads: asyncio.Queue[None] = asyncio.Queue()
+    old_reads = 0
+
+    class ControlledModels(FixtureModels):
+        def materialize(self) -> FunctionModel:
+            async def respond(messages, info):
+                if "park-active-request" in str(messages):
+                    parked.set()
+                    await release_model.wait()
+                yield "finished"
+            return FunctionModel(stream_function=respond)
+
+    async with _runtime(tmp_path, models=ControlledModels(), model_refresh_interval_seconds=0.05) as (runtime, engine):
+        task = Task.from_agent("metadata.poll", runtime.agents.get())
+        run = await engine.with_definitions(task).start(TaskGraph("polling", (
+            TaskNode("old", task=task, input=AgentTaskInput("finished predecessor")),
+            TaskNode("live", ("old",), task=task, input=AgentTaskInput("park-active-request")),
+        )), idempotency_key="polling")
+        try:
+            await asyncio.wait_for(parked.wait(), 10)
+            old_id = (await run.execution("old")).execution_id
+            live_id = (await run.execution("live")).execution_id
+            original_updates = TaskHistory.read_model_interaction_updates
+            if recoverable:
+                # Model a stream that stopped at a recoverable boundary even
+                # though every previously observed model row is durable.
+                original_capture = type(run)._capture_replay
+                original_watch = run._watch_tree
+
+                async def capture(self, *args, **kwargs):
+                    result = await original_capture(self, *args, **kwargs)
+                    node_id, view, depth, cutoff = result[old_id]
+                    result[old_id] = (
+                        node_id, replace(view, status=ExecutionStatus.RECOVERY_REQUIRED), depth, cutoff,
+                    )
+                    return result
+
+                async def watch(execution_id, **kwargs):
+                    from contextlib import aclosing
+                    async with aclosing(original_watch(execution_id, **kwargs)) as stream:
+                        async for event in stream:
+                            if (event.execution_id == old_id
+                                    and event.event.event_type == ExecutionEventType.EXECUTION_SUCCEEDED):
+                                break
+                            yield event
+
+                monkeypatch.setattr(type(run), "_capture_replay", capture)
+                run = replace(run, _watch_tree=watch)
+
+            async def updates(self, execution_id, **kwargs):
+                nonlocal old_reads
+                boundary, items = await original_updates(self, execution_id, **kwargs)
+                if execution_id == old_id:
+                    old_reads += 1
+                    if delay_durability and not publish_history.is_set():
+                        boundary = replace(boundary, durable_cutoffs=tuple(
+                            replace(cutoff, model_request_seq=0) for cutoff in boundary.durable_cutoffs
+                        ))
+                elif execution_id == live_id:
+                    live_reads.put_nowait(None)
+                return boundary, items
+
+            async def no_subscription(*args, **kwargs):
+                return None
+
+            monkeypatch.setattr(TaskHistory, "read_model_interaction_updates", updates)
+            monkeypatch.setattr(TaskHistory, "subscribe_model_interactions", no_subscription)
+
+            events: list[TaskGraphRunEvent] = []
+
+            async def observe() -> None:
+                async for event in run.watch():
+                    events.append(event)
+                    if isinstance(event.event, TaskModelProjection) and event.node_id == "old":
+                        old_seen.set()
+                        if event.event.visibility == "durable_history":
+                            durable_seen.set()
+
+            watcher = asyncio.create_task(observe())
+            try:
+                await asyncio.wait_for(old_seen.wait(), 10)
+                for _ in range(5):
+                    await asyncio.wait_for(live_reads.get(), 10)
+                if delay_durability:
+                    assert not durable_seen.is_set()
+                    assert old_reads > 1
+                    publish_history.set()
+                await asyncio.wait_for(durable_seen.wait(), 10)
+                for _ in range(2):
+                    await asyncio.wait_for(live_reads.get(), 10)
+                before = old_reads
+                for _ in range(4):
+                    await asyncio.wait_for(live_reads.get(), 10)
+                if recoverable:
+                    assert old_reads > before
+                else:
+                    assert old_reads == before
+
+                release_model.set()
+                await asyncio.wait_for(watcher, 10)
+                final = events[-1].event
+                assert isinstance(final, TaskGraphProjection) and final.phase == "final"
+                assert final.coverage is not None and final.coverage.state_complete
+                rows = [event.event for event in events
+                        if event.node_id == "old" and isinstance(event.event, TaskModelProjection)]
+                assert {row.item.model_request_seq for row in rows} == {1}
+                assert {row.visibility for row in rows} == (
+                    {"local_staging", "durable_history"} if delay_durability else {"durable_history"}
+                )
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+        finally:
+            release_model.set()

@@ -96,6 +96,7 @@ async def test_declared_cancel_callback_runs_without_claiming_external_rollback(
         ("control_registration", None, None),
         ("node_exit", "model_node", "RUNNING"),
         ("node_cancel_callback", "model_node", "RUNNING"),
+        ("runtime_cleanup", None, "RUNNING"),
         ("receipt_write", None, "RUNNING"),
         ("metric_projection", None, "SUCCEEDED"),
         ("scheduler_metrics", None, "SUCCEEDED"),
@@ -115,6 +116,7 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
     from linktools.ai.errors import AIError
     from linktools.ai.runtime._agent_executor import _execution_error
     from linktools.ai.task import TaskMetricProjector
+    from linktools.ai.task.engine import _run as run_module
 
     started = asyncio.Event()
     stalled = asyncio.Event()
@@ -189,6 +191,14 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
                 return await original(*args, **kwargs)
 
             monkeypatch.setattr(service, "_claim_cancel_operation", claim)
+        elif stage == "runtime_cleanup":
+            cleanup = service._cleanup_graph_runtime
+
+            async def clean(*args, **kwargs):
+                await gate()
+                return await cleanup(*args, **kwargs)
+
+            monkeypatch.setattr(service, "_cleanup_graph_runtime", clean)
         elif stage == "receipt_write":
             record_success = service._record_success
 
@@ -241,11 +251,20 @@ async def test_cancel_deadline_logs_actual_stage_without_changing_settlement(
             assert len(recorded) == 3  # one graph and two node-attempt observations
             return
 
+        class PhaseDeadline:
+            def __getattr__(self, name):
+                return getattr(asyncio, name)
+
+            async def wait(self, tasks, *, timeout):
+                # This exercises the diagnostic at the blocked phase. Tests for the
+                # caller's total deadline live in test_task_cancel_settlement.py.
+                await asyncio.wait_for(stalled.wait(), timeout=timeout)
+                return await asyncio.wait(tasks, timeout=1)
+
         try:
-            with pytest.raises(AIError) as caught:
-                # The receipt probe first has to settle a real SQLite-backed node.
-                timeout = 4 if stage == "receipt_write" else 1
-                await run.cancel(idempotency_key=key, settle_timeout_seconds=timeout)
+            with monkeypatch.context() as scoped, pytest.raises(AIError) as caught:
+                scoped.setattr(run_module, "asyncio", PhaseDeadline())
+                await run.cancel(idempotency_key=key, settle_timeout_seconds=15)
             assert caught.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
             assert caught.value.safe_details["reason"] == "control_pending"
             assert caught.value.safe_details["cleanup_pending"] is True
