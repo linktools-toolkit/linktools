@@ -115,9 +115,8 @@ async def test_capture_reprojects_inline_and_file_attachments_without_live_reads
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capture_kind", ["declaration_graph", "materialized_graph", "agent", "task"])
 async def test_irreversible_projection_keeps_fixed_capture_and_rejects_reprojection(
-    tmp_path: Path, capture_kind: str,
+    tmp_path: Path,
 ) -> None:
     from linktools.ai.errors import AIError, ErrorCode
 
@@ -141,34 +140,41 @@ async def test_irreversible_projection_keeps_fixed_capture_and_rejects_reproject
         )), principal=PRINCIPAL, idempotency_key="source")
         assert (await source.wait(timeout_seconds=15)).result.wait_status is TaskStatus.SUCCEEDED
         assert models.attachments == []
-        if capture_kind.endswith("graph"):
-            capture = await runtime_engine.inputs.capture_graph(source.graph_id,
-                CaptureGraphRequest(PRINCIPAL, "capture", mode=capture_kind, context_policy="clean"))
-            case = CaseSpec.graph(CaseRef("data", "case", 1), inputs={})
-            candidate = CandidateSpec("captured", graph_template=GraphTargetSpec(capture=capture, outputs={"answer": "agent"}))
-        else:
-            execution = await source.execution("agent")
-            capture = await runtime_engine.inputs.capture_input(execution.execution_id,
-                CaptureInputRequest(PRINCIPAL, "capture", context_policy="clean"))
-            if capture_kind == "task":
-                capture = await runtime_engine.inputs.task_input(capture, principal=PRINCIPAL)
-            case = CaseSpec.from_capture(CaseRef("data", "case", 1), capture=capture)
-            candidate = CandidateSpec("captured", task=target.ref)
+        assert models.prompts == ["Projected without the original attachment"]
+        captures = {}
+        for capture_kind in ("declaration_graph", "materialized_graph", "agent", "task"):
+            if capture_kind.endswith("graph"):
+                capture = await runtime_engine.inputs.capture_graph(source.graph_id,
+                    CaptureGraphRequest(PRINCIPAL, f"capture-{capture_kind}", mode=capture_kind, context_policy="clean"))
+                case = CaseSpec.graph(CaseRef(f"data-{capture_kind}", "case", 1), inputs={})
+                candidate = CandidateSpec("captured", graph_template=GraphTargetSpec(capture=capture, outputs={"answer": "agent"}))
+            else:
+                execution = await source.execution("agent")
+                capture = await runtime_engine.inputs.capture_input(execution.execution_id,
+                    CaptureInputRequest(PRINCIPAL, f"capture-{capture_kind}", context_policy="clean"))
+                if capture_kind == "task":
+                    capture = await runtime_engine.inputs.task_input(capture, principal=PRINCIPAL)
+                case = CaseSpec.from_capture(CaseRef(f"data-{capture_kind}", "case", 1), capture=capture)
+                candidate = CandidateSpec("captured", task=target.ref)
+            captures[capture_kind] = (case, candidate)
         attachment.unlink()
         async with Evaluations.open(engine) as evaluations:
-            dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("data", 1), (case,)),
-                principal=PRINCIPAL, idempotency_key="dataset")
-            fixed = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
-                (candidate,), (rule_scorer(scorer),), policy=EvaluationPolicy(model_fixtures=(models.contract,))),
-                PRINCIPAL, "fixed"))
-            view = (await fixed.wait(timeout_seconds=20)).result
-            assert view.completion == "complete"
-            assert view.progress.valid_scores == 1
-            with pytest.raises(AIError) as raised:
-                await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
-                    (candidate,), (rule_scorer(scorer),), input_mode="reproject_input",
-                    policy=EvaluationPolicy(model_fixtures=(models.contract,))),
-                    PRINCIPAL, "reproject"))
-            assert raised.value.code is ErrorCode.INPUT_CAPTURE_UNAVAILABLE
-            assert raised.value.safe_details["reason"] == "accepted_workspace_input_not_retained"
-            assert models.prompts == ["Projected without the original attachment"] * 2
+            for capture_kind, (case, candidate) in captures.items():
+                prompt_offset = len(models.prompts)
+                dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef(f"data-{capture_kind}", 1), (case,)),
+                    principal=PRINCIPAL, idempotency_key=f"dataset-{capture_kind}")
+                fixed = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
+                    (candidate,), (rule_scorer(scorer),), policy=EvaluationPolicy(model_fixtures=(models.contract,))),
+                    PRINCIPAL, f"fixed-{capture_kind}"))
+                view = (await fixed.wait(timeout_seconds=20)).result
+                assert view.completion == "complete", capture_kind
+                assert view.progress.valid_scores == 1, capture_kind
+                with pytest.raises(AIError) as raised:
+                    await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
+                        (candidate,), (rule_scorer(scorer),), input_mode="reproject_input",
+                        policy=EvaluationPolicy(model_fixtures=(models.contract,))),
+                        PRINCIPAL, f"reproject-{capture_kind}"))
+                assert raised.value.code is ErrorCode.INPUT_CAPTURE_UNAVAILABLE, capture_kind
+                assert raised.value.safe_details["reason"] == "accepted_workspace_input_not_retained", capture_kind
+                assert models.prompts[prompt_offset:] == ["Projected without the original attachment"], capture_kind
+                assert models.attachments == [], capture_kind
