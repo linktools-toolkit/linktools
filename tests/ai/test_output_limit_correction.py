@@ -41,7 +41,7 @@ class _FinalizeAnswer(AbstractCapability):
 
 
 @asynccontextmanager
-async def _http_runtime(db, binding, tool, policy, *, custom_finalization, initialize_schema: bool,
+async def _http_runtime(db, binding, tool, policy, *, custom_finalization, initialize_schema: bool = True,
                         model_output_retries=None, output_retries=None,
                         retry_prompts=None, output_capability=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
