@@ -173,8 +173,10 @@ async def test_public_read_evidence_fetches_its_source_once_on_every_call(
 @pytest.mark.asyncio
 async def test_snapshot_rechecks_authorization_after_all_evidence_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         get_cases = storage.evaluation.records.get_cases
         for publish in (False, True):
@@ -331,8 +333,10 @@ async def test_snapshot_checks_expiry_clock_for_each_cached_source(
 @pytest.mark.parametrize("mutation", ("purge", "missing", "revision"))
 async def test_snapshot_revalidates_sources_before_releasing_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         repository = storage.evaluation.records
         initial = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
