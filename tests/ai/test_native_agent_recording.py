@@ -5,6 +5,7 @@
 import asyncio
 import shutil
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
@@ -401,20 +402,35 @@ async def test_stale_recording_observation_does_not_overwrite_or_reopen_current_
         assert current.recorded_data == third.value.recorded_data
 
 
+@pytest.fixture(scope="module")
+def recording_baseline(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[str], Awaitable[dict[str, Counter[str]]]]:
+    results: dict[str, dict[str, Counter[str]]] = {}
+
+    async def measure(scenario: str) -> dict[str, Counter[str]]:
+        if scenario not in results:
+            root = tmp_path_factory.mktemp("recording-baseline")
+            results[scenario] = await _run_recording(root / "run", scenario)
+        return results[scenario]
+
+    return measure
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("scenario", "projection"), (
     ("success", "on"), ("failure", "on"), ("success", "error"),
     ("success", "disabled"),
 ))
-async def test_agent_result_only_projects_selected_authorized_recorded_data(tmp_path, scenario, projection):
-    expected = await _run_recording(tmp_path / "baseline", scenario)
+async def test_agent_result_only_projects_selected_authorized_recorded_data(tmp_path, scenario, projection, recording_baseline):
+    expected = await recording_baseline(scenario)
     assert await _run_recording(tmp_path / "projected", scenario, projection=projection) == expected
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("projection", ("file", "missing"))
-async def test_agent_result_assembles_data_from_local_store_without_legacy_record(tmp_path, projection, record_property):
-    baseline = await _run_recording(tmp_path / "baseline", "unconfigured")
+async def test_agent_result_assembles_data_from_local_store_without_legacy_record(tmp_path, projection, record_property, recording_baseline):
+    baseline = await recording_baseline("unconfigured")
     projected = await _run_recording(tmp_path / "projected", "unconfigured", projection=projection)
     record_property("agent_result_sql", repr((baseline, projected)))
     assert projected["tools"] == baseline["tools"]
