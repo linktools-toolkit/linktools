@@ -25,7 +25,6 @@ from linktools.ai.persistence import PersistenceDomain, PersistenceStorage, Pers
 from linktools.ai.storage import StorageRoute
 from linktools.ai.execution import CancelExecutionRequest
 
-from ._session_tool_test_helpers import _split_sqlite_storage
 from ._runtime_test_helpers import _Models
 
 
@@ -48,6 +47,8 @@ def _capabilities(
 
 def _storage(database: Path, phase: str) -> PersistenceStorage:
     if phase in {"pending", "handoff", "finalizing"}:
+        from ._session_tool_test_helpers import _split_sqlite_storage
+
         return _split_sqlite_storage(database)
     if phase == "local_sqlite":
         execution = StorageRoute.sqlite(database.with_suffix(".execution.db"), exclusive_writer=True)
