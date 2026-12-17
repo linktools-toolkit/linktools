@@ -92,7 +92,12 @@ def test_instruction_window_round_trip_preserves_order_identity_and_termination(
                                   {"part_kind": "instruction-baseline", "instructions": []}])
 def test_instruction_window_reader_preserves_supported_parts(part: dict[str, object]) -> None:
     restored, = decode_model_messages(_wire(part))
-    assert json.loads(encode_model_messages((restored,)))[0]["parts"] == [part]
+    encoded = encode_model_messages((restored,))
+    wire, = json.loads(encoded)[0]["parts"]
+    assert {key: wire[key] for key in part} == part
+    assert decode_model_messages(encoded) == (restored,)
+    if isinstance(delta := restored.parts[0], InstructionDeltaPart) and _DELTA_HAS_AUTHORITY:
+        assert delta.authority == part.get("authority", "operator")
 
 
 @pytest.mark.parametrize("digest,field,value", [
