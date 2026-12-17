@@ -85,7 +85,7 @@ async def test_current_pages_hydrate_only_the_manifest_window(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     count = 3
-    async with completed(tmp_path, count=count) as (evaluations, storage, run, _scorer, _policy):
+    async with completed(tmp_path, count=count, coordinator_only=True) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         owner = evaluations
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
