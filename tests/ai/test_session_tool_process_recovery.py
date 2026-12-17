@@ -5,8 +5,9 @@
 import asyncio
 import multiprocessing
 import os
+import shutil
 import traceback
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -239,13 +240,34 @@ async def _run_until_crash(target, *args):
         process.close()
 
 
+@pytest.fixture(scope="module")
+def first_crash_copy(tmp_path_factory: pytest.TempPathFactory) -> Callable[[Path, str], Awaitable[None]]:
+    frozen: dict[str, Path] = {}
+
+    async def restore(destination: Path, phase: str) -> None:
+        if phase not in frozen:
+            source = tmp_path_factory.mktemp("native-tool-crash")
+            await _run_until_crash(_crash_native_process, str(source), phase)
+            # The old worker is gone. Retain the full crash-time root, including
+            # database sidecars, and never reopen or mutate the original.
+            frozen[phase] = source
+        shutil.copytree(frozen[phase], destination, dirs_exist_ok=True)
+
+    return restore
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", (
     "tool_completed", "tool_checkpoint", "tool_interrupted", "tool_interrupted_twice", "tool_interrupted_twice_trace",
     "wrapped_tool_checkpoint_trace",
 ))
-async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(tmp_path: Path, phase: str):
-    await _run_until_crash(_crash_native_process, str(tmp_path), phase)
+async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(
+    tmp_path: Path, phase: str, first_crash_copy: Callable[[Path, str], Awaitable[None]],
+) -> None:
+    if phase in {"tool_completed", "tool_interrupted", "tool_interrupted_twice"}:
+        await first_crash_copy(tmp_path, "tool_interrupted" if phase.startswith("tool_interrupted") else phase)
+    else:
+        await _run_until_crash(_crash_native_process, str(tmp_path), phase)
     interrupted = phase.startswith("tool_interrupted")
     second_crash = phase.startswith("tool_interrupted_twice")
     traced = phase.endswith("_trace")
@@ -325,9 +347,9 @@ async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_repla
 @pytest.mark.asyncio
 @pytest.mark.parametrize("second_crash", (False, True))
 async def test_native_sqlite_recover_missing_tool_receipt_without_dispatch(
-    tmp_path: Path, second_crash: bool,
+    tmp_path: Path, second_crash: bool, first_crash_copy: Callable[[Path, str], Awaitable[None]],
 ) -> None:
-    await _run_until_crash(_crash_native_process, str(tmp_path), "before_tool_receipt")
+    await first_crash_copy(tmp_path, "before_tool_receipt")
     turn_id = (tmp_path / "before-tool.log").read_text().strip()
     key = SessionTurnKey(_SESSION, turn_id)
     if second_crash:
@@ -354,10 +376,11 @@ async def test_native_sqlite_recover_missing_tool_receipt_without_dispatch(
 @pytest.mark.parametrize("missing_checkpoint", (False, True))
 async def test_native_sqlite_unresumable_turn_only_offers_fenced_abandon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_checkpoint: bool,
+    first_crash_copy: Callable[[Path, str], Awaitable[None]],
 ) -> None:
     from dataclasses import replace
 
-    await _run_until_crash(_crash_native_process, str(tmp_path), "tool_completed")
+    await first_crash_copy(tmp_path, "tool_completed")
     turn_id = (tmp_path / "effects.log").read_text().strip()
     key = SessionTurnKey(_SESSION, turn_id)
     async with (
