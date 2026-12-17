@@ -31,8 +31,33 @@ receipts as a substitute for physical compaction.
 
 ## Measure before changing retention
 
+Start with two separate measures on the same read-only replica snapshot or
+restored copy. **New durable identities** measure write growth;
+**retained inventory** measures what currently occupies space.
+
+For arrivals, start with a short half-open range of the indexed `created_at`
+column. This count does not read JSON. Check the target server's `EXPLAIN`
+before widening the time range.
+
+```sql
+SELECT DATE(created_at) AS writer_day, kind, COUNT(*) AS new_id_count
+FROM ai_metric_observations
+WHERE created_at >= :start_writer_time AND created_at < :end_writer_time
+GROUP BY DATE(created_at), kind;
+```
+
+On MySQL, `created_at` is a zone-naive `DATETIME` populated by the writer
+session's `CURRENT_TIMESTAMP` default. Confirm the writer time zone for the
+entire window before interpreting or naming the buckets as UTC. Mixed or
+unknown historical writer zones do not support exact UTC-day attribution.
+A reporting session time zone does not reinterpret existing `DATETIME`
+values. Compare windows with comparable execution/tool volume and account for
+a backlog; the counts are new *persisted identities that are still present*,
+not attempted writes, duplicate deliveries or original payload bytes.
+Use separate producer counters to measure publish attempts and outcomes.
+
 On MySQL, capture allocated data and secondary index bytes separately (these
-are engine estimates). For a logical breakdown, run the second query against
+are engine estimates). For a logical breakdown, use the bounded inventory query against
 a read replica or restored snapshot, with bounded ID ranges. Sum disjoint
 ranges from the same snapshot. Do not run an unbounded JSON scan on a busy
 primary.
@@ -50,6 +75,10 @@ FROM ai_metric_observations
 WHERE id > :after_id AND id <= :through_id
 GROUP BY kind, utc_day, pruned;
 ```
+
+This query groups **current retained inventory** by event occurrence in UTC.
+Late arrivals can contribute to old event days, and pruned payloads do not
+reveal the bytes originally written. Do not use this breakdown as daily arrivals.
 
 `JSON_STORAGE_SIZE()` (MySQL 5.7.22+) measures binary JSON, not serialized
 text, clustered rows, secondary indexes, or filesystem bytes. Compare kind/day
