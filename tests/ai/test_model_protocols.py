@@ -565,7 +565,8 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
             first = stream.get()
         think, = (p for p in first.parts if isinstance(p, ThinkingPart))
         call, = (p for p in first.parts if isinstance(p, ToolCallPart))
-        assert think.content == "gateway thought" and not think.signature
+        assert think.content == "gateway thought"
+        assert think.signature == ("" if has_empty_signature else None)
         assert first.provider_url
         previous = replace(first, **{
             "same": {}, "other-url": {"provider_url": "https://another.invalid/v1"},
@@ -576,9 +577,14 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
         ])], None, params)
     wire = bodies[-1]["messages"]
     thinking = [(m["role"], p) for m in wire for p in m["content"] if p["type"] == "thinking"]
-    assert thinking == ([
-        ("assistant", {"type": "thinking", "thinking": "gateway thought", "signature": ""}),
-    ] if source == "same" else [])
+    expected = {"type": "thinking", "thinking": "gateway thought"}
+    if has_empty_signature:
+        expected["signature"] = ""
+    assert thinking == ([("assistant", expected)] if source == "same" else [])
+    if source == "same":
+        assistant, = (m for m in wire if m["role"] == "assistant")
+        assert [p["type"] for p in assistant["content"]] == ["thinking", "tool_use"]
+        assert assistant["content"][1]["id"] == call.tool_call_id
     assert [(m["role"], p["tool_use_id"]) for m in wire for p in m["content"] if p["type"] == "tool_result"] == [
         ("user", call.tool_call_id),
     ]

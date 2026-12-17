@@ -37,6 +37,6 @@ async def test_gateway_unsigned_thinking_respects_sdk_history_compaction(monkeyp
     serialized = json.dumps(sent[0])
     assert "trimmed thought" not in serialized and "linktools-unsigned-thinking:" not in serialized
     assert [b for m in sent[0]["messages"] for b in m["content"] if b["type"] == "thinking"] == [
-        {"type": "thinking", "thinking": "retained thought", "signature": ""},
+        {"type": "thinking", "thinking": "retained thought"},
     ]
     assert "sdk summary" in serialized
