@@ -503,8 +503,8 @@ async def test_prune_can_resume_in_bounded_transactions(retention_store: MetricS
     other = Metrics.from_store(retention_store, namespace="other")
     old = tuple(_observation(f"{index:03}") for index in range(260))
     boundary = _observation("boundary", occurred_at=_BEFORE)
-    await metrics.record_observations(old[:256])
-    await metrics.record_observations((*old[256:], boundary))
+    await metrics.record_observations(tuple(reversed(old[4:])))
+    await metrics.record_observations((*reversed(old[:4]), boundary))
     await other.record_observations((old[0],))
 
     for limit in (0, -1, True):

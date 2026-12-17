@@ -602,7 +602,7 @@ class SqlMetricStore:
     async def prune_observations(
         self, namespace: str, *, before: datetime, max_rows: int | None = None,
     ) -> int:
-        from sqlalchemy import and_, or_, update
+        from sqlalchemy import and_, or_, select, update
 
         await self._initialize()
 
@@ -615,20 +615,25 @@ class SqlMetricStore:
             count = 0
             remaining = max_rows
             while remaining is None or remaining > 0:
-                statement = self._select_observations().where(
+                candidates = select(columns.id, columns.active_occurred_at, columns.observation_id).where(
                     columns.namespace == namespace,
                     columns.pruned_at.is_(None),
                     columns.active_occurred_at < before,
                 )
                 if after is not None:
-                    statement = statement.where(or_(
+                    candidates = candidates.where(or_(
                         columns.active_occurred_at > after[0],
                         and_(columns.active_occurred_at == after[0],
                              columns.observation_id > after[1]),
                     ))
-                statement = statement.order_by(
+                # A timestamp tie can exceed the page. Sort identities before
+                # fetching JSON, so losing candidates never load their payload.
+                page = candidates.order_by(
                     columns.active_occurred_at, columns.observation_id,
-                ).limit(256 if remaining is None else min(256, remaining))
+                ).limit(256 if remaining is None else min(256, remaining)).subquery()
+                statement = self._select_observations().join(
+                    page, columns.id == page.c.id,
+                ).order_by(page.c.active_occurred_at, page.c.observation_id)
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
