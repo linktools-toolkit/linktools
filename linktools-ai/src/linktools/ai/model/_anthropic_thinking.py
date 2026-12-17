@@ -67,12 +67,22 @@ class UnsignedThinkingAuth(Auth):
         for message in body["messages"]:
             if not isinstance(message["content"], list):
                 continue
-            for i, part in enumerate(message["content"]):
+            content = message["content"]
+            for i, part in enumerate(content):
                 if part["type"] != "text" or (marker := part["text"]) not in blocks:
                     continue
                 if message["role"] != "assistant":
                     raise RuntimeError("Unsigned thinking must stay in the assistant message")
-                message["content"][i] = blocks[marker]
+                content[i] = blocks[marker]
+                if cache_control := part.get("cache_control"):
+                    # Thinking cannot carry a breakpoint; keep it on the preceding
+                    # cacheable block of this assistant turn, as with native thinking.
+                    for previous in reversed(content[:i]):
+                        if "cache_control" in previous:
+                            break
+                        if previous["type"] in ("text", "tool_use", "server_tool_use", "mcp_tool_result"):
+                            previous["cache_control"] = cache_control
+                            break
                 changed = True
         # The SDK can drop older history entirely when it applies provider compaction.
         if not changed:

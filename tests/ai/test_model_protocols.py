@@ -14,9 +14,11 @@ from pydantic_ai.usage import UsageLimits
 from pydantic_ai.messages import (
     BinaryContent,
     ModelRequest,
+    ModelResponse,
     ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
+    TextPart,
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
@@ -652,3 +654,41 @@ async def test_gateway_unsigned_replay_rejects_server_thread_mode(monkeypatch):
         with pytest.raises(ValueError, match="requires full Anthropic message history"):
             await model.request([ModelRequest(parts=[UserPromptPart("check")])],
                                 {"anthropic_previous_message_id": "auto"}, ModelRequestParameters())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signature", ["fixture-signed", None, ""])
+async def test_gateway_thinking_tail_keeps_sdk_cache_boundary(monkeypatch, signature):
+    bodies = []
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=response("anthropic"))
+
+    binding, _ = model_binding(
+        monkeypatch, "anthropic", "claude-sonnet-4-6", handler,
+        profile={"anthropic_replay_unsigned_thinking": True},
+        settings={"anthropic_cache_messages": "1h"},
+    )
+    async with binding.materialize() as model:
+        thought = ThinkingPart("gateway thought", signature=signature, provider_name="anthropic")
+        previous = ModelResponse(
+            parts=[TextPart("answer"), thought], provider_name="anthropic",
+            provider_url=str(model.base_url), model_name=model.model_name, finish_reason="stop",
+        )
+        await model.request(
+            [ModelRequest(parts=[UserPromptPart("check")]), previous],
+            None, ModelRequestParameters(),
+        )
+
+    block = {"type": "thinking", "thinking": "gateway thought"}
+    if signature is not None:
+        block["signature"] = signature
+    assert bodies[0]["messages"][-1] == {
+        "role": "assistant",
+        "content": [
+            {"type": "text", "text": "answer", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+            block,
+        ],
+    }
+    assert previous.parts[-1] is thought
