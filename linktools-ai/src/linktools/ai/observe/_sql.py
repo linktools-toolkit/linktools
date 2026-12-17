@@ -599,7 +599,9 @@ class SqlMetricStore:
             )
         return Page(tuple(values), next_cursor)
 
-    async def prune_observations(self, namespace: str, *, before: datetime) -> int:
+    async def prune_observations(
+        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+    ) -> int:
         from sqlalchemy import and_, or_, update
 
         await self._initialize()
@@ -611,7 +613,8 @@ class SqlMetricStore:
             columns = self._observations.c
             after: tuple[datetime, str] | None = None
             count = 0
-            while True:
+            remaining = max_rows
+            while remaining is None or remaining > 0:
                 statement = self._select_observations().where(
                     columns.namespace == namespace,
                     columns.pruned_at.is_(None),
@@ -625,7 +628,7 @@ class SqlMetricStore:
                     ))
                 statement = statement.order_by(
                     columns.active_occurred_at, columns.observation_id,
-                ).limit(256)
+                ).limit(256 if remaining is None else min(256, remaining))
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
@@ -645,8 +648,11 @@ class SqlMetricStore:
                     )
                 ))
                 count += int(result.rowcount or 0)
+                if remaining is not None:
+                    remaining -= len(rows)
                 last = rows[-1]
                 after = (last["active_occurred_at"], last["observation_id"])
+            return count
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
 

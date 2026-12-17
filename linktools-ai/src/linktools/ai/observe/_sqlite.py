@@ -120,9 +120,10 @@ class SQLiteMetricStore:
         namespace: str,
         *,
         before: datetime,
+        max_rows: int | None = None,
     ) -> int:
         async with self._store() as store:
-            return await store.prune_observations(namespace, before=before)
+            return await store.prune_observations(namespace, before=before, max_rows=max_rows)
 
 
 __all__ = ["SQLiteMetricStore"]

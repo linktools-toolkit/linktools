@@ -14,6 +14,48 @@ to be SQL NULL. Prune validates the full active envelope and its projections
 before destroying payloads, within one transaction even when candidates are
 read in bounded pages.
 
+## Bounded maintenance
+
+Pass a positive `max_rows` to limit the candidates processed by a single
+transaction, for example `await metrics.prune(before=cutoff, max_rows=256)`.
+Keep the cutoff fixed and repeat until a call returns zero. Previously pruned
+rows are not selected again; run one maintenance caller per namespace if you
+use a zero count to detect completion. Late arrivals can become eligible on
+subsequent passes. Omitting the limit keeps the whole-call atomic contract.
+
+Pruning removes queryable detail and is not a file-space reclamation command.
+A backend may reuse freed pages without returning disk space to the OS. Before
+any physical rebuild, verify the approved retention cutoff, backups, available
+temporary disk, replication impact and operational rollback. Do not drop replay
+receipts as a substitute for physical compaction.
+
+## Measure before changing retention
+
+On MySQL, capture allocated data and secondary index bytes separately (these
+are engine estimates). For a logical breakdown, run the second query against
+a read replica or restored snapshot, with bounded ID ranges. Sum disjoint
+ranges from the same snapshot. Do not run an unbounded JSON scan on a busy
+primary.
+
+```sql
+SELECT DATA_LENGTH AS data_bytes, INDEX_LENGTH AS index_bytes,
+       DATA_FREE AS reported_free_bytes
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ai_metric_observations';
+
+SELECT kind, DATE(occurred_at) AS utc_day, pruned_at IS NOT NULL AS pruned,
+       COUNT(*) AS observations,
+       SUM(COALESCE(JSON_STORAGE_SIZE(payload_json), 0)) AS json_bytes
+FROM ai_metric_observations
+WHERE id > :after_id AND id <= :through_id
+GROUP BY kind, utc_day, pruned;
+```
+
+JSON bytes exclude row and index storage. Compare kind/day slices to learn
+whether the dominant cost comes from retained detail or many small rows. Record
+the remaining storage after a rebuild on a copy rather than assuming it equals
+the number of bytes removed from JSON.
+
 ## Exact replay proof
 
 An original-ID replay never reactivates a receipt. Different payloads always
