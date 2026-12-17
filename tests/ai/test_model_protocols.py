@@ -9,6 +9,8 @@ from collections.abc import Callable
 
 import httpx2
 import pytest
+from pydantic_ai import Agent
+from pydantic_ai.usage import UsageLimits
 from pydantic_ai.messages import (
     BinaryContent,
     ModelRequest,
@@ -518,6 +520,52 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     ]
     assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
     assert all("profile" not in body and "context_window" not in body for body in sent)
+
+
+@pytest.mark.asyncio
+async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(monkeypatch):
+    sent = []
+
+    def handler(request):
+        messages = json.loads(request.content)["messages"]
+        counting = request.url.path.endswith("/count_tokens")
+        continuation = any(part["type"] == "tool_result"
+                           for message in messages for part in message["content"])
+        sent.append((counting, continuation, messages))
+        if counting:
+            return httpx2.Response(200, json={"input_tokens": 20})
+        model_response = response("anthropic", tool=not continuation)
+        if not continuation:
+            model_response["content"] = [model_response["content"][0], model_response["content"][-1]]
+            del model_response["content"][0]["signature"]
+        return httpx2.Response(200, json=model_response)
+
+    binding, _ = model_binding(
+        monkeypatch, "anthropic", "claude-opus-4-5", handler,
+        profile={"anthropic_replay_unsigned_thinking": True},
+    )
+    async with binding.materialize() as model:
+        agent = Agent(model)
+
+        @agent.tool_plain
+        def lookup(key: int) -> str:
+            return f"found {key}"
+
+        result = await agent.run("check", usage_limits=UsageLimits(count_tokens_before_request=True))
+
+    assert result.output == "answer"
+    assert [(counting, continuation) for counting, continuation, _ in sent] == [
+        (True, False), (False, False), (True, True), (False, True),
+    ]
+    assert sent[2][2] == sent[3][2]
+    assert [
+        (message["role"], part) for message in sent[3][2]
+        for part in message["content"] if part["type"] == "thinking"
+    ] == [("assistant", {"type": "thinking", "thinking": "returned thinking"})]
+    assert any(
+        isinstance(part, ThinkingPart) and part.signature is None
+        for message in result.all_messages() for part in message.parts
+    )
 
 
 @pytest.mark.asyncio

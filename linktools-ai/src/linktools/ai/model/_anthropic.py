@@ -20,6 +20,7 @@ from pydantic_ai.models import Model, ModelRequestParameters, ModelSettings, Str
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.settings import merge_model_settings
+from pydantic_ai.usage import RequestUsage
 
 from ._anthropic_thinking import UnsignedThinkingAuth
 from ._binding import _ProviderModelBinding
@@ -80,6 +81,13 @@ class _GatewayAnthropicModel(_OutputOnlyAnthropicModel):
     ) -> ModelResponse:
         with self._replay.project(messages, provider_url=str(self.base_url), model_name=self.model_name) as projected:
             return await super().request(projected, model_settings, model_request_parameters)
+
+    async def count_tokens(
+        self, messages: list[ModelMessage], model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> RequestUsage:
+        with self._replay.project(messages, provider_url=str(self.base_url), model_name=self.model_name) as projected:
+            return await super().count_tokens(projected, model_settings, model_request_parameters)
 
     @asynccontextmanager
     async def request_stream(
