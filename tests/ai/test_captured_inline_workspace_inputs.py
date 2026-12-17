@@ -26,6 +26,7 @@ from linktools.ai.task import Task, TaskGraph, TaskNode
 from linktools.ai.workspace import Workspace
 from .test_captured_graph_execution_inputs import _score_graph
 from .test_evaluation_consumers import CONTEXT, PRINCIPAL, FixtureModels, rule_scorer
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
 
 @pytest.mark.asyncio
@@ -166,7 +167,7 @@ async def test_irreversible_projection_keeps_fixed_capture_and_rejects_reproject
                 fixed = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                     (candidate,), (rule_scorer(scorer),), policy=EvaluationPolicy(model_fixtures=(models.contract,))),
                     PRINCIPAL, f"fixed-{capture_kind}"))
-                view = (await fixed.wait(timeout_seconds=20)).result
+                view = await assert_coordinator_completed(evaluations, fixed, timeout_seconds=20)
                 assert view.completion == "complete", capture_kind
                 assert view.progress.valid_scores == 1, capture_kind
                 with pytest.raises(AIError) as raised:

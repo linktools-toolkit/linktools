@@ -22,7 +22,7 @@ from linktools.ai.core import AuthorizationAction, Principal, ResourceRef, Tenan
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.evaluation import (
     CandidateSpec, CaseRef, CaseSpec, DatasetRef, DatasetSpec, EvaluationPolicy, EvaluationSpec,
-    EvidenceAttachmentRef, RescoreRequest, StartEvaluationRequest,
+    EvaluationView, EvidenceAttachmentRef, RescoreRequest, StartEvaluationRequest,
 )
 
 from linktools.ai.evaluation.engine import EvaluationRun
@@ -54,14 +54,19 @@ class Policy:
         await self.default.authorize(principal, action, resource)
 
 
-async def assert_coordinator_completed(evaluations: Evaluations, run: EvaluationRun) -> None:
+async def assert_coordinator_completed(
+    evaluations: Evaluations, run: EvaluationRun, *,
+    timeout_seconds: float = EVALUATION_COMPLETION_TIMEOUT_SECONDS,
+) -> EvaluationView:
     # This fixture needs the real producer to finish, not a second concurrent
     # status polling loop. Keep authoritative completion and the same timeout.
     coordinator = evaluations._watchers.get(run.experiment_id)
-    async with asyncio.timeout(EVALUATION_COMPLETION_TIMEOUT_SECONDS):
+    async with asyncio.timeout(timeout_seconds):
         if coordinator is not None:
             await asyncio.shield(coordinator)
-        assert (await run.inspect()).completion == "complete"
+        view = await run.inspect()
+        assert view.completion == "complete"
+        return view
 
 
 @asynccontextmanager
