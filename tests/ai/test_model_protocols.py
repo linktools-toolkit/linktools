@@ -571,7 +571,7 @@ async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified"])
+@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified", "incomplete"])
 @pytest.mark.parametrize("has_empty_signature", [False, True])
 async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(
     monkeypatch, source, has_empty_signature,
@@ -621,6 +621,7 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
         previous = replace(first, **{
             "same": {}, "other-url": {"provider_url": "https://another.invalid/v1"},
             "other-model": {"model_name": "another-model"}, "unverified": {"provider_url": None},
+            "incomplete": {"state": "incomplete"},
         }[source])
         await model.request([*messages, previous, ModelRequest(parts=[
             ToolReturnPart(call.tool_name, "found", tool_call_id=call.tool_call_id),

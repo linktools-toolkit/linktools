@@ -29,6 +29,7 @@ class UnsignedThinkingAuth(Auth):
                 or message.provider_name != "anthropic"
                 or message.provider_url != provider_url
                 or message.model_name != model_name
+                or message.state != "complete"
                 or message.finish_reason not in ("tool_call", "stop")
             ):
                 projected.append(message)
