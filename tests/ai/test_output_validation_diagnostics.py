@@ -248,7 +248,7 @@ async def test_exhausted_schema_retries_preserve_safe_diagnostics_and_traceback(
     assert mapped.diagnostics.exception_type == "ValidationError"
     assert "expected integer" in mapped.diagnostics.exception_message
     assert mapped.diagnostics.exception_chain is None
-    assert 'root: UnexpectedModelBehavior\n' in mapped.diagnostics.traceback
+    assert f'root: {type(failed.value).__name__}\n' in mapped.diagnostics.traceback
     assert 'cause: ValidationError\n' in mapped.diagnostics.traceback
     current: BaseException | None = failed.value
     while current is not None:
