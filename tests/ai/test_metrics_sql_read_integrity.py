@@ -5,6 +5,7 @@
 import asyncio
 import json
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -332,5 +333,86 @@ async def test_observation_integrity_uses_original_json_before_decoding(
             with pytest.raises(AIError) as rejected:
                 await metrics.query(query)
             assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_observation_identity_layout_preserves_queries_and_replay(tmp_path: Path) -> None:
+    path = tmp_path / "layout.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    metrics = Metrics.sql(engine, namespace="integrity")
+    table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+    try:
+        await provision_metrics_database(engine)
+        for definition in _definitions():
+            await metrics.define(definition)
+
+        instant = (_START + timedelta(microseconds=719)).astimezone(timezone(timedelta(hours=8)))
+        observation = replace(_observation(), occurred_at=instant)
+        legacy = _observation("legacy")
+        await metrics.record_observations((observation, legacy))
+        # The writer still emits full envelopes. Prepare one compact row while
+        # retaining the same canonical digest; leave the other row full.
+        async with engine.begin() as connection:
+            records = {
+                row["observation_id"]: row
+                for row in (await connection.execute(select(table))).mappings()
+            }
+            full = records[observation.observation_id]["payload_json"]
+            assert full["namespace"] == "integrity"
+            compact = {
+                "version": full["version"],
+                "layout": "column_identity",
+                "observation": {
+                    key: value for key, value in full["observation"].items()
+                    if key not in {"observation_id", "kind", "occurred_at"}
+                },
+            }
+            await connection.execute(update(table).where(
+                table.c.observation_id == observation.observation_id,
+            ).values(payload_json=compact))
+        assert await metrics.get_observation(observation.observation_id) == observation
+        assert await metrics.get_observation(legacy.observation_id) == legacy
+        await metrics.record_observations((observation,))
+        query = MetricQuery(
+            "business.integrity.value", _WINDOW,
+            filters={"status": "SUCCEEDED"}, group_by=("status",),
+            aggregation=MetricAggregation.PERCENTILE, percentile=.5,
+        )
+        (point,) = (await metrics.query(query)).points
+        assert (point.value, point.sample_count) == (12.5, 2)
+        # Row column identity participates in the original digest; changing
+        # even a matching active-time projection must not silently alter it.
+        corrupt_time = observation.occurred_at + timedelta(microseconds=1)
+        async with engine.begin() as connection:
+            await connection.execute(update(table).where(
+                table.c.observation_id == observation.observation_id,
+            ).values(occurred_at=corrupt_time, active_occurred_at=corrupt_time))
+        with pytest.raises(AIError) as caught:
+            await metrics.query(query)
+        assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_full_observation_envelope_can_add_layout_metadata(tmp_path: Path) -> None:
+    path = tmp_path / "additive.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    metrics = Metrics.sql(engine, namespace="integrity")
+    table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+    try:
+        await provision_metrics_database(engine)
+        await _seed(metrics)
+        async with engine.begin() as connection:
+            row = (await connection.execute(select(table))).mappings().one()
+            payload = dict(row["payload_json"], layout="column_identity")
+            await connection.execute(update(table).values(
+                payload_json=payload, payload_digest=canonical_sha256(payload),
+            ))
+        assert await metrics.get_observation("0") == _observation("0")
+        (point,) = (await metrics.query(MetricQuery("business.integrity.count", _WINDOW))).points
+        assert point.sample_count == 1
     finally:
         await engine.dispose()

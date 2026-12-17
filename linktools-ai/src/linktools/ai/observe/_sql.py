@@ -752,6 +752,34 @@ def _validate_observation_identity(
         )
 
 
+def _expand_observation_record(payload: object, row: "Mapping[str, object]") -> object:
+    # Full envelopes may carry additive root fields. Only a row without an
+    # embedded namespace can opt in to the column-identity layout.
+    if (
+        not isinstance(payload, dict)
+        or "namespace" in payload
+        or payload.get("layout") != "column_identity"
+    ):
+        return payload
+    nested = payload.get("observation")
+    if (
+        not isinstance(nested, dict)
+        or any(key in nested for key in ("observation_id", "kind", "occurred_at"))
+    ):
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "invalid_column_identity_layout"},
+        )
+    full = dict(payload)
+    del full["layout"]
+    full["namespace"] = row["namespace"]
+    full["observation"] = dict(
+        nested, observation_id=row["observation_id"], kind=row["kind"],
+        occurred_at=_utc_database_datetime(cast("datetime", row["occurred_at"])).isoformat(),
+    )
+    return full
+
+
 def _decode_observation_record(
     namespace: str,
     row: "Mapping[str, object]",
@@ -769,6 +797,7 @@ def _decode_observation_record(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "observation_sql", "reason": "observation_payload_json_invalid"},
             ) from error
+    payload = _expand_observation_record(payload, row)
     try:
         expected_payload = canonical_sha256(payload)
     except (TypeError, ValueError, RecursionError) as error:

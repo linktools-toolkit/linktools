@@ -51,10 +51,20 @@ WHERE id > :after_id AND id <= :through_id
 GROUP BY kind, utc_day, pruned;
 ```
 
-JSON bytes exclude row and index storage. Compare kind/day slices to learn
-whether the dominant cost comes from retained detail or many small rows. Record
-the remaining storage after a rebuild on a copy rather than assuming it equals
-the number of bytes removed from JSON.
+`JSON_STORAGE_SIZE()` (MySQL 5.7.22+) measures binary JSON, not serialized
+text, clustered rows, secondary indexes, or filesystem bytes. Compare kind/day
+slices to locate the dominant cost. Use disjoint primary-key ranges and verify
+the range access with `EXPLAIN`. A high-water ID alone does not freeze concurrent
+changes; use a consistent read-only snapshot. Use a restored copy if collecting
+the ranges would keep a replica snapshot open for too long.
+
+InnoDB's `DATA_FREE` can describe shared tablespace capacity, not bytes that this
+table can return to the filesystem. Check the existing table's actual
+tablespace ownership; the global file-per-table default does not prove how
+that table was created. On MySQL 5.7 an operator with existing access can inspect
+`INNODB_SYS_TABLES.SPACE_TYPE` and the matching `INNODB_SYS_TABLESPACES` size
+fields. Measure reclaimed bytes after a rebuild on a copy rather than
+assuming they equal the number of bytes removed from JSON.
 
 ## Exact replay proof
 
@@ -113,3 +123,19 @@ comparison evidence for replay: the same identity and digest produce the
 specific pruned conflict, while a different payload remains a normal conflict.
 Changing a row's namespace or observation ID changes its storage identity; a
 receipt at another key does not prove that the original key was pruned.
+
+
+### SQL column-identity layout
+
+The SQL reader also accepts an envelope whose `layout` is `column_identity`
+and whose namespace, observation ID, kind, and canonical UTC occurrence time
+come from the corresponding row columns. It reconstructs the full envelope
+before checking the existing digest. The query fields inside the observation
+object keep their original locations; the public envelope does not change.
+
+This is reader support only: normal writes still store the full envelope.
+Older readers cannot read compact rows. Upgrade all readers before enabling
+a compact writer or converting rows. To roll back to an old reader, first stop
+all compact writers, then expand compact rows with a compatible reader still
+available and verify no compact rows remain. Reader deployment alone neither
+rewrites rows nor saves disk space.
