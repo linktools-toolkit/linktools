@@ -23,6 +23,26 @@ rows are not selected again; run one maintenance caller per namespace if you
 use a zero count to detect completion. Late arrivals can become eligible on
 subsequent passes. Omitting the limit keeps the whole-call atomic contract.
 
+A zero result covers **only the namespace of that Metrics instance**, not the
+table. For deployments with short-lived namespaces, a maintenance job that
+only visits currently configured writers can miss old datasets. Compare its
+approved namespace list with eligible rows from a read-only replica snapshot
+or restored copy. Use disjoint, bounded primary-key ranges within the same
+snapshot; check `EXPLAIN` before widening them. This query skips JSON and
+uses the same exclusive UTC cutoff as prune:
+
+```sql
+SELECT namespace, COUNT(*) AS eligible_active
+FROM ai_metric_observations
+WHERE id > :after_id AND id <= :through_id AND active_occurred_at < :cutoff
+GROUP BY namespace
+```
+
+Sum counts by namespace across the ranges. Discovering a namespace is not
+authorization to prune it: match it to its owner and policy, including explicit
+business datasets. Check the same cutoff again on a later pass to catch late
+arrivals. The inventory does not change the retention or replay contract.
+
 Pruning removes queryable detail and is not a file-space reclamation command.
 A backend may reuse freed pages without returning disk space to the OS. Before
 any physical rebuild, verify the approved retention cutoff, backups, available
