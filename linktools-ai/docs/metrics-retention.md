@@ -137,13 +137,60 @@ observations from heavier observations. Before dropping any producer context,
 verify that no relevant query, grouping filter, or operator needs those fields.
 Do not change correlation data on existing IDs to shrink them.
 
-InnoDB's `DATA_FREE` can describe shared tablespace capacity, not bytes that this
-table can return to the filesystem. Check the existing table's actual
-tablespace ownership; the global file-per-table default does not prove how
-that table was created. On MySQL 5.7 an operator with existing access can inspect
-`INNODB_SYS_TABLES.SPACE_TYPE` and the matching `INNODB_SYS_TABLESPACES` size
-fields. Measure reclaimed bytes after a rebuild on a copy rather than
-assuming they equal the number of bytes removed from JSON.
+### Attribute physical storage to its tablespace
+
+`DATA_FREE` can include capacity shared with other tables. The current global
+file-per-table setting and the table's row format do not establish which
+tablespace owns an existing table. The following metadata-only MySQL 5.7
+check is for the ordinary, non-partitioned InnoDB metrics table on an approved
+read-only replica or restored copy. The InnoDB dictionary views require
+`PROCESS`; use an authorized operator's scoped export if these views are
+unavailable. Do not infer ownership from missing rows or broaden permissions.
+
+```sql
+SELECT space_id, reported_table_type, reported_space_type, table_row_format,
+       ownership,
+       CASE WHEN ownership = 'file_per_table' THEN file_size END AS apparent_file_bytes,
+       CASE WHEN ownership = 'file_per_table' THEN allocated_size END AS allocated_file_bytes
+FROM (
+    SELECT t.SPACE AS space_id, t.SPACE_TYPE AS reported_table_type,
+           s.SPACE_TYPE AS reported_space_type, t.ROW_FORMAT AS table_row_format,
+           s.FILE_SIZE AS file_size, s.ALLOCATED_SIZE AS allocated_size,
+           CASE
+               WHEN m.ENGINE <> 'InnoDB' OR m.ENGINE IS NULL THEN 'unknown'
+               WHEN t.SPACE = 0 THEN 'system_shared'
+               WHEN t.SPACE > 0 AND t.SPACE_TYPE = 'General'
+                                AND s.SPACE_TYPE = 'General' THEN 'general_shared'
+               WHEN t.SPACE > 0 AND t.SPACE_TYPE = 'Single'
+                                AND s.SPACE_TYPE = 'Single' THEN 'file_per_table'
+               ELSE 'unknown'
+           END AS ownership
+    FROM information_schema.TABLES AS m
+    LEFT JOIN information_schema.INNODB_SYS_TABLES AS t
+      ON t.NAME = CONCAT(m.TABLE_SCHEMA, '/', m.TABLE_NAME)
+    LEFT JOIN information_schema.INNODB_SYS_TABLESPACES AS s ON s.SPACE = t.SPACE
+    WHERE m.TABLE_SCHEMA = DATABASE() AND m.TABLE_NAME = 'ai_metric_observations'
+) AS target;
+```
+
+`SPACE = 0` identifies the system tablespace even when the table's
+`SPACE_TYPE` is `General`. Positive space IDs require agreeing dictionary
+types here. No result, missing/contradictory metadata, or a table that does not
+match as an ordinary non-partitioned InnoDB table leaves this analysis
+unknown; have the operator verify the table's exact dictionary identity.
+The query intentionally leaves size columns NULL outside a confirmed
+file-per-table layout. This does not mean the shared tablespace is empty.
+
+Capture server version, snapshot/check time, ownership, row format, nullable
+file-size fields, and the separate table-size estimates above. Do not export
+file paths, row payloads, or unrelated tables. Apparent file size can exceed
+allocated size, for example with sparse files. Neither is a prediction of
+space that will be returned to the filesystem. Measure before and after an
+approved rebuild on an isolated copy with matching storage settings; do not
+infer reclaimed disk bytes from removed JSON bytes.
+
+MySQL 5.7 reference: [table dictionary and space IDs](https://dev.mysql.com/doc/mysql-infoschema-excerpt/5.7/en/information-schema-innodb-sys-tables-table.html)
+and [tablespace dictionary and size fields](https://dev.mysql.com/doc/mysql-infoschema-excerpt/5.7/en/information-schema-innodb-sys-tablespaces-table.html).
 
 ## Exact replay proof
 
