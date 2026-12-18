@@ -16,7 +16,11 @@ def model_observation_id(
     agent_run_id: str,
     model_request_seq: int,
     purpose: str,
+    *,
+    producer_generation: int = 1,
 ) -> str:
+    # A resumed native producer can restart its journal sequence. Preserve
+    # the original identity for the original producer and qualify successors.
     return stable_observation_id(
         "linktools.model.request.v1",
         source_namespace,
@@ -25,6 +29,7 @@ def model_observation_id(
         agent_run_id,
         str(model_request_seq),
         purpose,
+        *((str(producer_generation),) if producer_generation > 1 else ()),
     )
 
 
