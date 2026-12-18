@@ -22,7 +22,7 @@ from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.settings import merge_model_settings
 from pydantic_ai.usage import RequestUsage
 
-from ._anthropic_thinking import UnsignedThinkingAuth
+from ._anthropic_thinking import ANTHROPIC_REQUESTED_MODEL_METADATA_KEY, UnsignedThinkingAuth
 from ._binding import _ProviderModelBinding
 from ._http import HttpClientOwner, capture_request, capture_response
 
@@ -80,7 +80,9 @@ class _GatewayAnthropicModel(_OutputOnlyAnthropicModel):
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
         with self._replay.project(messages, provider_url=str(self.base_url), model_name=self.model_name) as projected:
-            return await super().request(projected, model_settings, model_request_parameters)
+            response = await super().request(projected, model_settings, model_request_parameters)
+        response.metadata = {**(response.metadata or {}), ANTHROPIC_REQUESTED_MODEL_METADATA_KEY: self.model_name}
+        return response
 
     async def count_tokens(
         self, messages: list[ModelMessage], model_settings: ModelSettings | None,
@@ -96,6 +98,7 @@ class _GatewayAnthropicModel(_OutputOnlyAnthropicModel):
     ) -> AsyncGenerator[StreamedResponse]:
         with self._replay.project(messages, provider_url=str(self.base_url), model_name=self.model_name) as projected:
             async with super().request_stream(projected, model_settings, model_request_parameters, run_context) as streamed:
+                streamed.metadata = {**(streamed.metadata or {}), ANTHROPIC_REQUESTED_MODEL_METADATA_KEY: self.model_name}
                 yield streamed
 
 

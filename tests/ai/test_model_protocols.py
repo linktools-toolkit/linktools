@@ -536,7 +536,7 @@ async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(mon
         sent.append((counting, continuation, messages))
         if counting:
             return httpx2.Response(200, json={"input_tokens": 20})
-        model_response = response("anthropic", tool=not continuation)
+        model_response = {**response("anthropic", tool=not continuation), "model": "resolved-model-snapshot"}
         if not continuation:
             model_response["content"] = [model_response["content"][0], model_response["content"][-1]]
             del model_response["content"][0]["signature"]
@@ -556,6 +556,8 @@ async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(mon
         result = await agent.run("check", usage_limits=UsageLimits(count_tokens_before_request=True))
 
     assert result.output == "answer"
+    assert any(isinstance(m, ModelResponse) and m.model_name == "resolved-model-snapshot" for m in result.all_messages())
+    assert "linktools.anthropic.requested_model" not in json.dumps(sent)
     assert [(counting, continuation) for counting, continuation, _ in sent] == [
         (True, False), (False, False), (True, True), (False, True),
     ]
@@ -571,15 +573,14 @@ async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified", "incomplete"])
+@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified", "legacy", "incomplete"])
 @pytest.mark.parametrize("has_empty_signature", [False, True])
 async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(
     monkeypatch, source, has_empty_signature,
 ):
     from dataclasses import replace
-    from pydantic_ai.messages import ThinkingPart
 
-    initial = response("anthropic", tool=True)
+    initial = {**response("anthropic", tool=True), "model": "resolved-model-snapshot"}
     tool = initial["content"][-1]
     events = [
         {"type": "message_start", "message": {**initial, "content": [], "stop_reason": None}},
@@ -604,11 +605,15 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
 
     binding, _ = model_binding(monkeypatch, "anthropic", "claude-opus-4-5", handler,
                                profile={"anthropic_replay_unsigned_thinking": True})
+    other_binding = create_model_binding(
+        api="anthropic", model=initial["model"], api_key="fixture-secret",
+        base_url="https://model.invalid/v1", profile={"anthropic_replay_unsigned_thinking": True},
+    )
     params = ModelRequestParameters(function_tools=[
         ToolDefinition(name="lookup", parameters_json_schema={"type": "object"}),
     ])
     messages = [ModelRequest(parts=[UserPromptPart("check")])]
-    async with binding.materialize() as model:
+    async with binding.materialize() as model, other_binding.materialize() as other_model:
         async with model.request_stream(messages, None, params) as stream:
             async for _ in stream:
                 pass
@@ -618,14 +623,22 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
         assert think.content == "gateway thought"
         assert think.signature == ("" if has_empty_signature else None)
         assert first.provider_url
+        assert first.model_name == initial["model"]
+        first, = decode_model_messages(encode_model_messages([first]))
+        assert isinstance(first, ModelResponse)
+        assert first.parts[0] == think
         previous = replace(first, **{
             "same": {}, "other-url": {"provider_url": "https://another.invalid/v1"},
-            "other-model": {"model_name": "another-model"}, "unverified": {"provider_url": None},
+            "other-model": {}, "unverified": {"provider_url": None},
+            "legacy": {"metadata": None, "model_name": model.model_name},
             "incomplete": {"state": "incomplete"},
         }[source])
-        await model.request([*messages, previous, ModelRequest(parts=[
+        target = other_model if source == "other-model" else model
+        await target.request([*messages, previous, ModelRequest(parts=[
             ToolReturnPart(call.tool_name, "found", tool_call_id=call.tool_call_id),
         ])], None, params)
+    assert bodies[0]["model"] == "claude-opus-4-5"
+    assert bodies[1]["model"] == (initial["model"] if source == "other-model" else bodies[0]["model"])
     wire = bodies[-1]["messages"]
     thinking = [(m["role"], p) for m in wire for p in m["content"] if p["type"] == "thinking"]
     expected = {"type": "thinking", "thinking": "gateway thought"}
@@ -639,7 +652,8 @@ async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route
     assert [(m["role"], p["tool_use_id"]) for m in wire for p in m["content"] if p["type"] == "tool_result"] == [
         ("user", call.tool_call_id),
     ]
-    assert first.parts[0] is think
+    assert first.parts[0] == think
+    assert "linktools.anthropic.requested_model" not in json.dumps(bodies)
 
 
 @pytest.mark.asyncio
@@ -664,7 +678,13 @@ async def test_gateway_thinking_tail_keeps_sdk_cache_boundary(monkeypatch, signa
 
     def handler(request):
         bodies.append(json.loads(request.content))
-        return httpx2.Response(200, json=response("anthropic"))
+        model_response = response("anthropic")
+        if len(bodies) == 1:
+            block = {"type": "thinking", "thinking": "gateway thought"}
+            if signature is not None:
+                block["signature"] = signature
+            model_response["content"].append(block)
+        return httpx2.Response(200, json=model_response)
 
     binding, _ = model_binding(
         monkeypatch, "anthropic", "claude-sonnet-4-6", handler,
@@ -672,20 +692,15 @@ async def test_gateway_thinking_tail_keeps_sdk_cache_boundary(monkeypatch, signa
         settings={"anthropic_cache_messages": "1h"},
     )
     async with binding.materialize() as model:
-        thought = ThinkingPart("gateway thought", signature=signature, provider_name="anthropic")
-        previous = ModelResponse(
-            parts=[TextPart("answer"), thought], provider_name="anthropic",
-            provider_url=str(model.base_url), model_name=model.model_name, finish_reason="stop",
-        )
-        await model.request(
-            [ModelRequest(parts=[UserPromptPart("check")]), previous],
-            None, ModelRequestParameters(),
-        )
+        messages = [ModelRequest(parts=[UserPromptPart("check")])]
+        previous = await model.request(messages, None, ModelRequestParameters())
+        thought = previous.parts[-1]
+        await model.request([*messages, previous], None, ModelRequestParameters())
 
     block = {"type": "thinking", "thinking": "gateway thought"}
     if signature is not None:
         block["signature"] = signature
-    assert bodies[0]["messages"][-1] == {
+    assert bodies[-1]["messages"][-1] == {
         "role": "assistant",
         "content": [
             {"type": "text", "text": "answer", "cache_control": {"type": "ephemeral", "ttl": "1h"}},

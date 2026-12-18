@@ -10,6 +10,10 @@ from httpx2 import Auth, Request, Response
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ThinkingPart
 
 
+# The wire response names the resolved model; only the request owner knows the binding name.
+ANTHROPIC_REQUESTED_MODEL_METADATA_KEY = "linktools.anthropic.requested_model"
+
+
 class UnsignedThinkingAuth(Auth):
     def __init__(self) -> None:
         self._wire_blocks = ContextVar[dict[str, dict[str, str]] | None](
@@ -28,7 +32,7 @@ class UnsignedThinkingAuth(Auth):
                 not isinstance(message, ModelResponse)
                 or message.provider_name != "anthropic"
                 or message.provider_url != provider_url
-                or message.model_name != model_name
+                or (message.metadata or {}).get(ANTHROPIC_REQUESTED_MODEL_METADATA_KEY) != model_name
                 or message.state != "complete"
                 or message.finish_reason not in ("tool_call", "stop")
             ):
