@@ -300,8 +300,7 @@ class Evaluations:
         return await run.replay_events(cursor=cursor, include_content=include_content)
 
     async def _read_graph(self, graph_id: str, *, principal: Principal) -> TaskGraphState:
-        run = await self._engine_owner.get(graph_id, principal=principal)
-        return await run.state(include_content=True)
+        return await self._engine_owner.read_graph_state(graph_id, principal=principal)
 
     async def purge_expired(
         self, *, principal: Principal, now: datetime,
