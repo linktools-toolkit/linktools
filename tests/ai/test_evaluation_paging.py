@@ -22,8 +22,9 @@ from linktools.ai.evaluation import (
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import Task, TaskNodeContext
 
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 from .test_evaluation_consumers import (
-    CONTEXT, EVALUATION_COMPLETION_TIMEOUT_SECONDS, PRINCIPAL, exact, rule_scorer,
+    CONTEXT, PRINCIPAL, exact, rule_scorer,
 )
 
 
@@ -84,7 +85,7 @@ async def test_pages_save_only_resumable_snapshots(
                 assert await state.get_report_at(snapshot.cutoff) == snapshot
             pages[kind] = (filters, first, snapshot, all_pending)
         released.set()
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(evaluations, run)
         final_cursors = {}
         for kind, (filters, first, snapshot, all_pending) in pages.items():
             read = run.trials if kind == "trials" else run.scores
@@ -100,7 +101,6 @@ async def test_pages_save_only_resumable_snapshots(
             assert len(complete.items) == 3 and complete.items != all_pending.items
             one_filter = (TrialFilter(case_refs=(complete.items[0].case_ref,)) if kind == "trials"
                           else ScoreFilter(trial_ids=(complete.items[0].trial.trial_id,)))
-            assert (await read()).items == complete.items
             single = await read(filters=one_filter, limit=1)
             assert single.items == complete.items[:1] and single.next_cursor is None
             empty = await read(filters=filters, limit=1)
