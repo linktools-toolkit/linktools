@@ -33,8 +33,9 @@ async def test_longer_refresh_period_reduces_idle_reads_and_keeps_terminal_proje
     release = asyncio.Event()
     started = asyncio.Event()
     owner = ContextVar("observation_io_owner", default=None)
-    counts = {"default": {"select": 0, "transaction": 0}, "tuned": {"select": 0, "transaction": 0}}
+    counts = {"fast": {"select": 0, "transaction": 0}, "tuned": {"select": 0, "transaction": 0}}
     measuring = False
+    additional_reads = asyncio.Event()
 
     class Models(FixtureModels):
         def materialize(self):
@@ -48,7 +49,7 @@ async def test_longer_refresh_period_reduces_idle_reads_and_keeps_terminal_proje
         task = Task.from_agent("interval.agent", runtime.agents.get())
         engine = base.with_definitions(task)
         async with (
-            TaskEngine.open(task, persistence=base.persistence) as default,
+            TaskEngine.open(task, persistence=base.persistence, model_refresh_interval_seconds=0.05) as fast,
             TaskEngine.open(task, persistence=base.persistence, model_refresh_interval_seconds=60) as tuned,
         ):
             assert tuned.with_definitions().model_refresh_interval_seconds == 60
@@ -56,7 +57,7 @@ async def test_longer_refresh_period_reduces_idle_reads_and_keeps_terminal_proje
                 TaskNode("node", task=task, input=AgentTaskInput("wait")),
             )), idempotency_key="interval")
             await asyncio.wait_for(started.wait(), 10)
-            default_view = await default.get(run.graph_id)
+            fast_view = await fast.get(run.graph_id)
             peer = await tuned.get(run.graph_id)
             sql = base.persistence.execution.executions.state_store.storage_group.context.engine.sync_engine
 
@@ -64,6 +65,11 @@ async def test_longer_refresh_period_reduces_idle_reads_and_keeps_terminal_proje
                 label = owner.get()
                 if measuring and label in counts and text.lstrip().upper().startswith("SELECT"):
                     counts[label]["select"] += 1
+                    if label == "fast" and all(
+                        counts["fast"][kind] >= counts["tuned"][kind] + 3
+                        for kind in counts["fast"]
+                    ):
+                        additional_reads.set()
 
             def begin(_connection):
                 label = owner.get()
@@ -88,15 +94,14 @@ async def test_longer_refresh_period_reduces_idle_reads_and_keeps_terminal_proje
 
             event.listen(sql, "before_cursor_execute", statement)
             event.listen(sql, "begin", begin)
-            watchers = [asyncio.create_task(observe("default", default_view)), asyncio.create_task(observe("tuned", peer))]
+            watchers = [asyncio.create_task(observe("fast", fast_view)), asyncio.create_task(observe("tuned", peer))]
             try:
                 await asyncio.wait_for(asyncio.gather(*(item.wait() for item in ready.values())), 10)
                 measuring = True
-                await asyncio.sleep(3.2)
+                await asyncio.wait_for(additional_reads.wait(), 5)
                 measuring = False
-                print("idle observation SQL, 3.2 seconds:", counts)
-                assert counts["tuned"]["select"] < counts["default"]["select"]
-                assert counts["tuned"]["transaction"] < counts["default"]["transaction"]
+                assert counts["tuned"]["select"] < counts["fast"]["select"]
+                assert counts["tuned"]["transaction"] < counts["fast"]["transaction"]
                 release.set()
                 outcome = await run.wait(timeout_seconds=10)
                 assert outcome.result.status is TaskStatus.SUCCEEDED

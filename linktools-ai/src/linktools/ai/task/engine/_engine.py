@@ -718,6 +718,15 @@ class TaskEngine(Generic[AppT]):
             graph_id, principal=self._resolve_principal(principal),
         )
 
+    async def read_graph_state(
+        self, graph_id: str, *, principal: Principal | None = None,
+    ) -> TaskGraphState:
+        """Read the complete authorized graph without opening a run handle."""
+        self._ensure_open()
+        state = await self._graph_service.state(graph_id, principal=self._resolve_principal(principal))
+        self._bind_graph_history(state)
+        return state
+
     async def get(
         self,
         graph_id: str,

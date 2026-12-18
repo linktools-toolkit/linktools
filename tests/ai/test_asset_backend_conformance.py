@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -18,16 +19,28 @@ from linktools.ai.migrate import provision_asset_database
 from linktools.ai.storage import FilesystemObjectStore, InMemoryObjectStore, ObjectRef, StorageChange, StorageOperation, StorageOverlay, read_object
 
 
+@pytest.fixture(scope="module")
+def asset_schema_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("asset-schema") / "assets.db"
+
+
 @pytest_asyncio.fixture(params=("memory", "sqlite-object", "sqlite-filesystem"))
-async def asset_store(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[AssetStore]:
+async def asset_store(request: pytest.FixtureRequest, tmp_path: Path, asset_schema_path: Path) -> AsyncIterator[AssetStore]:
     engine = None
     if request.param == "memory":
         backend = InMemoryAssetBackend()
     else:
         from sqlalchemy.ext.asyncio import create_async_engine
 
-        engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'assets.db'}")
-        await provision_asset_database(engine)
+        if not asset_schema_path.exists():
+            schema_engine = create_async_engine(f"sqlite+aiosqlite:///{asset_schema_path}")
+            try:
+                await provision_asset_database(schema_engine)
+            finally:
+                await schema_engine.dispose()
+        path = tmp_path / "assets.db"
+        shutil.copyfile(asset_schema_path, path)
+        engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
         backend = SqlAssetBackend(
             engine, namespace="conformance",
             object_store=FilesystemObjectStore(tmp_path / "objects") if request.param == "sqlite-filesystem" else None,

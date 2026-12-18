@@ -81,11 +81,13 @@ async def test_cancelled_preparation_releases_payload_and_survives_reopen(
             policy=EvaluationPolicy(allow_volatile=True, content_retention_seconds=60,
                                     metadata_retention_seconds=60)), owner, "start"))
         await asyncio.wait_for(entered.wait(), 5)
+        coordinator = evaluations._watchers[run.experiment_id]
         try:
             assert (await run.cancel(idempotency_key="cancel")).completion == "cancelled"
         finally:
             release.set()
-        await asyncio.sleep(.1)
+        # Offline purging starts only after the released preparation has settled.
+        await asyncio.wait_for(asyncio.shield(coordinator), 5)
         record = await persistence_51.evaluation.records.get(run.experiment_id, tenant_id="tenant")
         result = await evaluations.purge_expired(principal=owner,
             now=record.metadata_expires_at + timedelta(seconds=1), exclusive=Offline())

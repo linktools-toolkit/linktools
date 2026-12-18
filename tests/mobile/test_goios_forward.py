@@ -89,10 +89,16 @@ def test_forward_starts_no_uninspected_process_after_last_failed_attempt(forward
 
 
 @pytest.mark.parametrize("log_prefix", [b"", b"e", "Ł".encode("utf-8"), b"\xff"])
-def test_forward_drains_both_pipes_between_connections(log_prefix: bytes) -> None:
+def test_forward_drains_both_pipes_between_connections(
+    log_prefix: bytes, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import socket
     from threading import enumerate as active_threads
 
+    if log_prefix:
+        # The noisy cases announce readiness after listen(); keep the real
+        # startup grace in the quiet control.
+        monkeypatch.setattr(_ios, "time", SimpleNamespace(sleep=lambda _: None))
     output_threads = {t for t in active_threads() if t.name == "go-ios-forward-output"}
     # A connection is acknowledged only after the child writes its accept log.
     # Both streams produce far more than a pipe can hold over the full sequence.

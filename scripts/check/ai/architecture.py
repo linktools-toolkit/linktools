@@ -5,6 +5,7 @@
 import ast
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 _AI_ROOT = "linktools.ai"
@@ -44,6 +45,10 @@ class _ModuleInfo:
     tree: ast.Module
     exports: tuple[str, ...] | None
     bindings: frozenset[str]
+
+    @cached_property
+    def runtime_imports(self) -> tuple[ast.Import | ast.ImportFrom, ...]:
+        return _runtime_imports(self.tree)
 
 
 @dataclass(frozen=True)
@@ -147,7 +152,7 @@ def _pydantic_tool_control_owner_marker(
 
 def _uses_pydantic_tool_control(module: _ModuleInfo) -> bool:
     aliases: dict[str, str] = {}
-    for node in _runtime_imports(module.tree):
+    for node in module.runtime_imports:
         if isinstance(node, ast.ImportFrom):
             if node.module not in {"pydantic_ai", "pydantic_ai.exceptions"}:
                 continue
@@ -162,6 +167,9 @@ def _uses_pydantic_tool_control(module: _ModuleInfo) -> bool:
                 continue
             bound = alias.asname or alias.name.split(".", 1)[0]
             aliases[bound] = alias.name
+
+    if not aliases:
+        return False
 
     for node in ast.walk(module.tree):
         if not isinstance(node, ast.Attribute):
@@ -246,7 +254,7 @@ def _build_inventory(modules: Mapping[str, _ModuleInfo]) -> _Inventory:
     edges: dict[str, frozenset[str]] = {}
     for name, module in modules.items():
         targets: set[str] = set()
-        for node in _runtime_imports(module.tree):
+        for node in module.runtime_imports:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name in known:
@@ -330,7 +338,7 @@ def _validate_cross_owner_access(
     for source in sources:
         source_owner = _owner(source.name, inventory.modules)
         aliases: dict[str, str] = {}
-        for node in _runtime_imports(source.tree):
+        for node in source.runtime_imports:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == "linktools":
