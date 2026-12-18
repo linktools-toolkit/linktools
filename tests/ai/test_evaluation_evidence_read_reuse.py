@@ -124,7 +124,7 @@ def _completed_source_copy(
         nonlocal frozen
         if frozen is None:
             source = tmp_path_factory.mktemp("completed-evidence-writer")
-            async with completed(source, count=count) as (_evaluations, _storage, run, _scorer, _policy):
+            async with completed(source, count=count, coordinator_only=True) as (_evaluations, _storage, run, _scorer, _policy):
                 experiment_id = run.experiment_id
             # All writers are closed. Moving their directory makes accidental
             # reads through the original physical location fail.
