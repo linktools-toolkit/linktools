@@ -639,6 +639,8 @@ async def test_new_human_decision_is_rejected_after_its_slot_times_out(tmp_path:
 async def test_comparison_usage_requirement_accounts_for_scorer_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score_only: bool, unknown_usage: bool,
 ) -> None:
+    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
+
     models = UsageModels(unknown_usage)
     target = Task("semantics.usage-target", echo, effect_policy="none")
 
@@ -664,11 +666,11 @@ async def test_comparison_usage_requirement_accounts_for_scorer_requests(
                 tuple(CandidateSpec(slot, task=target.ref) for slot in ("baseline", "candidate")),
                 (rule_scorer(rule if score_only else judge),),
                 policy=EvaluationPolicy(allow_volatile=True, model_fixtures=(models.contract,))), PRINCIPAL, "start"))
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, run)
             scoring = run
             if score_only:
                 scoring = await run.rescore(RescoreRequest((rule_scorer(judge),), "rescore"))
-                assert (await scoring.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+                await assert_coordinator_completed(evaluations, scoring)
             scorer_usage = [await history.graph_usage(item.scorer_graph.graph_id, principal=PRINCIPAL)
                             for item in (await scoring.scores()).items]
             assert any(item.unknown_usage_requests for item in scorer_usage) is unknown_usage
