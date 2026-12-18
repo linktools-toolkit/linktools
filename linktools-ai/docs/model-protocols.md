@@ -348,6 +348,13 @@ instead of inserting a user message. It does not turn unsigned thinking into a
 native thinking block. This option does not change attachment authorization
 (`input_types`) or server capabilities.
 
+For Anthropic-compatible gateways that accept unsigned thinking, opt in with
+`profile={"anthropic_replay_unsigned_thinking": True}`. LinkTools replays these
+blocks natively only for completed responses from the same provider URL and
+requested model. A gateway can report a resolved model name without changing that
+request binding. History without request provenance, or from another binding,
+keeps the SDK's normal behavior. LinkTools never invents a signature.
+
 `create_model_binding(..., settings={...})` accepts JSON-valued
 SDK common and provider-specific request settings across Chat Completions, Responses and
 Anthropic Messages. `max_tokens` and `timeout` live only in this mapping, not in
