@@ -118,8 +118,10 @@ class _FailingMetricStore:
         del namespace, kind, start, end, cursor, limit
         return Page(())
 
-    async def prune_observations(self, namespace: str, *, before: datetime) -> int:
-        del namespace, before
+    async def prune_observations(
+        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+    ) -> int:
+        del namespace, before, max_rows
         return 0
 
 

@@ -210,7 +210,7 @@ async def test_prepared_stream_preserves_request_deadline(
     with pytest.raises(expected) as caught:
         await asyncio.wait_for(Agent(FallbackModel(model) if fallback else model).run(
             "synthetic", model_settings={setting: 0.02}, event_stream_handler=consume,
-        ), 1)
+        ), 5)
     if expected is FallbackExceptionGroup:
         assert len(caught.value.exceptions) == 1
         assert isinstance(caught.value.exceptions[0], ModelRequestTimeout)

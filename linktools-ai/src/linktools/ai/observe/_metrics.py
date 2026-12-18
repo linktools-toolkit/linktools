@@ -238,16 +238,22 @@ class Metrics:
         definition = await self._resolve_definition(query.metric, query.revision)
         return await execute_query(self._store, self._namespace, definition, query)
 
-    async def prune(self, *, before: datetime) -> int:
+    async def prune(self, *, before: datetime, max_rows: int | None = None) -> int:
+        """Prune before an exclusive cutoff, optionally bounding a single transaction."""
         if not isinstance(before, datetime) or before.tzinfo is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
                 safe_details={"field": "before"},
             )
-        return await self._store.prune_observations(
-            self._namespace,
-            before=before.astimezone(timezone.utc),
-        )
+        if max_rows is not None and (type(max_rows) is not int or max_rows < 1):
+            raise AIError(
+                ErrorCode.REQUEST_FIELD_INVALID,
+                safe_details={"field": "max_rows"},
+            )
+        cutoff = before.astimezone(timezone.utc)
+        if max_rows is None:
+            return await self._store.prune_observations(self._namespace, before=cutoff)
+        return await self._store.prune_observations(self._namespace, before=cutoff, max_rows=max_rows)
 
     async def _readback_definition(
         self,

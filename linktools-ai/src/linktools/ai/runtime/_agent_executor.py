@@ -973,6 +973,7 @@ class AgentExecutor:
                         execution_id=scope.context.execution_id,
                         agent_run_id=scope.agent_run_id,
                         next_model_request_seq=interaction_high_water + 1,
+                        producer_generation=scope.agent_run_seq if scope.canonical_step is not None else 1,
                     )
                     if scope.session_feature_policy is not None:
                         runtime_capabilities = scope.session_feature_policy.for_native_session(
