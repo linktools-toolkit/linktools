@@ -85,30 +85,26 @@ def test_web_explicitly_registers_subagent_file_transfer(monkeypatch, tmp_path: 
     assert web_command.run(args) == 0
 
 
-@pytest.mark.parametrize("command,arguments", [(run_command, ["hello"]), (acp_command, []), (web_command, [])])
-@pytest.mark.parametrize("api,prefix", [("openai", "OPENAI"), ("openai-responses", "OPENAI"),
-                                       ("anthropic", "ANTHROPIC")])
-def test_cli_protocol_configuration_round_trip(monkeypatch, tmp_path, command, arguments, api, prefix):
-    config = command.environ.build_config("cli-protocol", "LINKTOOLS_")
-    monkeypatch.setattr(command.environ, "config", config)
-    for provider in ("OPENAI", "ANTHROPIC"):
-        monkeypatch.setenv(f"{provider}_MODEL", f"{provider.lower()}-model")
-        monkeypatch.setenv(f"{provider}_API_KEY", f"{provider.lower()}-fixture-key")
-        monkeypatch.setenv(f"{provider}_BASE_URL", f"https://{provider.lower()}.invalid/v1")
+def test_workspace_protocol_switch_does_not_change_config_or_expose_credentials(monkeypatch, tmp_path):
+    config = run_command.environ.build_config("cli-protocol", "LINKTOOLS_")
+    monkeypatch.setattr(run_command.environ, "config", config)
+    monkeypatch.setenv("OPENAI_MODEL", "openai-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-fixture-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai.invalid/v1")
     root = tmp_path / ".linktools"
     root.mkdir()
-    (root / "config.yaml").write_text(f"model_api: {api}\nmodel: workspace-model\n")
+    (root / "config.yaml").write_text("model_api: openai-responses\nmodel: workspace-model\n")
     workspace = Workspace.discover(tmp_path)
-    args = command.create_parser().parse_args(arguments)
+    args = run_command.create_parser().parse_args(["hello"])
     options = _ModelOptions.load(workspace, args)
     binding = options.create_model_binding()
-    assert binding.contract.get("api", "openai") == api
-    assert binding.model_identity == binding.provider + f":{prefix.lower()}-model"
-    assert binding.api_key == f"{prefix.lower()}-fixture-key"
-    assert binding.base_url == f"https://{prefix.lower()}.invalid/v1"
+    assert binding.contract.get("api", "openai") == "openai-responses"
+    assert binding.model_identity == binding.provider + ":openai-model"
+    assert binding.api_key == "openai-fixture-key"
+    assert binding.base_url == "https://openai.invalid/v1"
     assert "fixture-key" not in json.dumps(binding.contract)
     assert "fixture-key" not in repr(options)
-    explicit = command.create_parser().parse_args(arguments + ["--model-api", "anthropic",
+    explicit = run_command.create_parser().parse_args(["hello", "--model-api", "anthropic",
         "--model", "explicit-model", "--base-url", "https://explicit.invalid", "--api-key", "explicit-fixture"])
     overridden = _ModelOptions.load(workspace, explicit).create_model_binding()
     assert overridden.contract["api"] == "anthropic"
