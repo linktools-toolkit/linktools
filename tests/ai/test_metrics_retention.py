@@ -91,6 +91,18 @@ async def _assert_retention(metrics: Metrics) -> None:
 
 
 @pytest.mark.asyncio
+async def test_unbounded_prune_keeps_host_store_call_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = InMemoryMetricStore()
+    prune = store.prune_observations
+
+    async def prune_observations(namespace: str, *, before: datetime) -> int:
+        return await prune(namespace, before=before)
+
+    monkeypatch.setattr(store, "prune_observations", prune_observations)
+    await _assert_retention(Metrics.from_store(store, namespace="host-retention"))
+
+
+@pytest.mark.asyncio
 async def test_retention_preserves_identity_and_atomic_batch_contract(retention_store: MetricStore) -> None:
     metrics = Metrics.from_store(retention_store, namespace="retention")
     await _assert_retention(metrics)

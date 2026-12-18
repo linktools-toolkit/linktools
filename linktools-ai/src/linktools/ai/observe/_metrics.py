@@ -250,11 +250,10 @@ class Metrics:
                 ErrorCode.REQUEST_FIELD_INVALID,
                 safe_details={"field": "max_rows"},
             )
-        return await self._store.prune_observations(
-            self._namespace,
-            before=before.astimezone(timezone.utc),
-            max_rows=max_rows,
-        )
+        cutoff = before.astimezone(timezone.utc)
+        if max_rows is None:
+            return await self._store.prune_observations(self._namespace, before=cutoff)
+        return await self._store.prune_observations(self._namespace, before=cutoff, max_rows=max_rows)
 
     async def _readback_definition(
         self,
