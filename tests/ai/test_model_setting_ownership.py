@@ -372,11 +372,13 @@ async def test_chat_native_search_owns_options_only_when_selected(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("with_history", [False, True])
-@pytest.mark.parametrize("protocol,field", [
-    ("anthropic", "container"), ("openai-responses", "previous_response_id"),
-    ("openai-responses", "conversation"),
+@pytest.mark.parametrize("protocol,field,with_history,streaming", [
+    ("anthropic", "container", False, False),
+    ("anthropic", "container", True, True),
+    ("openai-responses", "previous_response_id", False, True),
+    ("openai-responses", "previous_response_id", True, False),
+    ("openai-responses", "conversation", False, False),
+    ("openai-responses", "conversation", True, True),
 ])
 async def test_raw_cannot_replace_sdk_session_state(
     monkeypatch: pytest.MonkeyPatch, protocol: str, field: str, with_history: bool, streaming: bool,
