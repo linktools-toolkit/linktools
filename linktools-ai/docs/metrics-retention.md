@@ -260,8 +260,44 @@ before checking the existing digest. The query fields inside the observation
 object keep their original locations; the public envelope does not change.
 
 This is reader support only: normal writes still store the full envelope.
-Older readers cannot read compact rows. Upgrade all readers before enabling
-a compact writer or converting rows. To roll back to an old reader, first stop
-all compact writers, then expand compact rows with a compatible reader still
-available and verify no compact rows remain. Reader deployment alone neither
-rewrites rows nor saves disk space.
+Deploying the reader alone neither rewrites rows nor saves disk space.
+
+#### Gate an optional writer rollout
+
+- Inventory all readers and replay writers for the target dataset, including
+  workers and command-line consumers. Upgrade all of them to a compatible
+  reader before any compact write or conversion. A generic passing query,
+  consumer health check, or completed flush is not proof of compatibility.
+- On the authorized isolated target, confirm the server and schema match the
+  intended release: the InnoDB base table has JSON payload storage and
+  `DATETIME(6)` for both occurrence columns. An absent or different metadata
+  result blocks equivalence claims. Do not treat SQLite or driver compilation
+  as server verification.
+- Read a newly compact-written observation and query its exact namespace,
+  kind, and occurrence window. Replay that same observation through each
+  writer path. Confirm no extra durable row, unchanged digest and occurrence
+  time, and no unconfirmed write or write failure. Compare logical bytes and
+  physical allocation separately; matching results do not establish savings.
+
+To roll back to a reader that cannot read compact rows, stop all compact
+writers, drain outstanding deliveries and expand existing rows while compatible
+readers are still deployed. Before switching readers, ensure no new compact
+writes can arrive. On an approved MySQL read-only snapshot, check disjoint
+bounded primary-key ranges covering the approved target table:
+
+```sql
+SELECT COUNT(*) AS compact_candidates
+FROM ai_metric_observations
+WHERE id > :after_id AND id <= :through_id
+  AND JSON_CONTAINS_PATH(payload_json, 'one', '$.namespace') = 0
+  AND JSON_TYPE(JSON_EXTRACT(payload_json, '$.layout')) = 'STRING'
+  AND BINARY JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.layout'))
+      = BINARY 'column_identity';
+```
+
+Require zero across the complete intended rollback scope; a check limited to a
+recent window or one write namespace does not establish readiness. Count the
+layout discriminator even on malformed rows so they cannot be mistaken for
+safe legacy input. A full envelope with an additive `layout` field still has its
+embedded namespace and is not a compact candidate. This query classifies layout
+only; it neither verifies row integrity nor authorizes a change.
