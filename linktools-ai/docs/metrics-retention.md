@@ -107,6 +107,36 @@ the range access with `EXPLAIN`. A high-water ID alone does not freeze concurren
 changes; use a consistent read-only snapshot. Use a restored copy if collecting
 the ranges would keep a replica snapshot open for too long.
 
+### Attribute repeated context within the largest slices
+
+After the inventory identifies a dominant kind and event window, compare the
+size of the stored document with the size of its correlation and dimension
+objects. Keep the same snapshot, row ranges and UTC event window; use the same
+approved replica or restored copy. The two layouts use the same field paths.
+
+```sql
+SELECT kind, COUNT(*) AS active_observations,
+       SUM(JSON_STORAGE_SIZE(payload_json)) AS document_bytes,
+       SUM(COALESCE(JSON_STORAGE_SIZE(JSON_EXTRACT(
+           payload_json, '$.observation.correlation')), 0)) AS correlation_object_bytes,
+       SUM(COALESCE(JSON_STORAGE_SIZE(JSON_EXTRACT(
+           payload_json, '$.observation.dimensions')), 0)) AS dimension_object_bytes
+FROM ai_metric_observations
+WHERE id > :after_id AND id <= :through_id
+  AND kind = :kind AND pruned_at IS NULL AND payload_json IS NOT NULL
+  AND occurred_at >= :start_utc AND occurred_at < :end_utc
+GROUP BY kind;
+```
+
+Size from an extracted object is its independent binary representation,
+not the exact byte contribution inside the stored document. Do not add
+these sizes to the document total or treat their sum as reclaimable
+tablespace. Missing paths contribute zero; an existing empty object has
+representation overhead. Use the counts and sizes to distinguish extra
+observations from heavier observations. Before dropping any producer context,
+verify that no relevant query, grouping filter, or operator needs those fields.
+Do not change correlation data on existing IDs to shrink them.
+
 InnoDB's `DATA_FREE` can describe shared tablespace capacity, not bytes that this
 table can return to the filesystem. Check the existing table's actual
 tablespace ownership; the global file-per-table default does not prove how
