@@ -10,6 +10,7 @@ import re
 import sqlite3
 import sys
 import typing
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -39,6 +40,57 @@ def pytest_configure(config: pytest.Config) -> None:
     config.pluginmanager.register(_ManifestGroups(config), "linktools-manifest-groups")
     if not hasattr(config, "workerinput"):
         config.pluginmanager.register(_StorageCostReports(), "linktools-storage-cost-reports")
+
+        if config.getoption("--test-group") == "runtime-evaluation" and config.getoption("numprocesses", 0):
+            config.pluginmanager.register(_WorkerTiming(), "linktools-worker-timing")
+
+
+@dataclass
+class _WorkerWindow:
+    start: float
+    stop: float
+    phase_seconds: float = 0.0
+    calls: int = 0
+
+
+class _WorkerTiming:
+    """Aggregate timestamps already sent by local xdist workers, without changing test IDs."""
+
+    def __init__(self) -> None:
+        self.workers: typing.Dict[str, _WorkerWindow] = {}
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        worker = getattr(report, "worker_id", None)
+        if worker is None:
+            return
+        if worker not in self.workers:
+            self.workers[worker] = _WorkerWindow(report.start, report.stop)
+        window = self.workers[worker]
+        window.start = min(window.start, report.start)
+        window.stop = max(window.stop, report.stop)
+        window.phase_seconds += report.duration
+        window.calls += (report.when == "call")
+
+    def pytest_terminal_summary(self, terminalreporter: object) -> None:
+        if not self.workers:
+            return
+        import xdist
+
+        first = min(window.start for window in self.workers.values())
+        last = max(window.stop for window in self.workers.values())
+        terminalreporter.write_line("xdist_worker_timing " + json.dumps({
+            "pytest": pytest.__version__, "xdist": xdist.__version__,
+            "test_window_s": round(last - first, 3),
+            "workers": {
+                worker: {
+                    "calls": window.calls,
+                    "first_report_offset_s": round(window.start - first, 3),
+                    "reported_phase_wall_s": round(window.phase_seconds, 3),
+                    "post_last_report_s": round(last - window.stop, 3),
+                }
+                for worker, window in self.workers.items()
+            },
+        }, sort_keys=True))
 
 
 class _StorageCostReports:
