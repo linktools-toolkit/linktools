@@ -3,6 +3,7 @@
 """Native SQLite turn recovery across actual process loss after a tool effect."""
 
 import asyncio
+import json
 import multiprocessing
 import os
 import traceback
@@ -10,12 +11,14 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+import httpx2
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturn, ToolReturnPart, UserPromptPart
 
 from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
 from linktools.ai.core import ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.model import ModelBinding
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -24,6 +27,7 @@ from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
+from .test_model_protocols import model_binding, response
 
 
 _NAME = "native-session-tool-crash"
@@ -43,9 +47,50 @@ def _append(path: Path, value: str) -> None:
         os.fsync(log.fileno())
 
 
+def _gateway_binding(root: Path, monkeypatch: pytest.MonkeyPatch) -> ModelBinding:
+    model = "qwen3.8-flash"
+    thinking = {"type": "thinking", "thinking": "gateway fixture thought", "signature": ""}
+    tool = {"type": "tool_use", "id": "stable-call", "name": "effect", "input": {}}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        blocks = [(message["role"], block) for message in body["messages"] for block in message["content"]]
+        results = [(role, block["tool_use_id"], block["content"]) for role, block in blocks
+                   if block["type"] == "tool_result"]
+        if results:
+            assert results == [("user", "stable-call", [{"type": "text", "text": "confirmed effect"}])]
+            assert [block for role, block in blocks if role == "assistant"] == [thinking, tool]
+            assert not any(thinking["thinking"] in block.get("text", "") for role, block in blocks if role == "user")
+            _append(root / "provider.log", "continuation")
+            content = [{"type": "text", "text": "done"}]
+        else:
+            _append(root / "provider.log", "initial")
+            content = [thinking, tool]
+        native = {**response("anthropic", tool=not results), "model": model, "content": content}
+        if not body.get("stream"):
+            return httpx2.Response(200, json=native)
+        events = [{"type": "message_start", "message": {**native, "content": [], "stop_reason": None}}]
+        for index, block in enumerate(content):
+            events.extend((
+                {"type": "content_block_start", "index": index, "content_block": block},
+                {"type": "content_block_stop", "index": index},
+            ))
+        events.extend((
+            {"type": "message_delta", "delta": {"stop_reason": native["stop_reason"], "stop_sequence": None},
+             "usage": {"output_tokens": 3}},
+            {"type": "message_stop"},
+        ))
+        payload = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=payload.encode())
+
+    binding, _ = model_binding(monkeypatch, "anthropic", model, handler,
+                               profile={"anthropic_replay_unsigned_thinking": True})
+    return binding
+
+
 def _features(
     root: Path, *, interrupted: bool = False, crash: bool = False, traced: bool = False,
-    wrapped_return: bool = False, missing_receipt: bool = False,
+    wrapped_return: bool = False, missing_receipt: bool = False, binding: ModelBinding | None = None,
 ) -> RuntimeFeatures:
     async def effect(context: AgentContext[None]) -> str | ToolReturn:
         _append(root / "effects.log", context.execution_id)
@@ -89,7 +134,7 @@ def _features(
         features.agent("reviewer", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
     features.agent("default", model="default", allow_tools=("effect",), allow_skills=(),
                    allow_subagents=("reviewer",) if traced else ())
-    return model_features(_Models(_UsageFunctionModel(model)), features)
+    return model_features(binding if binding is not None else _Models(_UsageFunctionModel(model)), features)
 
 
 async def _send(runtime: Runtime):
@@ -100,6 +145,9 @@ async def _send(runtime: Runtime):
 
 def _crash_native_process(root_path: str, phase: str) -> None:
     root = Path(root_path)
+    gateway = phase == 'gateway_tool_checkpoint'
+    if gateway:
+        phase = 'tool_checkpoint'
     original_complete = RuntimeToolOperationBridge.complete
     original_step = RuntimeStepStore.commit_step
     original_begin = RuntimeToolOperationBridge.begin
@@ -130,12 +178,12 @@ def _crash_native_process(root_path: str, phase: str) -> None:
     RuntimeToolOperationBridge.complete = complete
     RuntimeStepStore.commit_step = commit_step
 
-    async def run() -> None:
+    async def run(binding: ModelBinding | None) -> None:
         async with (
             Persistence.open(_NAME, storage=PersistenceStorage.from_root(root / "runtime")) as state,
             Runtime.open(persistence=state, features=_features(
                 root, crash=phase.startswith("tool_interrupted"), traced=phase.endswith("_trace"),
-                wrapped_return=phase == "wrapped_tool_checkpoint_trace",
+                wrapped_return=phase == "wrapped_tool_checkpoint_trace", binding=binding,
             ),
                          authorization=_HostAuthorization()) as runtime,
         ):
@@ -144,7 +192,8 @@ def _crash_native_process(root_path: str, phase: str) -> None:
             await turn.wait_final(timeout_seconds=15)
         raise AssertionError("native SQLite crash boundary was not reached")
 
-    asyncio.run(run())
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        asyncio.run(run(_gateway_binding(root, monkeypatch) if gateway else None))
 
 
 @contextmanager
@@ -242,10 +291,13 @@ async def _run_until_crash(target, *args):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", (
     "tool_completed", "tool_checkpoint", "tool_interrupted", "tool_interrupted_twice", "tool_interrupted_twice_trace",
-    "wrapped_tool_checkpoint_trace",
+    "wrapped_tool_checkpoint_trace", "gateway_tool_checkpoint",
 ))
-async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(tmp_path: Path, phase: str):
+async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(
+    tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch,
+):
     await _run_until_crash(_crash_native_process, str(tmp_path), phase)
+    binding = _gateway_binding(tmp_path, monkeypatch) if phase == 'gateway_tool_checkpoint' else None
     interrupted = phase.startswith("tool_interrupted")
     second_crash = phase.startswith("tool_interrupted_twice")
     traced = phase.endswith("_trace")
@@ -261,7 +313,7 @@ async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_repla
         Persistence.open(_NAME, storage=PersistenceStorage.from_root(tmp_path / "runtime")) as state,
         Runtime.open(persistence=state, features=_features(
             tmp_path, interrupted=interrupted, traced=traced,
-            wrapped_return=phase == "wrapped_tool_checkpoint_trace",
+            wrapped_return=phase == "wrapped_tool_checkpoint_trace", binding=binding,
         ),
                      authorization=_HostAuthorization()) as runtime,
     ):
