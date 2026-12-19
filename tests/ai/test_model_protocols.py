@@ -332,6 +332,101 @@ async def test_native_cancelled_stream_preserves_partial_observation(monkeypatch
     assert len(recorder.requests) == 1 and all(client.is_closed for client in clients)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("termination", ["cancel", "timeout"])
+async def test_anthropic_gateway_interrupted_tool_continuation_closes_before_client_exit(
+    monkeypatch, termination,
+):
+    import asyncio
+
+    from pydantic_ai.exceptions import ModelRequestTimeout
+    from pydantic_ai.messages import PartStartEvent
+
+    observed = asyncio.Event()
+    sent = []
+
+    class PausedContinuation(httpx2.AsyncByteStream):
+        closes = 0
+
+        async def __aiter__(self):
+            for event in stream_events("anthropic")[:3]:
+                yield event
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            self.closes += 1
+
+    paused = PausedContinuation()
+    gateway_model = "qwen3.8-flash"
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        if len(sent) == 1:
+            initial = response("anthropic", tool=True)
+            initial["model"] = gateway_model
+            initial["content"] = [initial["content"][0], initial["content"][-1]]
+            initial["content"][0]["signature"] = ""
+            return httpx2.Response(200, json=initial)
+        if len(sent) == 2:
+            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=paused)
+        return httpx2.Response(200, json={**response("anthropic"), "model": gateway_model})
+
+    async def observe(_ctx, events):
+        async for event in events:
+            if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                observed.set()
+
+    binding, clients = model_binding(
+        monkeypatch, "anthropic", gateway_model, handler, max_retries=1,
+        profile={"anthropic_replay_unsigned_thinking": True},
+    )
+    messages = [ModelRequest(parts=[UserPromptPart("check")])]
+    async with binding.materialize() as model:
+        agent = Agent(model)
+
+        @agent.tool_plain
+        def lookup(key: int) -> str:
+            return f"found {key}"
+
+        params = ModelRequestParameters(function_tools=[
+            ToolDefinition(name="lookup", parameters_json_schema={"type": "object"}),
+        ])
+        first = await model.request(messages, None, params)
+        call, = (part for part in first.parts if isinstance(part, ToolCallPart))
+        history = [*messages, first, ModelRequest(parts=[
+            ToolReturnPart("lookup", "found", tool_call_id=call.tool_call_id),
+        ])]
+        settings = {"request_timeout": 1.0} if termination == "timeout" else None
+        task = asyncio.create_task(agent.run(
+            message_history=history, model_settings=settings, event_stream_handler=observe,
+        ))
+        try:
+            await asyncio.wait_for(observed.wait(), timeout=5)
+            if termination == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            else:
+                with pytest.raises(ModelRequestTimeout):
+                    await asyncio.wait_for(task, timeout=5)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        assert len(sent) == 2 and paused.closes == 1
+        assert len(clients) == 1 and not clients[0].is_closed
+        blocks = [(m["role"], b) for m in sent[1]["messages"] for b in m["content"]]
+        assert [(r, b["signature"]) for r, b in blocks if b["type"] == "thinking"] == [("assistant", "")]
+        assert [b["tool_use_id"] for _, b in blocks if b["type"] == "tool_result"] == [call.tool_call_id]
+
+        fresh = await model.request([ModelRequest(parts=[UserPromptPart("fresh")])], None, params)
+        assert fresh.parts[0].content == "answer"
+        assert len(sent) == 3 and len(clients) == 1
+        assert "returned thinking" not in json.dumps(sent[2]["messages"])
+    assert clients[0].is_closed and paused.closes == 1
+
+
 def test_model_declaration_inspection_does_not_open_connections(monkeypatch):
     binding = create_model_binding(api="openai", model="gpt-5", api_key="secret", settings={"extra_body": {"custom": True}})
     monkeypatch.setattr(_openai, "DefaultAsyncHttpxClient", lambda **kwargs: pytest.fail("declaration read created client"))
