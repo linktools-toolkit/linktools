@@ -480,7 +480,20 @@ def test_profile_rejects_non_json_objects():
 async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     monkeypatch, profile, signature, role, block_type, streaming,
 ):
+    from copy import deepcopy
+
+    from anthropic import AsyncAnthropic
+
+    sdk_messages = []
     sent = []
+    post = AsyncAnthropic.post
+
+    async def record_sdk_messages(client, path, *, body=None, **kwargs):
+        if isinstance(body, dict) and "messages" in body:
+            sdk_messages.append(deepcopy(body["messages"]))
+        return await post(client, path, body=body, **kwargs)
+
+    monkeypatch.setattr(AsyncAnthropic, "post", record_sdk_messages)
 
     def handler(request):
         sent.append(json.loads(request.content))
@@ -522,6 +535,12 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     ]
     assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
     assert all("profile" not in body and "context_window" not in body for body in sent)
+    if block_type == "thinking":
+        prepared = [(m["role"], b) for m in sdk_messages[-1] for b in m["content"] if b["type"] == "thinking"]
+        expected = [(r, b) for r, b in blocks if b["type"] == "thinking"]
+        if not signature and not prepared:
+            pytest.xfail("#405: gateway thinking is still assembled after SDK request construction")
+        assert prepared == expected
 
 
 @pytest.mark.asyncio
