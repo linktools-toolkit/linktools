@@ -35,9 +35,9 @@ from linktools.ai.storage import ObjectRef, ObjectStat
 from linktools.ai.task import Task, TaskGraphInspection
 
 from .test_evaluation_consumers import (
-    CONTEXT, EVALUATION_COMPLETION_TIMEOUT_SECONDS, PRINCIPAL, echo, exact, rule_scorer,
+    CONTEXT, PRINCIPAL, echo, exact, rule_scorer,
 )
-from .test_evaluation_evidence_read_reuse import Policy, completed, report_count
+from .test_evaluation_evidence_read_reuse import Policy, assert_coordinator_completed, completed, report_count
 from .test_evaluation_evidence_read_reuse import completed_source_copy as completed_source_copy
 from .test_evaluation_evidence_read_reuse import completed_single_source_copy as completed_single_source_copy
 from .test_evaluation_retention import Offline
@@ -620,7 +620,7 @@ async def test_reused_case_keeps_earlier_expiry_in_current_reads(
             principal=PRINCIPAL, idempotency_key="reused", content_expires_at=late)
         run = await owner.start(StartEvaluationRequest(EvaluationSpec(dataset,
             (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),)), PRINCIPAL, "run"))
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(owner, run)
         await owner.close()
         record = await persistence_537.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         assert record.content_expires_at == early
@@ -667,7 +667,7 @@ async def test_current_state_survives_bounded_purge_of_shared_case_content(tmp_p
             run = await owner.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),)),
                 PRINCIPAL, f"run-{index}"))
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(owner, run)
             runs.append(run)
         await owner.close()
         purged = []
