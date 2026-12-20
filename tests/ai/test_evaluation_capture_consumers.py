@@ -33,7 +33,8 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import Task, TaskGraph, TaskNode, TaskNodeContext, TaskNodeResultRef
 from linktools.ai.workspace import Workspace
 
-from .test_evaluation_consumers import EVALUATION_COMPLETION_TIMEOUT_SECONDS, CONTEXT, PRINCIPAL, FixtureModels, exact, rule_scorer
+from .test_evaluation_consumers import CONTEXT, PRINCIPAL, FixtureModels, exact, rule_scorer
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
 
 class DelegatingModels(FixtureModels):
@@ -123,8 +124,7 @@ async def test_tool_created_child_capture_runs_independently_in_evaluation(tmp_p
                 run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                     (CandidateSpec("historical-child", task=historical.ref),), (rule_scorer(scorer),),
                     policy=EvaluationPolicy(model_fixtures=(models.contract,))), PRINCIPAL, "evaluate-tool-child"))
-                view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-                assert view.completion == "complete", view.needs_attention
+                await assert_coordinator_completed(evaluations, run)
                 report = await run.create_report()
                 assert report.scores[0].valid == 1 and report.scores[0].mean == 1.0
                 trial = (await run.trials()).items[0]
@@ -198,8 +198,7 @@ async def test_graph_capture_ref_evaluates_new_inputs_after_reopen(tmp_path: Pat
         run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
             (CandidateSpec("captured-workflow", graph_template=GraphTargetSpec(capture=capture, outputs={"answer": "answer"})),),
             (rule_scorer(scorer),)), PRINCIPAL, "evaluate-captured-graph-ref"))
-        view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-        assert view.completion == "complete", view.needs_attention
+        await assert_coordinator_completed(evaluations, run)
         report = await run.create_report()
         assert report.scores[0].valid == 1 and report.scores[0].mean == 1.0
         trial = (await run.trials()).items[0]
