@@ -50,7 +50,7 @@ from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
 from pydantic_ai.usage import RunUsage
 
 
-from linktools.ai.capability import TraceCapability
+from linktools.ai.capability import AgentContext, TraceCapability
 
 
 class _TextModelBinding:
@@ -978,3 +978,99 @@ async def test_graph_cancel_active_agent_does_not_wait_for_terminal_metric(tmp_p
             finally:
                 release.set()
     assert len(terminal) == 1
+
+
+@pytest.mark.asyncio
+async def test_sqlite_metrics_attribute_pre_cancel_tool_and_graph_observations(tmp_path: Path) -> None:
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from linktools.ai.inputs import AgentTaskInput
+    from linktools.ai.migrate import provision_metrics_database
+    from linktools.ai.observe._sqlite import SQLiteMetricStore
+
+    path = tmp_path / "measurements.sqlite"
+    schema = create_async_engine(f"sqlite+aiosqlite:///{path}")
+    try:
+        await provision_metrics_database(schema)
+    finally:
+        await schema.dispose()
+    namespace = "cancel-attribution"
+    store = SQLiteMetricStore(path)
+    metrics = Metrics.from_store(store, namespace=namespace)
+    entered = asyncio.Event()
+    calls = 0
+    tool_calls = 0
+    events: list[TaskEvent] = []
+
+    async def ping(_ctx: AgentContext[None]) -> str:
+        nonlocal tool_calls
+        tool_calls += 1
+        return "pong"
+
+    async def stream(_messages, _info):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield {0: DeltaToolCall(name="ping", json_args="{}", tool_call_id="ping-once")}
+        else:
+            entered.set()
+            await asyncio.Event().wait()
+
+    async def observe(event: object) -> None:
+        payload = getattr(event, "event", None)
+        if isinstance(payload, TaskEvent):
+            events.append(payload)
+
+    class Models(_TextModels):
+        def materialize(self):
+            return FunctionModel(stream_function=stream)
+
+    group = RuntimeFeatures("metrics-cancel")
+    group.tool(ping, effect_policy="none")
+    group.agent("default", model="default", allow_tools=("ping",))
+    start = datetime.now(timezone.utc) - timedelta(seconds=1)
+    storage = PersistenceStorage.from_root(tmp_path / "runtime", exclusive_writer=True)
+    async with Persistence.open(namespace, storage=storage) as persistence, Runtime.open(
+        persistence=persistence, metrics=metrics, features=model_features(Models(), group),
+    ) as runtime:
+        task = Task.from_agent("cancel.agent", runtime.agents.get())
+        async with TaskEngine.open(task, persistence=persistence, context=runtime.context, metrics=metrics) as engine:
+            run = await engine.start(
+                TaskGraph("cancel-after-ping", (TaskNode("agent", task=task, input=AgentTaskInput("ping")),)),
+                principal=runtime.default_principal, idempotency_key="start",
+            )
+            await asyncio.wait_for(entered.wait(), 10)
+            result = await run.cancel(idempotency_key="cancel", settle_timeout_seconds=4)
+            assert result.status is TaskStatus.CANCELLED
+            assert (await run.state()).settled
+            await run.replay(observe)
+        assert (await runtime.metrics.flush(timeout_seconds=5)).completed
+
+    assert (calls, tool_calls) == (2, 1)
+    end = datetime.now(timezone.utc) + timedelta(seconds=1)
+    observations = []
+    for kind, name in (
+        ("linktools.tool.execution", "linktools.tool.execution.count"),
+        ("linktools.task.node.attempt", "linktools.task.node.attempt.count"),
+        ("linktools.task.graph.terminal", "linktools.task.graph.count"),
+    ):
+        stored, = (await store.scan_observations(namespace, kind=kind, start=start, end=end, cursor=None, limit=10)).items
+        observations.append(stored)
+        after = stored.occurred_at + timedelta(microseconds=1)
+        for lower, upper, expected in ((start, end, 1), (stored.occurred_at, after, 1), (after, end, 0)):
+            query = await metrics.query(MetricQuery(name, MetricWindow.between(lower, upper)))
+            assert sum(point.sample_count for point in query.points) == expected
+
+    tool, attempt, terminal = observations
+    assert tool.status == "SUCCEEDED"
+    assert tool.correlation["linktools.tool_call_id"] == "ping-once"
+    node_event = next(event for event in reversed(events) if event.node_id == "agent" and event.status is TaskStatus.CANCELLED)
+    assert attempt.status == node_event.status.value
+    assert attempt.occurred_at == node_event.occurred_at
+    assert attempt.correlation["linktools.node_id"] == "agent"
+    assert attempt.correlation["linktools.attempt_index"] == 1
+    assert attempt.correlation["linktools.execution_id"] == tool.correlation["linktools.execution_id"]
+    assert next(metric for metric in attempt.measurements if metric.name == "retry_count").value == 0
+    assert terminal.status == TaskStatus.CANCELLED.value
+    assert terminal.correlation["linktools.graph_id"] == run.graph_id
+    assert len({item.observation_id for item in observations}) == 3
