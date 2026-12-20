@@ -104,7 +104,7 @@ async def test_capture_reprojects_inline_and_file_attachments_without_live_reads
                     (candidate,), (rule_scorer(scorer),), input_mode=input_mode,
                     policy=EvaluationPolicy(allow_volatile=True, model_fixtures=(models.contract,))),
                     PRINCIPAL, f"{capture_kind}-{input_mode}"))
-                view = (await run.wait(timeout_seconds=20)).result
+                view = await assert_coordinator_completed(evaluations, run, timeout_seconds=20)
                 assert view.completion == "complete", (capture_kind, input_mode)
                 assert view.progress.valid_scores == 1, (capture_kind, input_mode)
                 assert models.attachments[-len(expected):] == expected, (capture_kind, input_mode)
