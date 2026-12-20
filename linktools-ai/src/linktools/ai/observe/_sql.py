@@ -547,7 +547,7 @@ class SqlMetricStore:
         cursor: str | None,
         limit: int,
     ) -> Page[Observation]:
-        from sqlalchemy import and_, or_
+        from sqlalchemy import and_, or_, select
 
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
@@ -558,7 +558,7 @@ class SqlMetricStore:
         # Keep one index lower bound; otherwise the planner can use the
         # original window start and apply the cursor as a residual filter.
         lower_bound = start if after is None else max(start, after[0])
-        statement = self._select_observations().where(
+        candidates = select(columns.id, occurred, columns.observation_id).where(
             columns.namespace == namespace,
             columns.kind == kind,
             columns.pruned_at.is_(None),
@@ -567,7 +567,7 @@ class SqlMetricStore:
         )
         if after is not None:
             after_time, after_id = after
-            statement = statement.where(
+            candidates = candidates.where(
                 or_(
                     occurred > after_time,
                     and_(
@@ -576,10 +576,10 @@ class SqlMetricStore:
                     ),
                 )
             )
-        statement = statement.order_by(
-            occurred,
-            columns.observation_id,
-        ).limit(limit + 1)
+        page = candidates.order_by(occurred, columns.observation_id).limit(limit + 1).subquery()
+        statement = self._select_observations().join(
+            page, columns.id == page.c.id,
+        ).order_by(page.c.active_occurred_at, page.c.observation_id)
         async with self._context.sessions() as session:
             rows = (await self._context.run_statement(session.execute(statement))).mappings().all()
 
