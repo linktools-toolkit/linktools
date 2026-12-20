@@ -25,7 +25,8 @@ from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import Task, TaskGraph, TaskGraphTemplate, TaskNode, TaskNodeContext, TaskNodeResultRef
 
-from .test_evaluation_consumers import EVALUATION_COMPLETION_TIMEOUT_SECONDS, CONTEXT, PRINCIPAL, FixtureModels, echo, exact, rule_scorer
+from .test_evaluation_consumers import CONTEXT, PRINCIPAL, FixtureModels, echo, exact, rule_scorer
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
 
 @pytest.mark.asyncio
@@ -57,8 +58,7 @@ async def test_historical_agent_capture_restores_original_structured_output_bind
                 run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                     (CandidateSpec("historical", task=historical.ref),), (rule_scorer(scorer),),
                     policy=EvaluationPolicy(model_fixtures=(models.contract,))), PRINCIPAL, "start-historical"))
-                view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-                assert view.completion == "complete", view.needs_attention
+                await assert_coordinator_completed(evaluations, run)
                 report = await run.create_report()
                 assert report.scores[0].valid == 1 and report.scores[0].mean == 1.0
                 trial = (await run.trials()).items[0]
@@ -94,8 +94,7 @@ async def test_reconcile_rejects_same_revision_task_contract_drift_before_rerunn
         )), principal=PRINCIPAL, idempotency_key="publish-drift")
         run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
             (CandidateSpec("current", task=original.ref),), (rule_scorer(scorer),), policy=EvaluationPolicy(allow_volatile=True)), PRINCIPAL, "start-drift"))
-        view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-        assert view.completion == "complete", view.needs_attention
+        await assert_coordinator_completed(evaluations, run)
         async with (
             TaskEngine.open(changed, scorer, persistence=persistence_76, context=CONTEXT) as changed_engine,
             Evaluations.open(changed_engine) as changed_evaluations,
@@ -124,8 +123,7 @@ async def test_strict_comparison_cannot_mix_datasets_even_when_both_scores_pass(
             )), principal=PRINCIPAL, idempotency_key=f"publish-{name}")
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("current", task=target.ref),), (rule_scorer(scorer),), policy=EvaluationPolicy(allow_volatile=True)), PRINCIPAL, f"start-{name}"))
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-            assert view.completion == "complete", view.needs_attention
+            await assert_coordinator_completed(evaluations, run)
             assert (await run.create_report()).scores[0].mean == 1.0
             runs.append(run)
         selection = ScoreComparisonSelection(ScoreSelection("exact", "exact_match"), ScoreSelection("exact", "exact_match"))
@@ -182,8 +180,7 @@ async def test_two_graph_cases_keep_frozen_or_rerun_dependency_values_separate(r
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("workflow", graph_template=GraphTargetSpec(template=template, outputs={"answer": "B"})),),
                 (rule_scorer(scorer),), policy=EvaluationPolicy(allow_volatile=True)), PRINCIPAL, "start-captured-graphs"))
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-            assert view.completion == "complete", view.needs_attention
+            await assert_coordinator_completed(evaluations, run)
             trials = (await run.trials()).items
             assert all(trial.execution_status is TaskStatus.SUCCEEDED for trial in trials), [(trial.case_ref.case_id, trial.execution_status, trial.disposition.reason_code if trial.disposition else trial.error_code) for trial in trials]
             summary = (await run.create_report()).scores[0]
@@ -249,8 +246,7 @@ async def test_rerun_dependency_failure_never_falls_back_to_captured_success() -
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("workflow", graph_template=GraphTargetSpec(template=template, outputs={"answer": "B"})),),
                 (rule_scorer(scorer),), policy=EvaluationPolicy(allow_volatile=True)), PRINCIPAL, "start-rerun-failure"))
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
-            assert view.completion == "complete", view.needs_attention
+            await assert_coordinator_completed(evaluations, run)
             assert observed == [TaskStatus.SUCCEEDED, TaskStatus.FAILED]
             report = await run.create_report()
             assert report.candidates[0].succeeded == 1
