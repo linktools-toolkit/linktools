@@ -47,9 +47,8 @@ def _append(path: Path, value: str) -> None:
         os.fsync(log.fileno())
 
 
-def _gateway_binding(root: Path, monkeypatch: pytest.MonkeyPatch) -> ModelBinding:
-    model = "qwen3.8-flash"
-    thinking = {"type": "thinking", "thinking": "gateway fixture thought", "signature": ""}
+def _anthropic_binding(root: Path, monkeypatch: pytest.MonkeyPatch) -> ModelBinding:
+    model = "claude-sonnet-4-6"
     tool = {"type": "tool_use", "id": "stable-call", "name": "effect", "input": {}}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -59,13 +58,12 @@ def _gateway_binding(root: Path, monkeypatch: pytest.MonkeyPatch) -> ModelBindin
                    if block["type"] == "tool_result"]
         if results:
             assert results == [("user", "stable-call", [{"type": "text", "text": "confirmed effect"}])]
-            assert [block for role, block in blocks if role == "assistant"] == [thinking, tool]
-            assert not any(thinking["thinking"] in block.get("text", "") for role, block in blocks if role == "user")
+            assert [block for role, block in blocks if role == "assistant"] == [tool]
             _append(root / "provider.log", "continuation")
             content = [{"type": "text", "text": "done"}]
         else:
             _append(root / "provider.log", "initial")
-            content = [thinking, tool]
+            content = [tool]
         native = {**response("anthropic", tool=not results), "model": model, "content": content}
         if not body.get("stream"):
             return httpx2.Response(200, json=native)
@@ -83,8 +81,7 @@ def _gateway_binding(root: Path, monkeypatch: pytest.MonkeyPatch) -> ModelBindin
         payload = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
         return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=payload.encode())
 
-    binding, _ = model_binding(monkeypatch, "anthropic", model, handler,
-                               profile={"anthropic_replay_unsigned_thinking": True})
+    binding, _ = model_binding(monkeypatch, "anthropic", model, handler)
     return binding
 
 
@@ -145,8 +142,8 @@ async def _send(runtime: Runtime):
 
 def _crash_native_process(root_path: str, phase: str) -> None:
     root = Path(root_path)
-    gateway = phase == 'gateway_tool_checkpoint'
-    if gateway:
+    anthropic = phase == 'anthropic_tool_checkpoint'
+    if anthropic:
         phase = 'tool_checkpoint'
     original_complete = RuntimeToolOperationBridge.complete
     original_step = RuntimeStepStore.commit_step
@@ -193,7 +190,7 @@ def _crash_native_process(root_path: str, phase: str) -> None:
         raise AssertionError("native SQLite crash boundary was not reached")
 
     with pytest.MonkeyPatch.context() as monkeypatch:
-        asyncio.run(run(_gateway_binding(root, monkeypatch) if gateway else None))
+        asyncio.run(run(_anthropic_binding(root, monkeypatch) if anthropic else None))
 
 
 @contextmanager
@@ -291,13 +288,13 @@ async def _run_until_crash(target, *args):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", (
     "tool_completed", "tool_checkpoint", "tool_interrupted", "tool_interrupted_twice", "tool_interrupted_twice_trace",
-    "wrapped_tool_checkpoint_trace", "gateway_tool_checkpoint",
+    "wrapped_tool_checkpoint_trace", "anthropic_tool_checkpoint",
 ))
 async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(
     tmp_path: Path, phase: str, monkeypatch: pytest.MonkeyPatch,
 ):
     await _run_until_crash(_crash_native_process, str(tmp_path), phase)
-    binding = _gateway_binding(tmp_path, monkeypatch) if phase == 'gateway_tool_checkpoint' else None
+    binding = _anthropic_binding(tmp_path, monkeypatch) if phase == 'anthropic_tool_checkpoint' else None
     interrupted = phase.startswith("tool_interrupted")
     second_crash = phase.startswith("tool_interrupted_twice")
     traced = phase.endswith("_trace")

@@ -10,15 +10,13 @@ from collections.abc import Callable
 import httpx2
 import pytest
 from pydantic_ai import Agent
-from pydantic_ai.usage import UsageLimits
 from pydantic_ai.messages import (
     BinaryContent,
     ModelRequest,
-    ModelResponse,
+    TextPart,
     ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
-    TextPart,
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
@@ -334,7 +332,7 @@ async def test_native_cancelled_stream_preserves_partial_observation(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("termination", ["cancel", "timeout"])
-async def test_anthropic_gateway_interrupted_tool_continuation_closes_before_client_exit(
+async def test_anthropic_interrupted_tool_continuation_closes_before_client_exit(
     monkeypatch, termination,
 ):
     import asyncio
@@ -357,19 +355,18 @@ async def test_anthropic_gateway_interrupted_tool_continuation_closes_before_cli
             self.closes += 1
 
     paused = PausedContinuation()
-    gateway_model = "qwen3.8-flash"
+    model_name = "claude-sonnet-4-6"
 
     def handler(request):
         sent.append(json.loads(request.content))
         if len(sent) == 1:
             initial = response("anthropic", tool=True)
-            initial["model"] = gateway_model
-            initial["content"] = [initial["content"][0], initial["content"][-1]]
-            initial["content"][0]["signature"] = ""
+            initial["model"] = model_name
+            initial["content"] = [initial["content"][-1]]
             return httpx2.Response(200, json=initial)
         if len(sent) == 2:
             return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=paused)
-        return httpx2.Response(200, json={**response("anthropic"), "model": gateway_model})
+        return httpx2.Response(200, json={**response("anthropic"), "model": model_name})
 
     async def observe(_ctx, events):
         async for event in events:
@@ -377,8 +374,7 @@ async def test_anthropic_gateway_interrupted_tool_continuation_closes_before_cli
                 observed.set()
 
     binding, clients = model_binding(
-        monkeypatch, "anthropic", gateway_model, handler, max_retries=1,
-        profile={"anthropic_replay_unsigned_thinking": True},
+        monkeypatch, "anthropic", model_name, handler, max_retries=1,
     )
     messages = [ModelRequest(parts=[UserPromptPart("check")])]
     async with binding.materialize() as model:
@@ -417,13 +413,14 @@ async def test_anthropic_gateway_interrupted_tool_continuation_closes_before_cli
         assert len(sent) == 2 and paused.closes == 1
         assert len(clients) == 1 and not clients[0].is_closed
         blocks = [(m["role"], b) for m in sent[1]["messages"] for b in m["content"]]
-        assert [(r, b["signature"]) for r, b in blocks if b["type"] == "thinking"] == [("assistant", "")]
+        assert [b["id"] for r, b in blocks if r == "assistant" and b["type"] == "tool_use"] == [call.tool_call_id]
         assert [b["tool_use_id"] for _, b in blocks if b["type"] == "tool_result"] == [call.tool_call_id]
 
         fresh = await model.request([ModelRequest(parts=[UserPromptPart("fresh")])], None, params)
         assert fresh.parts[0].content == "answer"
         assert len(sent) == 3 and len(clients) == 1
-        assert "returned thinking" not in json.dumps(sent[2]["messages"])
+        fresh_history = json.dumps(sent[2]["messages"])
+        assert "fresh" in fresh_history and call.tool_call_id not in fresh_history
     assert clients[0].is_closed and paused.closes == 1
 
 
@@ -565,8 +562,6 @@ def test_profile_rejects_non_json_objects():
     "profile,signature,role,block_type",
     [
         (None, "", "user", "text"),
-        ({"anthropic_replay_unsigned_thinking": True}, "", "assistant", "thinking"),
-        ({"anthropic_replay_unsigned_thinking": True}, "fixture-signature", "assistant", "thinking"),
         ({"mimics_assistant_message_formatting": False}, "", "assistant", "text"),
         ({"mimics_assistant_message_formatting": False}, "fixture-signature", "assistant", "thinking"),
     ],
@@ -575,20 +570,7 @@ def test_profile_rejects_non_json_objects():
 async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     monkeypatch, profile, signature, role, block_type, streaming,
 ):
-    from copy import deepcopy
-
-    from anthropic import AsyncAnthropic
-
-    sdk_messages = []
     sent = []
-    post = AsyncAnthropic.post
-
-    async def record_sdk_messages(client, path, *, body=None, **kwargs):
-        if isinstance(body, dict) and "messages" in body:
-            sdk_messages.append(deepcopy(body["messages"]))
-        return await post(client, path, body=body, **kwargs)
-
-    monkeypatch.setattr(AsyncAnthropic, "post", record_sdk_messages)
 
     def handler(request):
         sent.append(json.loads(request.content))
@@ -630,195 +612,3 @@ async def test_anthropic_profile_places_replayed_thinking_in_assistant(
     ]
     assert [(r, b["tool_use_id"]) for r, b in blocks if b["type"] == "tool_result"] == [("user", "call-1")]
     assert all("profile" not in body and "context_window" not in body for body in sent)
-    if block_type == "thinking":
-        prepared = [(m["role"], b) for m in sdk_messages[-1] for b in m["content"] if b["type"] == "thinking"]
-        expected = [(r, b) for r, b in blocks if b["type"] == "thinking"]
-        if not signature and not prepared:
-            pytest.xfail("#405: gateway thinking is still assembled after SDK request construction")
-        assert prepared == expected
-
-
-@pytest.mark.asyncio
-async def test_gateway_token_precounter_uses_same_tool_continuation_as_model(monkeypatch):
-    sent = []
-
-    def handler(request):
-        messages = json.loads(request.content)["messages"]
-        counting = request.url.path.endswith("/count_tokens")
-        continuation = any(part["type"] == "tool_result"
-                           for message in messages for part in message["content"])
-        sent.append((counting, continuation, messages))
-        if counting:
-            return httpx2.Response(200, json={"input_tokens": 20})
-        model_response = {**response("anthropic", tool=not continuation), "model": "resolved-model-snapshot"}
-        if not continuation:
-            model_response["content"] = [model_response["content"][0], model_response["content"][-1]]
-            del model_response["content"][0]["signature"]
-        return httpx2.Response(200, json=model_response)
-
-    binding, _ = model_binding(
-        monkeypatch, "anthropic", "claude-opus-4-5", handler,
-        profile={"anthropic_replay_unsigned_thinking": True},
-    )
-    async with binding.materialize() as model:
-        agent = Agent(model)
-
-        @agent.tool_plain
-        def lookup(key: int) -> str:
-            return f"found {key}"
-
-        result = await agent.run("check", usage_limits=UsageLimits(count_tokens_before_request=True))
-
-    assert result.output == "answer"
-    assert any(isinstance(m, ModelResponse) and m.model_name == "resolved-model-snapshot" for m in result.all_messages())
-    assert "linktools.anthropic.requested_model" not in json.dumps(sent)
-    assert [(counting, continuation) for counting, continuation, _ in sent] == [
-        (True, False), (False, False), (True, True), (False, True),
-    ]
-    assert sent[2][2] == sent[3][2]
-    assert [
-        (message["role"], part) for message in sent[3][2]
-        for part in message["content"] if part["type"] == "thinking"
-    ] == [("assistant", {"type": "thinking", "thinking": "returned thinking"})]
-    assert any(
-        isinstance(part, ThinkingPart) and part.signature is None
-        for message in result.all_messages() for part in message.parts
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["same", "other-url", "other-model", "unverified", "legacy", "incomplete"])
-@pytest.mark.parametrize("has_empty_signature", [False, True])
-async def test_gateway_streaming_unsigned_thinking_is_replayed_only_to_its_route(
-    monkeypatch, source, has_empty_signature,
-):
-    from dataclasses import replace
-
-    initial = {**response("anthropic", tool=True), "model": "resolved-model-snapshot"}
-    tool = initial["content"][-1]
-    events = [
-        {"type": "message_start", "message": {**initial, "content": [], "stop_reason": None}},
-        {"type": "content_block_start", "index": 0,
-         "content_block": {"type": "thinking", "thinking": "", **({"signature": ""} if has_empty_signature else {})}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "gateway thought"}},
-        {"type": "content_block_stop", "index": 0},
-        {"type": "content_block_start", "index": 1, "content_block": tool},
-        {"type": "content_block_stop", "index": 1},
-        {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None},
-         "usage": {"output_tokens": 3}},
-        {"type": "message_stop"},
-    ]
-    bodies = []
-
-    def handler(request):
-        bodies.append(json.loads(request.content))
-        if len(bodies) == 1:
-            payload = "".join("event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n" for event in events)
-            return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=payload.encode())
-        return httpx2.Response(200, json=response("anthropic"))
-
-    binding, _ = model_binding(monkeypatch, "anthropic", "claude-opus-4-5", handler,
-                               profile={"anthropic_replay_unsigned_thinking": True})
-    other_binding = create_model_binding(
-        api="anthropic", model=initial["model"], api_key="fixture-secret",
-        base_url="https://model.invalid/v1", profile={"anthropic_replay_unsigned_thinking": True},
-    )
-    params = ModelRequestParameters(function_tools=[
-        ToolDefinition(name="lookup", parameters_json_schema={"type": "object"}),
-    ])
-    messages = [ModelRequest(parts=[UserPromptPart("check")])]
-    async with binding.materialize() as model, other_binding.materialize() as other_model:
-        async with model.request_stream(messages, None, params) as stream:
-            async for _ in stream:
-                pass
-            first = stream.get()
-        think, = (p for p in first.parts if isinstance(p, ThinkingPart))
-        call, = (p for p in first.parts if isinstance(p, ToolCallPart))
-        assert think.content == "gateway thought"
-        assert think.signature == ("" if has_empty_signature else None)
-        assert first.provider_url
-        assert first.model_name == initial["model"]
-        first, = decode_model_messages(encode_model_messages([first]))
-        assert isinstance(first, ModelResponse)
-        assert first.parts[0] == think
-        previous = replace(first, **{
-            "same": {}, "other-url": {"provider_url": "https://another.invalid/v1"},
-            "other-model": {}, "unverified": {"provider_url": None},
-            "legacy": {"metadata": None, "model_name": model.model_name},
-            "incomplete": {"state": "incomplete"},
-        }[source])
-        target = other_model if source == "other-model" else model
-        await target.request([*messages, previous, ModelRequest(parts=[
-            ToolReturnPart(call.tool_name, "found", tool_call_id=call.tool_call_id),
-        ])], None, params)
-    assert bodies[0]["model"] == "claude-opus-4-5"
-    assert bodies[1]["model"] == (initial["model"] if source == "other-model" else bodies[0]["model"])
-    wire = bodies[-1]["messages"]
-    thinking = [(m["role"], p) for m in wire for p in m["content"] if p["type"] == "thinking"]
-    expected = {"type": "thinking", "thinking": "gateway thought"}
-    if has_empty_signature:
-        expected["signature"] = ""
-    assert thinking == ([("assistant", expected)] if source == "same" else [])
-    if source == "same":
-        assistant, = (m for m in wire if m["role"] == "assistant")
-        assert [p["type"] for p in assistant["content"]] == ["thinking", "tool_use"]
-        assert assistant["content"][1]["id"] == call.tool_call_id
-    assert [(m["role"], p["tool_use_id"]) for m in wire for p in m["content"] if p["type"] == "tool_result"] == [
-        ("user", call.tool_call_id),
-    ]
-    assert first.parts[0] == think
-    assert "linktools.anthropic.requested_model" not in json.dumps(bodies)
-
-
-@pytest.mark.asyncio
-async def test_gateway_unsigned_replay_rejects_server_thread_mode(monkeypatch):
-    def handler(_request):
-        pytest.fail("thread conflict must be rejected before send")
-
-    binding, _ = model_binding(
-        monkeypatch, "anthropic", "claude-sonnet-4-6", handler,
-        profile={"anthropic_replay_unsigned_thinking": True},
-    )
-    async with binding.materialize() as model:
-        with pytest.raises(ValueError, match="requires full Anthropic message history"):
-            await model.request([ModelRequest(parts=[UserPromptPart("check")])],
-                                {"anthropic_previous_message_id": "auto"}, ModelRequestParameters())
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("signature", ["fixture-signed", None, ""])
-async def test_gateway_thinking_tail_keeps_sdk_cache_boundary(monkeypatch, signature):
-    bodies = []
-
-    def handler(request):
-        bodies.append(json.loads(request.content))
-        model_response = response("anthropic")
-        if len(bodies) == 1:
-            block = {"type": "thinking", "thinking": "gateway thought"}
-            if signature is not None:
-                block["signature"] = signature
-            model_response["content"].append(block)
-        return httpx2.Response(200, json=model_response)
-
-    binding, _ = model_binding(
-        monkeypatch, "anthropic", "claude-sonnet-4-6", handler,
-        profile={"anthropic_replay_unsigned_thinking": True},
-        settings={"anthropic_cache_messages": "1h"},
-    )
-    async with binding.materialize() as model:
-        messages = [ModelRequest(parts=[UserPromptPart("check")])]
-        previous = await model.request(messages, None, ModelRequestParameters())
-        thought = previous.parts[-1]
-        await model.request([*messages, previous], None, ModelRequestParameters())
-
-    block = {"type": "thinking", "thinking": "gateway thought"}
-    if signature is not None:
-        block["signature"] = signature
-    assert bodies[-1]["messages"][-1] == {
-        "role": "assistant",
-        "content": [
-            {"type": "text", "text": "answer", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
-            block,
-        ],
-    }
-    assert previous.parts[-1] is thought
