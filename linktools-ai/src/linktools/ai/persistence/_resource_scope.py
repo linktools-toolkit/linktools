@@ -219,7 +219,8 @@ async def _provision_sqlite_database(
         context = create_sqlite_storage_context(temporary)
         await context.initialize()
         async with context.engine.begin() as connection:
-            await connection.run_sync(metadata.create_all)
+            # mkstemp created an empty private file; no existing tables can be present.
+            await connection.run_sync(metadata.create_all, checkfirst=False)
             if local:
                 await connection.exec_driver_sql(f"PRAGMA main.application_id={SqlStorageContext.LOCAL_SQLITE_APPLICATION_ID}")
         if wal:

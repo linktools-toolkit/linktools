@@ -19,8 +19,7 @@ from .test_task_mixed_node_reliability import _TaskTestModels
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('value', [False, 0, {'number': 17}])
-async def test_captured_dependency_reads_one_contract(tmp_path: Path, monkeypatch, value: JsonValue) -> None:
+async def test_captured_dependency_reads_one_contract(tmp_path: Path, monkeypatch) -> None:
     task_reads = []
     storage_reads = []
     original_read = InputCaptures.read_task
@@ -37,6 +36,7 @@ async def test_captured_dependency_reads_one_contract(tmp_path: Path, monkeypatc
     monkeypatch.setattr(InputCaptures, 'read_task', counted_read)
     monkeypatch.setattr(InputCaptures, '_get', counted_get)
     counts = []
+    value: JsonValue
 
     async def source(context: TaskNodeContext[None]) -> JsonValue:
         return value
@@ -46,7 +46,8 @@ async def test_captured_dependency_reads_one_contract(tmp_path: Path, monkeypatc
         result = await context.result('alias')
         counts.append((len(task_reads)-before[0], len(storage_reads)-before[1]))
         if len(counts) == 2:
-            assert await context.result('live') == value
+            assert json.dumps(await context.result('live')) == json.dumps(value)
+        assert json.dumps(result) == json.dumps(value)
         return json.dumps(result)
 
     producer = Task('reuse.source', source, effect_policy='none')
@@ -54,22 +55,24 @@ async def test_captured_dependency_reads_one_contract(tmp_path: Path, monkeypatc
         principal = Principal('capture', runtime.tenant_id)
         consumer = Task.from_agent('reuse.target', runtime.agents.get(), build_input=build)
         engine = engine.with_definitions(producer, consumer)
-        first = await engine.start(TaskGraph('source', (
-            TaskNode('source', task=producer),
-            TaskNode('target', ('source',), task=consumer, input=AgentTaskInput(), input_refs={'alias': TaskNodeResultRef('source')}),
-        )), idempotency_key='capture-reuse-source', principal=principal)
-        assert (await first.wait()).result.status is TaskStatus.SUCCEEDED
-        execution = await first.execution('target')
-        capture = await engine.inputs.capture_input(execution.execution_id,
-            CaptureInputRequest(principal, 'capture-reuse-input', 'clean'))
-        capture = await engine.inputs.task_input(capture, principal=principal, input_mode='reproject_input')
-        second = await engine.start(TaskGraph('replay', (
-            TaskNode('live', task=producer),
-            TaskNode('target', ('live',), task=consumer, input_capture=capture),
-        )), idempotency_key='capture-reuse-replay', principal=principal)
-        assert (await second.wait()).result.status is TaskStatus.SUCCEEDED
-        assert counts == [(0, 0), (2, 5)]
-        assert await engine.inputs.find_dependency(capture, 'absent', principal=principal) == (False, None)
-        with pytest.raises(AIError) as missing:
-            await engine.inputs.read_dependency(capture, 'absent', principal=principal)
-        assert missing.value.code is ErrorCode.REQUEST_FIELD_INVALID
+        for index, value in enumerate((False, 0, {'number': 17})):
+            counts.clear()
+            first = await engine.start(TaskGraph(f'source-{index}', (
+                TaskNode('source', task=producer),
+                TaskNode('target', ('source',), task=consumer, input=AgentTaskInput(), input_refs={'alias': TaskNodeResultRef('source')}),
+            )), idempotency_key=f'capture-reuse-source-{index}', principal=principal)
+            assert (await first.wait()).result.status is TaskStatus.SUCCEEDED
+            execution = await first.execution('target')
+            capture = await engine.inputs.capture_input(execution.execution_id,
+                CaptureInputRequest(principal, f'capture-reuse-input-{index}', 'clean'))
+            capture = await engine.inputs.task_input(capture, principal=principal, input_mode='reproject_input')
+            second = await engine.start(TaskGraph(f'replay-{index}', (
+                TaskNode('live', task=producer),
+                TaskNode('target', ('live',), task=consumer, input_capture=capture),
+            )), idempotency_key=f'capture-reuse-replay-{index}', principal=principal)
+            assert (await second.wait()).result.status is TaskStatus.SUCCEEDED
+            assert counts == [(0, 0), (2, 5)]
+            assert await engine.inputs.find_dependency(capture, 'absent', principal=principal) == (False, None)
+            with pytest.raises(AIError) as missing:
+                await engine.inputs.read_dependency(capture, 'absent', principal=principal)
+            assert missing.value.code is ErrorCode.REQUEST_FIELD_INVALID

@@ -22,7 +22,7 @@ from linktools.ai.core import AuthorizationAction, Principal, ResourceRef, Tenan
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.evaluation import (
     CandidateSpec, CaseRef, CaseSpec, DatasetRef, DatasetSpec, EvaluationPolicy, EvaluationSpec,
-    EvidenceAttachmentRef, RescoreRequest, StartEvaluationRequest,
+    EvaluationView, EvidenceAttachmentRef, RescoreRequest, StartEvaluationRequest,
 )
 
 from linktools.ai.evaluation.engine import EvaluationRun
@@ -54,14 +54,19 @@ class Policy:
         await self.default.authorize(principal, action, resource)
 
 
-async def assert_coordinator_completed(evaluations: Evaluations, run: EvaluationRun) -> None:
+async def assert_coordinator_completed(
+    evaluations: Evaluations, run: EvaluationRun, *,
+    timeout_seconds: float = EVALUATION_COMPLETION_TIMEOUT_SECONDS,
+) -> EvaluationView:
     # This fixture needs the real producer to finish, not a second concurrent
     # status polling loop. Keep authoritative completion and the same timeout.
     coordinator = evaluations._watchers.get(run.experiment_id)
-    async with asyncio.timeout(EVALUATION_COMPLETION_TIMEOUT_SECONDS):
+    async with asyncio.timeout(timeout_seconds):
         if coordinator is not None:
             await asyncio.shield(coordinator)
-        assert (await run.inspect()).completion == "complete"
+        view = await run.inspect()
+        assert view.completion == "complete"
+        return view
 
 
 @asynccontextmanager
@@ -100,13 +105,26 @@ async def completed(
 def completed_source_copy(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> Callable[[Path], Awaitable[str]]:
+    return _completed_source_copy(tmp_path_factory, count=2)
+
+
+@pytest.fixture(scope="module")
+def completed_single_source_copy(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Path], Awaitable[str]]:
+    return _completed_source_copy(tmp_path_factory, count=1)
+
+
+def _completed_source_copy(
+    tmp_path_factory: pytest.TempPathFactory, *, count: int,
+) -> Callable[[Path], Awaitable[str]]:
     frozen: tuple[Path, str] | None = None
 
     async def prepare(destination: Path) -> str:
         nonlocal frozen
         if frozen is None:
             source = tmp_path_factory.mktemp("completed-evidence-writer")
-            async with completed(source) as (_evaluations, _storage, run, _scorer, _policy):
+            async with completed(source, count=count, coordinator_only=True) as (_evaluations, _storage, run, _scorer, _policy):
                 experiment_id = run.experiment_id
             # All writers are closed. Moving their directory makes accidental
             # reads through the original physical location fail.
@@ -131,8 +149,10 @@ async def report_count(storage: Persistence) -> int:
 @pytest.mark.asyncio
 async def test_public_read_evidence_fetches_its_source_once_on_every_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         repository = storage.evaluation.records
         record = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
@@ -158,8 +178,10 @@ async def test_public_read_evidence_fetches_its_source_once_on_every_call(
 @pytest.mark.asyncio
 async def test_snapshot_rechecks_authorization_after_all_evidence_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         get_cases = storage.evaluation.records.get_cases
         for publish in (False, True):
@@ -237,8 +259,12 @@ async def test_snapshot_full_source_reads_are_bounded_and_source_owner_is_preser
 
 @pytest.mark.asyncio
 @sqlite_failure_evidence
-async def test_snapshot_checks_each_evidence_policy_after_revocation(tmp_path: Path) -> None:
-    async with completed(tmp_path) as (evaluations, storage, run, _scorer, policy):
+async def test_snapshot_checks_each_evidence_policy_after_revocation(
+    tmp_path: Path,
+    completed_source_copy: Callable[[Path], Awaitable[str]],
+) -> None:
+    experiment_id = await completed_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, policy):
         await evaluations.close()
         record = await storage.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         second = record.evidence[1].evidence_ref.evidence_id
@@ -312,8 +338,10 @@ async def test_snapshot_checks_expiry_clock_for_each_cached_source(
 @pytest.mark.parametrize("mutation", ("purge", "missing", "revision"))
 async def test_snapshot_revalidates_sources_before_releasing_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mutation: str,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         repository = storage.evaluation.records
         initial = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
@@ -384,8 +412,10 @@ async def test_snapshot_keeps_evidence_integrity_checks_with_reused_source(
 @pytest.mark.asyncio
 async def test_snapshot_checks_retained_attachment_integrity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    completed_single_source_copy: Callable[[Path], Awaitable[str]],
 ) -> None:
-    async with completed(tmp_path, count=1) as (evaluations, storage, run, _scorer, _policy):
+    experiment_id = await completed_single_source_copy(tmp_path)
+    async with completed(tmp_path, experiment_id=experiment_id) as (evaluations, storage, run, _scorer, _policy):
         await evaluations.close()
         repository = storage.evaluation.records
         record = await repository.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)

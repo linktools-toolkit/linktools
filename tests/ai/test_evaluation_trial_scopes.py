@@ -12,10 +12,11 @@ from linktools.ai.persistence import Persistence
 
 import asyncio
 import json
+import shutil
 from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -52,6 +53,7 @@ from linktools.ai.persistence.contracts import ExecutionRecord
 from linktools.ai.persistence._evaluation_records import EvaluationLaunchIntent
 from linktools.ai.evaluation.engine._scope import _EnteredTrialScope
 from linktools.ai.task import (
+    TaskGraphSubmission, TaskInvocationInputRef,
     Task, TaskGraph, TaskGraphState, TaskNode, TaskNodeContext, TaskRef,
     TaskSubmissionCancellation, TaskSubmissionRef,
 )
@@ -380,20 +382,34 @@ async def test_child_agent_reads_captured_input_with_its_own_model_and_runtime_b
         assert report.scores[0].valid == 1 and report.scores[0].mean == 1.0
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("hold_change", (None, "acquire", "release"))
-async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original_capture(
+@dataclass(frozen=True)
+class _AdmittedAgentSeed:
+    dataset: DatasetRef
+    capture: AgentInputCaptureRef
+    submission: TaskGraphSubmission
+    graph_id: str
+    execution_id: str
+    execution: ExecutionRecord
+    bound_capture: TaskInvocationInputRef | None
+    experiment_id: str
+    scope: EvaluationTrialScope
+    workspace: Path
+
+
+async def _exercise_admitted_agent_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_change: str | None,
-) -> None:
+    seed: _AdmittedAgentSeed | None = None,
+) -> _AdmittedAgentSeed | None:
     model_entered, stop_owner = asyncio.Event(), asyncio.Event()
     completed_outputs: list[str] = []
     opened: list[tuple[EvaluationTrialScope, Path]] = []
     closed: list[EvaluationTrialScope] = []
     child_stores: list[Persistence] = []
     model_prompts: list[str] = []
-    interrupted = True
+    applied_hold_changes: list[str] = []
+    interrupted = seed is None
     group = RuntimeFeatures[Path]("recoverable-scoped-agent")
-    group.capability(native_checkpoint(), scope="runtime")
+    group.capability(native_checkpoint(database=tmp_path / "steps.sqlite"), scope="runtime")
     group.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
 
     class RecoveringModels(FixtureModels):
@@ -431,10 +447,12 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
         workspace = tmp_path / "workspaces" / descriptor.experiment_id / descriptor.slot_id
         workspace.mkdir(parents=True, exist_ok=True)
         marker = workspace / "retained.txt"
-        if not marker.exists():
+        if descriptor.scorer_slot_id is None and not descriptor.newly_prepared:
+            assert marker.read_text(encoding="utf-8") == "application-owned recovery workspace"
+        elif not marker.exists():
             marker.write_text("application-owned recovery workspace", encoding="utf-8")
         group = workspace_features("recoverable-scoped-agent", workspace=Workspace.load(workspace))
-        group.capability(native_checkpoint(), scope="runtime")
+        group.capability(native_checkpoint(database=tmp_path / "steps.sqlite"), scope="runtime")
         group.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
         models = RecoveringModels(interrupt=interrupted and descriptor.scorer_slot_id is None)
         child_storage = PersistenceStorage.sqlite(tmp_path / "state.sqlite")
@@ -479,6 +497,7 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
                                       else repository.release_dependency_hold)
                             await change(execution.execution_id, tenant_id=child.default_principal.tenant_id,
                                          hold_id="concurrent-reader")
+                            applied_hold_changes.append(hold_change)
                             return resumed
 
                         fault.setattr(backend, "_commit_recovery_resume", resume_with_hold_change)
@@ -492,53 +511,64 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
     planning_models = FixtureModels()
     storage = PersistenceStorage.sqlite(tmp_path / "state.sqlite")
     try:
-        async with (
-            Persistence.open(NAMESPACE, storage=storage, tenant_id=PRINCIPAL.tenant_id) as persistence_475,
-            Runtime.open(persistence=persistence_475, context=CONTEXT, features=model_features(planning_models, group)) as runtime,
-            AsyncExitStack() as owner_stack,
-        ):
-            target = Task.from_agent("scopes.recovery-agent", runtime.agents.get())
-            engine = await owner_stack.enter_async_context(
-                TaskEngine.open(target, scorer, persistence=persistence_475, context=CONTEXT))
-            evaluations = await owner_stack.enter_async_context(Evaluations.open(engine))
-            dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("recoverable-agent", 1), (
-                CaseSpec.agent(CaseRef("recoverable-agent", "one", 1), prompt="immutable recovery prompt",
-                               expected={"text": "fixture answer"}),
-            )), principal=PRINCIPAL, idempotency_key="publish-recoverable")
-            capture = (await evaluations.list_cases(dataset, principal=PRINCIPAL)).items[0].input
-            assert isinstance(capture, AgentInputCaptureRef)
-            run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
-                (CandidateSpec("target", task=target.ref),), (ScorerSpec("quality", scorer.ref, (DIMENSION,)),),
-                policy=EvaluationPolicy(model_fixtures=(planning_models.contract,))), PRINCIPAL, "recoverable-start"),
-                trial_scope=scope)
-            await asyncio.wait_for(model_entered.wait(), EVALUATION_COMPLETION_TIMEOUT_SECONDS)
-            record = await _wait_for_committed(
-                lambda: runtime._state.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id),
-                lambda value: value is not None and bool(value.intents) and value.intents[0].confirmed,
-                timeout=EVALUATION_COMPLETION_TIMEOUT_SECONDS,
-            )
-            original_submission = record.intents[0].submission
-            graph_id = original_submission.graph.graph_id
-            bound = await _wait_for_committed(
-                lambda: runtime._state.task.tasks.graph_state(graph_id, tenant_id=PRINCIPAL.tenant_id),
-                lambda value: value is not None and value.node_states[0].execution_id is not None,
-                timeout=EVALUATION_COMPLETION_TIMEOUT_SECONDS,
-            )
-            execution_id = bound.node_states[0].execution_id
-            original = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
-            checkpoint = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
-            assert checkpoint is not None
-            assert original.status is ExecutionStatus.STARTED
-            stop_owner.set()
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "needs_attention"
-            await _until(lambda: len(closed) == 1)
-            stopped = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
-            assert stopped.status is ExecutionStatus.RECOVERY_REQUIRED
-            assert completed_outputs == []
-            experiment_id = run.experiment_id
-        assert not runtime._state.ready and not child_stores[0].ready
+        if seed is None:
+            async with (
+                Persistence.open(NAMESPACE, storage=storage, tenant_id=PRINCIPAL.tenant_id) as persistence_475,
+                Runtime.open(persistence=persistence_475, context=CONTEXT, features=model_features(planning_models, group)) as runtime,
+                AsyncExitStack() as owner_stack,
+            ):
+                target = Task.from_agent("scopes.recovery-agent", runtime.agents.get())
+                engine = await owner_stack.enter_async_context(
+                    TaskEngine.open(target, scorer, persistence=persistence_475, context=CONTEXT))
+                evaluations = await owner_stack.enter_async_context(Evaluations.open(engine))
+                dataset = await evaluations.publish_dataset(DatasetSpec(DatasetRef("recoverable-agent", 1), (
+                    CaseSpec.agent(CaseRef("recoverable-agent", "one", 1), prompt="immutable recovery prompt",
+                                   expected={"text": "fixture answer"}),
+                )), principal=PRINCIPAL, idempotency_key="publish-recoverable")
+                capture = (await evaluations.list_cases(dataset, principal=PRINCIPAL)).items[0].input
+                assert isinstance(capture, AgentInputCaptureRef)
+                run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
+                    (CandidateSpec("target", task=target.ref),), (ScorerSpec("quality", scorer.ref, (DIMENSION,)),),
+                    policy=EvaluationPolicy(model_fixtures=(planning_models.contract,))), PRINCIPAL, "recoverable-start"),
+                    trial_scope=scope)
+                await asyncio.wait_for(model_entered.wait(), EVALUATION_COMPLETION_TIMEOUT_SECONDS)
+                record = await _wait_for_committed(
+                    lambda: runtime._state.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id),
+                    lambda value: value is not None and bool(value.intents) and value.intents[0].confirmed,
+                    timeout=EVALUATION_COMPLETION_TIMEOUT_SECONDS,
+                )
+                original_submission = record.intents[0].submission
+                graph_id = original_submission.graph.graph_id
+                bound = await _wait_for_committed(
+                    lambda: runtime._state.task.tasks.graph_state(graph_id, tenant_id=PRINCIPAL.tenant_id),
+                    lambda value: value is not None and value.node_states[0].execution_id is not None,
+                    timeout=EVALUATION_COMPLETION_TIMEOUT_SECONDS,
+                )
+                execution_id = bound.node_states[0].execution_id
+                original = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
+                checkpoint = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
+                assert checkpoint is not None
+                assert original.status is ExecutionStatus.STARTED
+                stop_owner.set()
+                assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "needs_attention"
+                await _until(lambda: len(closed) == 1)
+                stopped = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
+                assert stopped.status is ExecutionStatus.RECOVERY_REQUIRED
+                assert model_prompts == ["immutable recovery prompt"]
+                assert completed_outputs == []
+                experiment_id = run.experiment_id
+            assert not runtime._state.ready and not child_stores[0].ready
 
-        interrupted = False
+            assert planning_models.prompts == []
+            return _AdmittedAgentSeed(
+                dataset, capture, original_submission, graph_id, execution_id, original,
+                bound.nodes[0].input_capture, experiment_id, opened[0][0],
+                opened[0][1].relative_to(tmp_path),
+            )
+
+        dataset, capture = seed.dataset, seed.capture
+        original_submission, graph_id = seed.submission, seed.graph_id
+        execution_id, original, experiment_id = seed.execution_id, seed.execution, seed.experiment_id
         reopened_models = FixtureModels()
         reopened = PersistenceStorage.sqlite(tmp_path / "state.sqlite")
         async with (
@@ -554,21 +584,19 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
                 idempotency_key="recover-admitted-agent", trial_scope=scope)
             view = (await resumed.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
             assert view.completion == "complete", view.needs_attention
-            await _until(lambda: len(closed) == 3)
+            await _until(lambda: len(closed) == 2)
             recovered_targets = [(descriptor, workspace) for descriptor, workspace in opened
                                  if descriptor.scorer_slot_id is None]
-            assert len(recovered_targets) == 2
-            initial_scope, initial_workspace = recovered_targets[0]
-            reopened_scope, reopened_workspace = recovered_targets[1]
-            assert initial_workspace == reopened_workspace
-            assert initial_scope.newly_prepared and not reopened_scope.newly_prepared
-            assert reopened_scope == replace(initial_scope, newly_prepared=False)
-            assert recovered_targets[1][0].submission == original_submission
+            [(reopened_scope, reopened_workspace)] = recovered_targets
+            assert reopened_workspace == tmp_path / seed.workspace
+            assert seed.scope.newly_prepared and not reopened_scope.newly_prepared
+            assert reopened_scope == replace(seed.scope, newly_prepared=False)
+            assert reopened_scope.submission == original_submission
             assert all(descriptor.principal == PRINCIPAL for descriptor, _ in opened)
             assert all((workspace / "retained.txt").exists() for _, workspace in opened)
             final_graph = await runtime._state.task.tasks.graph_state(graph_id, tenant_id=PRINCIPAL.tenant_id)
             assert final_graph.node_states[0].execution_id == execution_id
-            assert final_graph.nodes[0].input_capture == bound.nodes[0].input_capture
+            assert final_graph.nodes[0].input_capture == seed.bound_capture
             current = await runtime._state.execution.executions.get(execution_id, tenant_id=PRINCIPAL.tenant_id)
             assert current.status is ExecutionStatus.SUCCEEDED
             assert current.principal_id == original.principal_id == PRINCIPAL.principal_id
@@ -586,10 +614,31 @@ async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original
             await evaluations.reconcile(experiment_id, principal=PRINCIPAL,
                 idempotency_key="recover-admitted-agent", trial_scope=scope)
             assert completed_outputs == ["fixture answer"]
-            assert model_prompts == ["immutable recovery prompt"] * 2
-            assert planning_models.prompts == reopened_models.prompts == []
+            assert model_prompts == ["immutable recovery prompt"]
+            assert reopened_models.prompts == []
+            assert set(applied_hold_changes) == ({hold_change} if hold_change is not None else set())
     finally:
         stop_owner.set()
+
+
+@pytest.fixture(scope="module")
+def admitted_agent_seed(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, _AdmittedAgentSeed]:
+    path = tmp_path_factory.mktemp("stopped-agent")
+    with pytest.MonkeyPatch.context() as fault:
+        seed = asyncio.run(_exercise_admitted_agent_recovery(path, fault, None))
+    assert seed is not None
+    return path, seed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hold_change", (None, "acquire", "release"))
+async def test_admitted_agent_reconciles_after_real_runtime_reopen_with_original_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hold_change: str | None,
+    admitted_agent_seed: tuple[Path, _AdmittedAgentSeed],
+) -> None:
+    path, seed = admitted_agent_seed
+    shutil.copytree(path, tmp_path, dirs_exist_ok=True)
+    await _exercise_admitted_agent_recovery(tmp_path, monkeypatch, hold_change, seed)
 
 
 @pytest.mark.asyncio

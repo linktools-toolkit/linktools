@@ -873,8 +873,6 @@ async def test_remote_force_cancel_of_model_delegation_respects_root_owner(
     from linktools.ai.task import Task, TaskGraph, TaskNode
     from linktools.ai.storage import InMemoryCacheBackend
 
-    from ._runtime_test_helpers import _wait_for_committed
-
     entered = asyncio.Event()
     release = asyncio.Event()
     requests: list[str] = []
@@ -908,6 +906,7 @@ async def test_remote_force_cancel_of_model_delegation_respects_root_owner(
     models = _Models(_UsageFunctionModel(model))
     database = tmp_path / "model-delegation.db"
     original = PersistenceStorage.sqlite(database, cache=InMemoryCacheBackend(max_bytes=1024 * 1024) if cache_enabled else None)
+    root_id: str | None = None
     remote_state = PersistenceStorage.sqlite(database, cache=InMemoryCacheBackend(max_bytes=1024 * 1024) if cache_enabled else None)
     async with Persistence.open(_NAMESPACE, storage=original) as persistence_932, Runtime.open(persistence=persistence_932, features=model_features(models, group)) as owner, TaskEngine.open(persistence=persistence_932) as engine:
         if task_owned:
@@ -916,14 +915,15 @@ async def test_remote_force_cancel_of_model_delegation_respects_root_owner(
                 TaskGraph("delegation", (TaskNode("agent", task=task, input=AgentTaskInput("root")),)),
                 principal=owner.default_principal, idempotency_key="task-root",
             )
-            state = await _wait_for_committed(run.state, lambda value: value.node_states[0].execution_id is not None)
-            root_id = state.node_states[0].execution_id
         else:
             root = await owner.agents.get().start("root", idempotency_key="root")
             root_id = root.execution_id
-        assert root_id is not None
         try:
-            await asyncio.wait_for(entered.wait(), 10)
+            await asyncio.wait_for(entered.wait(), 15 if task_owned else 10)
+            if task_owned:
+                # Invocation capture releases model execution only after the graph binds the root.
+                root_id = (await run.state()).node_states[0].execution_id
+            assert root_id is not None
             child_view, = await owner.executions.list_children(root_id, principal=owner.default_principal)
             child_id = child_view.execution_id
             root_record = await owner._state.execution.executions.get(root_id, tenant_id=owner.tenant_id)

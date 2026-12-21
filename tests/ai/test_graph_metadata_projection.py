@@ -56,9 +56,9 @@ async def _collect(stream: AsyncIterator[TaskGraphRunEvent]) -> list[TaskGraphRu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("backend, include_content", [("local_sqlite", False), ("local_sqlite", True), ("sqlite", False)])
+@pytest.mark.parametrize("backend", ("local_sqlite", "sqlite"))
 async def test_terminal_graph_reconnect_repeats_safe_metadata_without_replaying_acknowledged_events(
-    tmp_path: Path, backend: str, include_content: bool,
+    tmp_path: Path, backend: str,
 ) -> None:
     async with _runtime(tmp_path, backend=backend) as (runtime, runtime_engine):
         task = Task.from_agent("metadata.respond", runtime.agents.get())
@@ -79,41 +79,42 @@ async def test_terminal_graph_reconnect_repeats_safe_metadata_without_replaying_
         assert execution_outcome.observation_error is None
         assert execution_events
 
-        events = await asyncio.wait_for(_collect(run.watch(include_content=include_content)), 10)
-        assert isinstance(events[0].event, TaskGraphProjection)
-        assert events[0].event.phase == "initial"
-        assert events[0].event.graph.event_seq > 0
-        assert decode_graph_watch_cursor(
-            runtime.namespace, runtime.tenant_id, run.graph_id, events[0].cursor,
-            include_content=include_content,
-        ) == (0, {})
-        projections = [event.event for event in events if isinstance(event.event, TaskModelProjection)]
-        assert projections
-        assert {item.item.status for item in projections} == {"SUCCEEDED"}
-        assert {item.item.execution_id for item in projections} == {execution.execution_id}
-        assert all(item.item.request == {} and item.item.response is None and not item.item.content_included for item in projections)
-        assert all(item.item.usage is not None for item in projections)
-        assert "private-input-marker" not in str([
-            event.event for event in events if isinstance(event.event, (TaskGraphProjection, TaskModelProjection))
-        ])
-        checkpoint = events[-1].event
-        assert isinstance(checkpoint, TaskGraphProjection)
-        assert checkpoint.phase == "final"
-        assert checkpoint.coverage is not None
-        assert checkpoint.coverage.durable_events_complete
-        assert checkpoint.coverage.state_complete
+        for include_content in ((True, False) if backend == "local_sqlite" else (False,)):
+            events = await asyncio.wait_for(_collect(run.watch(include_content=include_content)), 10)
+            assert isinstance(events[0].event, TaskGraphProjection)
+            assert events[0].event.phase == "initial"
+            assert events[0].event.graph.event_seq > 0
+            assert decode_graph_watch_cursor(
+                runtime.namespace, runtime.tenant_id, run.graph_id, events[0].cursor,
+                include_content=include_content,
+            ) == (0, {})
+            projections = [event.event for event in events if isinstance(event.event, TaskModelProjection)]
+            assert projections
+            assert {item.item.status for item in projections} == {"SUCCEEDED"}
+            assert {item.item.execution_id for item in projections} == {execution.execution_id}
+            assert all(item.item.request == {} and item.item.response is None and not item.item.content_included for item in projections)
+            assert all(item.item.usage is not None for item in projections)
+            assert "private-input-marker" not in str([
+                event.event for event in events if isinstance(event.event, (TaskGraphProjection, TaskModelProjection))
+            ])
+            checkpoint = events[-1].event
+            assert isinstance(checkpoint, TaskGraphProjection)
+            assert checkpoint.phase == "final"
+            assert checkpoint.coverage is not None
+            assert checkpoint.coverage.durable_events_complete
+            assert checkpoint.coverage.state_complete
 
-        cursor = events[-1].cursor
-        reconnected = await asyncio.wait_for(_collect(run.watch(cursor=cursor, include_content=include_content)), 10)
-        assert isinstance(reconnected[0].event, TaskGraphProjection)
-        assert any(isinstance(event.event, TaskModelProjection) for event in reconnected)
-        assert not any(isinstance(event.event, (TaskEvent, ExecutionTreeEvent)) for event in reconnected)
-        position = decode_graph_watch_cursor(
-            runtime.namespace, runtime.tenant_id, run.graph_id, cursor, include_content=include_content,
-        )
-        assert all(decode_graph_watch_cursor(
-            runtime.namespace, runtime.tenant_id, run.graph_id, event.cursor, include_content=include_content,
-        ) == position for event in reconnected)
+            cursor = events[-1].cursor
+            reconnected = await asyncio.wait_for(_collect(run.watch(cursor=cursor, include_content=include_content)), 10)
+            assert isinstance(reconnected[0].event, TaskGraphProjection)
+            assert any(isinstance(event.event, TaskModelProjection) for event in reconnected)
+            assert not any(isinstance(event.event, (TaskEvent, ExecutionTreeEvent)) for event in reconnected)
+            position = decode_graph_watch_cursor(
+                runtime.namespace, runtime.tenant_id, run.graph_id, cursor, include_content=include_content,
+            )
+            assert all(decode_graph_watch_cursor(
+                runtime.namespace, runtime.tenant_id, run.graph_id, event.cursor, include_content=include_content,
+            ) == position for event in reconnected)
 
 
 @pytest.mark.asyncio

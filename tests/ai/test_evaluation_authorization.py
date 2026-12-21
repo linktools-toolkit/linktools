@@ -31,8 +31,9 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task import Task, TaskGraph, TaskNode, TaskNodeContext
 
 from .test_evaluation_consumers import (
-    EVALUATION_COMPLETION_TIMEOUT_SECONDS, FixtureModels, echo, exact, rule_scorer,
+    FixtureModels, echo, exact, rule_scorer,
 )
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
 
 TENANT = "shared-evaluation"
@@ -194,7 +195,7 @@ async def test_shared_dataset_reopens_with_scoped_policy_and_operator_owned_expe
                 authorization.input_captures.add(capture.capture_id)
 
             run = await evaluations.start(request)
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, run)
             summary = (await run.create_report()).scores[0]
             assert summary.valid == 1
             if input_kind == "task":
@@ -265,7 +266,7 @@ async def test_shared_graph_capture_requires_its_own_permission() -> None:
         assert denied.value.code is ErrorCode.AUTHORIZATION_DENIED
         authorization.graph_captures.add(capture.capture_id)
         run = await evaluations.start(request)
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(evaluations, run)
         assert any(
             principal == OPERATOR and action is AuthorizationAction.TASK_CAPTURE_GRAPH
             and resource.owner_principal_id == PUBLISHER.principal_id

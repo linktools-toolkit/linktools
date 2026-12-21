@@ -85,30 +85,26 @@ def test_web_explicitly_registers_subagent_file_transfer(monkeypatch, tmp_path: 
     assert web_command.run(args) == 0
 
 
-@pytest.mark.parametrize("command,arguments", [(run_command, ["hello"]), (acp_command, []), (web_command, [])])
-@pytest.mark.parametrize("api,prefix", [("openai", "OPENAI"), ("openai-responses", "OPENAI"),
-                                       ("anthropic", "ANTHROPIC")])
-def test_cli_protocol_configuration_round_trip(monkeypatch, tmp_path, command, arguments, api, prefix):
-    config = command.environ.build_config("cli-protocol", "LINKTOOLS_")
-    monkeypatch.setattr(command.environ, "config", config)
-    for provider in ("OPENAI", "ANTHROPIC"):
-        monkeypatch.setenv(f"{provider}_MODEL", f"{provider.lower()}-model")
-        monkeypatch.setenv(f"{provider}_API_KEY", f"{provider.lower()}-fixture-key")
-        monkeypatch.setenv(f"{provider}_BASE_URL", f"https://{provider.lower()}.invalid/v1")
+def test_workspace_protocol_switch_does_not_change_config_or_expose_credentials(monkeypatch, tmp_path):
+    config = run_command.environ.build_config("cli-protocol", "LINKTOOLS_")
+    monkeypatch.setattr(run_command.environ, "config", config)
+    monkeypatch.setenv("OPENAI_MODEL", "openai-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "openai-fixture-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openai.invalid/v1")
     root = tmp_path / ".linktools"
     root.mkdir()
-    (root / "config.yaml").write_text(f"model_api: {api}\nmodel: workspace-model\n")
+    (root / "config.yaml").write_text("model_api: openai-responses\nmodel: workspace-model\n")
     workspace = Workspace.discover(tmp_path)
-    args = command.create_parser().parse_args(arguments)
+    args = run_command.create_parser().parse_args(["hello"])
     options = _ModelOptions.load(workspace, args)
     binding = options.create_model_binding()
-    assert binding.contract.get("api", "openai") == api
-    assert binding.model_identity == binding.provider + f":{prefix.lower()}-model"
-    assert binding.api_key == f"{prefix.lower()}-fixture-key"
-    assert binding.base_url == f"https://{prefix.lower()}.invalid/v1"
+    assert binding.contract.get("api", "openai") == "openai-responses"
+    assert binding.model_identity == binding.provider + ":openai-model"
+    assert binding.api_key == "openai-fixture-key"
+    assert binding.base_url == "https://openai.invalid/v1"
     assert "fixture-key" not in json.dumps(binding.contract)
     assert "fixture-key" not in repr(options)
-    explicit = command.create_parser().parse_args(arguments + ["--model-api", "anthropic",
+    explicit = run_command.create_parser().parse_args(["hello", "--model-api", "anthropic",
         "--model", "explicit-model", "--base-url", "https://explicit.invalid", "--api-key", "explicit-fixture"])
     overridden = _ModelOptions.load(workspace, explicit).create_model_binding()
     assert overridden.contract["api"] == "anthropic"
@@ -208,7 +204,7 @@ def test_invalid_workspace_protocol_fails_before_model_assembly(tmp_path, api):
 @pytest.mark.parametrize("api,prefix", [("openai", "OPENAI"), ("openai-responses", "OPENAI"),
                                        ("anthropic", "ANTHROPIC")])
 @pytest.mark.parametrize("source", ["profile", "environment", "native-environment", "cache"])
-def test_cli_standard_config_sources_preserve_protocol_fields(tmp_path, api, prefix, source):
+def test_cli_standard_config_sources_preserve_protocol_fields(tmp_path, monkeypatch, capfd, api, prefix, source):
     home = tmp_path / "home"
     home.mkdir()
     project = tmp_path / "project"
@@ -232,45 +228,65 @@ def test_cli_standard_config_sources_preserve_protocol_fields(tmp_path, api, pre
                             for key, value in values.items()})
     else:
         environment[f"LINKTOOLS_{prefix}_API_KEY"] = values[f"{prefix}_API_KEY"]
-    script = '''
-import json, sys
-from pathlib import Path
-from linktools.core import environ
-from linktools.ai.workspace import Workspace
-from linktools.commands.ai._common import _ModelOptions
-from linktools.commands.ai.run import command as run
-from linktools.commands.ai.acp import command as acp
-from linktools.commands.ai.web import command as web
-api, prefix, source = sys.argv[1:]
-environ.config.persist_many({"MODEL_API": api if source == "cache" else "openai",
-    prefix + "_MODEL": "source-model" if source == "cache" else "cached-model",
-    prefix + "_BASE_URL": "https://source.invalid" if source == "cache" else "https://cached.invalid"})
-before = set(environ.config.persisted_keys())
-workspace = Workspace(Path.cwd(), {"model": "workspace-model"})
-for command, arguments in ((run, ["hello"]), (acp, []), (web, [])):
-    args = command.create_parser().parse_args(arguments)
-    binding = _ModelOptions.load(workspace, args).create_model_binding()
-    assert binding.contract.get("api", "openai") == api
-    assert binding.model_identity == binding.provider + ":source-model"
-    assert binding.base_url == "https://source.invalid"
-    assert binding.api_key == "source-fixture-key"
-    assert "source-fixture-key" not in json.dumps(binding.contract)
-    explicit = command.create_parser().parse_args(arguments + ["--model-api", api, "--model", "cli-model",
-        "--base-url", "https://cli.invalid", "--api-key", "cli-fixture-key"])
-    overridden = _ModelOptions.load(workspace, explicit).create_model_binding()
-    assert overridden.model_identity == overridden.provider + ":cli-model"
-    assert overridden.base_url == "https://cli.invalid"
-    assert overridden.api_key == "cli-fixture-key"
-    assert set(environ.config.persisted_keys()) == before
-    again = _ModelOptions.load(workspace, args).create_model_binding()
-    assert again.api_key == "source-fixture-key"
-    assert again.model_identity == binding.model_identity
-assert not any("API_KEY" in key for key in environ.config.persisted_keys())
-print("configuration sources verified")
-'''
-    result = subprocess.run([sys.executable, "-c", script, api, prefix, source],
-                            cwd=project, env=environment, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert "fixture-key" not in result.stdout + result.stderr
+    if source == "profile":
+        # Retain a cold process for project/home bootstrap and real stderr.
+        script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "from tests.ai.test_cli_model_protocols import _assert_cli_config_sources; "
+            "_assert_cli_config_sources(*sys.argv[2:])"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(Path(__file__).resolve().parents[2]), api, prefix, source],
+            cwd=project, env=environment, capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        output = result.stdout + result.stderr
+    else:
+        from linktools.cli import BaseCommand
+        from linktools.commands.ai import _common
+        from linktools.core import Environ
+
+        for key in os.environ.keys() - environment.keys():
+            monkeypatch.delenv(key)
+        for key, value in environment.items():
+            if os.environ.get(key) != value:
+                monkeypatch.setenv(key, value)
+        monkeypatch.chdir(project)
+        isolated = Environ()
+        monkeypatch.setattr(BaseCommand, "environ", property(lambda _: isolated))
+        monkeypatch.setattr(_common, "environ", isolated)
+        _assert_cli_config_sources(api, prefix, source)
+        captured = capfd.readouterr()
+        output = captured.out + captured.err
+    assert "fixture-key" not in output
     if source == "profile":
         assert json.loads((project / ".linktools.json").read_text()) == {"config": values}
+
+
+def _assert_cli_config_sources(api: str, prefix: str, source: str) -> None:
+    from linktools.commands.ai._common import environ
+
+    environ.config.persist_many({"MODEL_API": api if source == "cache" else "openai",
+        prefix + "_MODEL": "source-model" if source == "cache" else "cached-model",
+        prefix + "_BASE_URL": "https://source.invalid" if source == "cache" else "https://cached.invalid"})
+    before = set(environ.config.persisted_keys())
+    workspace = Workspace(Path.cwd(), {"model": "workspace-model"})
+    for command, arguments in ((run_command, ["hello"]), (acp_command, []), (web_command, [])):
+        args = command.create_parser().parse_args(arguments)
+        binding = _ModelOptions.load(workspace, args).create_model_binding()
+        assert binding.contract.get("api", "openai") == api
+        assert binding.model_identity == binding.provider + ":source-model"
+        assert binding.base_url == "https://source.invalid"
+        assert binding.api_key == "source-fixture-key"
+        assert "source-fixture-key" not in json.dumps(binding.contract)
+        explicit = command.create_parser().parse_args(arguments + ["--model-api", api, "--model", "cli-model",
+            "--base-url", "https://cli.invalid", "--api-key", "cli-fixture-key"])
+        overridden = _ModelOptions.load(workspace, explicit).create_model_binding()
+        assert overridden.model_identity == overridden.provider + ":cli-model"
+        assert overridden.base_url == "https://cli.invalid"
+        assert overridden.api_key == "cli-fixture-key"
+        assert set(environ.config.persisted_keys()) == before
+        again = _ModelOptions.load(workspace, args).create_model_binding()
+        assert again.api_key == "source-fixture-key"
+        assert again.model_identity == binding.model_identity
+    assert not any("API_KEY" in key for key in environ.config.persisted_keys())

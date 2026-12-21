@@ -22,8 +22,9 @@ from linktools.ai.persistence.state import RecordQuery
 from linktools.ai.task import Task
 
 from .test_evaluation_consumers import (
-    CONTEXT, EVALUATION_COMPLETION_TIMEOUT_SECONDS, PRINCIPAL, echo, exact, rule_scorer,
+    CONTEXT, PRINCIPAL, echo, exact, rule_scorer,
 )
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 from .test_evaluation_persistence import storage_for
 
 
@@ -46,7 +47,7 @@ async def test_repeated_report_previews_preserve_state_and_objects(
         run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(
             dataset, (CandidateSpec("current", task=target.ref),), (rule_scorer(scorer),),
         ), PRINCIPAL, "evaluate"))
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(evaluations, run)
         await evaluations.close()
         records = persistence_35.evaluation.records
         before_record = await records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)

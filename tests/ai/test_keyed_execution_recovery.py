@@ -30,19 +30,24 @@ from .test_live_history_readback_integration import _Models
 from ._runtime_process_test_helpers import _NAMESPACE, _RuntimeProcess, _capabilities
 
 
+class _CrashTemplate(NamedTuple):
+    root: Path
+    initial: dict[str, object]
+    separate_native_database: bool
+
+
 @pytest.fixture(scope="module")
 def interrupted_active_template(
     tmp_path_factory: pytest.TempPathFactory,
-) -> Callable[[], tuple[Path, dict[str, object]]]:
-    frozen: tuple[Path, dict[str, object]] | None = None
+) -> Callable[[bool], _CrashTemplate]:
+    frozen: dict[bool, _CrashTemplate] = {}
 
-    def prepare() -> tuple[Path, dict[str, object]]:
-        nonlocal frozen
-        if frozen is not None:
-            return frozen
+    def prepare(native: bool) -> _CrashTemplate:
+        if native in frozen:
+            return frozen[native]
         root = tmp_path_factory.mktemp("keyed-active-owner")
         owner = _RuntimeProcess(
-            root / "runtime.db", phase="active", mode="standalone", native_database=root / "native.db",
+            root / "runtime.db", phase="active", mode="standalone", native_database=root / "native.db" if native else None,
         )
         try:
             initial = owner.initial
@@ -51,11 +56,11 @@ def interrupted_active_template(
             assert owner.process.exitcode is not None
         finally:
             owner.close()
-        assert (root / "runtime.db").is_file() and (root / "native.db").is_file()
+        assert (root / "runtime.db").is_file() and (not native or (root / "native.db").is_file())
         # Keep the stopped writer's stores unopened, including their crash-time
         # sidecars. Every recovery works on a complete, independent copy.
-        frozen = root, initial
-        return frozen
+        frozen[native] = _CrashTemplate(root, initial, native)
+        return frozen[native]
 
     return prepare
 
@@ -64,7 +69,7 @@ def interrupted_active_template(
 async def _recoverable(
     tmp_path: Path, *, phase: str = "active", model_error: bool = False,
     model_started: asyncio.Event | None = None,
-    crash_template: tuple[Path, dict[str, object]] | None = None,
+    crash_template: _CrashTemplate | None = None,
 ) -> AsyncIterator[tuple[Runtime, Runtime, Persistence, str, list[int], asyncio.Event]]:
     native_database = None
     if crash_template is None:
@@ -75,11 +80,11 @@ async def _recoverable(
         owner.close()
     else:
         assert phase == "active"
-        source, initial = crash_template
+        source, initial, separate_native_database = crash_template
         copied = tmp_path / "crash"
         shutil.copytree(source, copied)
         database = copied / "runtime.db"
-        native_database = copied / "native.db"
+        native_database = copied / "native.db" if separate_native_database else None
         execution_id = initial["execution_id"]
         assert isinstance(execution_id, str)
     release = asyncio.Event()
@@ -235,11 +240,11 @@ async def test_running_receipt_rejects_replay_and_caller_cancel_does_not_abandon
 @pytest.mark.parametrize("outcome", ("unknown", "launched_ack_lost", "rejected", "settled_ack_lost", "claims_unsettled"))
 async def test_launch_and_settlement_outcomes_do_not_repeat_takeover(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
-    interrupted_active_template: Callable[[], tuple[Path, dict[str, object]]],
+    interrupted_active_template: Callable[[bool], _CrashTemplate],
 ) -> None:
     started = asyncio.Event()
     async with _recoverable(
-        tmp_path, model_started=started, crash_template=interrupted_active_template(),
+        tmp_path, model_started=started, crash_template=interrupted_active_template(True),
     ) as (runtime, other, state, execution_id, _calls, _release):
         backend = runtime._execution_service.runtime_backend()
         launch = backend.launch
@@ -625,10 +630,13 @@ async def test_confirmed_launch_receipt_is_independent_of_fast_business_terminal
 @pytest.mark.parametrize("change", ("generation", "claim", "terminal", "status", "event", "input"))
 async def test_admitted_recovery_rejects_changed_owner_or_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str,
+    interrupted_active_template: Callable[[bool], _CrashTemplate],
 ) -> None:
     from linktools.ai.storage import StoredPayload
 
-    async with _recoverable(tmp_path) as (runtime, other, state, execution_id, calls, release):
+    async with _recoverable(
+        tmp_path, crash_template=interrupted_active_template(False),
+    ) as (runtime, other, state, execution_id, calls, release):
         backend = runtime._execution_service.runtime_backend()
         repository = state.execution.executions
         original_resume = backend._commit_recovery_resume

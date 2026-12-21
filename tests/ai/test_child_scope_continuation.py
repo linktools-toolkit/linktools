@@ -19,6 +19,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ApprovalDecisionRequest, ExternalCallSucceeded, ExternalSupplyRequest
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
+from linktools.ai.runtime._execution import DefaultExecutionService
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, _wait_for_committed
 from .test_runtime_turn_lifecycle import _ObservedCache
@@ -159,14 +160,37 @@ async def test_cold_runtime_does_not_infer_child_continuation_authority(tmp_path
             assert scenario.tool_entries == 1 and scenario.child_requests == 1
 
 
-@pytest.mark.parametrize("kind", ("approval", "external"))
-async def test_explicit_parent_recovery_reattaches_original_paused_child(tmp_path: Path, kind: str) -> None:
+@pytest.mark.parametrize(("kind", "cleanup_error"), (
+    ("approval", False), ("external", False), ("approval", True),
+))
+async def test_explicit_parent_recovery_reattaches_original_paused_child(
+    tmp_path: Path, kind: str, cleanup_error: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     scenario = _Scenario(kind)
     async with Persistence.open("child-continuation", storage=_storage(tmp_path)) as persistence:
         async with Runtime.open(persistence=persistence, features=scenario.features) as runtime:
-            parent = await runtime.agents.get().start("delegate", idempotency_key="parent")
-            child_id = await scenario.paused_child(runtime, parent.execution_id)
-            await asyncio.wait_for(runtime.handoff(), 10)
+            wait = DefaultExecutionService.wait
+            child_id = None
+            observed_cleanup_failure = False
+
+            async def wait_with_failed_rollback(service, execution_id, **kwargs):
+                nonlocal observed_cleanup_failure
+                try:
+                    return await wait(service, execution_id, **kwargs)
+                except asyncio.CancelledError as error:
+                    if execution_id != child_id:
+                        raise
+                    observed_cleanup_failure = True
+                    # A cancelled SQL read can surface its failed connection cleanup instead.
+                    raise ValueError("Connection closed") from error
+
+            with monkeypatch.context() as patch:
+                if cleanup_error:
+                    patch.setattr(DefaultExecutionService, "wait", wait_with_failed_rollback)
+                parent = await runtime.agents.get().start("delegate", idempotency_key="parent")
+                child_id = await scenario.paused_child(runtime, parent.execution_id)
+                await asyncio.wait_for(runtime.handoff(), 10)
+            assert observed_cleanup_failure is cleanup_error
         async with Runtime.open(persistence=persistence, features=scenario.features) as recovered:
             with pytest.raises(AIError) as unavailable:
                 await scenario.resolve(recovered, child_id)

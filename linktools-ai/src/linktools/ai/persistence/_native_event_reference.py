@@ -13,12 +13,10 @@ from pydantic import TypeAdapter
 from pydantic_ai_harness.step_persistence import RunRecord, StepEvent as NativeStepEvent
 
 from ..errors import AIError, ErrorCode
-from ._plan import PersistenceDomain
-from ._schema import build_runtime_sql_metadata
+from ._schema import trace_query_sql_metadata
 from ._sql import SqlStateStore
 from ._step_contracts import AgentRunRecord, StepEvent
 from ._official_step_reader import OfficialStepReader
-from ._step_schema import build_step_sql_metadata
 from ._step_store import PreparedStep, SqlStepStore, StepWriteReceipt
 from ._trace_event_store import trace_event_order_key
 from ..core import deterministic_id, validate_resource_id
@@ -65,8 +63,7 @@ class NativeEventReferences:
         self._store_locator = native_store_locator(self._store_key)
         self._native: SqlStepStore | None = None
         self._runs_pending: dict[str, _RunPublication] = {}
-        metadata = build_runtime_sql_metadata(frozenset({PersistenceDomain.TRACE}))
-        build_step_sql_metadata(metadata=metadata)
+        metadata = trace_query_sql_metadata()
         self._facts, self._events, self._runs = (metadata.tables[name] for name in (
             "ai_state_facts", "ai_step_events", "ai_step_runs",
         ))

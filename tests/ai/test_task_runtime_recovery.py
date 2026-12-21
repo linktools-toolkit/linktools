@@ -7,6 +7,7 @@ from linktools.ai.persistence import Persistence
 from linktools.ai.persistence import Persistence
 import asyncio
 from dataclasses import fields
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -34,13 +35,13 @@ from linktools.ai.task import (
     TaskNodeContext,
     TaskNodeInfo,
 )
-from linktools.ai.storage import FilesystemObjectStore
+from linktools.ai.storage import FilesystemObjectStore, SQLiteDialect
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
 @pytest.mark.asyncio
 async def test_sqlite_runtime_recovery_preserves_execution_principal_after_expired_lease(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database = tmp_path / "state.sqlite"
     engine = create_async_engine(f"sqlite+aiosqlite:///{database}")
@@ -83,17 +84,22 @@ async def test_sqlite_runtime_recovery_preserves_execution_principal_after_expir
         )
         captures = TaskGraphBindingCaptureStore(state.namespace, state.task.tasks.state_store)
         await captures.capture(admission, graph, tasks=(handler,))
-        await state.task.tasks.claim(
-            graph.graph_id,
-            "root",
-            tenant_id="default",
-            owner="dead-runtime",
-            lease_seconds=1,
-        )
+        database_now = SQLiteDialect.database_now
+        async def earlier_clock(dialect, session):
+            return await database_now(dialect, session) - timedelta(seconds=2)
+
+        # Persist a lease from before the restart, then recover against the real clock.
+        with monkeypatch.context() as claim_clock:
+            claim_clock.setattr(SQLiteDialect, "database_now", earlier_clock)
+            await state.task.tasks.claim(
+                graph.graph_id,
+                "root",
+                tenant_id="default",
+                owner="dead-runtime",
+                lease_seconds=1,
+            )
     finally:
         await state.close()
-
-    await asyncio.sleep(1.05)
 
     class RecoveryAuthorization:
         def __init__(self) -> None:

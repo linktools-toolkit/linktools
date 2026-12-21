@@ -565,10 +565,10 @@ class _SqlGroupTransaction:
 
 def _payload_table(metadata: "MetaData") -> "Table":
     """Resolve the shared content owner without implicit schema provisioning."""
-    from ._step_schema import build_step_sql_metadata
+    from ._step_schema import native_message_sql_tables
 
     table = metadata.tables.get("ai_messages")
-    return build_step_sql_metadata().tables["ai_messages"] if table is None else table
+    return native_message_sql_tables()["ai_messages"] if table is None else table
 
 
 class SqlStateStorageGroup:

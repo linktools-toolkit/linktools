@@ -171,24 +171,34 @@ async def test_local_sandbox_truncation_preserves_stderr_and_status(
     assert result.endswith("[output incomplete]")
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process groups and file locks are required")
 async def test_local_sandbox_reaps_background_process_after_shell_exit(
     tmp_path: Path,
 ) -> None:
-    marker = tmp_path / "background-marker"
+    import fcntl
+
+    lock = tmp_path / "background.lock"
+    ready = tmp_path / "background.ready"
     code = (
-        "import pathlib,time; time.sleep(2); "
-        f"pathlib.Path({str(marker)!r}).write_text('alive')"
+        "import fcntl,pathlib,time; "
+        f"lock = open({str(lock)!r}, 'w'); "
+        "fcntl.flock(lock, fcntl.LOCK_EX); "
+        f"pathlib.Path({str(ready)!r}).touch(); "
+        "time.sleep(30)"
     )
-    command = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)} &"
+    # The shell exits only after the background process holds the lock.
+    command = f"{_python_command(code)} & while [ ! -f {shlex.quote(str(ready))} ]; do sleep 0.01; done"
     session = LocalWorkspaceBackend(tmp_path)
     await session.working_dir()
     try:
-        await session.run_command(command, timeout_seconds=5)
-        await asyncio.sleep(2.2)
+        result = await session.run_command(command, timeout_seconds=5)
+        assert "status: exited" in result
+        assert "exit_code: 0" in result
+        assert ready.exists()
+        with lock.open() as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         await session.close()
-
-    assert not marker.exists()
 
 
 async def test_local_sandbox_rejects_remote_commands(tmp_path: Path) -> None:

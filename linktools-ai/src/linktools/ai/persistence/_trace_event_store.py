@@ -12,8 +12,7 @@ from pydantic import TypeAdapter
 from ..errors import AIError, ErrorCode
 from ._record_key import decode_key_components
 from ._run_counters import run_counter_address
-from ._schema import build_runtime_sql_metadata
-from ._plan import PersistenceDomain
+from ._schema import trace_query_sql_metadata
 from ._sql import SqlStateStore
 from ._step_contracts import StepEvent, TOOL_ERROR_CODE_METADATA_KEY
 from .codec import _decode_step_envelope, _encode_step_envelope
@@ -113,7 +112,7 @@ def _history_identity(event: StepEvent) -> bytes | None:
 class SqlTraceEventStore:
     def __init__(self, state: SqlStateStore, *, namespace: str, tenant_id: str) -> None:
         self.state, self.namespace, self.tenant_id = state, namespace, tenant_id
-        tables = build_runtime_sql_metadata(frozenset({PersistenceDomain.TRACE})).tables
+        tables = trace_query_sql_metadata().tables
         self._table = tables["ai_trace_events"]
         self._admissions = tables["ai_step_run_admissions"]
 

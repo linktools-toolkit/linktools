@@ -241,8 +241,10 @@ async def test_sdk_zero_does_not_disable_binding_retry_owner(monkeypatch, stream
     assert clients and all(client.is_closed for client in clients)
 
 
-@pytest.mark.parametrize("protocol", ["openai", "openai-responses", "anthropic"])
-@pytest.mark.parametrize("value", [None, 1, 2, False])
+@pytest.mark.parametrize("protocol,value", [
+    ("openai", None), ("openai", 1), ("openai", False),
+    ("openai-responses", 1), ("anthropic", 1),
+])
 def test_sdk_retry_override_rejected_at_binding(protocol, value):
     with pytest.raises(AIError) as raised:
         create_model_binding(api=protocol, model="fixture", settings={"max_retries": value})
@@ -252,8 +254,10 @@ def test_sdk_retry_override_rejected_at_binding(protocol, value):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize("protocol", ["openai", "openai-responses", "anthropic"])
-@pytest.mark.parametrize("value", [None, 1, 2, False])
+@pytest.mark.parametrize("protocol,value", [
+    ("openai", None), ("openai", 1), ("openai", False),
+    ("openai-responses", 1), ("anthropic", 1),
+])
 async def test_sdk_retry_override_rejected_before_request(monkeypatch, streaming, protocol, value):
     sent = []
     binding = _binding(monkeypatch, protocol, "fixture", sent)

@@ -41,14 +41,15 @@ class _FinalizeAnswer(AbstractCapability):
 
 
 @asynccontextmanager
-async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
+async def _http_runtime(db, binding, tool, policy, *, custom_finalization, initialize_schema: bool = True,
                         model_output_retries=None, output_retries=None,
                         retry_prompts=None, output_capability=None):
     engine = create_async_engine(f"sqlite+aiosqlite:///{db}")
     async with engine.connect() as connection:
         mode = (await connection.exec_driver_sql("PRAGMA journal_mode=WAL")).scalar_one()
         assert mode == "wal"
-    await provision_database(engine)
+    if initialize_schema:
+        await provision_database(engine)
     execution_defaults = {"retain_history": True, "checkpoints": True}
     if model_output_retries is not None:
         execution_defaults["model_output_retries"] = model_output_retries
@@ -71,7 +72,7 @@ async def _http_runtime(db, binding, tool, policy, *, custom_finalization,
         await engine.dispose()
 
 
-async def _worker(channel, db, boundary, owner, count):
+async def _worker(send, db, boundary, owner, count, monkeypatch):
     custom_finalization = boundary == "before_boundary_with_finalization"
     multiple_corrections = boundary == "before_second_correction"
     before_boundary = owner and (boundary == "before_boundary" or custom_finalization or multiple_corrections)
@@ -80,7 +81,6 @@ async def _worker(channel, db, boundary, owner, count):
     uninterrupted = boundary in {"second_cutoff", "repeat_call"}
     sent = []
     intercepted = asyncio.Event()
-    monkeypatch = pytest.MonkeyPatch()
     publish = ModelObservationCapability._publish_request_event
 
     async def pause(self, fact, *, phase, **kwargs):
@@ -109,14 +109,14 @@ async def _worker(channel, db, boundary, owner, count):
         monkeypatch.setattr(ModelObservationCapability, "__init__", init)
 
     async def work(_ctx: AgentContext[None]) -> str:
-        channel.send(("effect", "saved"))
+        send(("effect", "saved"))
         return "receipt"
 
     async def gateway(request):
         body = json.loads(await request.aread())
         sent.append(body)
         number = count + len(sent)
-        channel.send(("http", number))
+        send(("http", number))
         if owner and number == 3 and boundary == "accepted":
             intercepted.set()
             await asyncio.Event().wait()
@@ -160,7 +160,7 @@ async def _worker(channel, db, boundary, owner, count):
     # Disable new corrections after restart; an already dispatched request must still be fenced.
     retries = 2 if multiple_corrections else (0 if not owner and boundary == "accepted" else None)
     async with _http_runtime(db, binding(), work, policy, custom_finalization=custom_finalization,
-                             model_output_retries=retries) as (runtime, state):
+                             initialize_schema=owner, model_output_retries=retries) as (runtime, state):
         principal = runtime.default_principal
         async with TaskEngine.open(persistence=state, context=runtime.context, authorization=policy) as engine:
             task = Task.from_agent("probe.agent", runtime.agents.get())
@@ -180,19 +180,25 @@ async def _worker(channel, db, boundary, owner, count):
             receipts = await state.checkpoint.tools.list_by_execution(ident, tenant_id=principal.tenant_id)
             assert len(receipts) == 1
             if owner and not uninterrupted:
-                channel.send(("barrier", (ident, repr(receipts))))
+                send(("barrier", (ident, repr(receipts))))
                 await asyncio.Event().wait()
             else:
                 if custom_finalization:
                     output = await run.results(include_content=True)
                     assert output.items[0].output == {"value": 9}
                 error = (await run.state()).node_states[0].error_code
-                channel.send(("result", (ident, repr(receipts), result.status.value, error)))
+                send(("result", (ident, repr(receipts), result.status.value, error)))
 
 
 def _process(channel, db, boundary, owner, count):
     try:
-        asyncio.run(_worker(channel, db, boundary, owner, count))
+        if count is None:
+            try:
+                count = channel.recv()
+            except EOFError:
+                return
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            asyncio.run(_worker(channel.send, db, boundary, owner, count, monkeypatch))
     except BaseException:
         import traceback
         channel.send(("error", traceback.format_exc()))
@@ -211,12 +217,15 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
     seen = []
     children = []
 
-    def run(owner, count):
+    def start(owner, count):
         channel, child = context.Pipe()
         process = context.Process(target=_process, args=(child, db, boundary, owner, count))
         process.start()
         children.append((process, channel))
         child.close()
+        return process, channel
+
+    def run(process, channel, owner):
         target = "barrier" if owner else "result"
         while channel.poll(30):
             kind, payload = channel.recv()
@@ -231,11 +240,15 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
         pytest.fail(f"Did not reach {target}: {seen}")
 
     try:
-        ident, receipts = run(True, 0)
+        first = start(True, 0)
+        # Overlap imports; the recovery process opens no Runtime until the owner has exited.
+        second = start(False, None)
+        ident, receipts = run(*first, True)
         owner_requests = sum(k == "http" for k, _ in seen)
         assert owner_requests == (3 if boundary in {"accepted", "before_second_correction"} else 2)
         assert (tmp_path / "runtime.db-wal").exists()
-        recovered_ident, recovered_receipts, status, error = run(False, owner_requests)
+        second[1].send(owner_requests)
+        recovered_ident, recovered_receipts, status, error = run(*second, False)
         assert recovered_ident == ident
         assert recovered_receipts == receipts
         assert [v for k, v in seen if k == "effect"] == ["saved"]
@@ -252,33 +265,11 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
             channel.close()
 
 
-
 @pytest.mark.parametrize("failure", ["second_cutoff", "repeat_call"])
-def test_correction_does_not_send_again_or_execute_tools(tmp_path, failure):
-    context = multiprocessing.get_context("spawn")
-    channel, child = context.Pipe()
-    process = context.Process(
-        target=_process, args=(child, tmp_path / "runtime.db", failure, True, 0),
-    )
-    process.start()
-    child.close()
+def test_correction_does_not_send_again_or_execute_tools(tmp_path, failure, monkeypatch):
     seen = []
-    try:
-        while channel.poll(30):
-            kind, payload = channel.recv()
-            assert kind != "error", payload
-            if kind == "result":
-                _, _, status, error = payload
-                assert status == "FAILED" and error == "MODEL_RESPONSE_INVALID"
-                assert [value for kind, value in seen if kind == "http"] == [1, 2, 3]
-                assert [value for kind, value in seen if kind == "effect"] == ["saved"]
-                process.join(20)
-                assert process.exitcode == 0
-                return
-            seen.append((kind, payload))
-        pytest.fail(f"Did not reach terminal state: {seen}")
-    finally:
-        if process.is_alive():
-            process.kill()
-            process.join(10)
-        channel.close()
+    asyncio.run(_worker(seen.append, tmp_path / "runtime.db", failure, True, 0, monkeypatch))
+    (_, _, status, error), = [value for kind, value in seen if kind == "result"]
+    assert status == "FAILED" and error == "MODEL_RESPONSE_INVALID"
+    assert [value for kind, value in seen if kind == "http"] == [1, 2, 3]
+    assert [value for kind, value in seen if kind == "effect"] == ["saved"]

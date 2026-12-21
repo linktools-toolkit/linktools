@@ -24,7 +24,7 @@ from ..storage import ObjectRef, SqlStorageContext, StoredPayload
 from ._archive import ContentRecord, ImmutableSequenceNode, PreparedArchive
 from ._message_root import NativeMessageRoot, NativeMessageSequence, NativeMessageSlice
 from ._payload import decode_payload_bytes, encode_payload_bytes
-from ._step_schema import build_step_sql_metadata
+from ._step_schema import native_message_sql_tables
 from ._transcript_staging import MessageSnapshot
 from .state import SqlStateTransaction, StateTransaction
 
@@ -240,9 +240,9 @@ class NativeMessageContent:
         )):
             raise ValueError("native content cache limits must be nonnegative")
         self._context = context
-        metadata = build_step_sql_metadata()
-        self._messages = metadata.tables["ai_messages"]
-        self._nodes = metadata.tables["ai_message_sequences"]
+        tables = native_message_sql_tables()
+        self._messages = tables["ai_messages"]
+        self._nodes = tables["ai_message_sequences"]
         self._generation = 0
         self._prepared: WeakSet[PreparedNativeMessages] = WeakSet()
         self._replacements: WeakKeyDictionary[PreparedNativeMessages, PreparedNativeMessages] = WeakKeyDictionary()

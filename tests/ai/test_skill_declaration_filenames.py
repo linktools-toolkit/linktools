@@ -25,7 +25,7 @@ from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.storage import InMemoryObjectStore, StorageOverlay
 
-from .test_asset_backend_conformance import asset_store as asset_store
+from .test_asset_backend_conformance import asset_schema_path as asset_schema_path, asset_store as asset_store
 
 
 _DECLARATION = b"---\nname: review\ndescription: Review code.\n---\nOriginal instructions."

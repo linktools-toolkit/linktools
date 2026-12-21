@@ -180,12 +180,12 @@ async def test_click_parent_filter_survives_sparse_paging_and_scan_cap(tmp_path)
 
     namespace = "child-click-sparse-pages"
     parent = "exec-001"
-    ids = tuple(f"exec-{1000+i}" for i in range(1001))
+    ids = tuple(f"exec-{1000+i}" for i in range(1020))
     storage = PersistenceStorage.from_root(tmp_path / "sparse")
     async with Persistence.open(namespace, storage=storage) as p:
         repo = p.execution.executions
         # Programmatic fixture inserts owned child execution records, without
-        # starting 1001 model jobs. This exercises the actual parent index/query.
+        # starting model jobs. This exercises the actual parent index/query.
         values = tuple(repo._stored("execution", (identity,), replace(
             _record(identity, agent_id="reader", parent_execution_id=parent),
             parent_invocation_id=f"invocation-{sequence}",
@@ -201,20 +201,17 @@ async def test_click_parent_filter_survives_sparse_paging_and_scan_cap(tmp_path)
         transport=httpx.ASGITransport(app=create_app(runtime=runtime, local_workspace=True)),
         base_url="http://test", headers={"X-LinkTools-Console":"1"},
     ) as client:
-        auth.denied.update(ids[:-1])
+        visible = {1000, 1002, 1005, 1008, 1012, 1016, 1019}
+        auth.denied = {identity for i, identity in enumerate(ids) if i not in visible}
         req = {"parent_execution_id": parent, "limit": 2}
         first = await client.get("/api/executions", params=req)
         assert first.status_code == 200, first.text
-        assert first.json()["items"] == [] and first.json()["next_cursor"]
-        second = await client.get("/api/executions", params={**req,"cursor":first.json()["next_cursor"]})
-        [target] = second.json()["items"]
-        assert target["execution_id"] == ids[-1] and target["parent_invocation_id"] == "invocation-1000"
-        assert second.json()["next_cursor"] is None
+        page = first.json()
+        assert page["items"] == [] and page["next_cursor"]
 
-        visible = {0, 2, 5, 8, 12, 600, 1000}
-        auth.denied = {identity for i,identity in enumerate(ids) if i not in visible}
-        seen, cursors = [], set()
-        cursor = None
+        # Continue the same sparse authorization view after passing the scan cap.
+        cursor = page["next_cursor"]
+        seen, cursors = [], {cursor}
         while True:
             page = (await client.get("/api/executions", params={**req,**({"cursor":cursor} if cursor else {})})).json()
             seen.extend((row["execution_id"],row["parent_invocation_id"]) for row in page["items"])
@@ -223,5 +220,6 @@ async def test_click_parent_filter_survives_sparse_paging_and_scan_cap(tmp_path)
                 break
             assert cursor not in cursors
             cursors.add(cursor)
+        assert len(cursors) == 4
         assert seen == [(ids[i],f"invocation-{i}") for i in sorted(visible)], seen
         print("PAGED:", len(seen), "uniquely authorized from", len(ids), "with", len(cursors), "continuations")
