@@ -30,6 +30,15 @@ if TYPE_CHECKING:
 
 def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData":
     """Build scoped upstream run, event, snapshot and message tables."""
+    return _build_step_sql_metadata(metadata=metadata, tables=None)
+
+
+def build_step_message_sql_metadata(*, metadata: "MetaData") -> "MetaData":
+    """Add the shared archive message table to a State group."""
+    return _build_step_sql_metadata(metadata=metadata, tables={"ai_messages"})
+
+
+def _build_step_sql_metadata(*, metadata: "MetaData | None", tables: set[str] | None) -> "MetaData":
     from sqlalchemy import BigInteger, Boolean, Column, JSON, LargeBinary, MetaData, SmallInteger, String, Table
     from sqlalchemy import text as sql_text
     from sqlalchemy.dialects.mysql import SMALLINT, VARBINARY
@@ -69,7 +78,7 @@ def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData"
         sql_audit_indexes(result)
         return result
 
-    if "ai_step_runs" not in metadata.tables:
+    if (tables is None or "ai_step_runs" in tables) and "ai_step_runs" not in metadata.tables:
         runs = table(
             "ai_step_runs", "Upstream agent run lineage and registration records.",
             partition(),
@@ -96,7 +105,7 @@ def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData"
         sql_query_index(runs, "store_locator", "conversation_id")
         sql_query_index(runs, "store_locator", "parent_run_id")
 
-    if "ai_step_events" not in metadata.tables:
+    if (tables is None or "ai_step_events" in tables) and "ai_step_events" not in metadata.tables:
         events = table(
             "ai_step_events", "Append-only upstream agent execution boundary events.",
             partition(),
@@ -124,7 +133,7 @@ def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData"
         # Replay order differs from occurrence order; this index serves ordered run reads.
         sql_query_index(events, "store_locator", "run_id")
 
-    if "ai_step_snapshots" not in metadata.tables:
+    if (tables is None or "ai_step_snapshots" in tables) and "ai_step_snapshots" not in metadata.tables:
         snapshots = table(
             "ai_step_snapshots", "Upstream complete or interrupted message-history snapshots.",
             partition(),
@@ -144,7 +153,7 @@ def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData"
         sql_unique(snapshots, "store_locator", "run_id", "idempotency_key")
         sql_query_index(snapshots, "store_locator", "run_id", "pruned")
 
-    if "ai_messages" not in metadata.tables:
+    if (tables is None or "ai_messages" in tables) and "ai_messages" not in metadata.tables:
         messages = table(
             "ai_messages", "Immutable typed content bytes: native messages and accepted execution payloads in disjoint partitions.",
             partition(),
@@ -159,7 +168,7 @@ def build_step_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaData"
         )
         sql_unique(messages, "store_locator", "sha256")
 
-    if "ai_message_sequences" not in metadata.tables:
+    if (tables is None or "ai_message_sequences" in tables) and "ai_message_sequences" not in metadata.tables:
         sequences = table(
             "ai_message_sequences", "Shared immutable message sequence nodes for native snapshots.",
             partition(),
@@ -185,15 +194,12 @@ def build_step_domain_sql_metadata(domains: "Iterable[PersistenceDomain]", *, me
     if not selected.intersection({PersistenceDomain.CONVERSATION, PersistenceDomain.EXECUTION,
                                   PersistenceDomain.TRACE, PersistenceDomain.CHECKPOINT}):
         return metadata
-    existing = set(metadata.tables)
-    build_step_sql_metadata(metadata=metadata)
-    if PersistenceDomain.CHECKPOINT not in selected:
-        keep = {"ai_step_runs", "ai_messages", "ai_message_sequences"}
-        if selected.intersection({PersistenceDomain.EXECUTION, PersistenceDomain.TRACE}):
-            keep.update({"ai_step_runs", "ai_step_events"})
-        for name in set(metadata.tables) - existing - keep:
-            metadata.remove(metadata.tables[name])
-    return metadata
+    if PersistenceDomain.CHECKPOINT in selected:
+        return build_step_sql_metadata(metadata=metadata)
+    tables = {"ai_step_runs", "ai_messages", "ai_message_sequences"}
+    if selected.intersection({PersistenceDomain.EXECUTION, PersistenceDomain.TRACE}):
+        tables.add("ai_step_events")
+    return _build_step_sql_metadata(metadata=metadata, tables=tables)
 
 
 @lru_cache(maxsize=1)
@@ -205,4 +211,7 @@ def native_message_sql_tables() -> "Mapping[str, Table]":
     })
 
 
-__all__ = ["build_step_sql_metadata", "build_step_domain_sql_metadata", "native_message_sql_tables"]
+__all__ = [
+    "build_step_sql_metadata", "build_step_message_sql_metadata",
+    "build_step_domain_sql_metadata", "native_message_sql_tables",
+]
