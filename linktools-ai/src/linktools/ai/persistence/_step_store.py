@@ -45,7 +45,7 @@ from ._native_checkpoint import NativeCheckpoint
 from ._step_backup import NativeStepBackup
 from ._split_step_snapshot import SPLIT_SOURCE_COLUMNS, require_no_unpaired_split_pins
 from ._step_maintenance import StepContentCleanupResult, canonical_checkpoint_prune_guard, purge_step_content
-from ._step_schema import build_step_sql_metadata, step_query_sql_metadata
+from ._step_schema import build_step_sql_metadata
 from .state import SqlStateTransaction, SqlMutationObserver, StateStore, StateTransaction, SqlStateRowReader
 from ..steps import (
     NativeLifecycleEvent, NativeStepSource, validate_native_step_ids, native_store_key,
@@ -177,6 +177,7 @@ class SqlStepStore:
             raise ValueError("max_cached_messages must be an int >= 0")
         self._context = engine if isinstance(engine, SqlStorageContext) else create_sql_storage_context(engine)
         self._owns_context = not isinstance(engine, SqlStorageContext)
+        self._metadata = build_step_sql_metadata()
         self._store_key = store_key
         self._store_locator = native_store_locator(store_key)
         self._tool_effect_store = tool_effect_store
@@ -215,7 +216,7 @@ class SqlStepStore:
 
             async def create(session: "AsyncSession") -> None:
                 connection = await session.connection()
-                await connection.run_sync(build_step_sql_metadata().create_all)
+                await connection.run_sync(self._metadata.create_all)
 
             await self._context.run_mutation(create, domain="steps.schema")
         await self._context.initialize()
@@ -245,7 +246,7 @@ class SqlStepStore:
             self._confirmed_messages.clear()
             self._confirmed_sequences.clear()
             try:
-                result = await purge_step_content(self._context, build_step_sql_metadata(), self._store_key,
+                result = await purge_step_content(self._context, self._metadata, self._store_key,
                     group=None if self._message_archive is None else self._message_archive.store.storage_group,
                     read_object=None if self._message_archive is None else self._message_archive.read_payload_object)
             finally:
@@ -980,7 +981,7 @@ class SqlStepStore:
     @classmethod
     def validate_backup(cls, backup: NativeStepBackup) -> None:
         """Validate raw row identities and descriptors without opening SQL."""
-        metadata = step_query_sql_metadata()
+        metadata = build_step_sql_metadata()
         runs = {}
         managed_starts = {}
         for name in ("runs", "events", "snapshots"):
@@ -2219,7 +2220,7 @@ class SqlStepStore:
         return NativeCheckpoint.restore_descriptor(snapshot, descriptor["checkpoint"]), raw
 
     def _table(self, name: str) -> "Table":
-        return step_query_sql_metadata().tables[_STEP_TABLE_NAMES[name]]
+        return self._metadata.tables[_STEP_TABLE_NAMES[name]]
 
     def _run_values(self, run_id: str) -> "dict[str, SqlValue]":
         validate_resource_id(run_id)
