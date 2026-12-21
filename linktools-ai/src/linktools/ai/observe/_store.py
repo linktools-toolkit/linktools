@@ -184,6 +184,7 @@ class MetricStore(Protocol):
         namespace: str,
         *,
         before: datetime,
+        max_rows: int | None = None,
     ) -> int: ...
 
 

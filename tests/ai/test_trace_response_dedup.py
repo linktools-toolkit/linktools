@@ -326,7 +326,7 @@ async def test_compaction_response_retains_independent_evidence(
         ))
     # The complete history exceeds the window; its summarized prefix fits one request.
     async with _storage(backend, tmp_path) as storage:
-        async with Persistence.open('response-dedup', storage=storage) as persistence_273, Runtime.open(persistence=persistence_273, features=model_features(_FeatureModels(_FeatureFunctionModel(model, profile={'context_window': 2600})), _features())) as runtime:
+        async with Persistence.open('response-dedup', storage=storage) as persistence_273, Runtime.open(persistence=persistence_273, features=model_features(_FeatureModels(_FeatureFunctionModel(model, profile={'context_window': 2900})), _features())) as runtime:
             execution = await runtime.agents.get().start(
                 "continue", input_context=ExecutionInputContext.from_messages(history),
             )

@@ -91,6 +91,18 @@ async def _assert_retention(metrics: Metrics) -> None:
 
 
 @pytest.mark.asyncio
+async def test_unbounded_prune_keeps_host_store_call_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = InMemoryMetricStore()
+    prune = store.prune_observations
+
+    async def prune_observations(namespace: str, *, before: datetime) -> int:
+        return await prune(namespace, before=before)
+
+    monkeypatch.setattr(store, "prune_observations", prune_observations)
+    await _assert_retention(Metrics.from_store(store, namespace="host-retention"))
+
+
+@pytest.mark.asyncio
 async def test_retention_preserves_identity_and_atomic_batch_contract(retention_store: MetricStore) -> None:
     metrics = Metrics.from_store(retention_store, namespace="retention")
     await _assert_retention(metrics)
@@ -495,3 +507,32 @@ async def test_observation_pages_keep_timestamp_ties_across_cursor(retention_sto
     )
     assert [item.observation_id for item in second.items] == ["same-z", "new"]
     assert second.next_cursor is None
+
+
+@pytest.mark.asyncio
+async def test_prune_can_resume_in_bounded_transactions(retention_store: MetricStore) -> None:
+    metrics = Metrics.from_store(retention_store, namespace="retention")
+    other = Metrics.from_store(retention_store, namespace="other")
+    old = tuple(_observation(f"{index:03}") for index in range(260))
+    boundary = _observation("boundary", occurred_at=_BEFORE)
+    await metrics.record_observations(tuple(reversed(old[4:])))
+    await metrics.record_observations((*reversed(old[:4]), boundary))
+    await other.record_observations((old[0],))
+
+    for limit in (0, -1, True):
+        with pytest.raises(AIError) as rejected:
+            await metrics.prune(before=_BEFORE, max_rows=limit)
+        assert rejected.value.safe_details == {"field": "max_rows"}
+
+    assert await metrics.prune(before=_BEFORE, max_rows=257) == 257
+    assert await metrics.get_observation("256") is None
+    assert await metrics.get_observation("257") == old[257]
+    with pytest.raises(AIError) as replay:
+        await metrics.record_observations((old[256],))
+    assert replay.value.safe_details == {"reason": _REASON}
+
+    resumed = Metrics.from_store(retention_store, namespace="retention")
+    assert await resumed.prune(before=_BEFORE, max_rows=257) == 3
+    assert await resumed.prune(before=_BEFORE, max_rows=257) == 0
+    assert await resumed.get_observation("boundary") == boundary
+    assert await other.get_observation("000") == old[0]
