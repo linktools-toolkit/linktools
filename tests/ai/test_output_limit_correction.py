@@ -192,6 +192,11 @@ async def _worker(send, db, boundary, owner, count, monkeypatch):
 
 def _process(channel, db, boundary, owner, count):
     try:
+        if count is None:
+            try:
+                count = channel.recv()
+            except EOFError:
+                return
         with pytest.MonkeyPatch.context() as monkeypatch:
             asyncio.run(_worker(channel.send, db, boundary, owner, count, monkeypatch))
     except BaseException:
@@ -212,12 +217,15 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
     seen = []
     children = []
 
-    def run(owner, count):
+    def start(owner, count):
         channel, child = context.Pipe()
         process = context.Process(target=_process, args=(child, db, boundary, owner, count))
         process.start()
         children.append((process, channel))
         child.close()
+        return process, channel
+
+    def run(process, channel, owner):
         target = "barrier" if owner else "result"
         while channel.poll(30):
             kind, payload = channel.recv()
@@ -232,11 +240,15 @@ def test_graph_correction_survives_real_process_exit(tmp_path, boundary):
         pytest.fail(f"Did not reach {target}: {seen}")
 
     try:
-        ident, receipts = run(True, 0)
+        first = start(True, 0)
+        # Overlap imports; the recovery process opens no Runtime until the owner has exited.
+        second = start(False, None)
+        ident, receipts = run(*first, True)
         owner_requests = sum(k == "http" for k, _ in seen)
         assert owner_requests == (3 if boundary in {"accepted", "before_second_correction"} else 2)
         assert (tmp_path / "runtime.db-wal").exists()
-        recovered_ident, recovered_receipts, status, error = run(False, owner_requests)
+        second[1].send(owner_requests)
+        recovered_ident, recovered_receipts, status, error = run(*second, False)
         assert recovered_ident == ident
         assert recovered_receipts == receipts
         assert [v for k, v in seen if k == "effect"] == ["saved"]
