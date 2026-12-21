@@ -9,14 +9,18 @@ import shutil
 import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturn, ToolReturnPart, UserPromptPart
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.capability import AgentContext, SessionCapability, TraceCapability
 from linktools.ai.core import ExecutionStatus, TenantAuthorizationPolicy, ToolOperationStatus
 from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.migrate import provision_metrics_database
+from linktools.ai.observe import MetricQuery, MetricWindow, Metrics
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -99,6 +103,17 @@ async def _send(runtime: Runtime):
     )
 
 
+async def _model_request_count(metrics: Metrics) -> int:
+    now = datetime.now(timezone.utc)
+    result = await metrics.query(MetricQuery(
+        "linktools.model.request.count",
+        MetricWindow.between(now - timedelta(minutes=5), now + timedelta(minutes=1)),
+    ))
+    [point] = result.points
+    assert point.value == point.sample_count
+    return point.sample_count
+
+
 def _crash_native_process(root_path: str, phase: str) -> None:
     root = Path(root_path)
     original_complete = RuntimeToolOperationBridge.complete
@@ -125,20 +140,29 @@ def _crash_native_process(root_path: str, phase: str) -> None:
                 and any(isinstance(part, ToolReturnPart) for part in snapshot.messages[-1].parts)):
             # Step has durably retained the tool return. A hard exit here
             # deliberately does not wait for optional Trace publication.
+            if phase == "wrapped_tool_checkpoint_trace":
+                # Keep the first model receipt durable so a later real call
+                # must not collide with it across the process boundary.
+                flushed = await runtime.metrics.flush()
+                assert flushed.completed and flushed.status.write_failures == 0
             os._exit(91)
 
     RuntimeToolOperationBridge.begin = begin
     RuntimeToolOperationBridge.complete = complete
     RuntimeStepStore.commit_step = commit_step
 
+    runtime: Runtime
+
     async def run() -> None:
+        nonlocal runtime
         async with (
             Persistence.open(_NAME, storage=PersistenceStorage.from_root(root / "runtime")) as state,
             Runtime.open(persistence=state, features=_features(
                 root, crash=phase.startswith("tool_interrupted"), traced=phase.endswith("_trace"),
                 wrapped_return=phase == "wrapped_tool_checkpoint_trace",
             ),
-                         authorization=_HostAuthorization()) as runtime,
+                         authorization=_HostAuthorization(),
+                         metrics=Metrics.sqlite(root / "metrics.db") if phase == "wrapped_tool_checkpoint_trace" else None) as runtime,
         ):
             await runtime.agents.get().create_session(_SESSION)
             turn = await _send(runtime)
@@ -264,10 +288,21 @@ def first_crash_copy(tmp_path_factory: pytest.TempPathFactory) -> Callable[[Path
 async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_replaying_effect(
     tmp_path: Path, phase: str, first_crash_copy: Callable[[Path, str], Awaitable[None]],
 ) -> None:
+    metrics = None
+    if phase == "wrapped_tool_checkpoint_trace":
+        metrics_path = tmp_path / "metrics.db"
+        engine = create_async_engine(f"sqlite+aiosqlite:///{metrics_path}")
+        try:
+            await provision_metrics_database(engine)
+        finally:
+            await engine.dispose()
+        metrics = Metrics.sqlite(metrics_path)
     if phase in {"tool_completed", "tool_interrupted", "tool_interrupted_twice"}:
         await first_crash_copy(tmp_path, "tool_interrupted" if phase.startswith("tool_interrupted") else phase)
     else:
         await _run_until_crash(_crash_native_process, str(tmp_path), phase)
+    if metrics is not None:
+        assert await _model_request_count(metrics) == 1
     interrupted = phase.startswith("tool_interrupted")
     second_crash = phase.startswith("tool_interrupted_twice")
     traced = phase.endswith("_trace")
@@ -285,7 +320,7 @@ async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_repla
             tmp_path, interrupted=interrupted, traced=traced,
             wrapped_return=phase == "wrapped_tool_checkpoint_trace",
         ),
-                     authorization=_HostAuthorization()) as runtime,
+                     authorization=_HostAuthorization(), metrics=metrics) as runtime,
     ):
         turns = state.session_turns
         tools = state.checkpoint.tools
@@ -338,6 +373,10 @@ async def test_native_sqlite_tool_turn_recovers_after_process_exit_without_repla
         if traced:
             assert not await state.execution.executions.list_children(turn_id, tenant_id=tenant)
         assert (await _send(runtime)).key == key
+        if metrics is not None:
+            flushed = await runtime.metrics.flush()
+            assert flushed.completed and flushed.status.write_failures == 0
+            assert await _model_request_count(metrics) == 2
     assert effect_log.read_text().splitlines() == [turn_id]
     assert provider_log.read_text().splitlines() == (
         ["initial", "interruption", "continuation"] if interrupted else ["initial", "continuation"]

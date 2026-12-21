@@ -547,7 +547,7 @@ class SqlMetricStore:
         cursor: str | None,
         limit: int,
     ) -> Page[Observation]:
-        from sqlalchemy import and_, or_
+        from sqlalchemy import and_, or_, select
 
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise AIError(ErrorCode.PAGE_LIMIT_INVALID)
@@ -558,7 +558,7 @@ class SqlMetricStore:
         # Keep one index lower bound; otherwise the planner can use the
         # original window start and apply the cursor as a residual filter.
         lower_bound = start if after is None else max(start, after[0])
-        statement = self._select_observations().where(
+        candidates = select(columns.id, occurred, columns.observation_id).where(
             columns.namespace == namespace,
             columns.kind == kind,
             columns.pruned_at.is_(None),
@@ -567,7 +567,7 @@ class SqlMetricStore:
         )
         if after is not None:
             after_time, after_id = after
-            statement = statement.where(
+            candidates = candidates.where(
                 or_(
                     occurred > after_time,
                     and_(
@@ -576,10 +576,10 @@ class SqlMetricStore:
                     ),
                 )
             )
-        statement = statement.order_by(
-            occurred,
-            columns.observation_id,
-        ).limit(limit + 1)
+        page = candidates.order_by(occurred, columns.observation_id).limit(limit + 1).subquery()
+        statement = self._select_observations().join(
+            page, columns.id == page.c.id,
+        ).order_by(page.c.active_occurred_at, page.c.observation_id)
         async with self._context.sessions() as session:
             rows = (await self._context.run_statement(session.execute(statement))).mappings().all()
 
@@ -599,8 +599,10 @@ class SqlMetricStore:
             )
         return Page(tuple(values), next_cursor)
 
-    async def prune_observations(self, namespace: str, *, before: datetime) -> int:
-        from sqlalchemy import and_, or_, update
+    async def prune_observations(
+        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+    ) -> int:
+        from sqlalchemy import and_, or_, select, update
 
         await self._initialize()
 
@@ -611,21 +613,27 @@ class SqlMetricStore:
             columns = self._observations.c
             after: tuple[datetime, str] | None = None
             count = 0
-            while True:
-                statement = self._select_observations().where(
+            remaining = max_rows
+            while remaining is None or remaining > 0:
+                candidates = select(columns.id, columns.active_occurred_at, columns.observation_id).where(
                     columns.namespace == namespace,
                     columns.pruned_at.is_(None),
                     columns.active_occurred_at < before,
                 )
                 if after is not None:
-                    statement = statement.where(or_(
+                    candidates = candidates.where(or_(
                         columns.active_occurred_at > after[0],
                         and_(columns.active_occurred_at == after[0],
                              columns.observation_id > after[1]),
                     ))
-                statement = statement.order_by(
+                # A timestamp tie can exceed the page. Sort identities before
+                # fetching JSON, so losing candidates never load their payload.
+                page = candidates.order_by(
                     columns.active_occurred_at, columns.observation_id,
-                ).limit(256)
+                ).limit(256 if remaining is None else min(256, remaining)).subquery()
+                statement = self._select_observations().join(
+                    page, columns.id == page.c.id,
+                ).order_by(page.c.active_occurred_at, page.c.observation_id)
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
@@ -645,8 +653,11 @@ class SqlMetricStore:
                     )
                 ))
                 count += int(result.rowcount or 0)
+                if remaining is not None:
+                    remaining -= len(rows)
                 last = rows[-1]
                 after = (last["active_occurred_at"], last["observation_id"])
+            return count
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
 
@@ -746,6 +757,34 @@ def _validate_observation_identity(
         )
 
 
+def _expand_observation_record(payload: object, row: "Mapping[str, object]") -> object:
+    # Full envelopes may carry additive root fields. Only a row without an
+    # embedded namespace can opt in to the column-identity layout.
+    if (
+        not isinstance(payload, dict)
+        or "namespace" in payload
+        or payload.get("layout") != "column_identity"
+    ):
+        return payload
+    nested = payload.get("observation")
+    if (
+        not isinstance(nested, dict)
+        or any(key in nested for key in ("observation_id", "kind", "occurred_at"))
+    ):
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "observation_sql", "reason": "invalid_column_identity_layout"},
+        )
+    full = dict(payload)
+    del full["layout"]
+    full["namespace"] = row["namespace"]
+    full["observation"] = dict(
+        nested, observation_id=row["observation_id"], kind=row["kind"],
+        occurred_at=_utc_database_datetime(cast("datetime", row["occurred_at"])).isoformat(),
+    )
+    return full
+
+
 def _decode_observation_record(
     namespace: str,
     row: "Mapping[str, object]",
@@ -763,6 +802,7 @@ def _decode_observation_record(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "observation_sql", "reason": "observation_payload_json_invalid"},
             ) from error
+    payload = _expand_observation_record(payload, row)
     try:
         expected_payload = canonical_sha256(payload)
     except (TypeError, ValueError, RecursionError) as error:

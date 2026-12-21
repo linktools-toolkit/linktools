@@ -67,6 +67,7 @@ class ModelRequestJournal:
         execution_id: str,
         agent_run_id: str,
         next_model_request_seq: int = 1,
+        producer_generation: int = 1,
     ) -> None:
         self._source_namespace = source_namespace
         self._tenant_id = tenant_id
@@ -78,6 +79,7 @@ class ModelRequestJournal:
         ):
             raise ValueError("next_model_request_seq must be a positive integer")
         self._agent_run_id = agent_run_id
+        self._producer_generation = producer_generation
         self._next_model_request_seq = next_model_request_seq
         self._facts: dict[int, ModelRequestFact] = {}
 
@@ -107,6 +109,7 @@ class ModelRequestJournal:
                 self._agent_run_id,
                 sequence,
                 purpose,
+                producer_generation=self._producer_generation,
             ),
             started_ns=monotonic_ns(),
             started_at=datetime.now(timezone.utc),

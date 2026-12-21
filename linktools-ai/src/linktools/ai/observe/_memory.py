@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from heapq import nsmallest
 
 from ..core import Page
 from ..errors import AIError, ErrorCode
@@ -180,14 +181,21 @@ class InMemoryMetricStore:
             )
         return Page(items, next_cursor)
 
-    async def prune_observations(self, namespace: str, *, before: datetime) -> int:
+    async def prune_observations(
+        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+    ) -> int:
         async with self._lock:
-            keys = [
+            candidates = (
                 key
                 for key, value in self._observations.items()
                 if value.namespace == namespace and value.pruned_at is None
                 and value.occurred_at < before
-            ]
+            )
+            keys = (
+                list(candidates) if max_rows is None else nsmallest(
+                    max_rows, candidates, key=lambda key: (self._observations[key].occurred_at, key[1]),
+                )
+            )
             pruned_at = datetime.now(timezone.utc)
             for key in keys:
                 self._observations[key] = replace(
