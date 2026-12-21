@@ -197,12 +197,18 @@ def build_step_domain_sql_metadata(domains: "Iterable[PersistenceDomain]", *, me
 
 
 @lru_cache(maxsize=1)
+def step_query_sql_metadata() -> "MetaData":
+    """Reuse canonical query descriptors, separate from schema provisioning."""
+    return build_step_sql_metadata()
+
+
+@lru_cache(maxsize=1)
 def native_message_sql_tables() -> "Mapping[str, Table]":
     """Reuse query descriptors without sharing mutable provisioner metadata."""
-    tables = build_step_sql_metadata().tables
+    tables = step_query_sql_metadata().tables
     return MappingProxyType({
         name: tables[name] for name in ("ai_messages", "ai_message_sequences", "ai_step_snapshots")
     })
 
 
-__all__ = ["build_step_sql_metadata", "build_step_domain_sql_metadata", "native_message_sql_tables"]
+__all__ = ["build_step_sql_metadata", "build_step_domain_sql_metadata", "native_message_sql_tables", "step_query_sql_metadata"]
