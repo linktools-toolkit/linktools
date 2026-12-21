@@ -69,11 +69,8 @@ def build_runtime_sql_metadata(
     # runtime domain is selected. Provision its canonical shared message table
     # with the group rather than waiting for a later route to add Step tables.
     if "ai_messages" not in metadata.tables:
-        from ._step_schema import build_step_sql_metadata
-        existing = set(metadata.tables)
-        build_step_sql_metadata(metadata=metadata)
-        for name in set(metadata.tables) - existing - {"ai_messages"}:
-            metadata.remove(metadata.tables[name])
+        from ._step_schema import build_step_message_sql_metadata
+        build_step_message_sql_metadata(metadata=metadata)
     if "ai_state_records" in metadata.tables:
         return metadata
     if isinstance(plan, frozenset) and not plan:
