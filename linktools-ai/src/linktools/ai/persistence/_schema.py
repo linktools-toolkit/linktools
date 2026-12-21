@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Canonical SQL metadata for Runtime StateStore primitives."""
 
+from functools import cache
 from typing import TYPE_CHECKING
 
 from ..core import RESOURCE_ID_MAX_BYTES
@@ -277,3 +278,13 @@ __all__ = [
     "build_runtime_sql_metadata",
     "required_runtime_sql_tables",
 ]
+
+
+@cache
+def trace_query_sql_metadata() -> "MetaData":
+    """Reuse canonical table objects for internal Trace query construction."""
+    from ._step_schema import build_step_sql_metadata
+
+    metadata = build_runtime_sql_metadata(frozenset({PersistenceDomain.TRACE}))
+    build_step_sql_metadata(metadata=metadata)
+    return metadata

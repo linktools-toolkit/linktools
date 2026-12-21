@@ -16,11 +16,9 @@ from ..steps import native_store_locator, encode_native_replay_key
 from ._run_registration import RunRegistrationReference
 from ._record_owner import record_owner_columns, record_owner_rows
 from ._run_counters import run_counter_address, run_counter_streams
-from ._plan import PersistenceDomain
-from ._schema import build_runtime_sql_metadata
+from ._schema import trace_query_sql_metadata
 from ._sql import SqlStateStore
 from ._step_contracts import AgentRunRecord
-from ._step_schema import build_step_sql_metadata
 from ._step_store import SqlStepStore, StepWriteReceipt
 from .codec import _encode_step_envelope
 from .state import RecordScanCursor, RecordQuery, SqlStateRecordReader, StateTransaction, StoredRecord
@@ -52,8 +50,7 @@ class NativeRunReferences:
         self._store_locator = native_store_locator(self._store_key)
         self._native: SqlStepStore | None = None
         self._projections: WeakKeyDictionary[StateTransaction, dict[bytes, tuple[Mapping[str, object], Mapping[str, object]]]] = WeakKeyDictionary()
-        metadata = build_runtime_sql_metadata(frozenset({PersistenceDomain.TRACE}))
-        build_step_sql_metadata(metadata=metadata)
+        metadata = trace_query_sql_metadata()
         self._record_metadata = metadata
         self._runs = metadata.tables["ai_step_runs"]
         self._events = metadata.tables["ai_step_events"]
