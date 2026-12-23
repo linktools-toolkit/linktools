@@ -7533,7 +7533,7 @@ class LocalExecutionBackend:
                             async def write(group: StateGroupTransaction, publish_projection) -> None:
                                 nonlocal committed
                                 receipt = await publish(group)
-                                await publish_projection()
+                                await publish_projection(written)
                                 _, record = await repository.require_execution_producer_in_transaction(
                                     group.transaction(state), execution.execution_id,
                                     expected_producer_generation=generation, allow_cancelling=False,

@@ -1,7 +1,7 @@
 # Model protocols and readable traces
 
-Use Python >= 3.11 with `pydantic-ai-slim>=2.75.0` and
-`pydantic-ai-harness>=0.83.0,<1.0`; Harness requires its matching SDK version.
+Use Python >= 3.11 with `pydantic-ai-slim>=2.84.0` and
+`pydantic-ai-harness>=1.0.0,<2.0`; Harness requires its matching SDK version.
 These minimum versions provide the native Thinking semantics used here, including
 `"max"`; no LinkTools provider capability table substitutes for SDK behavior.
 The `evaluation` extra uses the SDK's `evals` extra to select the matching evaluation package.

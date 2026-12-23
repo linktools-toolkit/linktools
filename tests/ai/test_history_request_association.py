@@ -426,12 +426,15 @@ async def test_sdk_after_node_boundary_retains_one_actual_raw_response(
     checkpoint = await native.store.latest_snapshot(run_id="run", include_interrupted=True)
     assert checkpoint is not None
     if fail_after_node:
-        assert not any(isinstance(message, ModelResponse) for message in checkpoint.messages)
+        # Harness 1.x rescues the complete provider response on the failure path.
+        assert [message for message in checkpoint.messages if isinstance(message, ModelResponse)] == raw_responses
         from pydantic_ai_harness.step_persistence import continue_run
         history = await continue_run(native.store, run_id="run")
+        assert history == checkpoint.messages
         resumed = await Agent(FunctionModel(model)).run(message_history=history)
         assert resumed.output == "actual answer"
-        assert len(calls) == 2
+        assert [message for message in resumed.all_messages() if isinstance(message, ModelResponse)] == raw_responses
+        assert len(calls) == 1
     else:
         assert [message for message in checkpoint.messages if isinstance(message, ModelResponse)] == raw_responses
         assert len(calls) == 1

@@ -3106,6 +3106,7 @@ class StateStepArchive(AgentRunStore):
         producer_generation: int | None = None,
         execution_id: str | None = None,
         archive: PreparedArchive | None = None,
+        native_receipt: StepWriteReceipt | None = None,
     ) -> None:
         """Commit a prepared projection without preparing its payload twice."""
         self._ensure_open()
@@ -3115,6 +3116,8 @@ class StateStepArchive(AgentRunStore):
         # Direct callers may admit a fresh run. A surrounding publication must
         # already have prepared its independent owner before opening its scope.
         if active_state_scope() is None:
+            if native_receipt is not None:
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             await self.prepare_run_registration(run)
         elif (run.agent_run_id not in self._registration_sources
               and not self._run_registrations.joins(self._store)):
@@ -3140,6 +3143,7 @@ class StateStepArchive(AgentRunStore):
                 observation=observation,
                 producer_generation=producer_generation,
                 execution_id=execution_id,
+                native_receipt=native_receipt,
             )
             if archive is not None:
                 await self._history.publish_native_archive(transaction, archive, owner_written=True)
@@ -3180,6 +3184,7 @@ class StateStepArchive(AgentRunStore):
         inserted_terminal: ExecutionInsertionReceipt | None = None,
         prefetch_keys: Sequence[bytes] = (),
         trace_owned: bool = False,
+        native_receipt: StepWriteReceipt | None = None,
     ) -> bool:
         """Commit projection metadata and report whether its AgentRun was admitted."""
         self._ensure_open()
@@ -3206,7 +3211,7 @@ class StateStepArchive(AgentRunStore):
             )
         source_receipt = None
         if not trace_owned and self._native_events is not None:
-            source_receipt = await self._native_events.publish(transaction, events)
+            source_receipt = await self._native_events.publish(transaction, events, native_receipt=native_receipt)
             run = self._native_events.resolve_run(run)
         owner_record, created = await self._ensure_run_with_head_in_transaction(
             transaction,
