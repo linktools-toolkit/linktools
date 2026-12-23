@@ -632,6 +632,47 @@ async def test_native_result_recovery_uses_the_named_child_in_saved_arguments(st
     assert execution._wait_native_child_result.await_args.args[0] is child
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("parent_execution_id", "unrelated-parent"),
+    ("principal_id", "unrelated-principal"),
+    ("binding_digest", "unrelated-binding"),
+])
+async def test_native_result_recovery_rejects_unrelated_child(field: str, value: str) -> None:
+    from linktools.ai.core import ExecutionLineageKind
+
+    principal = Principal("owner", "tenant")
+    key = SimpleNamespace(turn_id="parent")
+    original = SimpleNamespace(tool_call_id="delegate", tool_name="delegate_task")
+    frozen = SimpleNamespace(
+        binding_digest="named-binding", agent_spec=SimpleNamespace(id="child", input_schema=None, planning=False, thinking=None),
+    )
+    binding = SimpleNamespace(subagents=(), subagent_binding_map={"child": frozen})
+    child = SimpleNamespace(
+        lineage_kind=ExecutionLineageKind.SUBAGENT,
+        parent_execution_id=key.turn_id,
+        root_execution_id=key.turn_id,
+        parent_invocation_id=original.tool_call_id,
+        principal_id=principal.principal_id,
+        principal_kind=principal.kind,
+        binding_digest=frozen.binding_digest,
+        mode="run",
+    )
+    setattr(child, field, value)
+    execution = SimpleNamespace(
+        _load_native_child=AsyncMock(return_value=child),
+        _wait_native_child_result=AsyncMock(),
+    )
+    dispatcher = SubagentDispatcher(None, None, execution)
+    with pytest.raises(AIError) as rejected:
+        await dispatcher.recover_native_result(
+            key=key, original=original, args={"id": "child", "task": "inspect"}, principal=principal,
+            binding=binding, mode="run", timeout_seconds=0.0,
+        )
+    assert rejected.value.code is ErrorCode.STORAGE_OWNER_MISMATCH
+    execution._load_native_child.assert_awaited_once()
+    execution._wait_native_child_result.assert_not_awaited()
+
+
 @pytest.mark.parametrize(("status", "recorded"), [
     (ExecutionStatus.SUCCEEDED, {"data": {"refs": ["EV-1"], "counts": None}}),
     (ExecutionStatus.SUCCEEDED, {}),
