@@ -9,7 +9,8 @@ dependencies:
   # 2.13 closes nested HTTP stream iterators safely on early exit (httpx2 #1204).
   - httpx2>=2.13
   - pydantic-ai-slim[mcp]>=2.75.0
-  - pydantic-ai-harness>=0.75.0
+  # Harness 1.x changes native failure and recovery semantics; support the verified 0.x API.
+  - pydantic-ai-harness>=0.83.0,<1.0
 
 dev-dependencies:
   - linktools
