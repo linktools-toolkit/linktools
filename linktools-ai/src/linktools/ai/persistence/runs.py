@@ -2016,7 +2016,7 @@ class RuntimeAgentRunStore(AgentRunStore):
         flight: _AgentRunProjectionFlight,
         *,
         execution_id: str,
-        write: Callable[[StateGroupTransaction, Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+        write: Callable[[StateGroupTransaction, Callable[[StepWriteReceipt | None], Awaitable[None]]], Awaitable[None]] | None = None,
         readback_write: Callable[[], Awaitable[CommitObservation[None]]] | None = None,
         stores: Sequence[StateStore] = (),
     ) -> None:
@@ -2040,7 +2040,7 @@ class RuntimeAgentRunStore(AgentRunStore):
 
     async def _commit_captured_execution_projection(
         self, captured: CapturedExecutionProjection, flight: _AgentRunProjectionFlight, *, execution_id: str,
-        write: Callable[[StateGroupTransaction, Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+        write: Callable[[StateGroupTransaction, Callable[[StepWriteReceipt | None], Awaitable[None]]], Awaitable[None]] | None = None,
         readback_write: Callable[[], Awaitable[CommitObservation[None]]] | None = None,
         stores: Sequence[StateStore] = (),
     ) -> None:
@@ -2185,12 +2185,12 @@ class RuntimeAgentRunStore(AgentRunStore):
 
         async def operation() -> ExecutionRunSealHead:
             async def commit(group: StateGroupTransaction) -> ExecutionRunSealHead:
-                async def publish_projection() -> None:
+                async def publish_projection(native_receipt: StepWriteReceipt | None) -> None:
                     await archive.sync_prepared_projection(
                         captured.run, events=captured.events, checkpoints=prepared.checkpoints,
                         interactions=interactions, observation=observation,
                         producer_generation=captured.producer_generation, execution_id=execution_id,
-                        archive=interaction_archive,
+                        archive=interaction_archive, native_receipt=native_receipt,
                     )
                 nonlocal projection_receipt
                 projection_receipt = None
@@ -2205,7 +2205,7 @@ class RuntimeAgentRunStore(AgentRunStore):
                         core = group.transaction(repository.state_store)
                         key = repository.execution_record_key(execution_id)
                         before = await core.get_record(key)
-                    await publish_projection()
+                    await publish_projection(None)
                     if before is not None:
                         after = await core.get_record(key)
                         if (after is not None and after.storage_revision > before.storage_revision

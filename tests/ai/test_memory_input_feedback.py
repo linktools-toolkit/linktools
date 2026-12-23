@@ -18,7 +18,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from pydantic_ai_harness.memory import InMemoryStore, MemoryFile
+from pydantic_ai_harness.memory import InMemoryMemoryStore, MemoryFile
 
 from linktools.ai.capability import (
     MEMORY_STORE, AgentContext, AgentServices, MemoryCapability, PydanticToolControlCapability, ToolCallRetry,
@@ -29,7 +29,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from ._runtime_test_helpers import is_tool_retry, tool_run_context
 
 
-def _memory_context(store: InMemoryStore, execution_id: str = "run") -> AgentContext[None]:
+def _memory_context(store: InMemoryMemoryStore, execution_id: str = "run") -> AgentContext[None]:
     return AgentContext(
         app=None, principal=Principal("tester", "tenant", "service"), namespace="memory-tests",
         session_id=None, execution_id=execution_id, session_metadata={}, memory_scope="default",
@@ -39,7 +39,7 @@ def _memory_context(store: InMemoryStore, execution_id: str = "run") -> AgentCon
 
 @pytest.mark.asyncio
 async def test_memory_tools_isolate_stores_for_each_run() -> None:
-    first, second = InMemoryStore(), InMemoryStore()
+    first, second = InMemoryMemoryStore(), InMemoryMemoryStore()
     capability = MemoryCapability().for_tools(("write_memory",))
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -67,7 +67,7 @@ async def test_selected_memory_tool_without_store_reports_missing_dependency() -
         return ModelResponse(parts=[ToolCallPart("write_memory", {"content": "note"}, tool_call_id="write")])
 
     agent = Agent(FunctionModel(respond), capabilities=[MemoryCapability().for_tools(("write_memory",))])
-    context = replace(_memory_context(InMemoryStore()), services=AgentServices())
+    context = replace(_memory_context(InMemoryMemoryStore()), services=AgentServices())
 
     with pytest.raises(AIError) as raised:
         await agent.run("Save a note", deps=context)
@@ -83,7 +83,7 @@ async def test_selected_memory_tool_without_store_reports_missing_dependency() -
     (("private\x00content", "NUL"), ("private\ud800content", "UTF-8")),
 )
 async def test_memory_input_rejection_precedes_storage(content: str, hint: str) -> None:
-    store = InMemoryStore()
+    store = InMemoryMemoryStore()
     store.get_operation = AsyncMock(side_effect=AssertionError("storage must not be accessed"))
     store.read = AsyncMock(side_effect=AssertionError("storage must not be accessed"))
     store.write = AsyncMock(side_effect=AssertionError("storage must not be accessed"))
@@ -109,7 +109,7 @@ async def test_memory_input_rejection_precedes_storage(content: str, hint: str) 
 
 @pytest.mark.asyncio
 async def test_model_can_correct_memory_content_after_feedback() -> None:
-    store = InMemoryStore()
+    store = InMemoryMemoryStore()
     capability = MemoryCapability().for_tools(("write_memory",))
     requests = 0
 
@@ -151,7 +151,7 @@ async def test_model_can_correct_memory_content_after_feedback() -> None:
     ),
 )
 async def test_memory_backend_errors_are_not_model_retries(error: Exception) -> None:
-    store = InMemoryStore()
+    store = InMemoryMemoryStore()
     store.write = AsyncMock(side_effect=error)
     capability = MemoryCapability().for_tools(("write_memory",))
     requests = 0
@@ -175,7 +175,7 @@ async def test_memory_backend_errors_are_not_model_retries(error: Exception) -> 
 
 @pytest.mark.asyncio
 async def test_clean_memory_input_does_not_reclassify_corrupt_stored_content() -> None:
-    store = InMemoryStore()
+    store = InMemoryMemoryStore()
     store.read = AsyncMock(
         return_value=MemoryFile("existing\x00corruption", "1", None, False),
     )

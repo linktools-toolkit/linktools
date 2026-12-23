@@ -224,13 +224,27 @@ class NativeEventReferences:
         return None if publication is None else next((pending for pending in publication.pending.values()
                                                       if pending.projection == event), None)
 
-    async def publish(self, transaction: StateTransaction, events: Sequence[StepEvent]) -> StepWriteReceipt | None:
+    async def publish(
+        self, transaction: StateTransaction, events: Sequence[StepEvent], *,
+        native_receipt: StepWriteReceipt | None = None,
+    ) -> StepWriteReceipt | None:
         """Return proof usable in this transaction, not a global confirmation."""
         receipt = None
         for event in events:
             pending = self._for_event(event)
             if pending is not None:
                 publication = self._runs_pending[event.agent_run_id]
+                expected = pending.prepared.events[0]
+                if isinstance(expected, NativeLifecycleEvent) and native_receipt is not None and any(
+                    (source.run_id, source.idempotency_key) == (expected.run_id, expected.idempotency_key)
+                    for source in self._native.events_from_receipt(native_receipt)
+                ):
+                    # The joint native writer already wrote this exact source in
+                    # the current transaction. Adoption verifies its body and
+                    # projection; confirmation still waits for the outer commit.
+                    self._adopt(pending, native_receipt)
+                    receipt = native_receipt
+                    continue
                 confirmed = receipt or publication.confirmed
                 if confirmed is None:
                     pending.receipt = None

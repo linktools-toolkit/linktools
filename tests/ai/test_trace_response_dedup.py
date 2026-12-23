@@ -321,8 +321,8 @@ async def test_compaction_response_retains_independent_evidence(
     history: list[ModelMessage] = []
     for index in range(20):
         history.extend((
-            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (240 if index <= 10 else 360))]),
-            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (240 if index <= 10 else 360))]),
+            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (100 if index <= 10 else 520))]),
+            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (100 if index <= 10 else 520))]),
         ))
     # The complete history exceeds the window; its summarized prefix fits one request.
     async with _storage(backend, tmp_path) as storage:

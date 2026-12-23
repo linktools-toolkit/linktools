@@ -239,7 +239,11 @@ class Metrics:
         return await execute_query(self._store, self._namespace, definition, query)
 
     async def prune(self, *, before: datetime, max_rows: int | None = None) -> int:
-        """Prune before an exclusive cutoff, optionally bounding a single transaction."""
+        """Delete expired metric rows before an exclusive cutoff.
+
+        The caller owns retention and replay eligibility. A deleted row leaves
+        no identity receipt; a positive max_rows bounds the transaction.
+        """
         if not isinstance(before, datetime) or before.tzinfo is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,

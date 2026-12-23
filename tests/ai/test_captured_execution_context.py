@@ -356,7 +356,7 @@ async def test_reprojection_uses_captured_history_without_reopening_source_sessi
 
 @pytest.mark.asyncio
 async def test_custom_memory_without_consistent_read_view_reports_precise_unavailability(tmp_path: Path) -> None:
-    from pydantic_ai_harness.memory import InMemoryStore
+    from pydantic_ai_harness.memory import InMemoryMemoryStore
     from linktools.ai.errors import AIError, ErrorCode
 
     group = RuntimeFeatures("unsupported-context")
@@ -365,7 +365,7 @@ async def test_custom_memory_without_consistent_read_view_reports_precise_unavai
     async with Persistence.open('unsupported-context', storage=PersistenceStorage.from_root(tmp_path, exclusive_writer=True)) as persistence_266, Runtime.open(persistence=persistence_266, features=model_features(_NoToolsModels(), group)) as runtime, TaskEngine.open(persistence=persistence_266, context=runtime.context, authorization=runtime._execution_service._authorization) as runtime_engine:
         principal = Principal("owner", runtime.tenant_id)
         backend = runtime._execution_service.runtime_backend()
-        backend._memory_store_factory = lambda *_args: InMemoryStore()
+        backend._memory_store_factory = lambda *_args: InMemoryMemoryStore()
         source = await runtime.agents.get().start("question", principal=principal)
         assert (await source.wait()).result.status is ExecutionStatus.SUCCEEDED
         with pytest.raises(AIError) as raised:

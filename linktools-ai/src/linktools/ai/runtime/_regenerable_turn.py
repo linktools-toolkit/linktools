@@ -22,7 +22,7 @@ from ..agent import AgentBindingContract, bind_output, restore_output
 from ..capability import AgentCallCapability, AgentContext
 from ..core import AuthorizationAction, ExecutionDeltaType, ExecutionEventType, ImmutableJsonMapping, JsonValue, Principal, ResourceKind, ResourceRef, ToolOperationStatus, canonical_json_bytes
 from ..errors import AIError, ErrorCode
-from ..execution import ExecutionInputContext
+from ..execution import ExecutionInputContext, TOOL_OPERATION_ID_METADATA_KEY, tool_operation_id
 from ..inputs import stored_input_attachment_views
 from ..model.messages import binary_content_usage, encode_model_messages, restore_turn_context
 from ..observe.turn_diagnostics import log_turn_event, turn_log_scope, turn_phase
@@ -1313,7 +1313,41 @@ class _RegenerableTurnRunner:
                             recover_subagent = self._recover_subagent
                             assert recover_subagent is not None
 
-                            start_reserved = len(pending) == 1
+                            # A controlled stop writes the error boundary and its
+                            # retained snapshot together. Only its exact native
+                            # termination evidence permits the existing recovery
+                            # path; an unsealed process-loss frontier never grants
+                            # first-start authority to any pending delegation.
+                            events = await steps.list_events(run_id=key.turn_id)
+                            stopped = events[-1] if events else None
+                            delegate_calls = {(call_id, name) for call_id, name in pending.items() if name in delegate_names}
+                            last_tool_events = {
+                                (event.tool_call_id, event.tool_name): event for event in events[:-1]
+                                if event.kind in {"tool_call_started", "tool_call_completed", "tool_call_failed"}
+                                and event.run_id == checkpoint.run_id
+                                and event.conversation_id == checkpoint.conversation_id
+                            }
+                            controlled_stop = (
+                                checkpoint.state == "interrupted"
+                                and stopped is not None and stopped.kind == "run_failed"
+                                and stopped.run_id == checkpoint.run_id
+                                and stopped.conversation_id == checkpoint.conversation_id
+                                and stopped.step_index == checkpoint.step_index
+                                and stopped.timestamp >= checkpoint.timestamp
+                                and stopped.idempotency_key is not None and checkpoint.idempotency_key is not None
+                                and all(
+                                    (event := last_tool_events.get(call)) is not None
+                                    and event.kind == "tool_call_failed"
+                                    and event.timestamp <= checkpoint.timestamp
+                                    and event.idempotency_key is not None
+                                    and event.metadata.get(TOOL_OPERATION_ID_METADATA_KEY) == tool_operation_id(
+                                        tenant_id=tenant_id, execution_id=key.turn_id,
+                                        agent_run_id=key.turn_id, tool_call_id=call[0],
+                                    )
+                                    for call in delegate_calls
+                                )
+                            )
+                            start_reserved = controlled_stop and len(pending) == 1
 
                             async def recover_delegate(original, args):
                                 return await recover_subagent(key, generation + 1, admitted, binding,
@@ -1323,6 +1357,7 @@ class _RegenerableTurnRunner:
                                 return await tools.resume_canonical_effects(
                                     pending, interrupted_generation=generation, retained_returns=retained_returns,
                                     delegate_names=delegate_names, recover_delegate=recover_delegate,
+                                    controlled_delegate_stop=controlled_stop,
                                 )
                         if recover_native_results is None:
                             checkpoint_completed_calls = None

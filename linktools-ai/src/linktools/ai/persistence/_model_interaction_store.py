@@ -23,6 +23,7 @@ from ._step_archive import (
     _validate_interaction_page,
 )
 from ._sql import SqlStateStorageGroup
+from ._step_store import StepWriteReceipt
 from .state import (
     StateGroupCallback,
     RecordQuery,
@@ -344,6 +345,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
         execution_id: str | None = None,
         execution_guard: tuple[ExecutionRecord, StoredRecord] | None = None,
         inserted_terminal: ExecutionInsertionReceipt | None = None,
+        native_receipt: StepWriteReceipt | None = None,
     ) -> bool:
         guard = await self._execution_history_guard_in_transaction(
             transaction,
@@ -373,6 +375,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             execution_id=execution_id,
             execution_guard=guard,
             prefetch_keys=prefetch_keys,
+            native_receipt=native_receipt,
         )
         inserted = await self._sync_interactions_in_transaction(
             transaction,

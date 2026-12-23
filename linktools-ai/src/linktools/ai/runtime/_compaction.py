@@ -32,7 +32,6 @@ from pydantic_ai.tools import RunContext as PydanticRunContext
 from pydantic_ai_harness.compaction import (
     ClearToolResults,
     SummarizingCompaction,
-    TieredCompaction,
     estimate_context_tokens,
     estimate_token_count,
     is_pinned,
@@ -52,7 +51,6 @@ from ._output_limit import unconsumed_correction_start
 from ..model import model_input_content, project_model_response_attempts
 from ..model.messages import SummaryPromptPart, binary_content_usage, project_transient_binary_content
 
-_HAS_COMPACTION_HOOK = not hasattr(SummarizingCompaction, "compact")
 _KEEP_COMPLETED_PAIRS = 3
 _SUMMARY_TAIL_MESSAGES = 20
 _UNIFIED_READ_POLICY = "workspace_file_read_v1"
@@ -232,9 +230,6 @@ class RuntimeSummarizingCompaction(SummarizingCompaction):
     async def _project_summary(
         self, messages: list[ModelMessage], ctx: PydanticRunContext[Any],
     ) -> list[ModelMessage]:
-        if not _HAS_COMPACTION_HOOK:
-            legacy = replace(self, max_messages=1, preserve_first_user_message=False)
-            return await SummarizingCompaction.compact(legacy, messages, ctx)
         request = _compaction_request(messages, ctx.model, ctx.model_settings, ModelRequestParameters())
         result = await super().compact_history(ctx, request)
         if result is None:
@@ -553,21 +548,14 @@ class CompactionCapability(AbstractCapability[None]):
                     name for name, policy in self._context_dedupe_by_tool.items()
                     if policy == _UNIFIED_READ_POLICY
                 ),
-                **({} if _HAS_COMPACTION_HOOK else {"max_tokens": 1}),
             )
             summarize = RuntimeSummarizingCompaction(
                 model=summary_model, keep_messages=_SUMMARY_TAIL_MESSAGES,
             )
             try:
-                if _HAS_COMPACTION_HOOK:
-                    projected_context = await self._project_compaction(
-                        projected_run_context, projected_context, target_tokens, clear, summarize,
-                    )
-                else:
-                    tiered = TieredCompaction(
-                        tiers=(self._deduplicate, clear, summarize), target_tokens=target_tokens, skip_on=(),
-                    )
-                    projected_context = await tiered.before_model_request(projected_run_context, projected_context)
+                projected_context = await self._project_compaction(
+                    projected_run_context, projected_context, target_tokens, clear, summarize,
+                )
             except Exception as error:
                 # The Harness summary Agent shares parent usage and must see
                 # native fallback errors before terminal diagnostics replace them.

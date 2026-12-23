@@ -119,15 +119,16 @@ class MetricStore(Protocol):
     write is atomic: identical replays are idempotent and any conflicting
     identity fails the whole batch with ``STORAGE_CONFLICT``.
 
-    Pruning removes payloads but retains original identities and payload digests.
-    A same-payload replay of a pruned identity fails with non-retryable
-    ``STORAGE_CONFLICT`` and reason ``metric_observation_pruned``; a different
-    payload always conflicts without that reason. Only a single-item original
-    identity/payload call establishes an individual deletion proof. A batch
-    error never establishes the outcome of its other items.
+    Prune removes complete eligible records, including retained historical
+    pruning receipts, within a namespace strictly before the occurrence-time
+    cutoff. The caller owns retention and replay eligibility. Deleted rows
+    leave no replay receipt. A positive max_rows bounds each mutation.
 
-    Pruned records are excluded from all reads and query limits. Pruning counts
-    only active-to-pruned transitions and does not refresh existing receipts.
+    Existing SQL pruning receipts (written by prior releases) remain excluded
+    from reads. A same-payload replay of such a retained receipt fails with
+    non-retryable STORAGE_CONFLICT and reason metric_observation_pruned; a
+    conflicting payload fails without that reason. Only a single-item original
+    identity/payload call establishes individual historical deletion proof.
 
     ``scan_observations`` returns only the requested namespace/kind and the
     half-open interval ``[start, end)`` in strict ascending
@@ -186,6 +187,7 @@ class MetricStore(Protocol):
         before: datetime,
         max_rows: int | None = None,
     ) -> int: ...
+
 
 
 __all__ = ["MetricStore"]
