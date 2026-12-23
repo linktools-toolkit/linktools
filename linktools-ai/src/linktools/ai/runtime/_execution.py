@@ -1067,6 +1067,11 @@ class DefaultExecutionService(TaskExecutionService):
         """Observe only an exact local native child or an existing durable terminal."""
         terminal = {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
         backend = self._backend
+        if child.status is ExecutionStatus.PENDING_START and reserved is None:
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"recovery_stage": "tool_receipts", "reason": "delegate_parent_checkpoint_incomplete"},
+            )
         if child.status is ExecutionStatus.PENDING_START and reserved is not None:
             if backend is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)

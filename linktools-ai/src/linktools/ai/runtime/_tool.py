@@ -1344,6 +1344,7 @@ class RuntimeToolOperationBridge:
         recover_delegate: Callable[
             [ToolOperationRecord, Mapping[str, JsonValue]], Awaitable[ToolOperationRecord],
         ] | None = None,
+        controlled_delegate_stop: bool = False,
     ):
         """Project retained outcomes and explicitly reported interruptions; never replay a leaf."""
         from pydantic_ai.tools import DeferredToolResults
@@ -1466,6 +1467,13 @@ class RuntimeToolOperationBridge:
                 results.calls[call_id] = PydanticToolControlCapability.build_tool_failed(_INTERRUPTED_TOOL_MESSAGE)
             else:
                 results.calls[call_id] = await self._canonical_effect_result(value)
+        # Preserve proved terminal receipts, but an unsealed process-loss
+        # frontier does not authorize an SDK continuation of a withdrawn call.
+        if not controlled_delegate_stop and not delegate_names.isdisjoint(pending_calls.values()):
+            raise AIError(
+                ErrorCode.STORAGE_RECOVERY_REQUIRED,
+                safe_details={"recovery_stage": "tool_receipts", "reason": "delegate_parent_checkpoint_incomplete"},
+            )
         if checkpoint_completed_calls and not checkpoint_completed_calls.keys() <= receipts.keys():
             return None
         return results if pending_calls or checkpoint_completed_calls else None
