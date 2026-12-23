@@ -126,6 +126,11 @@ class MetricStore(Protocol):
     identity/payload call establishes an individual deletion proof. A batch
     error never establishes the outcome of its other items.
 
+    Purge removes complete records, including pruning receipts, for the
+    requested namespace strictly before an occurrence-time cutoff. The caller
+    owns the retention and replay boundary; purged identities no longer provide
+    a replay proof. Purge must bound each mutation by the requested row limit.
+
     Pruned records are excluded from all reads and query limits. Pruning counts
     only active-to-pruned transitions and does not refresh existing receipts.
 
@@ -185,6 +190,14 @@ class MetricStore(Protocol):
         *,
         before: datetime,
         max_rows: int | None = None,
+    ) -> int: ...
+
+    async def purge_observations(
+        self,
+        namespace: str,
+        *,
+        before: datetime,
+        max_rows: int,
     ) -> int: ...
 
 

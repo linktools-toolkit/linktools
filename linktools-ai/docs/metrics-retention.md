@@ -14,6 +14,18 @@ to be SQL NULL. Prune validates the full active envelope and its projections
 before destroying payloads, within one transaction even when candidates are
 read in bounded pages.
 
+## Permanent metric retention
+
+An explicitly enabled `Metrics.purge` operation removes complete eligible
+metric records, whether still active or already pruned. It is independently
+bounded and scoped to the owning namespace; it never affects metric
+definitions. The caller supplies an exclusive timezone-aware occurrence-time
+cutoff and a positive batch bound. Do not enable it for data under a legal
+hold, an investigation, a still-required query window, or a supported replay
+window. It does not establish a replay or admission boundary by itself and
+does not replace the existing `prune` operation. Row deletion and reclaiming
+physical database files are separate storage concerns.
+
 ## Bounded maintenance
 
 Pass a positive `max_rows` to limit the candidates processed by a single

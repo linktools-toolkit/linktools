@@ -125,5 +125,11 @@ class SQLiteMetricStore:
         async with self._store() as store:
             return await store.prune_observations(namespace, before=before, max_rows=max_rows)
 
+    async def purge_observations(
+        self, namespace: str, *, before: datetime, max_rows: int,
+    ) -> int:
+        async with self._store() as store:
+            return await store.purge_observations(namespace, before=before, max_rows=max_rows)
+
 
 __all__ = ["SQLiteMetricStore"]

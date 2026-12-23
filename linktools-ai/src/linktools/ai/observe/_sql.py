@@ -661,6 +661,35 @@ class SqlMetricStore:
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
 
+    async def purge_observations(
+        self, namespace: str, *, before: datetime, max_rows: int,
+    ) -> int:
+        from sqlalchemy import delete, select
+
+        await self._initialize()
+
+        async def purge_rows(session: AsyncSession) -> int:
+            columns = self._observations.c
+            scope = (columns.namespace == namespace, columns.occurred_at < before)
+            remaining = max_rows
+            count = 0
+            while remaining > 0:
+                candidates = select(columns.id).where(*scope).order_by(
+                    columns.occurred_at, columns.observation_id,
+                ).limit(min(256, remaining))
+                ids = tuple((await self._context.run_statement(
+                    session.execute(candidates)
+                )).scalars())
+                if not ids:
+                    break
+                result = await self._context.run_statement(session.execute(
+                    delete(self._observations).where(*scope, columns.id.in_(ids))
+                ))
+                count += int(result.rowcount or 0)
+                remaining -= len(ids)
+            return count
+
+        return await self._context.run_mutation(purge_rows, domain="metrics.purge")
 
 
 class _SqliteFunctionConnection(Protocol):

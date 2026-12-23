@@ -116,6 +116,83 @@ async def test_retention_preserves_identity_and_atomic_batch_contract(retention_
     assert page.next_cursor is None
 
 
+@pytest.mark.asyncio
+async def test_purge_removes_expired_records_in_bounded_namespace_batches(
+    retention_store: MetricStore, tmp_path: Path,
+) -> None:
+    metrics = Metrics.from_store(retention_store, namespace="purge")
+    other = Metrics.from_store(retention_store, namespace="other")
+    old = tuple(_observation(f"{index:03}") for index in range(260))
+    keep = _observation("keep", occurred_at=_BEFORE)
+    await metrics.record_observations((old[0], keep))
+    assert await metrics.prune(before=_BEFORE) == 1
+    await metrics.record_observations(tuple(reversed(old[4:])))
+    await metrics.record_observations(tuple(reversed(old[1:4])))
+    await other.record_observations((old[0], old[-1]))
+    assert await metrics.purge(before=_BEFORE, max_rows=257) == 257
+    assert await metrics.get_observation("256") is None
+    assert await metrics.get_observation("257") == old[257]
+    resumed = Metrics.from_store(retention_store, namespace="purge")
+    assert await resumed.purge(before=_BEFORE, max_rows=257) == 3
+    assert await resumed.purge(before=_BEFORE, max_rows=257) == 0
+    assert await resumed.get_observation("259") is None
+    assert await resumed.get_observation("keep") == keep
+    assert await other.get_observation("000") == old[0]
+    assert await other.get_observation("259") == old[-1]
+    path = tmp_path / "retention.db"
+    if path.exists():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+        try:
+            table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+            async with engine.connect() as connection:
+                rows = (await connection.execute(select(
+                    table.c.namespace, table.c.observation_id,
+                ).order_by(table.c.namespace, table.c.observation_id))).all()
+            assert rows == [("other", "000"), ("other", "259"), ("purge", "keep")]
+        finally:
+            await engine.dispose()
+
+@pytest.mark.asyncio
+async def test_purge_requires_explicit_positive_batch_limit_and_aware_cutoff() -> None:
+    metrics = Metrics.from_store(InMemoryMetricStore(), namespace="purge")
+    await metrics.record_observations((_observation("a"),))
+    for before, limit in ((_BEFORE, 0), (_BEFORE, True), (_BEFORE.replace(tzinfo=None), 1)):
+        with pytest.raises(AIError) as error:
+            await metrics.purge(before=before, max_rows=limit)
+        assert error.value.code is ErrorCode.REQUEST_FIELD_INVALID
+    assert await metrics.get_observation("a") == _observation("a")
+
+
+@pytest.mark.asyncio
+async def test_purge_rolls_back_all_pages_if_a_later_mutation_fails(tmp_path: Path) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'purge-rollback.db'}")
+    table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+    metrics = Metrics.sql(engine, namespace="purge")
+    old = tuple(_observation(f"{index:03}") for index in range(257))
+    try:
+        await provision_metrics_database(engine)
+        await metrics.record_observations(old[:256])
+        await metrics.record_observations(old[256:])
+        async with engine.begin() as connection:
+            await connection.execute(text(
+                "CREATE TRIGGER simulated_failure BEFORE DELETE ON ai_metric_observations "
+                "WHEN OLD.observation_id = '256' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"
+            ))
+        with pytest.raises(IntegrityError):
+            await metrics.purge(before=_BEFORE, max_rows=257)
+        async with engine.connect() as connection:
+            rows = (await connection.execute(select(table.c.observation_id))).scalars().all()
+        assert len(rows) == 257
+        assert await metrics.get_observation("000") == old[0]
+        async with engine.begin() as connection:
+            await connection.execute(text("DROP TRIGGER simulated_failure"))
+        assert await metrics.purge(before=_BEFORE, max_rows=257) == 257
+    finally:
+        await engine.dispose()
+
+
 async def _assert_namespace_partitions(store: MetricStore) -> None:
     namespaces = ("A", "a", "é", "e\u0301", "测" * 21 + "a", "😀" * 16,
                   "n" * 63 + "a", "n" * 63 + "b")

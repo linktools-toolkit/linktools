@@ -203,5 +203,19 @@ class InMemoryMetricStore:
                 )
             return len(keys)
 
+    async def purge_observations(
+        self, namespace: str, *, before: datetime, max_rows: int,
+    ) -> int:
+        async with self._lock:
+            keys = nsmallest(
+                max_rows,
+                (key for key, record in self._observations.items()
+                 if record.namespace == namespace and record.occurred_at < before),
+                key=lambda key: (self._observations[key].occurred_at, key[1]),
+            )
+            for key in keys:
+                del self._observations[key]
+            return len(keys)
+
 
 __all__ = ["InMemoryMetricStore"]
