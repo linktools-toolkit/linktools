@@ -239,7 +239,11 @@ class Metrics:
         return await execute_query(self._store, self._namespace, definition, query)
 
     async def prune(self, *, before: datetime, max_rows: int | None = None) -> int:
-        """Prune before an exclusive cutoff, optionally bounding a single transaction."""
+        """Delete expired metric rows before an exclusive cutoff.
+
+        The caller owns retention and replay eligibility. A deleted row leaves
+        no identity receipt; a positive max_rows bounds the transaction.
+        """
         if not isinstance(before, datetime) or before.tzinfo is None:
             raise AIError(
                 ErrorCode.REQUEST_FIELD_INVALID,
@@ -254,26 +258,6 @@ class Metrics:
         if max_rows is None:
             return await self._store.prune_observations(self._namespace, before=cutoff)
         return await self._store.prune_observations(self._namespace, before=cutoff, max_rows=max_rows)
-
-    async def purge(self, *, before: datetime, max_rows: int) -> int:
-        """Permanently remove a bounded batch of expired metric records.
-
-        The caller must have retired all allowed replays of the selected
-        observations. Unlike prune, purge retains no replay receipt.
-        """
-        if not isinstance(before, datetime) or before.tzinfo is None:
-            raise AIError(
-                ErrorCode.REQUEST_FIELD_INVALID,
-                safe_details={"field": "before"},
-            )
-        if type(max_rows) is not int or max_rows < 1:
-            raise AIError(
-                ErrorCode.REQUEST_FIELD_INVALID,
-                safe_details={"field": "max_rows"},
-            )
-        return await self._store.purge_observations(
-            self._namespace, before=before.astimezone(timezone.utc), max_rows=max_rows,
-        )
 
     async def _readback_definition(
         self,

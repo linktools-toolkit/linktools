@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime
 from heapq import nsmallest
 
 from ..core import Page
@@ -16,7 +16,7 @@ from ._codec import (
     observation_payload_digest,
 )
 from ._model import MetricDefinition, Observation
-from ._store import _parse_scan_cursor, _scan_cursor, _observation_pruned
+from ._store import _parse_scan_cursor, _scan_cursor
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,8 +26,7 @@ class _ObservationRecord:
     payload_digest: str
     kind: str
     occurred_at: datetime
-    observation: Observation | None
-    pruned_at: datetime | None = None
+    observation: Observation
 
 
 class InMemoryMetricStore:
@@ -105,11 +104,6 @@ class InMemoryMetricStore:
                         )
                     if current.payload_digest != candidate.payload_digest:
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
-            if any(
-                self._observations[identity].pruned_at is not None
-                for identity in pending if identity in self._observations
-            ):
-                raise _observation_pruned()
             for identity, candidate in pending.items():
                 self._observations.setdefault(identity, candidate)
 
@@ -148,8 +142,6 @@ class InMemoryMetricStore:
                 value.observation
                 for value in self._observations.values()
                 if value.namespace == namespace
-                and value.pruned_at is None
-                and value.observation is not None
                 and value.kind == kind
                 and start <= value.occurred_at < end
             ]
@@ -186,32 +178,14 @@ class InMemoryMetricStore:
     ) -> int:
         async with self._lock:
             candidates = (
-                key
-                for key, value in self._observations.items()
-                if value.namespace == namespace and value.pruned_at is None
-                and value.occurred_at < before
+                key for key, record in self._observations.items()
+                if record.namespace == namespace and record.occurred_at < before
             )
             keys = (
                 list(candidates) if max_rows is None else nsmallest(
-                    max_rows, candidates, key=lambda key: (self._observations[key].occurred_at, key[1]),
+                    max_rows, candidates,
+                    key=lambda key: (self._observations[key].occurred_at, key[1]),
                 )
-            )
-            pruned_at = datetime.now(timezone.utc)
-            for key in keys:
-                self._observations[key] = replace(
-                    self._observations[key], observation=None, pruned_at=pruned_at,
-                )
-            return len(keys)
-
-    async def purge_observations(
-        self, namespace: str, *, before: datetime, max_rows: int,
-    ) -> int:
-        async with self._lock:
-            keys = nsmallest(
-                max_rows,
-                (key for key, record in self._observations.items()
-                 if record.namespace == namespace and record.occurred_at < before),
-                key=lambda key: (self._observations[key].occurred_at, key[1]),
             )
             for key in keys:
                 del self._observations[key]

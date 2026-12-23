@@ -602,94 +602,51 @@ class SqlMetricStore:
     async def prune_observations(
         self, namespace: str, *, before: datetime, max_rows: int | None = None,
     ) -> int:
-        from sqlalchemy import and_, or_, select, update
+        from sqlalchemy import and_, delete, or_, select
 
         await self._initialize()
 
-        async def prune_rows(session: "AsyncSession") -> int:
+        async def prune_rows(session: AsyncSession) -> int:
             if not self._context.dialect.single_writer:
                 await self._context.dialect.begin_consistent_read(session)
-            pruned_at = await self._context.dialect.database_now(session)
             columns = self._observations.c
+            scope = (columns.namespace == namespace, columns.occurred_at < before)
             after: tuple[datetime, str] | None = None
             count = 0
             remaining = max_rows
             while remaining is None or remaining > 0:
-                candidates = select(columns.id, columns.active_occurred_at, columns.observation_id).where(
-                    columns.namespace == namespace,
-                    columns.pruned_at.is_(None),
-                    columns.active_occurred_at < before,
-                )
+                candidates = select(columns.id, columns.occurred_at, columns.observation_id).where(*scope)
                 if after is not None:
                     candidates = candidates.where(or_(
-                        columns.active_occurred_at > after[0],
-                        and_(columns.active_occurred_at == after[0],
+                        columns.occurred_at > after[0],
+                        and_(columns.occurred_at == after[0],
                              columns.observation_id > after[1]),
                     ))
-                # A timestamp tie can exceed the page. Sort identities before
-                # fetching JSON, so losing candidates never load their payload.
                 page = candidates.order_by(
-                    columns.active_occurred_at, columns.observation_id,
+                    columns.occurred_at, columns.observation_id,
                 ).limit(256 if remaining is None else min(256, remaining)).subquery()
                 statement = self._select_observations().join(
                     page, columns.id == page.c.id,
-                ).order_by(page.c.active_occurred_at, page.c.observation_id)
+                ).order_by(page.c.occurred_at, page.c.observation_id)
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
                 if not rows:
-                    return count
+                    break
                 for row in rows:
-                    _decode_observation_record(namespace, row)
-                identities = tuple(row["observation_id"] for row in rows)
+                    self._decode_observation_row(namespace, row)
+                ids = tuple(row["id"] for row in rows)
                 result = await self._context.run_statement(session.execute(
-                    update(self._observations).where(
-                        columns.namespace == namespace,
-                        columns.observation_id.in_(identities),
-                        columns.pruned_at.is_(None),
-                    ).values(
-                        pruned_at=pruned_at, payload_json=None,
-                        active_occurred_at=None, updated_at=sql_audit_now(),
-                    )
+                    delete(self._observations).where(*scope, columns.id.in_(ids))
                 ))
                 count += int(result.rowcount or 0)
                 if remaining is not None:
                     remaining -= len(rows)
                 last = rows[-1]
-                after = (last["active_occurred_at"], last["observation_id"])
+                after = (last["occurred_at"], last["observation_id"])
             return count
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
-
-    async def purge_observations(
-        self, namespace: str, *, before: datetime, max_rows: int,
-    ) -> int:
-        from sqlalchemy import delete, select
-
-        await self._initialize()
-
-        async def purge_rows(session: AsyncSession) -> int:
-            columns = self._observations.c
-            scope = (columns.namespace == namespace, columns.occurred_at < before)
-            remaining = max_rows
-            count = 0
-            while remaining > 0:
-                candidates = select(columns.id).where(*scope).order_by(
-                    columns.occurred_at, columns.observation_id,
-                ).limit(min(256, remaining))
-                ids = tuple((await self._context.run_statement(
-                    session.execute(candidates)
-                )).scalars())
-                if not ids:
-                    break
-                result = await self._context.run_statement(session.execute(
-                    delete(self._observations).where(*scope, columns.id.in_(ids))
-                ))
-                count += int(result.rowcount or 0)
-                remaining -= len(ids)
-            return count
-
-        return await self._context.run_mutation(purge_rows, domain="metrics.purge")
 
 
 class _SqliteFunctionConnection(Protocol):

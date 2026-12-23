@@ -124,12 +124,6 @@ class _FailingMetricStore:
         del namespace, before, max_rows
         return 0
 
-    async def purge_observations(
-        self, namespace: str, *, before: datetime, max_rows: int,
-    ) -> int:
-        del namespace, before, max_rows
-        raise RuntimeError("metrics backend unavailable")
-
 
 class _BlockingMetricStore(_FailingMetricStore):
     def __init__(self) -> None:
