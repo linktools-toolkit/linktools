@@ -5,7 +5,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from pydantic_ai_harness.step_persistence import RunRecord
+from pydantic_ai_harness.step_persistence import RunRecord, StepEvent
 
 import pytest
 from sqlalchemy import delete, event, select, update
@@ -450,3 +450,64 @@ async def test_shared_diagnostic_is_produced_once_and_later_native_key_keeps_its
     assert events[1].error == "diagnostic-1" and events[2].error == "diagnostic-2"
     assert events[2].idempotency_key == deterministic_id(2, ctx.run_step, "run_failed", None)
     assert original.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_provisional_joint_terminal_receipt_remains_transaction_local(tmp_path: Path) -> None:
+    async with _shared_candidate_source(tmp_path, large=False) as (state, native, run, _):
+        archive = state.run_store.read_store(PersistenceDomain.TRACE)
+        started = StepEvent(run_id=run.run_id, kind="run_started", step_index=0,
+            timestamp=run.started_at, conversation_id=run.conversation_id, parent_run_id=run.parent_run_id,
+            agent_name=run.agent_name, metadata=dict(run.metadata), idempotency_key="0:0:run_started:")
+        first = NativeEventReferences.project(started, event_index=0)
+        await archive.stage_native_event(run, started, first)
+        prepared = await native.prepare_step(run=run, events=(started,), managed_start=True)
+        initial = await archive.state_store.mutate(lambda tx: native.write_prepared_step(tx, prepared))
+        native.confirm_prepared_step(initial)
+        archive.confirm_native_event_source(initial)
+        projected_run = OfficialStepReader.project_run(run)
+        await archive.sync_projection(projected_run, events=(first,), checkpoints=(), execution_id="execution")
+        archive.confirm_native_event_projection((first,))
+        ended = terminal(run, outcome="failed")
+        projected = NativeEventReferences.project(ended, event_index=1)
+        await archive.stage_native_event(run, ended, projected)
+        prepared = await native.prepare_step(events=(ended,))
+        bad = await native.prepare_step(events=(replace(ended, metadata={"changed": "body"}),))
+        assert native.events_from_receipt(archive.native_event_receipt(run.run_id)) == (started,)
+
+        async def joint(group, prepared=prepared, *, rollback=False):
+            tx = group.transaction(archive.state_store)
+            provisional = await native.write_prepared_step(tx, prepared,
+                confirmed=archive.native_event_receipt(run.run_id))
+            await archive.sync_prepared_projection(projected_run, events=(projected,), checkpoints=(),
+                execution_id="execution", native_receipt=provisional)
+            assert native.events_from_receipt(archive.native_event_receipt(run.run_id)) == (started,)
+            if rollback:
+                raise RuntimeError("synthetic rollback")
+            return provisional
+
+        group = archive.state_store.storage_group
+        with pytest.raises(AIError) as caught:
+            await group.mutate(archive.transaction_stores, lambda tx: joint(tx, bad))
+        assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert await native.list_events(run_id=run.run_id) == [started]
+        assert await archive.list_events(agent_run_id=run.run_id) == [first]
+        with pytest.raises(AIError) as rollback_error:
+            await group.mutate(archive.transaction_stores, lambda tx: joint(tx, rollback=True))
+        assert rollback_error.value.code is ErrorCode.INTERNAL_ERROR
+        assert isinstance(rollback_error.value.__cause__, RuntimeError)
+        assert str(rollback_error.value.__cause__) == "synthetic rollback"
+        assert await native.list_events(run_id=run.run_id) == [started]
+        assert await archive.list_events(agent_run_id=run.run_id) == [first]
+        assert native.events_from_receipt(archive.native_event_receipt(run.run_id)) == (started,)
+        receipt = await group.mutate(archive.transaction_stores, joint)
+        # Committed but confirmation not yet observed: authoritative native and
+        # Trace readback is identical, no optimistic acknowledgement used.
+        assert await native.list_events(run_id=run.run_id) == [started, ended]
+        assert await archive.list_events(agent_run_id=run.run_id) == [first, projected]
+        assert native.events_from_receipt(archive.native_event_receipt(run.run_id)) == (started,)
+        archive.confirm_native_event_projection((projected,))
+        archive.confirm_native_event_source(receipt)
+        assert native.events_from_receipt(archive.native_event_receipt(run.run_id)) == (started, ended)
+        assert await native.list_events(run_id=run.run_id) == [started, ended]
+        assert await archive.list_events(agent_run_id=run.run_id) == [first, projected]
