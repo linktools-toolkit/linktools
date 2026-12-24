@@ -77,7 +77,6 @@ def test_metrics_mysql_ddl_matches_canonical_metadata(table_name: str) -> None:
             "uk_namespace_observation_id": ("namespace", "observation_id"),
             "ix_namespace_kind_active_occurred_at": ("namespace", "kind", "active_occurred_at"),
             "ix_namespace_active_occurred_at": ("namespace", "active_occurred_at"),
-            "ix_occurred_at_id": ("occurred_at", "id"),
         }
     )
     for name, columns in expected.items():

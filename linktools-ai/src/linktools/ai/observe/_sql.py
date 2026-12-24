@@ -156,7 +156,6 @@ def build_metrics_sql_metadata(*, metadata: "MetaData | None" = None) -> "MetaDa
     sql_unique(observations, "namespace", "observation_id")
     sql_query_index(observations, "namespace", "kind", "active_occurred_at")
     sql_query_index(observations, "namespace", "active_occurred_at")
-    sql_query_index(observations, "occurred_at", "id")
     sql_audit_indexes(observations)
     return target
 
@@ -611,33 +610,28 @@ class SqlMetricStore:
             if not self._context.dialect.single_writer:
                 await self._context.dialect.begin_consistent_read(session)
             columns = self._observations.c
-            scope = (columns.occurred_at < before,)
+            scope = (columns.created_at < before,)
             if namespace is not None:
                 scope += (columns.namespace == namespace,)
-            # Global retention uses the narrow occurrence-time index; the
-            # scoped path keeps its existing observation identity tie-breaker.
-            cursor_key = columns.id if namespace is None else columns.observation_id
-            after: tuple[datetime, int | str] | None = None
+            after: tuple[datetime, int] | None = None
             count = 0
             remaining = max_rows
             while remaining is None or remaining > 0:
-                candidates = select(columns.id, columns.occurred_at).where(*scope)
-                if namespace is not None:
-                    candidates = candidates.add_columns(cursor_key)
+                candidates = select(columns.id, columns.created_at).where(*scope)
                 if after is not None:
                     candidates = candidates.where(
-                        columns.occurred_at >= after[0],
+                        columns.created_at >= after[0],
                         or_(
-                            columns.occurred_at > after[0],
-                            and_(columns.occurred_at == after[0], cursor_key > after[1]),
+                            columns.created_at > after[0],
+                            and_(columns.created_at == after[0], columns.id > after[1]),
                         ),
                     )
                 page = candidates.order_by(
-                    columns.occurred_at, cursor_key,
+                    columns.created_at, columns.id,
                 ).limit(256 if remaining is None else min(256, remaining)).subquery()
                 statement = self._select_observations().join(
                     page, columns.id == page.c.id,
-                ).order_by(page.c.occurred_at, page.c[cursor_key.name])
+                ).order_by(page.c.created_at, page.c.id)
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
@@ -653,7 +647,7 @@ class SqlMetricStore:
                 if remaining is not None:
                     remaining -= len(rows)
                 last = rows[-1]
-                after = (last["occurred_at"], last[cursor_key.name])
+                after = (last["created_at"], last["id"])
             return count
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from heapq import nsmallest
 
 from ..core import Page
@@ -26,6 +26,7 @@ class _ObservationRecord:
     payload_digest: str
     kind: str
     occurred_at: datetime
+    created_at: datetime
     observation: Observation
 
 
@@ -79,33 +80,32 @@ class InMemoryMetricStore:
         namespace: str,
         observations: tuple[Observation, ...],
     ) -> None:
-        pending: dict[tuple[str, str], _ObservationRecord] = {}
+        pending: dict[tuple[str, str], tuple[str, Observation]] = {}
         for observation in observations:
             identity = (namespace, observation.observation_id)
             payload = observation_payload_digest(namespace, observation)
-            candidate = _ObservationRecord(
-                namespace, observation.observation_id, payload,
-                observation.kind, observation.occurred_at, observation,
-            )
             existing = pending.get(identity)
-            if existing is not None and existing.payload_digest != payload:
+            if existing is not None and existing[0] != payload:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-            pending[identity] = candidate
+            pending[identity] = (payload, observation)
         async with self._lock:
-            for identity, candidate in pending.items():
+            for identity, (payload, observation) in pending.items():
                 current = self._observations.get(identity)
                 if current is not None:
-                    if (current.namespace, current.observation_id) != (
-                        namespace, candidate.observation_id,
-                    ):
+                    if (current.namespace, current.observation_id) != identity:
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
                             safe_details={"phase": "observation_memory_store", "reason": "observation_write_identity_mismatch"},
                         )
-                    if current.payload_digest != candidate.payload_digest:
+                    if current.payload_digest != payload:
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
-            for identity, candidate in pending.items():
-                self._observations.setdefault(identity, candidate)
+            created_at = datetime.now(timezone.utc)
+            for identity, (payload, observation) in pending.items():
+                if identity not in self._observations:
+                    self._observations[identity] = _ObservationRecord(
+                        namespace, observation.observation_id, payload,
+                        observation.kind, observation.occurred_at, created_at, observation,
+                    )
 
     async def get_observation(
         self,
@@ -179,12 +179,12 @@ class InMemoryMetricStore:
         async with self._lock:
             candidates = (
                 key for key, record in self._observations.items()
-                if (namespace is None or record.namespace == namespace) and record.occurred_at < before
+                if (namespace is None or record.namespace == namespace) and record.created_at < before
             )
             keys = (
                 list(candidates) if max_rows is None else nsmallest(
                     max_rows, candidates,
-                    key=lambda key: (self._observations[key].occurred_at, key[0], key[1]),
+                    key=lambda key: self._observations[key].created_at,
                 )
             )
             for key in keys:

@@ -475,7 +475,6 @@ CREATE TABLE ai_metric_observations (
 	KEY ix_created_at (created_at),
 	KEY ix_namespace_active_occurred_at (namespace, active_occurred_at),
 	KEY ix_namespace_kind_active_occurred_at (namespace, kind, active_occurred_at),
-	KEY ix_occurred_at_id (occurred_at, id),
 	KEY ix_updated_at (updated_at),
 	UNIQUE KEY uk_namespace_observation_id (namespace, observation_id)
 )ENGINE=InnoDB COMMENT='Immutable metric observations and retained pruning receipts.' CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC COLLATE utf8mb4_bin;

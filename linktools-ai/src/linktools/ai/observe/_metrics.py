@@ -242,7 +242,7 @@ class Metrics:
         self, *, before: datetime, max_rows: int | None = None,
         all_namespaces: bool = False,
     ) -> int:
-        """Delete expired metric rows before an exclusive cutoff.
+        """Delete metric rows first persisted before an exclusive UTC cutoff.
 
         By default, only this instance's namespace is pruned. An authorized
         storage maintenance caller may explicitly select all namespaces.
