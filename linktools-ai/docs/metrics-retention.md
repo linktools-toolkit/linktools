@@ -37,6 +37,25 @@ result then covers the whole store at the time of that pass. Use this option
 only when the caller's approved retention policy covers every namespace in
 that store. Ordinary dataset-scoped callers retain their existing behavior.
 
+SQL store-wide pruning selects the earliest eligible occurrence first, using
+the surrogate SQL row ID to break equal-time ties. The in-memory store also
+prioritizes occurrence time; ties have no public ordering guarantee across
+namespaces. The selected rows still undergo complete validation before deletion.
+The SQL candidate query uses the narrow `(occurred_at, id)` range index; the
+join fetches only the bounded page and the continuation uses the same key.
+Rows at or after the cutoff remain untouched.
+
+The new index is included in canonical metadata and fresh schema provisioning.
+Existing SQL stores require an explicit operator-managed index migration before
+enabling the optimized job; runtime startup does not migrate schemas. For MySQL,
+the schema delta is `ADD INDEX ix_occurred_at_id (occurred_at, id)` on
+`ai_metric_observations`. Confirm the index is absent, review index-build disk
+space, lock and replication impact, and test on an isolated restored copy.
+Verify the actual first and subsequent candidate query plans on the target
+server/version and representative data distribution before production rollout.
+The batch limit alone is not a scan bound if the index is missing or the
+optimizer does not choose it.
+
 For deployments with short-lived namespaces, a scoped maintenance job that
 only visits currently configured writers can miss old datasets. Compare its
 approved namespace list with eligible rows from a read-only replica snapshot
