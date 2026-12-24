@@ -120,7 +120,7 @@ class MetricStore(Protocol):
     identity fails the whole batch with ``STORAGE_CONFLICT``.
 
     Prune removes complete eligible records, including retained historical
-    pruning receipts, within a namespace strictly before the occurrence-time
+    pruning receipts, within a namespace strictly before the first-persistence-time
     cutoff. The caller owns retention and replay eligibility. Deleted rows
     leave no replay receipt. A positive max_rows bounds each mutation.
 
@@ -187,7 +187,7 @@ class MetricStore(Protocol):
         before: datetime,
         max_rows: int | None = None,
     ) -> int:
-        """Prune one namespace, or the authorized maintenance store for explicit None."""
+        """Prune by first persistence time in one namespace or the authorized store."""
         ...
 
 
