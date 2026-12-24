@@ -25,12 +25,19 @@ deletion.
 Pass a positive `max_rows` to limit the candidates processed by a single
 transaction, for example `await metrics.prune(before=cutoff, max_rows=256)`.
 Keep the cutoff fixed and repeat until a call returns zero. Removed rows are
-not selected again; run one maintenance caller per namespace if you use a zero
+not selected again; run one maintenance caller per selected scope if you use a zero
 count to detect completion. Late arrivals can become eligible on
 subsequent passes. Omitting the limit keeps the whole-call atomic contract.
 
-A zero result covers **only the namespace of that Metrics instance**, not the
-table. For deployments with short-lived namespaces, a maintenance job that
+By default, a zero result covers **only the namespace of that Metrics instance**.
+An authorized storage maintenance caller can explicitly select
+`all_namespaces=True` to prune the whole metrics store without listing its
+namespaces. The same cutoff and `max_rows` apply to the combined scope; a zero
+result then covers the whole store at the time of that pass. Use this option
+only when the caller's approved retention policy covers every namespace in
+that store. Ordinary dataset-scoped callers retain their existing behavior.
+
+For deployments with short-lived namespaces, a scoped maintenance job that
 only visits currently configured writers can miss old datasets. Compare its
 approved namespace list with eligible rows from a read-only replica snapshot
 or restored copy. Use disjoint, bounded primary-key ranges within the same
