@@ -238,9 +238,14 @@ class Metrics:
         definition = await self._resolve_definition(query.metric, query.revision)
         return await execute_query(self._store, self._namespace, definition, query)
 
-    async def prune(self, *, before: datetime, max_rows: int | None = None) -> int:
+    async def prune(
+        self, *, before: datetime, max_rows: int | None = None,
+        all_namespaces: bool = False,
+    ) -> int:
         """Delete expired metric rows before an exclusive cutoff.
 
+        By default, only this instance's namespace is pruned. An authorized
+        storage maintenance caller may explicitly select all namespaces.
         The caller owns retention and replay eligibility. A deleted row leaves
         no identity receipt; a positive max_rows bounds the transaction.
         """
@@ -254,10 +259,16 @@ class Metrics:
                 ErrorCode.REQUEST_FIELD_INVALID,
                 safe_details={"field": "max_rows"},
             )
+        if type(all_namespaces) is not bool:
+            raise AIError(
+                ErrorCode.REQUEST_FIELD_INVALID,
+                safe_details={"field": "all_namespaces"},
+            )
         cutoff = before.astimezone(timezone.utc)
+        namespace = None if all_namespaces else self._namespace
         if max_rows is None:
-            return await self._store.prune_observations(self._namespace, before=cutoff)
-        return await self._store.prune_observations(self._namespace, before=cutoff, max_rows=max_rows)
+            return await self._store.prune_observations(namespace, before=cutoff)
+        return await self._store.prune_observations(namespace, before=cutoff, max_rows=max_rows)
 
     async def _readback_definition(
         self,

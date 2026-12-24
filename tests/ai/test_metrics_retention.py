@@ -155,6 +155,72 @@ async def test_prune_removes_expired_records_in_bounded_namespace_batches(
         finally:
             await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_store_wide_prune_cleans_retired_namespaces_in_bounded_batches(
+    retention_store: MetricStore, tmp_path: Path,
+) -> None:
+    maintenance = Metrics.from_store(retention_store, namespace="maintenance")
+    retired = [Metrics.from_store(retention_store, namespace=name)
+               for name in ("retired-a", "retired-b")]
+    observations = tuple(_observation(f"{index:03}") for index in range(130))
+    keep = _observation("keep", occurred_at=_BEFORE)
+    for metrics in retired:
+        await metrics.record_observations((*observations, keep))
+    path = tmp_path / "retention.db"
+    if path.exists():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+        try:
+            await _seed_historical_receipt(engine, "retired-a", "000")
+        finally:
+            await engine.dispose()
+    assert await maintenance.prune(before=_BEFORE) == 0
+    assert await maintenance.prune(before=_BEFORE, max_rows=257, all_namespaces=True) == 257
+    assert await maintenance.prune(before=_BEFORE, max_rows=257, all_namespaces=True) == 3
+    assert await maintenance.prune(before=_BEFORE, all_namespaces=True) == 0
+    for metrics in retired:
+        assert await metrics.get_observation("000") is None
+        assert await metrics.get_observation("129") is None
+        assert await metrics.get_observation("keep") == keep
+    if path.exists():
+        engine = create_async_engine(f"sqlite+aiosqlite:///{path}")
+        try:
+            table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+            async with engine.connect() as connection:
+                rows = (await connection.execute(select(
+                    table.c.namespace, table.c.observation_id,
+                ).order_by(table.c.namespace, table.c.observation_id))).all()
+            assert rows == [("retired-a", "keep"), ("retired-b", "keep")]
+        finally:
+            await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_store_wide_prune_preserves_integrity_and_atomicity(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'global-prune.db'}")
+    table = build_metrics_sql_metadata().tables["ai_metric_observations"]
+    first = Metrics.sql(engine, namespace="a")
+    second = Metrics.sql(engine, namespace="b")
+    old = tuple(_observation(f"{index:03}") for index in range(256))
+    try:
+        await provision_metrics_database(engine)
+        await first.record_observations(old)
+        await second.record_observations((_observation("000"),))
+        async with engine.begin() as connection:
+            await connection.execute(update(table).where(table.c.namespace == "b").values(
+                payload_digest="0" * 64,
+            ))
+        with pytest.raises(AIError) as error:
+            await first.prune(before=_BEFORE, all_namespaces=True)
+        assert error.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert await first.get_observation("000") == old[0]
+        async with engine.connect() as connection:
+            rows = (await connection.execute(select(table.c.id))).all()
+        assert len(rows) == 257
+    finally:
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_prune_rejects_invalid_batch_limit_and_naive_cutoff() -> None:
     metrics = Metrics.from_store(InMemoryMetricStore(), namespace="retention")
@@ -163,6 +229,9 @@ async def test_prune_rejects_invalid_batch_limit_and_naive_cutoff() -> None:
         with pytest.raises(AIError) as error:
             await metrics.prune(before=before, max_rows=limit)
         assert error.value.code is ErrorCode.REQUEST_FIELD_INVALID
+    with pytest.raises(AIError) as rejected:
+        await metrics.prune(before=_BEFORE, all_namespaces="true")  # type: ignore[arg-type]
+    assert rejected.value.code is ErrorCode.REQUEST_FIELD_INVALID
     assert await metrics.get_observation("a") == _observation("a")
 
 

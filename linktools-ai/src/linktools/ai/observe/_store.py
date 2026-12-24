@@ -182,11 +182,13 @@ class MetricStore(Protocol):
 
     async def prune_observations(
         self,
-        namespace: str,
+        namespace: str | None,
         *,
         before: datetime,
         max_rows: int | None = None,
-    ) -> int: ...
+    ) -> int:
+        """Prune one namespace, or the authorized maintenance store for explicit None."""
+        ...
 
 
 

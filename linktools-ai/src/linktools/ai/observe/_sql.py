@@ -600,7 +600,7 @@ class SqlMetricStore:
         return Page(tuple(values), next_cursor)
 
     async def prune_observations(
-        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+        self, namespace: str | None, *, before: datetime, max_rows: int | None = None,
     ) -> int:
         from sqlalchemy import and_, delete, or_, select
 
@@ -610,31 +610,37 @@ class SqlMetricStore:
             if not self._context.dialect.single_writer:
                 await self._context.dialect.begin_consistent_read(session)
             columns = self._observations.c
-            scope = (columns.namespace == namespace, columns.occurred_at < before)
-            after: tuple[datetime, str] | None = None
+            scope = (columns.occurred_at < before,)
+            if namespace is not None:
+                scope += (columns.namespace == namespace,)
+            after: tuple[str, datetime, str] | None = None
             count = 0
             remaining = max_rows
             while remaining is None or remaining > 0:
-                candidates = select(columns.id, columns.occurred_at, columns.observation_id).where(*scope)
+                candidates = select(columns.id, columns.namespace, columns.occurred_at,
+                                    columns.observation_id).where(*scope)
                 if after is not None:
                     candidates = candidates.where(or_(
-                        columns.occurred_at > after[0],
-                        and_(columns.occurred_at == after[0],
-                             columns.observation_id > after[1]),
+                        columns.namespace > after[0],
+                        and_(columns.namespace == after[0], or_(
+                            columns.occurred_at > after[1],
+                            and_(columns.occurred_at == after[1],
+                                 columns.observation_id > after[2]),
+                        )),
                     ))
                 page = candidates.order_by(
-                    columns.occurred_at, columns.observation_id,
+                    columns.namespace, columns.occurred_at, columns.observation_id,
                 ).limit(256 if remaining is None else min(256, remaining)).subquery()
                 statement = self._select_observations().join(
                     page, columns.id == page.c.id,
-                ).order_by(page.c.occurred_at, page.c.observation_id)
+                ).order_by(page.c.namespace, page.c.occurred_at, page.c.observation_id)
                 rows = (await self._context.run_statement(
                     session.execute(statement)
                 )).mappings().all()
                 if not rows:
                     break
                 for row in rows:
-                    self._decode_observation_row(namespace, row)
+                    self._decode_observation_row(row["namespace"] if namespace is None else namespace, row)
                 ids = tuple(row["id"] for row in rows)
                 result = await self._context.run_statement(session.execute(
                     delete(self._observations).where(*scope, columns.id.in_(ids))
@@ -643,7 +649,7 @@ class SqlMetricStore:
                 if remaining is not None:
                     remaining -= len(rows)
                 last = rows[-1]
-                after = (last["occurred_at"], last["observation_id"])
+                after = (last["namespace"], last["occurred_at"], last["observation_id"])
             return count
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
