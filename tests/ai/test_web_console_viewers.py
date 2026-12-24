@@ -67,8 +67,11 @@ async def test_original_client_http_view_preserves_bytes_and_decode_provenance(e
         observed = attempt["response"]
         assert base64.b64decode(observed["body"]) == response_body
         assert observed["content_encoding"] == content_encoding and not observed["complete"]
-        if encoding in {"gzip", "gzip-partial", "deflate"}:
+        if encoding in {"gzip", "deflate"}:
             assert observed["decoded_text"] == text.decode() and observed["decode_error"] is None
+        elif encoding in {"gzip-partial", "invalid-gzip"}:
+            assert observed["decoded_text"] is None
+            assert observed["decode_error"] == "response_decode_failed"
         elif encoding is not None:
             assert observed["decoded_text"] is None and observed["decode_error"]
         else:
