@@ -243,7 +243,7 @@ async def test_store_wide_prune_cleans_retired_namespaces_in_bounded_batches(
 
 
 @pytest.mark.asyncio
-async def test_store_wide_prune_preserves_integrity_and_atomicity(tmp_path: Path) -> None:
+async def test_store_wide_prune_does_not_decode_expired_payloads(tmp_path: Path) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'global-prune.db'}")
     table = build_metrics_sql_metadata().tables["ai_metric_observations"]
     first = Metrics.sql(engine, namespace="a")
@@ -258,12 +258,12 @@ async def test_store_wide_prune_preserves_integrity_and_atomicity(tmp_path: Path
                 payload_digest="0" * 64,
             ))
         with pytest.raises(AIError) as error:
-            await first.prune(before=_BEFORE, all_namespaces=True)
+            await second.get_observation("000")
         assert error.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
-        assert await first.get_observation("000") == old[0]
+        assert await first.prune(before=_BEFORE, all_namespaces=True) == 257
         async with engine.connect() as connection:
             rows = (await connection.execute(select(table.c.id))).all()
-        assert len(rows) == 257
+        assert not rows
     finally:
         await engine.dispose()
 
@@ -306,7 +306,7 @@ async def test_store_wide_prune_uses_creation_range_index(tmp_path: Path) -> Non
 
     @event.listens_for(engine.sync_engine, "before_cursor_execute")
     def capture(connection, cursor, statement, parameters, context, executemany):
-        if "JOIN (SELECT" in statement and "ai_metric_observations.created_at" in statement:
+        if statement.lstrip().upper().startswith(("SELECT", "DELETE")) and "ai_metric_observations" in statement:
             candidates.append((statement, parameters))
 
     try:
@@ -319,8 +319,13 @@ async def test_store_wide_prune_uses_creation_range_index(tmp_path: Path) -> Non
                     _observation(f"current-{i}", occurred_at=_BEFORE)
                     for i in range(offset, offset + 150)
                 ))
-        assert await Metrics.sql(engine).prune(before=_BEFORE, max_rows=257, all_namespaces=True) == 257
-        assert len(candidates) == 2
+        maintenance = Metrics.sql(engine)
+        candidates.clear()
+        assert await maintenance.prune(before=_BEFORE, max_rows=257, all_namespaces=True) == 257
+        assert len(candidates) == 1
+        assert candidates[0][0].lstrip().upper().startswith("DELETE")
+        assert "payload_json" not in candidates[0][0]
+        assert "payload_digest" not in candidates[0][0]
         for statement, parameters in list(candidates):
             async with engine.connect() as connection:
                 plan = (await connection.exec_driver_sql(
@@ -332,7 +337,84 @@ async def test_store_wide_prune_uses_creation_range_index(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_prune_rolls_back_all_pages_if_a_later_mutation_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("all_namespaces", (False, True))
+async def test_mysql_prune_uses_one_ordered_delete(monkeypatch, all_namespaces: bool) -> None:
+    from types import SimpleNamespace
+    from sqlalchemy.dialects import mysql
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    store = SqlMetricStore(engine)
+    statements = []
+
+    async def execute(statement):
+        statements.append(statement.compile(dialect=mysql.dialect()))
+        return SimpleNamespace(rowcount=2048)
+
+    async def initialize(**kwargs):
+        pass
+
+    async def run_statement(awaitable):
+        return await awaitable
+
+    async def run_mutation(callback, **kwargs):
+        return await callback(SimpleNamespace(execute=execute))
+
+    monkeypatch.setattr(store, "_context", SimpleNamespace(
+        dialect=SimpleNamespace(name="mysql"),
+        initialize=initialize, run_statement=run_statement, run_mutation=run_mutation,
+    ))
+    try:
+        metrics = Metrics.from_store(store, namespace="retention")
+        assert await metrics.prune(before=_BEFORE, max_rows=2048, all_namespaces=all_namespaces) == 2048
+        assert len(statements) == 1
+        compiled = statements[0]
+        scope = "" if all_namespaces else " AND namespace = %s"
+        assert str(compiled) == (
+            "DELETE FROM ai_metric_observations WHERE created_at < %s"
+            + scope + " ORDER BY created_at, id LIMIT %s"
+        )
+        assert compiled.params == {
+            "before": _BEFORE.replace(tzinfo=None), "max_rows": 2048,
+            **({} if all_namespaces else {"namespace": "retention"}),
+        }
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_server_bounded_prune_deletes_only_eligible_rows(
+    server_metrics: tuple[Metrics, AsyncEngine, AsyncEngine],
+) -> None:
+    from sqlalchemy import event
+
+    metrics, engine, _ = server_metrics
+    second = Metrics.sql(engine, namespace="retention-other")
+    await _record_fixture(metrics, (_observation("old-a"), _observation("old-b")))
+    await _record_fixture(second, (_observation("other"),))
+    await _record_fixture(metrics, (_observation("keep", occurred_at=_BEFORE),))
+    statements = []
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        if "ai_metric_observations" in statement:
+            statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture)
+    try:
+        assert await metrics.prune(before=_BEFORE, max_rows=1) == 1
+        assert await metrics.prune(before=_BEFORE, max_rows=2, all_namespaces=True) == 2
+        assert len(statements) == 2
+        assert all(statement.lstrip().upper().startswith("DELETE") for statement in statements)
+        assert all("payload_json" not in statement for statement in statements)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture)
+    assert await metrics.get_observation("keep") is not None
+    assert await metrics.get_observation("old-a") is None
+    assert await metrics.get_observation("old-b") is None
+    assert await second.get_observation("other") is None
+
+
+@pytest.mark.asyncio
+async def test_bounded_prune_rolls_back_if_a_delete_fails(tmp_path: Path) -> None:
     from sqlalchemy.exc import IntegrityError
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'prune-rollback.db'}")
@@ -533,7 +615,7 @@ async def test_sql_retains_historical_receipt_until_its_retention_cutoff(tmp_pat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ("namespace", "identity", "digest", "time", "projection", "payload", "json"))
-async def test_prune_cannot_turn_corruption_into_a_deletion_proof(tmp_path: Path, damage: str) -> None:
+async def test_prune_does_not_require_valid_expired_payload(tmp_path: Path, damage: str) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'corrupt.db'}")
     table = build_metrics_sql_metadata().tables["ai_metric_observations"]
     metrics = Metrics.sql(engine, namespace="retention")
@@ -556,17 +638,16 @@ async def test_prune_cannot_turn_corruption_into_a_deletion_proof(tmp_path: Path
         if damage == "namespace":
             assert await metrics.prune(before=_BEFORE) == 0
             metrics = Metrics.sql(engine, namespace="other")
-        with pytest.raises(AIError) as caught:
-            await metrics.prune(before=_BEFORE)
-        assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        # Retention only considers stored scope and creation time.
+        assert await metrics.prune(before=_BEFORE) == 1
         async with engine.connect() as connection:
-            assert await connection.scalar(select(table.c.pruned_at)) is None
+            assert (await connection.execute(select(table.c.id))).all() == []
     finally:
         await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_paged_prune_is_one_atomic_mutation(tmp_path: Path) -> None:
+async def test_unbounded_prune_is_one_atomic_mutation(tmp_path: Path) -> None:
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'paged.db'}")
     table = build_metrics_sql_metadata().tables["ai_metric_observations"]
     metrics = Metrics.sql(engine, namespace="retention")
@@ -576,19 +657,20 @@ async def test_paged_prune_is_one_atomic_mutation(tmp_path: Path) -> None:
         await provision_metrics_database(engine)
         await _record_fixture(metrics, observations[:256])
         await _record_fixture(metrics, observations[256:])
+        from sqlalchemy.exc import IntegrityError
+
         async with engine.begin() as connection:
-            await connection.execute(update(table).where(table.c.observation_id == "259").values(payload_digest="0" * 64))
-        with pytest.raises(AIError):
+            await connection.execute(text(
+                "CREATE TRIGGER simulated_failure BEFORE DELETE ON ai_metric_observations "
+                "WHEN OLD.observation_id = '259' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"
+            ))
+        with pytest.raises(IntegrityError):
             await metrics.prune(before=_BEFORE)
         assert await metrics.get_observation("0") == observations[0]
         async with engine.connect() as connection:
-            assert (await connection.execute(select(table.c.pruned_at).distinct())).scalars().all() == [None]
-        from linktools.ai.observe._codec import observation_payload_digest
-
+            assert len((await connection.execute(select(table.c.id))).all()) == 260
         async with engine.begin() as connection:
-            await connection.execute(update(table).where(table.c.observation_id == "259").values(
-                payload_digest=observation_payload_digest("retention", observations[-1]),
-            ))
+            await connection.execute(text("DROP TRIGGER simulated_failure"))
         assert await metrics.prune(before=_BEFORE) == 260
         assert await metrics.prune(before=_BEFORE) == 0
         assert await metrics.get_observation("259") is None

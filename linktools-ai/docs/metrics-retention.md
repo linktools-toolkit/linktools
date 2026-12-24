@@ -18,10 +18,10 @@ receipts remain valid until they expire and are removed by prune.
 Reads, pagination, scan limits and SQL aggregations omit historical receipts.
 The nullable `active_occurred_at` column remains a derived query index
 projection. Active records require a valid payload and a matching occurrence
-time; legacy receipts require null payload and active time. SQL prune validates
-selected records within the transaction before removal so corrupted data cannot
-silently be misclassified by retention. File reclamation is separate from row
-deletion.
+time; legacy receipts require null payload and active time. SQL prune deletes eligible rows directly by their stored creation time and scope,
+without loading or validating payloads. A deletion count is not a content-integrity
+result or an identity-specific replay receipt. Reads and replay retain their
+existing integrity checks. File reclamation is separate from row deletion.
 
 ## Bounded maintenance
 
@@ -44,14 +44,16 @@ SQL pruning uses the existing `created_at` audit column and its index, with
 the surrogate row ID as the stable SQL tie-breaker. The in-memory store
 records the first successful insertion time and preserves it on matching
 replays. Equal creation-time ties have no public ordering guarantee across
-backends. All selected rows still undergo complete validation before deletion.
+backends. Pruning does not decode observations or construct deletion receipts.
 The occurrence time remains the basis of metric queries, not retention.
 
 MySQL InnoDB secondary indexes include the primary key, so the current
 `ix_created_at` supports the time-first candidate order and bounded range
 selection without an additional schema index. Verify actual first and
 subsequent candidate query plans on the target server and representative data
-distribution. The outer join fetches and sorts only the bounded page.
+distribution. MySQL uses a single-table ordered DELETE with LIMIT; SQLite and PostgreSQL
+use a bounded ID subquery in a single DELETE. Neither returns payloads to
+the application.
 Namespace-scoped calls retain their scope filter.
 
 Existing SQL stores do not require an index migration. Verify that
