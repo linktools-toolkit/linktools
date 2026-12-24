@@ -174,17 +174,17 @@ class InMemoryMetricStore:
         return Page(items, next_cursor)
 
     async def prune_observations(
-        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+        self, namespace: str | None, *, before: datetime, max_rows: int | None = None,
     ) -> int:
         async with self._lock:
             candidates = (
                 key for key, record in self._observations.items()
-                if record.namespace == namespace and record.occurred_at < before
+                if (namespace is None or record.namespace == namespace) and record.occurred_at < before
             )
             keys = (
                 list(candidates) if max_rows is None else nsmallest(
                     max_rows, candidates,
-                    key=lambda key: (self._observations[key].occurred_at, key[1]),
+                    key=lambda key: (key[0], self._observations[key].occurred_at, key[1]),
                 )
             )
             for key in keys:
