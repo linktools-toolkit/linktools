@@ -602,53 +602,39 @@ class SqlMetricStore:
     async def prune_observations(
         self, namespace: str | None, *, before: datetime, max_rows: int | None = None,
     ) -> int:
-        from sqlalchemy import and_, delete, or_, select
+        from sqlalchemy import Delete, TextClause, bindparam, delete, select, text
 
         await self._initialize()
 
-        async def prune_rows(session: AsyncSession) -> int:
-            if not self._context.dialect.single_writer:
-                await self._context.dialect.begin_consistent_read(session)
-            columns = self._observations.c
-            scope = (columns.created_at < before,)
+        columns = self._observations.c
+        scope = (columns.created_at < before,)
+        if namespace is not None:
+            scope += (columns.namespace == namespace,)
+        statement: Delete | TextClause
+        if max_rows is None:
+            statement = delete(self._observations).where(*scope)
+        elif self._context.dialect.name == "mysql":
+            # Single-table DELETE can walk the creation-time index directly,
+            # avoiding MySQL's self-referencing LIMIT subquery restrictions.
+            bindings = [
+                bindparam("before", before.astimezone(timezone.utc).replace(tzinfo=None), type_=columns.created_at.type),
+                bindparam("max_rows", max_rows),
+            ]
+            sql = "DELETE FROM ai_metric_observations WHERE created_at < :before"
             if namespace is not None:
-                scope += (columns.namespace == namespace,)
-            after: tuple[datetime, int] | None = None
-            count = 0
-            remaining = max_rows
-            while remaining is None or remaining > 0:
-                candidates = select(columns.id, columns.created_at).where(*scope)
-                if after is not None:
-                    candidates = candidates.where(
-                        columns.created_at >= after[0],
-                        or_(
-                            columns.created_at > after[0],
-                            and_(columns.created_at == after[0], columns.id > after[1]),
-                        ),
-                    )
-                page = candidates.order_by(
-                    columns.created_at, columns.id,
-                ).limit(256 if remaining is None else min(256, remaining)).subquery()
-                statement = self._select_observations().join(
-                    page, columns.id == page.c.id,
-                ).order_by(page.c.created_at, page.c.id)
-                rows = (await self._context.run_statement(
-                    session.execute(statement)
-                )).mappings().all()
-                if not rows:
-                    break
-                for row in rows:
-                    self._decode_observation_row(row["namespace"] if namespace is None else namespace, row)
-                ids = tuple(row["id"] for row in rows)
-                result = await self._context.run_statement(session.execute(
-                    delete(self._observations).where(*scope, columns.id.in_(ids))
-                ))
-                count += int(result.rowcount or 0)
-                if remaining is not None:
-                    remaining -= len(rows)
-                last = rows[-1]
-                after = (last["created_at"], last["id"])
-            return count
+                sql += " AND namespace = :namespace"
+                bindings.append(bindparam("namespace", namespace, type_=columns.namespace.type))
+            statement = text(sql + " ORDER BY created_at, id LIMIT :max_rows").bindparams(*bindings)
+        else:
+            candidates = (
+                select(columns.id).where(*scope)
+                .order_by(columns.created_at, columns.id).limit(max_rows)
+            )
+            statement = delete(self._observations).where(*scope, columns.id.in_(candidates))
+
+        async def prune_rows(session: AsyncSession) -> int:
+            result = await self._context.run_statement(session.execute(statement))
+            return int(result.rowcount or 0)
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
 
