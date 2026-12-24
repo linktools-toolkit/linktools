@@ -236,6 +236,55 @@ async def test_prune_rejects_invalid_batch_limit_and_naive_cutoff() -> None:
 
 
 @pytest.mark.asyncio
+async def test_store_wide_prune_prioritizes_earliest_occurrence(
+    retention_store: MetricStore,
+) -> None:
+    first = Metrics.from_store(retention_store, namespace="a")
+    second = Metrics.from_store(retention_store, namespace="z")
+    newer = _observation("same", occurred_at=_START)
+    older = _observation("same", occurred_at=_START - timedelta(days=1))
+    await first.record_observations((newer,))
+    await second.record_observations((older,))
+    assert await first.prune(before=_BEFORE, max_rows=1, all_namespaces=True) == 1
+    assert await second.get_observation("same") is None
+    assert await first.get_observation("same") == newer
+
+
+@pytest.mark.asyncio
+async def test_store_wide_prune_uses_occurrence_range_index(tmp_path: Path) -> None:
+    from sqlalchemy import event
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'prune-index.db'}")
+    candidates = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        if "JOIN (SELECT" in statement and "ai_metric_observations.occurred_at" in statement:
+            candidates.append((statement, parameters))
+
+    try:
+        await provision_metrics_database(engine)
+        for namespace in ("a", "z"):
+            metrics = Metrics.sql(engine, namespace=namespace)
+            await metrics.record_observations(tuple(_observation(str(i)) for i in range(150)))
+            for offset in (0, 150):
+                await metrics.record_observations(tuple(
+                    _observation(f"current-{i}", occurred_at=_BEFORE)
+                    for i in range(offset, offset + 150)
+                ))
+        assert await Metrics.sql(engine).prune(before=_BEFORE, max_rows=257, all_namespaces=True) == 257
+        assert len(candidates) == 2
+        for statement, parameters in list(candidates):
+            async with engine.connect() as connection:
+                plan = (await connection.exec_driver_sql(
+                    "EXPLAIN QUERY PLAN " + statement, parameters
+                )).all()
+            assert any("SEARCH" in row[3] and "occurred_at_id" in row[3] for row in plan), plan
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_prune_rolls_back_all_pages_if_a_later_mutation_fails(tmp_path: Path) -> None:
     from sqlalchemy.exc import IntegrityError
 

@@ -184,7 +184,7 @@ class InMemoryMetricStore:
             keys = (
                 list(candidates) if max_rows is None else nsmallest(
                     max_rows, candidates,
-                    key=lambda key: (key[0], self._observations[key].occurred_at, key[1]),
+                    key=lambda key: (self._observations[key].occurred_at, key[0], key[1]),
                 )
             )
             for key in keys:
