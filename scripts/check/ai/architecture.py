@@ -580,17 +580,18 @@ def _target_names(target: ast.AST) -> set[str]:
 def _runtime_imports(tree: ast.Module) -> tuple[ast.Import | ast.ImportFrom, ...]:
     result: list[ast.Import | ast.ImportFrom] = []
 
-    def visit(node: ast.AST, type_checking: bool = False) -> None:
-        if isinstance(node, ast.If) and _is_type_checking_test(node.test):
-            for child in node.body:
-                visit(child, True)
-            for child in node.orelse:
-                visit(child, type_checking)
-            return
-        if not type_checking and isinstance(node, (ast.Import, ast.ImportFrom)):
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
             result.append(node)
+            return
+        if isinstance(node, ast.If) and _is_type_checking_test(node.test):
+            for child in node.orelse:
+                visit(child)
+            return
+        if isinstance(node, ast.expr):
+            return
         for child in ast.iter_child_nodes(node):
-            visit(child, type_checking)
+            visit(child)
 
     visit(tree)
     return tuple(result)
