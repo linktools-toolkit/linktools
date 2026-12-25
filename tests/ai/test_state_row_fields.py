@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence._sql import (
+from linktools.ai.persistence._state_row_fields import (
     _datetime_or_none, _row_bool, _row_mapping, _row_nonnegative_int,
     _row_optional_string, _row_string, _row_subject_id,
 )
