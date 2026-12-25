@@ -33,9 +33,9 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..storage import StoredPayload, TurnCoordination, TurnScopeIdentity, sql_observation_phase
 from ..steps import native_store_key
-from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ToolReturnPart, UserPromptPart
 from ..model.messages import encode_model_messages
-from ._execution_content import restore_native_text_payload
+from ._execution_content import select_native_text_reference
 from ._native_tool_error import NativeToolErrorReference
 from ._message_root import NativeMessageRoot, NativeTextReference, NativeUserInputReference
 from .contracts import ArchivedContextBlock
@@ -4874,41 +4874,7 @@ class StateCommands:
                 or opened is None or root.group_id != opened[0]
                 or root.store_key != native_store_key(self._namespace, self._tenant_id)):
             return None
-        response_index = next((index for index in range(len(messages) - 1, -1, -1)
-                               if isinstance(messages[index], ModelResponse)), None)
-        if response_index is None:
-            return None
-        message = messages[response_index]
-        trailing = messages[response_index + 1:]
-        root = root.slice(response_index, response_index + 1)
-        raw = encode_model_messages((message,))
-        expected = canonical_json_bytes(output.to_json())
-        matches = []
-        for index, part in enumerate(message.parts):
-            if isinstance(part, TextPart):
-                if trailing:
-                    continue
-                projections = tuple(NativeTextReference(root, projection, index)
-                                    for projection in ("text", "assistant-text-output"))
-            elif isinstance(part, ToolCallPart):
-                # Output-tool completion may append its acknowledgement. Never
-                # walk back across a retry, a new response or unrelated effects.
-                if any(not isinstance(item, ModelRequest) or not item.parts
-                       or any(not isinstance(reply, ToolReturnPart)
-                              or reply.tool_call_id != part.tool_call_id or reply.tool_name != part.tool_name
-                              for reply in item.parts) for item in trailing):
-                    continue
-                projections = (NativeTextReference(root, "tool-call-output", index, part.tool_name, part.tool_call_id),)
-            else:
-                continue
-            for reference in projections:
-                try:
-                    value = restore_native_text_payload(reference, raw)
-                except AIError:
-                    continue
-                if canonical_json_bytes(value.to_json()) == expected:
-                    matches.append(reference)
-        return matches[0] if len(matches) == 1 else None
+        return select_native_text_reference(output, root, messages)
 
     async def _commit_canonical_graph_terminal(
         self, commit: ExecutionTerminalCommit, *, expected_execution: ExecutionRecord,
