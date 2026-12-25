@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo
 
 from linktools.ai.agent import AssistantTextOutput
@@ -14,7 +14,7 @@ from linktools.ai.core import ExecutionStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.model.messages import encode_model_messages
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._execution_content import restore_native_text_payload
+from linktools.ai.persistence._execution_content import restore_native_text_payload, select_native_text_reference
 from linktools.ai.persistence._message_root import NativeMessageRoot, NativeMessageSlice, NativeTextReference
 from linktools.ai.persistence.codec import decode_envelope, execution_payload_slots, native_text_reference
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -101,3 +101,68 @@ async def test_terminal_output_projection_preserves_json_value_types(tmp_path: P
     async with Persistence.open("native-result", tenant_id="tenant", storage=config, read_only=True) as cold:
         assert (await cold.execution.executions.get_result_record(
             "execution", tenant_id="tenant", fresh=True)).result.output == accepted
+
+
+@pytest.mark.parametrize("case", ("text", "assistant", "tool", "duplicate", "foreign-ack",
+                                  "text-followed", "coerced", "no-response", "latest", "prior-match"))
+def test_final_response_reference_selection(case: str) -> None:
+    call = ToolCallPart("final_result", {"count": 3}, tool_call_id="output-call")
+    messages: list[ModelMessage]
+    expected: str | None
+    response_index = 0
+    if case == "text":
+        messages = [ModelResponse(parts=[TextPart("plain")])]
+        output = StoredPayload.inline_json("plain")
+        expected = "text"
+    elif case == "assistant":
+        messages = [ModelResponse(parts=[TextPart("plain")])]
+        output = StoredPayload.inline_json({"text": "plain"})
+        expected = "assistant-text-output"
+    elif case == "tool":
+        messages = [ModelResponse(parts=[call]), ModelRequest(parts=[
+            ToolReturnPart("final_result", "accepted", "output-call"),
+        ])]
+        output = StoredPayload.inline_json({"count": 3})
+        expected = "tool-call-output"
+    elif case == "duplicate":
+        messages = [ModelResponse(parts=[TextPart("plain"), TextPart("plain")])]
+        output = StoredPayload.inline_json("plain")
+        expected = None
+    elif case == "foreign-ack":
+        messages = [ModelResponse(parts=[call]), ModelRequest(parts=[
+            ToolReturnPart("final_result", "accepted", "other-call"),
+        ])]
+        output = StoredPayload.inline_json({"count": 3})
+        expected = None
+    elif case == "text-followed":
+        messages = [ModelResponse(parts=[TextPart("plain")]), ModelRequest(parts=[UserPromptPart("continue")])]
+        output = StoredPayload.inline_json("plain")
+        expected = None
+    elif case == "coerced":
+        messages = [ModelResponse(parts=[call])]
+        output = StoredPayload.inline_json({"count": "3"})
+        expected = None
+    elif case in ("latest", "prior-match"):
+        messages = [
+            ModelResponse(parts=[TextPart("earlier")]),
+            ModelRequest(parts=[UserPromptPart("continue")]),
+            ModelResponse(parts=[TextPart("latest")]),
+        ]
+        output = StoredPayload.inline_json("latest" if case == "latest" else "earlier")
+        expected = "text" if case == "latest" else None
+        response_index = 2
+    else:
+        assert case == "no-response"
+        messages = [ModelRequest(parts=[UserPromptPart("question")])]
+        output = StoredPayload.inline_json("plain")
+        expected = None
+
+    root = NativeMessageRoot("a" * 32, native_store_key("native-output", "tenant"),
+                             (NativeMessageSlice("b" * 64, len(messages), 0, len(messages)),))
+    reference = select_native_text_reference(output, root, messages)
+    if expected is None:
+        assert reference is None
+    else:
+        assert reference is not None and reference.projection == expected
+        assert reference.root == root.slice(response_index, response_index + 1) and reference.part_index == 0
+        assert restore_native_text_payload(reference, encode_model_messages((messages[response_index],))) == output
