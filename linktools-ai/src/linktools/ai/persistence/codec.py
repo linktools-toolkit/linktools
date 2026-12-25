@@ -3052,16 +3052,20 @@ def tool_payload_slots(value: object) -> Iterator[tuple[str, Mapping]]:
             yield name, payload
 
 
-def native_tool_result_reference(payload: Mapping) -> NativeToolResultReference | None:
-    """Recognize only the declared immutable tool receipt projection wrapper."""
+def _native_tool_payload_reference(
+    payload: Mapping,
+    *,
+    kind: str,
+    decode: Callable[[Mapping[str, JsonValue]], DomainT],
+) -> DomainT | None:
     fields = payload.get("fields")
     if not isinstance(fields, Mapping):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_result_fields_not_object"},
+            safe_details={"phase": "persistence_codec", "reason": f"{kind}_fields_not_object"},
         )
     content = fields.get("content")
-    if not isinstance(content, Mapping) or "$native_tool_result" not in content:
+    if not isinstance(content, Mapping) or f"${kind}" not in content:
         return None
     _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
     if set(fields) != {"content"}:
@@ -3069,74 +3073,37 @@ def native_tool_result_reference(payload: Mapping) -> NativeToolResultReference 
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={
                 "phase": "persistence_codec",
-                "reason": "native_tool_result_reference_has_inline_payload_fields",
+                "reason": f"{kind}_reference_has_inline_payload_fields",
             },
         )
     try:
-        return NativeToolResultReference.from_json(content)
+        return decode(content)
     except (TypeError, ValueError, KeyError) as error:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_result_reference_fields_invalid"},
+            safe_details={"phase": "persistence_codec", "reason": f"{kind}_reference_fields_invalid"},
         ) from error
+
+
+def native_tool_result_reference(payload: Mapping) -> NativeToolResultReference | None:
+    """Recognize only the declared immutable tool receipt projection wrapper."""
+    return _native_tool_payload_reference(
+        payload, kind="native_tool_result", decode=NativeToolResultReference.from_json,
+    )
 
 
 def native_tool_arguments_reference(payload: Mapping) -> NativeToolArgumentsReference | None:
     """Recognize only the declared immutable tool argument projection wrapper."""
-    fields = payload.get("fields")
-    if not isinstance(fields, Mapping):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_arguments_fields_not_object"},
-        )
-    content = fields.get("content")
-    if not isinstance(content, Mapping) or "$native_tool_arguments" not in content:
-        return None
-    _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
-    if set(fields) != {"content"}:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={
-                "phase": "persistence_codec",
-                "reason": "native_tool_arguments_reference_has_inline_payload_fields",
-            },
-        )
-    try:
-        return NativeToolArgumentsReference.from_json(content)
-    except (TypeError, ValueError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_arguments_reference_fields_invalid"},
-        ) from error
+    return _native_tool_payload_reference(
+        payload, kind="native_tool_arguments", decode=NativeToolArgumentsReference.from_json,
+    )
 
 
 def native_tool_error_reference(payload: Mapping) -> NativeToolErrorReference | None:
     """Recognize the fixed event source only in a declared tool failure slot."""
-    fields = payload.get("fields")
-    if not isinstance(fields, Mapping):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_error_fields_not_object"},
-        )
-    content = fields.get("content")
-    if not isinstance(content, Mapping) or "$native_tool_error" not in content:
-        return None
-    _validate_dataclass_wrapper(payload, StoredPayload, _CURRENT_CODEC, persisted=True)
-    if set(fields) != {"content"}:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={
-                "phase": "persistence_codec",
-                "reason": "native_tool_error_reference_has_inline_payload_fields",
-            },
-        )
-    try:
-        return NativeToolErrorReference.from_json(content)
-    except (TypeError, ValueError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "persistence_codec", "reason": "native_tool_error_reference_fields_invalid"},
-        ) from error
+    return _native_tool_payload_reference(
+        payload, kind="native_tool_error", decode=NativeToolErrorReference.from_json,
+    )
 
 
 def tool_payload_reference(payload: Mapping) -> tuple[str, str, str] | None:
