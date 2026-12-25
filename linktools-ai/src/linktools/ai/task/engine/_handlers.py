@@ -7,7 +7,7 @@ from typing import TypeVar, cast
 
 from pydantic import BaseModel
 
-from ...agent import bind_output, restore_output
+from ...agent import OutputBinding, bind_output, restore_output
 from ...core import JsonValue, normalize_json_value
 from ...errors import AIError, ErrorCode
 from ...task import Task, TaskNode, TaskNodeContext, TaskRef
@@ -170,7 +170,7 @@ def handler_has_reconcile(handler: object) -> bool:
 
 def restore_output_contract(
     contract: Mapping[str, JsonValue],
-):
+) -> OutputBinding:
     try:
         return restore_output(contract["mode"], contract["schema"])
     except (KeyError, TypeError, ValueError) as error:
