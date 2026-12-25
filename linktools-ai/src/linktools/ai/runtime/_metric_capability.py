@@ -944,7 +944,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 # Freeze the resolved SDK identity before publishing the completed request.
                 response.run_id = response.run_id or ctx.run_id
                 response.conversation_id = response.conversation_id or ctx.conversation_id
-                if model_request_seq in self._prepared_models and hasattr(response, "model_id"):
+                if model_request_seq in self._prepared_models:
                     response.model_id = (response.model_id or self._serving_model_ids.get(model_request_seq)
                                          or request_context.model_id or selected_model.model_id)
                 interrupted = await self._complete_request(
@@ -976,7 +976,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
         response: ModelResponse,
     ) -> ModelResponse:
         fact = self._journal.latest_for_step(ctx.run_step)
-        if fact is not None and hasattr(response, "model_id"):
+        if fact is not None:
             # Wrappers may copy the context and later hooks may replace the response.
             # Keep the successful selection until this request is durably published.
             self._serving_model_ids[fact.model_request_seq] = request_context.model_id or request_context.model.model_id
@@ -1018,7 +1018,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                 parameters=parameters,
                 streaming=streaming,
                 model=model,
-                model_id=str(getattr(model, "model_id", "")) or None,
+                model_id=str(model.model_id) or None,
                 source_messages=source_messages,
             )
             preparing = False
@@ -1033,7 +1033,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
                     parameters=parameters,
                     streaming=streaming,
                     model=model,
-                    model_id=str(getattr(model, "model_id", "")) or None,
+                    model_id=str(model.model_id) or None,
                     source_messages=source_messages,
                     prepared=True,
                 )
