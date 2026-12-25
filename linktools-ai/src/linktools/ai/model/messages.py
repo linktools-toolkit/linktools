@@ -1129,7 +1129,7 @@ def tool_error_message(part: ToolReturnPart) -> str | None:
     """Project model-visible tool feedback, without echoing structured validation inputs."""
     if part.outcome in {"failed", "denied", "retried"} and isinstance(part.content, str) and part.content:
         return part.content
-    retry = getattr(part, "retry", None)
+    retry = part.retry
     if part.outcome == "retried" and retry is not None and retry.cause == "validation_error" and isinstance(part.content, list):
         lines = []
         for error in part.content[:5]:
