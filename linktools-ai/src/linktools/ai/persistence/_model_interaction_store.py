@@ -194,7 +194,8 @@ class ModelInteractionStateStepArchive(StateStepArchive):
     ) -> list[object]:
         """Capture the run watermark and its bounded page in one snapshot query."""
         from sqlalchemy import and_, literal, select
-        from ._sql import SqlStateStore, SqlStateStorageGroup, _key_matches, _record_from_row, _row_nonnegative_int
+        from ._sql import SqlStateStore, SqlStateStorageGroup, _key_matches, _record_from_row
+        from ._state_row_fields import _row_nonnegative_int
         from ._run_counters import run_counter_address
 
         assert isinstance(self._store, SqlStateStore)
