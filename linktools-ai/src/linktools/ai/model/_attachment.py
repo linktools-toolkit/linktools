@@ -168,7 +168,7 @@ def input_attachment_views(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "attachment_descriptor", "reason": "workspace_attachment_descriptor_missing"},
                     ) from error
-                descriptor = _workspace_descriptor(raw)
+                descriptor = _workspace_descriptor(raw, reason="workspace_attachment_metadata_invalid")
                 result.append(
                     _accepted_occurrence(
                         descriptor,
@@ -193,29 +193,7 @@ def input_attachment_views(
     for raw in files:
         if raw.get("_prompt_occurrence") is True:
             continue
-        media_type = raw.get("media_type")
-        size = raw.get("size")
-        digest = raw.get("digest")
-        if (
-            not isinstance(media_type, str)
-            or not media_type
-            or isinstance(size, bool)
-            or not isinstance(size, int)
-            or size < 0
-            or not _is_digest(digest)
-        ):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "attachment_descriptor", "reason": "attachment_content_metadata_invalid"},
-            )
-        descriptor: dict[str, JsonValue] = {
-            "source": "workspace",
-            "media_type": media_type,
-            "size": size,
-            "digest": cast(str, digest),
-            "content_key": cast(str, digest),
-            "input_identifier": raw.get("input_identifier"),
-        }
+        descriptor = _workspace_descriptor(raw, reason="attachment_content_metadata_invalid")
         result.append(
             _accepted_occurrence(
                 descriptor,
@@ -668,7 +646,7 @@ def _content_descriptor(item: object) -> dict[str, JsonValue] | None:
 
 
 def _workspace_descriptor(
-    raw: Mapping[str, JsonValue],
+    raw: Mapping[str, JsonValue], *, reason: str,
 ) -> dict[str, JsonValue]:
     media_type = raw.get("media_type")
     size = raw.get("size")
@@ -683,7 +661,7 @@ def _workspace_descriptor(
     ):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "attachment_descriptor", "reason": "workspace_attachment_metadata_invalid"},
+            safe_details={"phase": "attachment_descriptor", "reason": reason},
         )
     return {
         "source": "workspace",
