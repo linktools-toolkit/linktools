@@ -39,7 +39,7 @@ from ..agent import (
     AgentCompiler,
 )
 from ..core import (
-    BudgetUsage,
+    BudgetUsage, RunBudget,
     AuthorizationAction,
     AuthorizationPolicy,
     CommitPolicy,
@@ -2869,23 +2869,7 @@ class DefaultExecutionService(TaskExecutionService):
             if self._context_archive is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             input_context = await self._context_archive.load(previous.input_context)
-        retry_request = ExecutionRequest(
-            user_prompt=request.user_prompt,
-            principal=request.principal,
-            idempotency_key=request.idempotency_key,
-            memory_scope=None if input_context is not None else previous.memory_scope,
-            mode=previous.mode,
-            planning=previous.planning,
-            thinking=previous.thinking,
-            correlation=_overlay_execution_correlation(
-                previous.correlation, request.correlation
-            ),
-            files=request.files,
-            input_context=input_context,
-            tool_response_ref=previous.tool_response_ref,
-            tool_effects=previous.tool_effects,
-            session_context=previous.session_context,
-        )
+        retry_request = _derived_execution_request(previous, request, input_context=input_context)
         return await self._start(
             binding_digest,
             retry_request,
@@ -2916,23 +2900,7 @@ class DefaultExecutionService(TaskExecutionService):
             raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
         binding_digest = previous.binding_digest
         await self._binding(binding_digest, previous.binding)
-        fork_request = ExecutionRequest(
-            user_prompt=request.user_prompt,
-            principal=request.principal,
-            idempotency_key=request.idempotency_key,
-            memory_scope=previous.memory_scope,
-            mode=previous.mode,
-            planning=previous.planning,
-            thinking=previous.thinking,
-            correlation=_overlay_execution_correlation(
-                previous.correlation, request.correlation
-            ),
-            files=request.files,
-            budget=request.budget,
-            tool_response_ref=previous.tool_response_ref,
-            tool_effects=previous.tool_effects,
-            session_context=previous.session_context,
-        )
+        fork_request = _derived_execution_request(previous, request, budget=request.budget)
         return await self._start(
             binding_digest,
             fork_request,
@@ -3428,6 +3396,32 @@ def _failed_event_payload(
         "safe_error_details": dict(safe_error_details),
         "error_diagnostics": diagnostics.to_payload(),
     }
+
+
+def _derived_execution_request(
+    previous: ExecutionRecord,
+    request: RetryExecutionRequest | ForkExecutionRequest,
+    *,
+    input_context: ExecutionInputContext | None = None,
+    budget: RunBudget | None = None,
+) -> ExecutionRequest:
+    """Inherit accepted execution settings without deciding retry or fork lineage."""
+    return ExecutionRequest(
+        user_prompt=request.user_prompt,
+        principal=request.principal,
+        idempotency_key=request.idempotency_key,
+        memory_scope=None if input_context is not None else previous.memory_scope,
+        mode=previous.mode,
+        planning=previous.planning,
+        thinking=previous.thinking,
+        correlation=_overlay_execution_correlation(previous.correlation, request.correlation),
+        files=request.files,
+        input_context=input_context,
+        budget=budget,
+        tool_response_ref=previous.tool_response_ref,
+        tool_effects=previous.tool_effects,
+        session_context=previous.session_context,
+    )
 
 
 def _request_digest(
