@@ -77,8 +77,6 @@ def test_frozen_model_interaction_archive_remains_readable() -> None:
 
 
 def test_recorded_response_timing_round_trips() -> None:
-    if "request_timestamp" not in {field.name for field in fields(ModelResponse)}:
-        pytest.skip("installed SDK does not report response timing")
     started = datetime(2026, 1, 1, tzinfo=timezone.utc)
     duration = timedelta(milliseconds=125)
     response = ModelResponse(
