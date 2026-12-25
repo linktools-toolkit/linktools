@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -342,53 +343,16 @@ async def execute_query(
         cursor = next_cursor
 
     result_unit = _result_unit(definition, aggregation)
-    points: list[MetricPoint] = []
 
-    result_groups = (
-        sorted(actual_groups, key=_group_sort_key) if query.group_by else [()]
-    )
-    if query.bucket is not None:
-        expected_points = len(result_groups) * bucket_count
-    else:
-        expected_points = len(result_groups)
-    if expected_points > _MAX_RESULT_POINTS:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+    def resolve_partition(
+        group: tuple[str | None, ...], index: int | None, seconds: float,
+    ) -> tuple[int | float | None, int]:
+        accumulator = (
+            groups.get(group) if index is None else bucket_groups.get((group, index))
+        ) or _Accumulator(aggregation)
+        return accumulator.result(percentile=query.percentile, seconds=seconds), accumulator.count
 
-    if query.bucket is None:
-        for group in result_groups:
-            accumulator = groups.get(group) or _Accumulator(aggregation)
-            points.append(
-                MetricPoint(
-                    dimensions=tuple(zip(query.group_by, group, strict=True)),
-                    bucket_start=None,
-                    bucket_end=None,
-                    value=accumulator.result(
-                        percentile=query.percentile,
-                        seconds=window_delta.total_seconds(),
-                    ),
-                    sample_count=accumulator.count,
-                )
-            )
-    else:
-        for group in result_groups:
-            for index in range(bucket_count):
-                bucket_start = start + query.bucket * index
-                bucket_end = min(end, bucket_start + query.bucket)
-                accumulator = bucket_groups.get((group, index)) or _Accumulator(
-                    aggregation
-                )
-                points.append(
-                    MetricPoint(
-                        dimensions=tuple(zip(query.group_by, group, strict=True)),
-                        bucket_start=bucket_start,
-                        bucket_end=bucket_end,
-                        value=accumulator.result(
-                            percentile=query.percentile,
-                            seconds=(bucket_end - bucket_start).total_seconds(),
-                        ),
-                        sample_count=accumulator.count,
-                    )
-                )
+    points = _result_points(query, actual_groups, start, end, bucket_count, resolve_partition)
 
     return MetricQueryResult(
         metric=definition.name,
@@ -397,7 +361,7 @@ async def execute_query(
         aggregation=aggregation,
         window_start=start,
         window_end=end,
-        points=tuple(points),
+        points=points,
     )
 
 
@@ -470,46 +434,13 @@ def _pushdown_result(
         if query.group_by:
             actual_groups.add(row.group)
 
-    result_groups = (
-        sorted(actual_groups, key=_group_sort_key) if query.group_by else [()]
-    )
-    expected_points = len(result_groups) * bucket_count
-    if expected_points > _MAX_RESULT_POINTS:
-        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+    def resolve_partition(
+        group: tuple[str | None, ...], index: int | None, seconds: float,
+    ) -> tuple[int | float | None, int]:
+        row = by_partition.get((group, index))
+        return _pushdown_value(row, aggregation, seconds=seconds), 0 if row is None else row.sample_count
 
-    points: list[MetricPoint] = []
-    if query.bucket is None:
-        seconds = (end - start).total_seconds()
-        for group in result_groups:
-            row = by_partition.get((group, None))
-            points.append(
-                MetricPoint(
-                    dimensions=tuple(zip(query.group_by, group, strict=True)),
-                    bucket_start=None,
-                    bucket_end=None,
-                    value=_pushdown_value(row, aggregation, seconds=seconds),
-                    sample_count=0 if row is None else row.sample_count,
-                )
-            )
-    else:
-        for group in result_groups:
-            for index in range(bucket_count):
-                bucket_start = start + query.bucket * index
-                bucket_end = min(end, bucket_start + query.bucket)
-                row = by_partition.get((group, index))
-                points.append(
-                    MetricPoint(
-                        dimensions=tuple(zip(query.group_by, group, strict=True)),
-                        bucket_start=bucket_start,
-                        bucket_end=bucket_end,
-                        value=_pushdown_value(
-                            row,
-                            aggregation,
-                            seconds=(bucket_end - bucket_start).total_seconds(),
-                        ),
-                        sample_count=0 if row is None else row.sample_count,
-                    )
-                )
+    points = _result_points(query, actual_groups, start, end, bucket_count, resolve_partition)
 
     return MetricQueryResult(
         metric=definition.name,
@@ -518,8 +449,40 @@ def _pushdown_result(
         aggregation=aggregation,
         window_start=start,
         window_end=end,
-        points=tuple(points),
+        points=points,
     )
+
+
+def _result_points(
+    query: MetricQuery,
+    actual_groups: set[tuple[str | None, ...]],
+    start: datetime,
+    end: datetime,
+    bucket_count: int,
+    resolve_partition: Callable[[tuple[str | None, ...], int | None, float], tuple[int | float | None, int]],
+) -> tuple[MetricPoint, ...]:
+    """Render the same ordered point layout from either source of aggregate facts."""
+    result_groups = sorted(actual_groups, key=_group_sort_key) if query.group_by else [()]
+    if len(result_groups) * bucket_count > _MAX_RESULT_POINTS:
+        raise AIError(ErrorCode.METRIC_QUERY_LIMIT_EXCEEDED)
+
+    points: list[MetricPoint] = []
+    bucket = query.bucket
+    for group in result_groups:
+        for index in range(bucket_count if bucket is not None else 1):
+            if bucket is None:
+                partition = None
+                bucket_start = bucket_end = None
+                seconds = (end - start).total_seconds()
+            else:
+                partition = index
+                bucket_start = start + bucket * index
+                bucket_end = min(end, bucket_start + bucket)
+                seconds = (bucket_end - bucket_start).total_seconds()
+            dimensions = tuple(zip(query.group_by, group, strict=True))
+            value, count = resolve_partition(group, partition, seconds)
+            points.append(MetricPoint(dimensions, bucket_start, bucket_end, value, count))
+    return tuple(points)
 
 
 def _pushdown_value(
