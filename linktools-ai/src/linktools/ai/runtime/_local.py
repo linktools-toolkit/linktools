@@ -7995,20 +7995,7 @@ class LocalExecutionBackend:
             execution_id,
             tenant_id=tenant_id,
         )
-        return tuple(
-            ExecutionRecoveryEffect(
-                operation_id=record.tool_operation_id,
-                execution_id=record.execution_id,
-                agent_run_id=record.agent_run_id,
-                tool_call_id=record.tool_call_id,
-                tool_name=record.tool_name,
-                fence=record.fence,
-                replay_safe=record.replay_safe,
-                error_code=record.error_code,
-            )
-            for record in records
-            if record.status is ToolOperationStatus.EFFECT_UNKNOWN
-        )
+        return _unknown_tool_effects(records)
 
     async def _reconcile_cancelled_tool_claims(self, execution: ExecutionRecord) -> None:
         if self._tool_operations is None:
@@ -8039,20 +8026,7 @@ class LocalExecutionBackend:
             execution_id,
             tenant_id=tenant_id,
         )
-        effects = tuple(
-            ExecutionRecoveryEffect(
-                operation_id=record.tool_operation_id,
-                execution_id=record.execution_id,
-                agent_run_id=record.agent_run_id,
-                tool_call_id=record.tool_call_id,
-                tool_name=record.tool_name,
-                fence=record.fence,
-                replay_safe=record.replay_safe,
-                error_code=record.error_code,
-            )
-            for record in records
-            if record.status is ToolOperationStatus.EFFECT_UNKNOWN
-        )
+        effects = _unknown_tool_effects(records)
         active_claims = sum(record.status is ToolOperationStatus.CLAIMED for record in records)
         return effects, active_claims
 
@@ -10050,6 +10024,24 @@ class LocalExecutionBackend:
                 execution.conversation or execution.restart_checkpoints or execution.durable_trace
             ) else None,
         )
+
+
+def _unknown_tool_effects(records: Sequence[ToolOperationRecord]) -> tuple[ExecutionRecoveryEffect, ...]:
+    """Project unknown-effect facts without joining or reconciling operations."""
+    return tuple(
+        ExecutionRecoveryEffect(
+            operation_id=record.tool_operation_id,
+            execution_id=record.execution_id,
+            agent_run_id=record.agent_run_id,
+            tool_call_id=record.tool_call_id,
+            tool_name=record.tool_name,
+            fence=record.fence,
+            replay_safe=record.replay_safe,
+            error_code=record.error_code,
+        )
+        for record in records
+        if record.status is ToolOperationStatus.EFFECT_UNKNOWN
+    )
 
 
 def _terminal_record(

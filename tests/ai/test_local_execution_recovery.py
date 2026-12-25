@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import TypeVar
+from unittest.mock import AsyncMock, call
 
 import pytest
 from linktools.ai.agent import AgentBindingContract
@@ -25,7 +26,7 @@ from linktools.ai.core import (
     UsageMetrics,
 )
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryState, ExecutionRequest
+from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryEffect, ExecutionRecoveryState, ExecutionRequest
 from linktools.ai.runtime._execution import CancelEffectOutcome, ExecutionStartIdentity
 from linktools.ai.runtime._local import LocalExecutionBackend, _is_infrastructure_error
 from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
@@ -436,6 +437,56 @@ async def test_recovery_effect_query_does_not_reconcile_claims() -> None:
 
     assert effects == ()
     assert operations.records[0].status is ToolOperationStatus.CLAIMED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty", (False, True))
+async def test_recovery_effect_queries_return_identical_unknown_facts_in_store_order(empty: bool) -> None:
+    backend = _backend()
+    first = _tool_operation(ToolOperationStatus.EFFECT_UNKNOWN)
+    first.tool_operation_id = "z-operation"
+    first.agent_run_id = "run-z"
+    first.tool_call_id = "call-z"
+    first.tool_name = "tool-z"
+    first.fence = 7
+    second = _tool_operation(ToolOperationStatus.EFFECT_UNKNOWN, replay_safe=True)
+    second.tool_operation_id = "a-operation"
+    second.agent_run_id = "run-a"
+    second.tool_call_id = "call-a"
+    second.tool_name = "tool-a"
+    second.fence = 3
+    second.error_code = None
+    records = () if empty else (
+        _tool_operation(ToolOperationStatus.CLAIMED),
+        first,
+        _tool_operation(ToolOperationStatus.COMPLETED),
+        _tool_operation(ToolOperationStatus.PENDING),
+        second,
+        _tool_operation(ToolOperationStatus.CANCELLED),
+        _tool_operation(ToolOperationStatus.CLAIMED),
+        _tool_operation(ToolOperationStatus.FAILED),
+    )
+    expected = () if empty else (
+        ExecutionRecoveryEffect("z-operation", "execution", "run-z", "call-z", "tool-z", 7,
+                                False, ErrorCode.TOOL_EFFECT_UNKNOWN.value),
+        ExecutionRecoveryEffect("a-operation", "execution", "run-a", "call-a", "tool-a", 3,
+                                True, None),
+    )
+    read = AsyncMock(return_value=records)
+    backend._tool_operations = SimpleNamespace(list_by_execution=read)
+    assert await backend._recovery_failure_effects("execution", tenant_id="tenant") == expected
+    assert await backend._reconcile_tool_effects("execution", tenant_id="tenant") == (expected, 0 if empty else 2)
+    assert read.await_args_list == [call("execution", tenant_id="tenant")] * 2
+
+
+@pytest.mark.asyncio
+async def test_recovery_effect_queries_keep_distinct_missing_dependency_contracts() -> None:
+    backend = _backend()
+    backend._tool_operations = None
+    with pytest.raises(AIError) as unavailable:
+        await backend._recovery_failure_effects("execution", tenant_id="tenant")
+    assert unavailable.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert await backend._reconcile_tool_effects("execution", tenant_id="tenant") == ((), 0)
 
 
 @pytest.mark.asyncio
