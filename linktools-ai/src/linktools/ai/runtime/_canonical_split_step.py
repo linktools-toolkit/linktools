@@ -713,7 +713,7 @@ class _CanonicalSplitStep:
         tools: RuntimeToolOperationBridge | None = None, ready: bool = False,
     ) -> _PreparedSplitWaitingRecovery:
         """Read only; caller must supply the already-authorized target's frozen binding."""
-        from pydantic_ai.messages import ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart
+        from pydantic_ai.messages import ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart
         from pydantic_ai.tools import DeferredToolResults, ToolApproved, ToolDenied
 
         from ..agent import AgentBindingContract
@@ -779,7 +779,7 @@ class _CanonicalSplitStep:
         for message in messages[last_response + 1:]:
             if isinstance(message, ModelRequest):
                 for part in message.parts:
-                    if isinstance(part, (ToolReturnPart, RetryPromptPart)):
+                    if isinstance(part, ToolReturnPart):
                         pending.pop(part.tool_call_id, None)
         if pending != {call_id: operation.tool_name}:
             raise AIError(

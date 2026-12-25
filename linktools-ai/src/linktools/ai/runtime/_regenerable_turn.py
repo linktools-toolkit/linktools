@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 
 from linktools.core import environ
-from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolApproved
 from threading import BoundedSemaphore
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -1293,7 +1293,7 @@ class _RegenerableTurnRunner:
                         for message in continuation[latest_response + 1:]:
                             if isinstance(message, ModelRequest):
                                 for part in message.parts:
-                                    if isinstance(part, (ToolReturnPart, RetryPromptPart)):
+                                    if isinstance(part, ToolReturnPart):
                                         pending.pop(part.tool_call_id, None)
                     if ready is not None and checkpoint.state != "complete" and not pending:
                         self._gap(key)
