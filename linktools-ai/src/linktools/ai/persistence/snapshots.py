@@ -48,7 +48,6 @@ from ..storage import ObjectRef, ObjectStore, read_object
 from ..task import TaskGraphAdmission, TaskGraphSubmission
 from ._runtime_identity import task_graph_binding_capture_key
 from ._run_registration import RunRegistrationStore, RunRegistrationCleanupResult
-from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai_harness.step_persistence import RunRecord
 from ._native_event_reference import NativeEventReferences
 from ._sql import SqlStateStore
@@ -59,12 +58,13 @@ from ._turn_sql_schema import RUNTIME_TURN_SCOPE, unoccupied_turn_route
 from ._ordinary_snapshot import (
     capture_ordinary_snapshot, decode_ordinary_snapshot, has_waiting_turns, ordinary_input_object_refs,
     ordinary_message_roots, rekey_ordinary_messages, require_waiting_checkpoints, restore_ordinary_snapshot,
+    validate_ordinary_turn_bindings, validate_ordinary_turn_messages,
 )
 from ._archive import archive_content_scope, ContentRecord
 from ._message_root import NativeMessageRoot, NativeUserInputReference
 from ._split_step_snapshot import (PairedSplitTerminalRestore, capture_split_source_pins,
                                    require_no_unpaired_split_pins)
-from ..model.messages import canonical_structured_output, decode_model_message_payloads
+from ..model.messages import decode_model_message_payloads
 from ..model.attachments import attachment_payload_objects
 from ._archive_closure import (
     ArchiveClosure,
@@ -1775,38 +1775,9 @@ async def restore_snapshot(
                 checkpoint_payloads[(row["store_key"], row["sha256"])] = raw
         if group_id in native_checkpoints:
             _validate_native_checkpoint_payloads(native_checkpoints[group_id], closure, checkpoint_payloads)
-        for reference in native_inputs.get(group_id, ()):
-            input_root = reference.root
-            try:
-                (identity,) = closure.message_identities(input_root.store_key, input_root.slices)
-                _, (message,) = decode_model_message_payloads((checkpoint_payloads[(input_root.store_key, identity)],))
-                if (not isinstance(message, ModelRequest) or len(message.parts) != 1
-                        or not isinstance(message.parts[0], UserPromptPart)
-                        or not isinstance(message.parts[0].content, str)):
-                    raise ValueError("Graph input does not reference a singleton scalar prompt")
-            except (KeyError, TypeError, ValueError) as error:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "native_graph_input_is_not_singleton_scalar_prompt",
-                    },
-                ) from error
-        for transcript_root, output_ref in structured_turns.get(group_id, ()):
-            try:
-                _, messages = decode_model_message_payloads(tuple(
-                    checkpoint_payloads[(transcript_root.store_key, identity)]
-                    for identity in closure.message_identities(transcript_root.store_key, transcript_root.slices)
-                ))
-                canonical_structured_output(messages, output_ref)
-            except (KeyError, TypeError, ValueError) as error:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "structured_turn_output_does_not_match_transcript",
-                    },
-                ) from error
+        validate_ordinary_turn_messages(
+            closure, checkpoint_payloads, native_inputs.get(group_id, ()), structured_turns.get(group_id, ()),
+        )
 
     semantic_domains = {}
     binding_contents = {key: content for closure in archive_closures.values()
@@ -2099,29 +2070,7 @@ async def restore_snapshot(
                 ordinary_binding_payloads[content.identity] = decode_agent_binding_content(raw).to_payload()
 
     if ordinary_sessions is not None:
-        from ._archive import archive_content_identity
-
-        for row in ordinary_sessions["turns"]:
-            identity = archive_content_identity("execution-binding", row["binding_key"].hex())
-            binding = ordinary_binding_payloads.get(identity)
-            if binding is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "storage_snapshot", "reason": "ordinary_session_turn_binding_missing"},
-                )
-            request = {**row["request_json"], "binding": binding}
-            frontier = request.pop("instruction_frontier", None)
-            if len(canonical_json_bytes(request)) + max(
-                len(canonical_json_bytes(row["result_json"])),
-                0 if frontier is None else len(canonical_json_bytes(frontier)),
-            ) > 64 * 1024:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "ordinary_session_turn_exceeds_row_payload_limits",
-                    },
-                )
+        validate_ordinary_turn_bindings(ordinary_sessions, ordinary_binding_payloads)
 
     for group_id, entry in native_entries.items():
         closure = native_closures[group_id]
