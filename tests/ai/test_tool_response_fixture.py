@@ -7,7 +7,7 @@ from ._runtime_test_helpers import model_features
 
 import asyncio
 import copy
-from dataclasses import FrozenInstanceError, fields, replace
+from dataclasses import FrozenInstanceError, replace
 from typing import Any, Literal
 
 import pytest
@@ -132,17 +132,16 @@ async def test_fixture_preserves_optional_tool_behavior_without_silent_downgrade
 ) -> None:
     payload = _manifest()
     payload["servers"][0]["tools"][0]["definition"][field] = value
-    supports_field = field in {item.name for item in fields(ToolDefinition)}
     store, fixture = await _store(payload)
     try:
-        if value in (True, "invalid") or (value is not None and not supports_field):
+        if value in (True, "invalid"):
             with pytest.raises(AIError) as failed:
                 await _load_tool_response_fixture(fixture, fixture.ref)
             assert failed.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
         else:
             loaded = await _load_tool_response_fixture(fixture, fixture.ref)
             definition = loaded.server("server").tools[0].tool_definition()
-            assert getattr(definition, field, None) == value
+            assert getattr(definition, field) == value
     finally:
         await store.close()
 

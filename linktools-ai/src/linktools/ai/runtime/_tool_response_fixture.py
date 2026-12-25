@@ -225,8 +225,8 @@ def _decode_tool(server_id: str, value: JsonValue) -> _FixtureTool:
     except ValidationError as error:
         raise ValueError("fixture tool definition is invalid") from error
     visibility = definition.get("ui_visibility")
-    if visibility is not None and getattr(decoded, "ui_visibility", None) != visibility:
-        raise ValueError("installed SDK cannot preserve fixture tool visibility")
+    if visibility is not None and decoded.ui_visibility != visibility:
+        raise ValueError("fixture tool visibility does not match decoded definition")
     if not decoded.name or decoded.kind != "function" or decoded.tool_kind is not None:
         raise ValueError("fixture requires ordinary MCP function tools")
     rows = row["responses"]
