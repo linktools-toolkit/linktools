@@ -32,17 +32,25 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..steps import native_store_locator, NativeStepSource, rekey_native_step_sources, encode_native_store_key
 from ._step_backup import NativeStepBackup
+from ._snapshot_run_registration import (
+    decode_checkpoint_registration_refs,
+    decode_run_registrations,
+    encode_checkpoint_registration_refs,
+    encode_run_registration,
+    expand_run_reference,
+    retain_run_registration,
+    run_registration_from_native_row,
+    snapshot_run_reference,
+    trace_run_id,
+)
 from ._native_backup_projection import NativeBackupProjections
 from ..storage import ObjectRef, ObjectStore, read_object
 from ..task import TaskGraphAdmission, TaskGraphSubmission
 from ._runtime_identity import task_graph_binding_capture_key
-from ._run_registration import RunRegistrationStore, RunRegistrationReference, RunRegistrationCleanupResult
-from pydantic import TypeAdapter
+from ._run_registration import RunRegistrationStore, RunRegistrationCleanupResult
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai_harness.step_persistence import RunRecord
 from ._native_event_reference import NativeEventReferences
-from ._native_run_reference import is_native_run_reference
-from ._step_contracts import AgentRunRecord
 from ._sql import SqlStateStore
 from ._turn_snapshot import (
     GENERIC_TURN_SNAPSHOT_KINDS, TURN_SNAPSHOT_KINDS, decode_turn_snapshot, execution_receipt_snapshot_record,
@@ -113,7 +121,6 @@ from ._snapshot_validation import (
 )
 from .codec import (
     _decode_enveloped_domain,
-    _decode_step_envelope,
     iter_runtime_object_dependencies,
     decode_fact,
     decode_operation,
@@ -121,7 +128,6 @@ from .codec import (
     encode_fact,
     encode_operation,
     encode_record,
-    _encode_step_envelope,
     iter_runtime_object_refs,
 )
 
@@ -178,7 +184,7 @@ class _StateSnapshotReader:
             return
         namespace, tenant_id = self._trace_scope
         streams = tuple(stream_key(namespace, tenant_id, "trace", "event", (
-            _trace_run_id(record),
+            trace_run_id(record),
         )) for record in records if record.kind == "agent_run")
         counts = {}
         for fact in facts:
@@ -738,7 +744,7 @@ class RuntimeSnapshotOperations:
                         roots.extend(paired.roots)
                         roots.extend(backup.message_roots(scope))
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                     elif target_rows is not None and any(
                         row.get("split_source_receipt") is not None for row in target_rows["turns"]
                     ):
@@ -840,7 +846,7 @@ class RuntimeSnapshotOperations:
                             backup = await execution_store.read(capture_native)
                             native_checkpoints[source.group_id] = backup
                             for row in backup.runs:
-                                _retain_run_registration(run_registrations, _run_from_native_row(row))
+                                retain_run_registration(run_registrations, run_registration_from_native_row(row))
                             roots.extend(backup.message_roots(source.group_id))
                 if waiting_owner is not None:
                     from ._step_store import SqlStepStore
@@ -870,7 +876,7 @@ class RuntimeSnapshotOperations:
                         backup = await waiting_owner.read(capture_waiting)
                         native_checkpoints[scope] = backup
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                         roots.extend(backup.message_roots(scope))
                     require_waiting_checkpoints(ordinary_sessions, {scope: native_checkpoints[scope]})
                 if event_references:
@@ -897,7 +903,7 @@ class RuntimeSnapshotOperations:
                         backup = await owner_store.read(capture_events)
                         native_checkpoints[source.group_id] = backup
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                         roots.extend(backup.message_roots(source.group_id))
                 if (opened is not None and opened[0] in native_checkpoints
                         and PersistenceDomain.TRACE in {domain for domain, _ in members}):
@@ -989,7 +995,7 @@ class RuntimeSnapshotOperations:
         # Registrations are immutable and published before their references.
         # Read the detached closure after group snapshots to avoid nested owner sessions.
         references = [reference for domain, captured in readers.items() for record in captured.records
-                      if (reference := _snapshot_run_reference(record, domain)) is not None]
+                      if (reference := snapshot_run_reference(record, domain)) is not None]
         missing = tuple(dict.fromkeys(reference.run_id for reference in references
                                       if reference.run_id not in run_registrations))
         if missing:
@@ -1008,8 +1014,8 @@ class RuntimeSnapshotOperations:
                                 "reason": "referenced_run_registration_missing",
                             },
                         )
-                    _retain_run_registration(run_registrations, registration)
-                    capture_budget.accept(_run_json(registration))
+                    retain_run_registration(run_registrations, registration)
+                    capture_budget.accept(encode_run_registration(registration))
         for reference in references:
             reference.project(run_registrations[reference.run_id])
 
@@ -1190,7 +1196,7 @@ async def _export_snapshot(
                     {group: (rows[1], rows[2]) for group, rows in (source.native_rows or {}).items()},
                     source.native_payloads or {}, namespace=source.namespace, tenant_id=source.tenant_id,
                     event_backups=source.native_checkpoints or {})
-                semantic_value = _expand_run_reference(semantic_value, source.run_registrations or {}, domain)
+                semantic_value = expand_run_reference(semantic_value, source.run_registrations or {}, domain)
                 semantic_value = expand_snapshot_execution_content(semantic_value, binding_contents,
                     namespace=source.namespace, tenant_id=source.tenant_id, reserve=binding_budget.reserve_bytes,
                     operations=pending_operation_values(value, pending_owners, namespace=source.namespace, tenant_id=source.tenant_id))
@@ -1307,7 +1313,7 @@ async def _export_snapshot(
     native_checkpoints = []
     for group_id, backup in (source.native_checkpoints or {}).items():
         native_roots.setdefault(group_id, []).extend(backup.message_roots(group_id))
-        raw = _encode_checkpoint_registration_refs(backup, source.run_registrations or {})
+        raw = encode_checkpoint_registration_refs(backup, source.run_registrations or {})
         for name in ("run_refs", "events", "snapshots"):
             for row in raw[name]:
                 accept(row)
@@ -1363,7 +1369,7 @@ async def _export_snapshot(
         "namespace": source.namespace,
         "tenant_id": source.tenant_id,
         "domains": domains,
-        "run_registrations": [accept(_run_json(run)) for run in sorted(
+        "run_registrations": [accept(encode_run_registration(run)) for run in sorted(
             (source.run_registrations or {}).values(), key=lambda item: item.run_id)],
         "archives": archives,
         "native_messages": native_messages,
@@ -1495,7 +1501,7 @@ async def restore_snapshot(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "ordinary_binding_archive_without_sessions"},
         )
-    run_registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    run_registrations = decode_run_registrations(manifest.get("run_registrations", []))
     raw_domains = manifest["domains"]
     raw_objects = manifest.get("objects", [])
     if not isinstance(raw_objects, list):
@@ -1625,7 +1631,7 @@ async def restore_snapshot(
             )
         from ._step_store import SqlStepStore
         try:
-            backup = _decode_checkpoint_registration_refs(entry, run_registrations)
+            backup = decode_checkpoint_registration_refs(entry, run_registrations)
             SqlStepStore.validate_backup(backup)
         except (TypeError, ValueError, KeyError) as error:
             raise AIError(
@@ -1860,7 +1866,7 @@ async def restore_snapshot(
 
         records = tuple(decode_record(value) for value in raw_records)
         semantic_records = tuple(expand_snapshot_capture(expand_snapshot_execution_content(
-            _expand_run_reference(_expand_snapshot_native_content(record,
+            expand_run_reference(_expand_snapshot_native_content(record,
                 {group: (entry["sequences"], entry["messages"]) for group, entry in native_entries.items()},
                 native_encoded_payloads, namespace=namespace, tenant_id=tenant_id,
                 event_backups=native_checkpoints), run_registrations, domain), binding_contents,
@@ -1972,7 +1978,7 @@ async def restore_snapshot(
         )
     referenced_runs = {reference.run_id
                        for domain, (records, _, _, _) in decoded_domains.items() for record in records
-                       if (reference := _snapshot_run_reference(record, domain)) is not None}
+                       if (reference := snapshot_run_reference(record, domain)) is not None}
     referenced_runs.update(row["run_id"] for backup in native_checkpoints.values() for row in backup.runs)
     if referenced_runs != set(run_registrations):
         raise AIError(
@@ -2593,7 +2599,7 @@ def snapshot_manifest_usage(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "snapshot_catalog_domains_or_objects_invalid"},
         )
-    registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    registrations = decode_run_registrations(manifest.get("run_registrations", []))
     entries = len(objects) + len(registrations)
     object_bytes = 0
     for raw_domain in domains.values():
@@ -2851,7 +2857,7 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
         "records": [encode_record(map_capture_references(decode_record(row), normalize))
                     if row.get("kind") in CAPTURE_RECORD_KINDS else normalize(row) for row in values["records"]]}
         for name, values in domains.items()}
-    run_registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    run_registrations = decode_run_registrations(manifest.get("run_registrations", []))
     checkpoint_values = []
     for entry in manifest.get("native_checkpoints", []):
         if not isinstance(entry, Mapping) or entry.get("group_id") not in groups:
@@ -2862,13 +2868,13 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
                     "reason": "snapshot_identity_checkpoint_group_not_declared",
                 },
             )
-        backup = _decode_checkpoint_registration_refs(entry, run_registrations)
+        backup = decode_checkpoint_registration_refs(entry, run_registrations)
         checkpoint_values.append(backup.to_json())
     return canonical_sha256({
         "kind": manifest.get("kind"), "format_version": manifest.get("format_version"),
         "namespace": manifest.get("namespace"), "tenant_id": manifest.get("tenant_id"),
         "domains": normalized_domains,
-        "run_registrations": ordered_unique([_run_json(run) for run in run_registrations.values()]),
+        "run_registrations": ordered_unique([encode_run_registration(run) for run in run_registrations.values()]),
         "archives": ordered_unique(archive_records),
         "native_checkpoints": ordered_unique(checkpoint_values),
         "native_projections": ordered_unique([
@@ -2881,145 +2887,6 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
                                   for section, rows in rekey_ordinary_messages(manifest["ordinary_sessions"], groups).items()}}
            if "ordinary_sessions" in manifest else {}),
     })
-
-
-_RUN_REGISTRATION_ADAPTER = TypeAdapter(RunRecord)
-
-
-def _run_json(run: RunRecord) -> dict[str, object]:
-    return json.loads(_RUN_REGISTRATION_ADAPTER.dump_json(run))
-
-
-def _retain_run_registration(values: dict[str, RunRecord], run: RunRecord) -> None:
-    previous = values.get(run.run_id)
-    if previous is not None and previous != run:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "duplicate_run_registration_has_different_data"},
-        )
-    values[run.run_id] = run
-
-
-def _decode_run_registrations(raw: object) -> dict[str, RunRecord]:
-    if not isinstance(raw, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "run_registrations_not_list"},
-        )
-    result = {}
-    try:
-        for value in raw:
-            run = _RUN_REGISTRATION_ADAPTER.validate_python(value)
-            if run.run_id in result or _run_json(run) != value:
-                raise ValueError("duplicate or noncanonical run registration")
-            result[run.run_id] = run
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "run_registration_decode_failed"},
-        ) from error
-    return result
-
-
-def _run_from_native_row(row: Mapping[str, object]) -> RunRecord:
-    try:
-        return _RUN_REGISTRATION_ADAPTER.validate_python(dict(row, metadata=json.loads(row["metadata"])))
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_run_row_decode_failed"},
-        ) from error
-
-
-def _trace_owned_run(record: StoredRecord) -> AgentRunRecord:
-    run = _decode_step_envelope(record.data)
-    if not isinstance(run, AgentRunRecord):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "registration_target_is_not_agent_run"},
-        )
-    return run
-
-
-def _snapshot_run_reference(record: StoredRecord, domain: PersistenceDomain) -> RunRegistrationReference | None:
-    if record.kind != "agent_run":
-        return None
-    if domain is PersistenceDomain.TRACE and not is_native_run_reference(record.data):
-        _trace_owned_run(record)
-        return None
-    return RunRegistrationReference.from_data(record.data)
-
-
-def _trace_run_id(record: StoredRecord) -> str:
-    if is_native_run_reference(record.data):
-        return RunRegistrationReference.from_data(record.data).run_id
-    return _trace_owned_run(record).agent_run_id
-
-
-def _expand_run_reference(
-    record: StoredRecord, runs: Mapping[str, RunRecord], domain: PersistenceDomain,
-) -> StoredRecord:
-    reference = _snapshot_run_reference(record, domain)
-    if reference is None:
-        return record
-    source = runs.get(reference.run_id)
-    if source is None:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "referenced_run_registration_missing"},
-        )
-    return replace(record, data=_encode_step_envelope(reference.project(source)))
-
-
-def _encode_checkpoint_registration_refs(backup: NativeStepBackup, runs: Mapping[str, RunRecord]) -> dict[str, object]:
-    result = backup.to_json()
-    for row in backup.runs:
-        if runs.get(row["run_id"]) != _run_from_native_row(row):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "checkpoint_run_differs_from_canonical_registration",
-                },
-            )
-    result["run_refs"] = [{"run_id": row["run_id"], "managed_start_key": row["managed_start_key"]}
-                          for row in result["runs"]]
-    del result["runs"]
-    return result
-
-
-def _decode_checkpoint_registration_refs(entry: Mapping[str, object], runs: Mapping[str, RunRecord]) -> NativeStepBackup:
-    from ..steps import decode_native_store_key
-    value = {key: item for key, item in entry.items() if key != "group_id"}
-    identifiers = value.pop("run_refs", None)
-    if ("runs" in value or not isinstance(identifiers, list)
-            or any(not isinstance(item, Mapping) or set(item) != {"run_id", "managed_start_key"}
-                   or not isinstance(item["run_id"], str) for item in identifiers)
-            or len({item["run_id"] for item in identifiers}) != len(identifiers)):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "checkpoint_run_registration_refs_invalid"},
-        )
-    try:
-        store_key = decode_native_store_key(value["store_key"])
-        rows = []
-        for reference in identifiers:
-            identity = reference["run_id"]
-            row = _run_json(runs[identity])
-            row["managed_start_key"] = reference["managed_start_key"]
-            row.update(store_key=value["store_key"], store_locator=native_store_locator(store_key),
-                       started_at=runs[identity].started_at.isoformat(), metadata=json.dumps(row["metadata"]))
-            rows.append(row)
-        value["runs"] = rows
-        return NativeStepBackup.from_json(value)
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={
-                "phase": "storage_snapshot",
-                "reason": "checkpoint_run_registration_reference_restore_failed",
-            },
-        ) from error
 
 
 def _validate_native_partition(store_key: bytes, namespace: str, tenant_id: str) -> None:
