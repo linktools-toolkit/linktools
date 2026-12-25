@@ -22,17 +22,18 @@ from pydantic_ai_harness.step_persistence import RunRecord, StepEvent as NativeS
 
 from ..core import ExecutionStatus, canonical_json_bytes, canonical_sha256
 from ..errors import AIError, ErrorCode
-from ..model import ModelClientRequest
 from ..session import SessionTurnCommit
 from ..storage import CacheBackend, ObjectRef, ObjectStore, StoredPayload
 from ..model.messages import decode_model_messages, encode_model_messages
 from ._transcript_staging import MessageArchive, MessageSnapshot, StagedTranscript
 from ._model_interaction import (
+    ResolvedModelInteraction,
     StagedContextSpan,
     StagedContextInline,
     StagedContextProjection,
     StagedModelInteraction,
     context_projection_to_durable,
+    pair_relocated_interactions,
 )
 from ._archive import ArchiveRoot, PreparedArchive
 from .codec import (
@@ -1071,23 +1072,9 @@ class InMemoryStepArchive(StagingAgentRunStore):
     async def prepare_relocated_interactions(
         self,
         interactions: Sequence[ModelInteractionRecord],
-        resolved: Sequence[
-            tuple[
-                tuple[ModelMessage, ...] | None,
-                tuple[ModelMessage, ...] | None,
-                bytes | None,
-                tuple[ModelClientRequest, ...] | None,
-                tuple[tuple[ModelMessage, ...] | None, ...] | None,
-            ]
-        ],
+        resolved: Sequence[ResolvedModelInteraction],
         *, prepared: PreparedArchive | None = None,
     ) -> tuple[ModelInteractionRecord, ...]:
-        if len(interactions) != len(resolved):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "step_archive", "reason": "relocated_interaction_count_mismatch"},
-            )
-
         def inline_context(messages: Sequence[ModelMessage]) -> ContextProjection:
             return ContextProjection(
                 (
@@ -1103,22 +1090,9 @@ class InMemoryStepArchive(StagingAgentRunStore):
             )
 
         values: list[ModelInteractionRecord] = []
-        for interaction, (request, response, envelope, client_requests, stream_responses) in zip(
-            interactions,
-            resolved,
-            strict=True,
+        for interaction, (request, response, envelope, client_requests, stream_responses) in pair_relocated_interactions(
+            interactions, resolved,
         ):
-            if (interaction.client_requests is None) != (client_requests is None):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "relocated_client_request_presence_mismatch"},
-                )
-            if ((interaction.stream_attempts is None) != (stream_responses is None)
-                or stream_responses is not None and len(stream_responses) != len(interaction.stream_attempts)):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "relocated_stream_response_count_mismatch"},
-                )
             values.append(
                 replace(
                     interaction,
@@ -1152,11 +1126,7 @@ class InMemoryStepArchive(StagingAgentRunStore):
         *,
         include_client_requests: bool = False,
         include_content: bool = True,
-    ) -> tuple[
-        tuple[ModelMessage, ...] | None, tuple[ModelMessage, ...] | None,
-        bytes | None, tuple[ModelClientRequest, ...] | None,
-        tuple[tuple[ModelMessage, ...] | None, ...] | None,
-    ]:
+    ) -> ResolvedModelInteraction:
         if not isinstance(interaction, ModelInteractionRecord):
             raise TypeError("model interaction is invalid")
         interaction.validate_storage_domain(self._runtime_domain)
@@ -1668,43 +1638,16 @@ class StateStepArchive(AgentRunStore):
     async def prepare_relocated_interactions(
         self,
         interactions: Sequence[ModelInteractionRecord],
-        resolved: Sequence[
-            tuple[
-                tuple[ModelMessage, ...] | None,
-                tuple[ModelMessage, ...] | None,
-                bytes | None,
-                tuple[ModelClientRequest, ...] | None,
-                tuple[tuple[ModelMessage, ...] | None, ...] | None,
-            ]
-        ],
+        resolved: Sequence[ResolvedModelInteraction],
         *, prepared: PreparedArchive,
     ) -> tuple[ModelInteractionRecord, ...]:
-        if len(interactions) != len(resolved):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "step_archive", "reason": "relocated_interaction_count_mismatch"},
-            )
-
         async def archived_context(messages: Sequence[ModelMessage]) -> ContextProjection:
             return await self._history.prepare_model_projection(messages, prepared)
 
         values: list[ModelInteractionRecord] = []
-        for interaction, (request, response, envelope, client_requests, stream_responses) in zip(
-            interactions,
-            resolved,
-            strict=True,
+        for interaction, (request, response, envelope, client_requests, stream_responses) in pair_relocated_interactions(
+            interactions, resolved,
         ):
-            if (interaction.client_requests is None) != (client_requests is None):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "relocated_client_request_presence_mismatch"},
-                )
-            if ((interaction.stream_attempts is None) != (stream_responses is None)
-                or stream_responses is not None and len(stream_responses) != len(interaction.stream_attempts)):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "relocated_stream_response_count_mismatch"},
-                )
             values.append(
                 replace(
                     interaction,
@@ -1740,11 +1683,7 @@ class StateStepArchive(AgentRunStore):
         *,
         include_client_requests: bool = False,
         include_content: bool = True,
-    ) -> tuple[
-        tuple[ModelMessage, ...] | None, tuple[ModelMessage, ...] | None,
-        bytes | None, tuple[ModelClientRequest, ...] | None,
-        tuple[tuple[ModelMessage, ...] | None, ...] | None,
-    ]:
+    ) -> ResolvedModelInteraction:
         if not isinstance(interaction, ModelInteractionRecord):
             raise TypeError("model interaction is invalid")
         interaction.validate_storage_domain(self._runtime_domain)
