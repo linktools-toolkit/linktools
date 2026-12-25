@@ -16,9 +16,8 @@ from typing import NoReturn
 
 import anyio
 from pydantic import TypeAdapter
-from pydantic_ai import messages as sdk_messages
 from pydantic_ai.exceptions import FallbackExceptionGroup, ModelAPIError
-from pydantic_ai.messages import ModelMessage, ModelResponse
+from pydantic_ai.messages import ModelMessage, ModelRequestAttempt, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
 from pydantic_ai.models.fallback import FallbackModel, FallbackOn, ResponseRejected
 from pydantic_ai.models.wrapper import WrapperModel
@@ -177,23 +176,21 @@ class _PinnedFallbackModel(FallbackModel):
         group = FallbackExceptionGroup("Pinned continuation response rejected", [ResponseRejected(1)])
         previous = continuation.response
         try:
-            attempt_type = getattr(sdk_messages, "ModelRequestAttempt", None)
-            if attempt_type is not None:
-                usage = copy(response.usage)
-                if usage.cost is None:
-                    with suppress(Exception):
-                        usage.cost = response.cost().total_price
-                if previous.provider_response_id and previous.provider_response_id == response.provider_response_id:
-                    usage = _usage_increment(usage, previous.usage)
-                group.attempts = [*(response.failed_attempts or []), attempt_type(
-                    # Missing leaf identity names the real composition boundary,
-                    # not a candidate inferred from provider metadata.
-                    model_name=response.model_name or previous.model_name or self.model_name,
-                    provider_name=response.provider_name or previous.provider_name,
-                    outcome="rejected", timestamp=continuation.timestamp,
-                    duration=timedelta(microseconds=(perf_counter_ns() - continuation.started_ns) / 1000),
-                    usage=usage,
-                )]
+            usage = copy(response.usage)
+            if usage.cost is None:
+                with suppress(Exception):
+                    usage.cost = response.cost().total_price
+            if previous.provider_response_id and previous.provider_response_id == response.provider_response_id:
+                usage = _usage_increment(usage, previous.usage)
+            group.attempts = [*(response.failed_attempts or []), ModelRequestAttempt(
+                # Missing leaf identity names the real composition boundary,
+                # not a candidate inferred from provider metadata.
+                model_name=response.model_name or previous.model_name or self.model_name,
+                provider_name=response.provider_name or previous.provider_name,
+                outcome="rejected", timestamp=continuation.timestamp,
+                duration=timedelta(microseconds=(perf_counter_ns() - continuation.started_ns) / 1000),
+                usage=usage,
+            )]
         finally:
             if (
                 response.state == "suspended" and response.provider_response_id
