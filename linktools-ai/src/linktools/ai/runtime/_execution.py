@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from linktools.core import environ
@@ -1288,58 +1289,37 @@ class DefaultExecutionService(TaskExecutionService):
         admission_done = asyncio.get_running_loop().create_future()
         self._admission_tasks.add(admission_done)
         try:
+            start_unlocked = partial(
+                self._start_unlocked,
+                binding_digest,
+                request,
+                session_id=session_id,
+                session_agent_id=session_agent_id,
+                session=session,
+                previous_execution_id=previous_execution_id,
+                fork_base_execution_id=fork_base_execution_id,
+                conversation_agent_run_id=conversation_agent_run_id,
+                parent_execution_id=parent_execution_id,
+                parent_producer_generation=parent_producer_generation,
+                root_execution_id=root_execution_id,
+                parent_invocation_id=parent_invocation_id,
+                lineage_kind=lineage_kind,
+                scope=scope,
+                prepare_local_stream=prepare_local_stream,
+                dependency_hold_id=dependency_hold_id,
+                requires_task_invocation_capture=requires_task_invocation_capture,
+                budget_scope_id=budget_scope_id,
+                binding_contract=binding_contract,
+                resolved_binding=resolved_binding,
+                capture_metric=capture_metric,
+                start_read=start_read,
+            )
             if session_id is None:
-                return await self._start_unlocked(
-                    binding_digest,
-                    request,
-                    session_id=session_id,
-                    session_agent_id=session_agent_id,
-                    session=session,
-                    previous_execution_id=previous_execution_id,
-                    fork_base_execution_id=fork_base_execution_id,
-                    conversation_agent_run_id=conversation_agent_run_id,
-                    parent_execution_id=parent_execution_id,
-                    parent_producer_generation=parent_producer_generation,
-                    root_execution_id=root_execution_id,
-                    parent_invocation_id=parent_invocation_id,
-                    lineage_kind=lineage_kind,
-                    scope=scope,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    requires_task_invocation_capture=requires_task_invocation_capture,
-                    budget_scope_id=budget_scope_id,
-                    binding_contract=binding_contract,
-                    resolved_binding=resolved_binding,
-                    capture_metric=capture_metric,
-                    start_read=start_read, graph_task=graph_task, _native_parent=_native_parent,
-                )
+                return await start_unlocked(graph_task=graph_task, _native_parent=_native_parent)
             if _native_parent is not None:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             async with self._session_guard(request.principal.tenant_id, session_id):
-                return await self._start_unlocked(
-                    binding_digest,
-                    request,
-                    session_id=session_id,
-                    session_agent_id=session_agent_id,
-                    session=session,
-                    previous_execution_id=previous_execution_id,
-                    fork_base_execution_id=fork_base_execution_id,
-                    conversation_agent_run_id=conversation_agent_run_id,
-                    parent_execution_id=parent_execution_id,
-                    parent_producer_generation=parent_producer_generation,
-                    root_execution_id=root_execution_id,
-                    parent_invocation_id=parent_invocation_id,
-                    lineage_kind=lineage_kind,
-                    scope=scope,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    requires_task_invocation_capture=requires_task_invocation_capture,
-                    budget_scope_id=budget_scope_id,
-                    binding_contract=binding_contract,
-                    resolved_binding=resolved_binding,
-                    capture_metric=capture_metric,
-                    start_read=start_read,
-                )
+                return await start_unlocked()
         finally:
             admission_done.set_result(None)
             self._admission_tasks.discard(admission_done)
