@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime
 from typing import cast
@@ -21,6 +21,7 @@ from ..core import (
     canonical_json_bytes,
     normalize_json_value,
 )
+from ..errors import AIError, ErrorCode
 from ..model import ModelClientRequest
 from ..storage import StoredPayload
 from ..model.messages import encode_model_messages
@@ -28,6 +29,7 @@ from ..model.messages import stable_json_snapshot
 from .contracts import (
     ContextProjection,
     InlineContextBlock,
+    ModelInteractionRecord,
     RuntimePayloadRef,
     StreamAttemptRecord,
     TranscriptMessageRef,
@@ -276,6 +278,45 @@ class StagedModelInteraction:
 PayloadIntern = Callable[[bytes], tuple[str, int]]
 
 
+ResolvedModelInteraction = tuple[
+    tuple[ModelMessage, ...] | None,
+    tuple[ModelMessage, ...] | None,
+    bytes | None,
+    tuple[ModelClientRequest, ...] | None,
+    tuple[tuple[ModelMessage, ...] | None, ...] | None,
+]
+
+
+def pair_relocated_interactions(
+    interactions: Sequence[ModelInteractionRecord],
+    resolved: Sequence[ResolvedModelInteraction],
+) -> Iterator[tuple[ModelInteractionRecord, ResolvedModelInteraction]]:
+    """Validate each resolved interaction in order before its destination prepares content."""
+    if len(interactions) != len(resolved):
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "step_archive", "reason": "relocated_interaction_count_mismatch"},
+        )
+
+    for interaction, (request, response, envelope, client_requests, stream_responses) in zip(
+        interactions,
+        resolved,
+        strict=True,
+    ):
+        if (interaction.client_requests is None) != (client_requests is None):
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "relocated_client_request_presence_mismatch"},
+            )
+        if ((interaction.stream_attempts is None) != (stream_responses is None)
+            or stream_responses is not None and len(stream_responses) != len(interaction.stream_attempts)):
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "step_archive", "reason": "relocated_stream_response_count_mismatch"},
+            )
+        yield interaction, (request, response, envelope, client_requests, stream_responses)
+
+
 def build_context_projection(
     source: Sequence[ModelMessage],
     projected: Sequence[ModelMessage],
@@ -509,6 +550,7 @@ def _sanitize_binary(source: object, value: JsonValue) -> None:
 
 
 __all__ = [
+    "ResolvedModelInteraction",
     "StagedContextInline",
     "StagedContextItem",
     "StagedContextProjection",
@@ -520,6 +562,7 @@ __all__ = [
     "build_inline_context_projection",
     "model_identity",
     "model_response_projection",
+    "pair_relocated_interactions",
     "project_public_messages",
     "request_envelope",
 ]
