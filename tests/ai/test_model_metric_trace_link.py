@@ -13,7 +13,7 @@ from linktools.ai.runtime._run_hooks import (
     AgentRunCapture,
 )
 from linktools.ai.runtime._metric_capability import ModelObservationCapability
-from linktools.ai.history._projection import _trace_item
+from linktools.ai.history._step_event_projection import project_trace_item
 from linktools.ai.observe.journal import ModelRequestJournal
 from linktools.ai.observe.identity import model_observation_id
 from pydantic_ai import Agent, ModelRetry, RunContext
@@ -74,7 +74,7 @@ def _model_metrics(
 
 
 def _trace(event) -> object:
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
