@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from types import SimpleNamespace
 
 import pytest
-from pydantic_ai import RunContext, messages as sdk_messages
+from pydantic_ai import RunContext
 from pydantic_ai.exceptions import FallbackExceptionGroup
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models import Model, ModelRequestContext, ModelRequestParameters
@@ -65,8 +65,6 @@ def _history(referenced: bool) -> list[ModelMessage]:
 async def test_failed_summary_keeps_sdk_usage_before_projecting_without_an_outer_request_scope(
     referenced: bool, limit: bool,
 ) -> None:
-    if getattr(sdk_messages, "ModelRequestAttempt", None) is None:
-        pytest.skip("installed SDK does not expose fallback attempt observations")
     messages = _history(referenced)
     model = FallbackModel(_RejectedSummary(), _FailedSummary(), fallback_on=[_reject_summary, ValueError])
     usage = RunUsage()
@@ -122,8 +120,6 @@ async def test_failed_summary_keeps_sdk_usage_before_projecting_without_an_outer
 
 @pytest.mark.asyncio
 async def test_successful_summary_omits_attempt_content_using_original_referenced_input_policy() -> None:
-    if getattr(sdk_messages, "ModelRequestAttempt", None) is None:
-        pytest.skip("installed SDK does not expose fallback attempt observations")
     messages = _history(True)
     model = FallbackModel(_FailedSummary(), _RejectedSummary(), fallback_on=ValueError)
     usage = RunUsage()
