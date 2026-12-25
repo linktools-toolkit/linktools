@@ -1691,7 +1691,7 @@ class TaskNodeExecutor(Generic[AppT]):
             for item in captured_input.dependencies:
                 if item.state.status is TaskStatus.SUCCEEDED:
                     dependencies[item.name] = TaskDependency(item.source_ref.node_id, item.body_digest, item.execution_id, invocation.input_capture, item.name)
-        binding = _task_binding(node, handler, task_id, task_revision)
+        binding = _task_binding(node, task_id, task_revision)
         idempotency_key = _custom_idempotency_key(
             graph_id,
             node,
@@ -3618,7 +3618,6 @@ def _custom_idempotency_key(
 
 def _task_binding(
     node: TaskNode,
-    handler: object,
     task_id: str,
     task_revision: int,
 ) -> TaskBindingContract:
