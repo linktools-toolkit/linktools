@@ -1168,17 +1168,17 @@ class DefaultTaskGraphService(TaskGraphService):
             )
         return tuple(TaskNodeInfo.from_node(node) for node in state.nodes)
 
-    async def resume(
+    async def _authorized_node_recovery(
         self,
         graph_id: str,
         node_id: str,
-        request: TaskInputSupplyRequest,
-    ) -> TaskGraphResult:
-        tenant_id = request.principal.tenant_id
+        principal: Principal,
+    ) -> tuple[TaskNodeView, TaskNode, TaskGraphAdmission]:
+        tenant_id = principal.tenant_id
         await self._authorize_graph(
             graph_id,
             AuthorizationAction.TASK_RUN,
-            principal=request.principal,
+            principal=principal,
         )
         graph_state = await self._persistence.tasks.graph_state(
             graph_id,
@@ -1200,6 +1200,38 @@ class DefaultTaskGraphService(TaskGraphService):
             graph_id,
             tenant_id,
             graph_state,
+        )
+        return state, node, admission
+
+    async def _resume_recovered_graph(
+        self, view: TaskGraphView, admission: TaskGraphAdmission,
+    ) -> None:
+        if view.status not in {
+            TaskStatus.SUCCEEDED,
+            TaskStatus.FAILED,
+            TaskStatus.BLOCKED,
+            TaskStatus.CANCELLED,
+            TaskStatus.RECOVERY_REQUIRED,
+        }:
+            if self._preflight is not None:
+                self._preflight.validate_recovery(
+                    await self._persistence.tasks.scheduler_state(
+                        admission.graph_id,
+                        tenant_id=admission.principal.tenant_id,
+                    )
+                )
+            await self._arm_graph(admission.launch())
+
+
+    async def resume(
+        self,
+        graph_id: str,
+        node_id: str,
+        request: TaskInputSupplyRequest,
+    ) -> TaskGraphResult:
+        tenant_id = request.principal.tenant_id
+        state, node, admission = await self._authorized_node_recovery(
+            graph_id, node_id, request.principal,
         )
         if self._preflight is not None:
             self._preflight.validate_input(node, request.value)
@@ -1385,21 +1417,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if settled.status is not OperationStatus.SUCCEEDED:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
-        if view.status not in {
-            TaskStatus.SUCCEEDED,
-            TaskStatus.FAILED,
-            TaskStatus.BLOCKED,
-            TaskStatus.CANCELLED,
-            TaskStatus.RECOVERY_REQUIRED,
-        }:
-            if self._preflight is not None:
-                self._preflight.validate_recovery(
-                    await self._persistence.tasks.scheduler_state(
-                        graph_id,
-                        tenant_id=tenant_id,
-                    )
-                )
-            await self._arm_graph(admission.launch())
+        await self._resume_recovered_graph(view, admission)
 
         _logger.info(
             "task input accepted: graph=%s node=%s wait_id=%s",
@@ -1416,31 +1434,8 @@ class DefaultTaskGraphService(TaskGraphService):
         request: TaskEffectResolutionRequest,
     ) -> TaskGraphResult:
         tenant_id = request.principal.tenant_id
-        await self._authorize_graph(
-            graph_id,
-            AuthorizationAction.TASK_RUN,
-            principal=request.principal,
-        )
-        graph_state = await self._persistence.tasks.graph_state(
-            graph_id,
-            tenant_id=tenant_id,
-        )
-        if graph_state is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-        state = next(
-            (item for item in graph_state.node_states if item.node_id == node_id),
-            None,
-        )
-        node = next(
-            (item for item in graph_state.nodes if item.node_id == node_id),
-            None,
-        )
-        if state is None or node is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-        admission = await self._validated_recovery_admission(
-            graph_id,
-            tenant_id,
-            graph_state,
+        state, node, admission = await self._authorized_node_recovery(
+            graph_id, node_id, request.principal,
         )
         if (
             request.resolution.kind == "failed"
@@ -1578,21 +1573,7 @@ class DefaultTaskGraphService(TaskGraphService):
         if settled.status is not OperationStatus.SUCCEEDED:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
 
-        if view.status not in {
-            TaskStatus.SUCCEEDED,
-            TaskStatus.FAILED,
-            TaskStatus.BLOCKED,
-            TaskStatus.CANCELLED,
-            TaskStatus.RECOVERY_REQUIRED,
-        }:
-            if self._preflight is not None:
-                self._preflight.validate_recovery(
-                    await self._persistence.tasks.scheduler_state(
-                        graph_id,
-                        tenant_id=tenant_id,
-                    )
-                )
-            await self._arm_graph(admission.launch())
+        await self._resume_recovered_graph(view, admission)
 
         _logger.info(
             "task effect resolved: graph=%s node=%s kind=%s fence=%s",
