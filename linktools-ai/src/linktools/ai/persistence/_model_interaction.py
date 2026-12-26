@@ -12,7 +12,7 @@ from typing import cast
 
 from pydantic import TypeAdapter
 from pydantic_ai.messages import BinaryContent, ModelMessage, ModelResponse
-from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.settings import ModelSettings
 
 from ..core import (
@@ -468,11 +468,11 @@ def project_public_messages(messages: Sequence[ModelMessage]) -> list[JsonValue]
     return values
 
 
-def model_identity(model: object, *, route_id: str | None = None) -> dict[str, str]:
+def model_identity(model: Model, *, route_id: str | None = None) -> dict[str, str]:
     return {
-        "route_id": str(route_id or getattr(model, "model_id", "")),
-        "system": str(getattr(model, "system", "")),
-        "model_name": str(getattr(model, "model_name", "")),
+        "route_id": route_id or model.model_id,
+        "system": model.system,
+        "model_name": model.model_name,
     }
 
 

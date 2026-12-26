@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from linktools.ai.persistence import Persistence
 """Contract tests for model interaction projection primitives."""
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import _wait_for_committed, model_features
@@ -37,7 +36,6 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.model._attachment import bind_tool_return_attachments, input_attachment_views
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.observe.journal import MODEL_USAGE_OUTPUT_METADATA_KEY, ModelRequestJournal
-from linktools.ai.model.messages import decode_model_messages
 from linktools.ai.persistence._model_interaction import (
     StagedContextInline,
     StagedContextProjection,
@@ -210,8 +208,17 @@ def test_request_envelope_keeps_capability_visibility_inputs() -> None:
 
 
 def test_model_identity_preserves_selection_route() -> None:
-    identity = model_identity(TestModel(), route_id="tenant-alias")
-    assert identity["route_id"] == "tenant-alias"
+    model = TestModel()
+    assert model_identity(model, route_id="tenant-alias") == {
+        "route_id": "tenant-alias",
+        "system": model.system,
+        "model_name": model.model_name,
+    }
+    assert model_identity(model) == {
+        "route_id": model.model_id,
+        "system": model.system,
+        "model_name": model.model_name,
+    }
 
 
 def test_cancelled_model_interaction_has_no_synthetic_error() -> None:
