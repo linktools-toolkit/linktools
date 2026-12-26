@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
+from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.persistence import Persistence
 from linktools.ai.core import PromptLimits
 from linktools.ai.errors import AIError, ErrorCode
@@ -44,11 +45,10 @@ pytestmark = pytest.mark.asyncio
 async def test_linktools_planning_registers_only_write_plan() -> None:
     capabilities, _ = await compose_platform_capabilities(
         agent_id="agent",
-        agent_run_id="run",
+        recorder=AgentRunRecorder(StagingAgentRunStore(), execution_id=None, agent_run_id="run"),
         agent_run_seq=1,
         history_id=None,
         memory_scope=None,
-        run_store=StagingAgentRunStore(),
         tool_policy=(),
         compaction_policy=CompactionPolicy(),
         limits=PromptLimits(),
