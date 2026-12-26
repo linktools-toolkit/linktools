@@ -274,12 +274,12 @@ def _runtime_process(
                     backend = runtime._execution_service.runtime_backend()
                     name = ("_commit_reconciled_terminal" if command == "recover_before_terminal"
                             else "_validate_committed_handoff")
-                    original = getattr(backend, name)
+                    original = getattr(backend.terminal_handoff, name)
 
                     async def unavailable(*args, **kwargs):
                         raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
-                    setattr(backend, name, unavailable)
+                    setattr(backend.terminal_handoff, name, unavailable)
                     try:
                         await runtime.executions.recover(execution_id,
                             principal=runtime.default_principal, idempotency_key="owner-handoff")
@@ -288,7 +288,7 @@ def _runtime_process(
                     else:
                         raise AssertionError("unfinished publication must not be acknowledged")
                     finally:
-                        setattr(backend, name, original)
+                        setattr(backend.terminal_handoff, name, original)
                 elif command == "try_recover_keyed":
                     try:
                         await runtime.executions.recover(execution_id,
