@@ -10,7 +10,8 @@ from ..spec import CapabilityRef
 
 from ..errors import AIError, ErrorCode
 from .contracts import PendingOperationSource, ToolOperationRecord
-from .codec import _CURRENT_CODEC, _validate_dataclass_wrapper, decode_domain, encode_envelope, decode_envelope, execution_payload_slots, pending_operation_reference
+from ._domain_codec import _CURRENT_CODEC, _validate_dataclass_wrapper, decode_domain
+from .codec import encode_envelope, decode_envelope, execution_payload_slots, pending_operation_reference
 from .state import StateStore, StoredRecord, record_key
 from ._tool_operation_content import ToolOperationContent
 

@@ -33,7 +33,8 @@ from linktools.ai.history._projection import StepExecutionHistoryReader
 from linktools.ai.history._service import DefaultExecutionHistoryService
 from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import _encode_persisted_domain, encode_envelope
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import encode_envelope
 from linktools.ai.persistence.contracts import ConversationHistoryRecord, ExecutionHistorySealRecord, ExecutionRecord, ExecutionRunSealHead, RuntimePayloadRef, TranscriptChunk, TranscriptMessageRef
 from linktools.ai.persistence.runs import ExecutionTerminalSealPlan, StateStepArchive
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive

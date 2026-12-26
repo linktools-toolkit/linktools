@@ -25,7 +25,7 @@ from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.runtime._trace_capture import record_http_bodies_enabled
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
 from linktools.ai.persistence.contracts import ModelClientRequestRef
 from linktools.ai.persistence._model_client import prepare_client_requests, resolve_client_requests
 

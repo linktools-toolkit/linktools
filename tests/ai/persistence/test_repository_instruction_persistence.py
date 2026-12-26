@@ -12,12 +12,8 @@ from linktools.ai.inputs import RepositoryInstructionPayload
 from linktools.ai.capability import SkillDefinition, SkillResource, SkillSourceRef
 from linktools.ai.core import ExecutionLineageKind, ExecutionStatus
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain,
-    decode_domain,
-    encode_domain,
-    iter_runtime_object_refs,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_domain, encode_domain, iter_runtime_object_refs
 from linktools.ai.persistence.contracts import (
     ExecutionRecord,
     PendingDeferredCall,

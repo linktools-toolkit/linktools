@@ -13,7 +13,8 @@ import pytest
 from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence.codec import _encode_persisted_domain, decode_record, encode_envelope, encode_record
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_record, encode_envelope, encode_record
 from linktools.ai.persistence.snapshots import SnapshotLimits
 from linktools.ai.storage import InMemoryObjectStore, ObjectRef, read_object
 from linktools.ai.task import Task, TaskGraphSubmission

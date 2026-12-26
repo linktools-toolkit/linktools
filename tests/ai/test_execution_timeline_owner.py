@@ -59,7 +59,8 @@ def test_terminal_completion_time_is_independent_of_control_updates() -> None:
 
 @pytest.mark.parametrize("status", (ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED))
 def test_timeline_projection_preserves_unfinalized_owner_state(status: ExecutionStatus) -> None:
-    from linktools.ai.persistence.codec import _encode_persisted_domain, decode_execution_timeline, encode_envelope
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import decode_execution_timeline, encode_envelope
 
     execution = replace(_execution("execution", status=status, prompt="input"), result=None, completed_at=None)
     projected = decode_execution_timeline(encode_envelope({
@@ -70,7 +71,8 @@ def test_timeline_projection_preserves_unfinalized_owner_state(status: Execution
 
 
 def test_timeline_projection_inherits_execution_constructor_defaults() -> None:
-    from linktools.ai.persistence.codec import _encode_persisted_domain, decode_execution_timeline, encode_envelope
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import decode_execution_timeline, encode_envelope
 
     execution = _execution("execution", status=ExecutionStatus.STARTED, prompt="input")
     payload = _encode_persisted_domain(execution)
@@ -83,7 +85,8 @@ def test_timeline_projection_inherits_execution_constructor_defaults() -> None:
 
 @pytest.mark.parametrize("malformed", ("missing_identity", "explicit_invalid", "schema"))
 def test_timeline_projection_rejects_invalid_explicit_values(malformed: str) -> None:
-    from linktools.ai.persistence.codec import _encode_persisted_domain, decode_execution_timeline, encode_envelope
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import decode_execution_timeline, encode_envelope
 
     execution = _execution("execution", status=ExecutionStatus.STARTED, prompt="input")
     payload = _encode_persisted_domain(execution)

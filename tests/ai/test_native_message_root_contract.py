@@ -7,9 +7,8 @@ import pytest
 from linktools.ai.steps import native_store_key
 from linktools.ai.core import JsonValue
 from linktools.ai.persistence import NativeMessageRoot, NativeMessageSlice
-from linktools.ai.persistence.codec import (
-    _CURRENT_CODEC, _decode_domain, _encode_persisted_domain, decode_domain, encode_domain,
-)
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_domain, encode_domain
 from linktools.ai.persistence.contracts import ArchivedContextBlock, TranscriptChunk, TranscriptOrigin
 
 

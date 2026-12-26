@@ -25,12 +25,8 @@ from ..evaluation import EvidenceBundle, EvaluationReport, ComparisonReport
 from ..task import TaskGraphView, TaskNodeView
 from .contracts import ToolOperationRecord
 from ._message_root import NativeTextReference, NativeUserInputReference
-from .codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    encode_envelope,
-    wire_type_id,
-)
+from ._domain_codec import _encode_persisted_domain
+from .codec import _decode_enveloped_domain, encode_envelope, wire_type_id
 from .contracts import (
     ApprovalRecord,
     ArtifactRecord,

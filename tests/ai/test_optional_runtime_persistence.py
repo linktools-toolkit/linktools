@@ -31,9 +31,9 @@ from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence import PersistenceDomain
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
 from linktools.ai.persistence.codec import (
     _decode_enveloped_domain,
-    _encode_persisted_domain,
     decode_domain,
     encode_domain,
     encode_envelope,

@@ -24,8 +24,27 @@ from ..steps import native_store_key
 from ._step_store import SqlStepStore
 from ..model.messages import decode_model_messages, encode_model_messages
 from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
-from .codec import (decode_execution_terminal_details,  binding_reference, decode_envelope, encode_envelope, _encode_persisted_domain,
-    pending_operation_reference, encode_execution_content, decode_execution_content, decode_execution_payload, execution_payload_reference, decode_domain, execution_payload_slots, payload_reference, native_user_input_reference, validate_native_user_input, restore_native_user_input, native_text_reference, validate_native_text_payload, map_execution_payload_slots)
+from ._domain_codec import _encode_persisted_domain
+from .codec import (
+    decode_execution_terminal_details,
+    binding_reference,
+    decode_envelope,
+    encode_envelope,
+    pending_operation_reference,
+    encode_execution_content,
+    decode_execution_content,
+    decode_execution_payload,
+    execution_payload_reference,
+    decode_domain,
+    execution_payload_slots,
+    payload_reference,
+    native_user_input_reference,
+    validate_native_user_input,
+    restore_native_user_input,
+    native_text_reference,
+    validate_native_text_payload,
+    map_execution_payload_slots,
+)
 from .state import GroupRecordReader, StateStorageGroup, StateStore, StateTransaction, StoredRecord, active_state_scope
 
 from ._execution_policy_content import (POLICY_CODEC, policy_reference, policy_values, encode_policy, decode_policy, expand_policy, expand_policy_records)

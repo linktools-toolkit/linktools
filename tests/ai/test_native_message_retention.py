@@ -26,7 +26,8 @@ from linktools.ai.persistence._plan import PersistenceDomain
 from linktools.ai.persistence._object_cleanup import purge_unreferenced_objects
 from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence._step_schema import build_step_sql_metadata
-from linktools.ai.persistence.codec import _encode_persisted_domain, encode_domain
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import encode_domain
 from linktools.ai.persistence.contracts import ArchivedContextBlock, RuntimePayloadRef
 from linktools.ai.persistence.state import StoredRecord
 from linktools.ai.storage import InMemoryObjectStore, StoredPayload

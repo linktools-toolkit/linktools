@@ -160,7 +160,8 @@ async def test_observed_boundary_is_select_free_and_rejects_stale_cancellation(t
 
 def test_deferred_argument_objects_keep_checkpoint_source_after_control_merge() -> None:
     from linktools.ai.core import PersistenceDomain
-    from linktools.ai.persistence.codec import _encode_persisted_domain, iter_runtime_object_refs
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import iter_runtime_object_refs
     from linktools.ai.storage import ObjectRef
     reference = ObjectRef("runtime", "deferred-arguments", "a" * 64, 123)
     continuation = PendingToolContinuation("run", approvals=(PendingDeferredCall(

@@ -867,9 +867,8 @@ async def test_accepted_context_owns_instruction_pin_before_model_dispatch(
     tmp_path: Path, terminal: bool, imported: bool,
 ) -> None:
     from linktools.ai.execution import ExecutionInputContext, ExecutionRecord
-    from linktools.ai.persistence.codec import (
-        _decode_enveloped_domain, _encode_persisted_domain, encode_envelope,
-    )
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import _decode_enveloped_domain, encode_envelope
 
     (tmp_path / "AGENTS.md").write_text("LIVE-INSTRUCTION", encoding="utf-8")
     expected = "CAPTURED-INSTRUCTION" if imported else "LIVE-INSTRUCTION"

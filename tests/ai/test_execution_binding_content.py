@@ -586,7 +586,7 @@ def test_binding_reference_rejects_a_redundant_or_inconsistent_summary(field: st
 ))
 def test_archived_binding_view_rejects_invalid_declared_identity(kind: str, identity: str, revision: object) -> None:
     import json
-    from linktools.ai.persistence.codec import _encode_persisted_domain
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
     from linktools.ai.task import TaskBindingContract
 
     execution, _, compact, _, key = _shared_record()

@@ -61,11 +61,8 @@ from linktools.ai.task.engine import TaskEngine, TaskGraphRun
 from linktools.ai.task.engine._agent import AgentTaskRunner, _agent_task_input_identity, _agent_task_request_identity
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.snapshots import SnapshotLimits
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain,
-    decode_domain,
-    iter_runtime_object_refs,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_domain, iter_runtime_object_refs
 from linktools.ai.persistence.contracts import StoredUserInput
 from linktools.ai.persistence._task_state import (
     _effective_graph_status,
