@@ -14,11 +14,9 @@ from pydantic_ai.capabilities import AbstractCapability
 from ..asset import AssetStoreReader
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
+from ..agent import AgentBinding, AgentCatalog, AgentCompiler
 from ..steps import NativeStepSource
 from ..capability import (
-    AgentResultCapability,
-    AgentResultContext,
     AgentContext,
     AssetSkillSource,
     CapabilityContribution,
@@ -37,14 +35,10 @@ from ._features import (
 )
 from ..core import (
     CommitPolicy,
-    ExecutionStatus,
-    ExecutionLineageKind,
-    canonical_json_bytes,
     AuthorizationAction,
     AuthorizationPolicy,
     HmacCursorSigner,
     PromptLimits,
-    Principal,
     TenantAuthorizationPolicy,
 )
 from ..errors import AIError, ErrorCode
@@ -94,7 +88,7 @@ from ._canonical_turn_storage import _CanonicalTurnStorage
 from ._attached_graph_turn_bridge import _AttachedGraphTurnBridge
 from ._canonical_turn_subagents import _CanonicalTurnSubagents
 from ._session import RuntimeSessionService
-from ._subagent import SubagentDispatcher
+from ._subagent import SubagentDispatcher, _SubagentResultReader
 from ..history import TransientExecutionHistoryStore
 from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
@@ -666,64 +660,13 @@ async def _build_local_components(
     )
     lifecycle.execution = execution
     execution_tree_broker = ExecutionTreeBroker()
-    async def read_recorded_data(
-        *, principal: Principal, parent_execution_id: str, invocation_id: str,
-        execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
-        binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
-    ) -> dict[str, JsonValue] | None:
-        if binding is None:
-            return None
-        fields = [name for name, rule in binding.agent_spec.record.items()
-                  if execution_status.value.lower() in rule.return_on]
-        projectors = (
-            live_features.source.agent_result_capabilities(binding.selected)
-            if live_features.source is not None and binding.selected else ()
-        )
-        if not fields and projectors == ():
-            return None
-        try:
-            child = child_record
-            if child is None:
-                child = await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
-            if (
-                child.execution_id != execution_id or child.status is not execution_status
-                or child.lineage_kind is not ExecutionLineageKind.SUBAGENT
-                or child.parent_execution_id != parent_execution_id or child.parent_invocation_id != invocation_id
-                or child.root_execution_id != root_execution_id
-                or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
-                or child.binding_digest != binding.binding_digest
-            ):
-                return {"data": None}
-            data = None
-            if fields:
-                values = child.recorded_data
-                if values is None:
-                    restored = await binding_resolver.restore(binding)
-                    if restored.recording is not None:
-                        values = restored.recording.initial()
-                if values is not None:
-                    data = {name: values[name] for name in fields}
-        except AIError:
-            return {"data": None}
-        try:
-            if projectors is None:
-                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
-            if projectors:
-                data = await AgentResultCapability.project(
-                    projectors, AgentResultContext(execution_id, principal.tenant_id, execution_status, data),
-                )
-            return {"data": data if data is not None and len(canonical_json_bytes(data)) <= 16_384 else None}
-        except AIError as error:
-            _logger.warning("Agent result data unavailable: execution=%s code=%s", execution_id, error.code.value)
-            return {"data": None}
-
     dispatcher = SubagentDispatcher(
         catalog,
         compiler,
         execution,
         child_observer=execution_tree_broker,
         restore_binding=binding_resolver.restore,
-        read_recorded_data=read_recorded_data,
+        read_recorded_data=_SubagentResultReader(execution, binding_resolver, live_features),
     )
     turn_state = state.conversation.histories.state_store
     conversation_group = turn_state.storage_group
