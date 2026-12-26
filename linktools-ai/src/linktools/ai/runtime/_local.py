@@ -4755,6 +4755,78 @@ class LocalExecutionBackend:
                 source_run=(recovery_source.run if current.restart_checkpoints and recovery_source.agent_run_id is not None else None),
             )
 
+    async def _reconcile_failed_terminal_publication(
+        self, execution_id: str, terminal_error: Exception, *,
+        agent_run_id: str, producer_generation: int | None,
+    ) -> ExecutionRecord:
+        persisted = await self.load_execution(
+            execution_id,
+            tenant_id=self._tenant_id,
+        )
+        if persisted is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "terminal_readback", "reason": "execution_missing_after_error"},
+            ) from terminal_error
+        publish_readback = False
+        if persisted.status in {
+            ExecutionStatus.SUCCEEDED,
+            ExecutionStatus.FAILED,
+            ExecutionStatus.CANCELLED,
+        }:
+            committed = persisted
+            publish_readback = True
+        else:
+            try:
+                if (self._execution_buffer is not None
+                        and self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is None):
+                    await self._execution_buffer.settle_rejection(execution_id, terminal_error)
+                if producer_generation is not None:
+                    await self._agent_run_lifecycle.settle_trace_buffer_failure(
+                        agent_run_id, execution_id=execution_id,
+                        producer_generation=producer_generation, error=terminal_error,
+                    )
+                committed = await self._commit_failure(
+                    persisted,
+                    terminal_error,
+                    agent_run_id=agent_run_id,
+                    producer_generation=producer_generation,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as commit_error:
+                observed = await self.load_execution(
+                    execution_id,
+                    tenant_id=self._tenant_id,
+                )
+                if observed is None or observed.status not in {
+                    ExecutionStatus.SUCCEEDED,
+                    ExecutionStatus.FAILED,
+                    ExecutionStatus.CANCELLED,
+                }:
+                    raise _secondary_execution_error(
+                        commit_error,
+                        terminal_error,
+                    ) from terminal_error
+                committed = observed
+                publish_readback = True
+        if publish_readback:
+            if committed.conversation and committed.session_id is not None:
+                retained_result = await self._execution.executions.get_result(
+                    execution_id, tenant_id=self._tenant_id,
+                )
+                if retained_result is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "terminal_readback", "reason": "retained_conversation_result_missing"},
+                    ) from terminal_error
+                try:
+                    await self._runtime_commands.verify_conversation_turn(committed, retained_result)
+                except AIError as publication_error:
+                    raise terminal_error from publication_error
+            await self._publish_persisted_terminal_event(committed)
+        return committed
+
     @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _run(
         self,
@@ -5570,72 +5642,10 @@ class LocalExecutionBackend:
                     )
                     metric_error_code = None if metric_status == "SUPERSEDED" else revoked.error_code
                     return
-                persisted = await self.load_execution(
-                    execution_id,
-                    tenant_id=self._tenant_id,
+                committed = await self._reconcile_failed_terminal_publication(
+                    execution_id, terminal_error, agent_run_id=agent_run_id,
+                    producer_generation=producer_generation,
                 )
-                if persisted is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "terminal_readback", "reason": "execution_missing_after_error"},
-                    ) from terminal_error
-                publish_readback = False
-                if persisted.status in {
-                    ExecutionStatus.SUCCEEDED,
-                    ExecutionStatus.FAILED,
-                    ExecutionStatus.CANCELLED,
-                }:
-                    committed = persisted
-                    publish_readback = True
-                else:
-                    try:
-                        if (self._execution_buffer is not None
-                                and self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is None):
-                            await self._execution_buffer.settle_rejection(execution_id, terminal_error)
-                        if producer_generation is not None:
-                            await self._agent_run_lifecycle.settle_trace_buffer_failure(
-                                agent_run_id, execution_id=execution_id,
-                                producer_generation=producer_generation, error=terminal_error,
-                            )
-                        committed = await self._commit_failure(
-                            persisted,
-                            terminal_error,
-                            agent_run_id=agent_run_id,
-                            producer_generation=producer_generation,
-                        )
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as commit_error:
-                        observed = await self.load_execution(
-                            execution_id,
-                            tenant_id=self._tenant_id,
-                        )
-                        if observed is None or observed.status not in {
-                            ExecutionStatus.SUCCEEDED,
-                            ExecutionStatus.FAILED,
-                            ExecutionStatus.CANCELLED,
-                        }:
-                            raise _secondary_execution_error(
-                                commit_error,
-                                terminal_error,
-                            ) from terminal_error
-                        committed = observed
-                        publish_readback = True
-                if publish_readback:
-                    if committed.conversation and committed.session_id is not None:
-                        retained_result = await self._execution.executions.get_result(
-                            execution_id, tenant_id=self._tenant_id,
-                        )
-                        if retained_result is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "terminal_readback", "reason": "retained_conversation_result_missing"},
-                            ) from terminal_error
-                        try:
-                            await self._runtime_commands.verify_conversation_turn(committed, retained_result)
-                        except AIError as publication_error:
-                            raise terminal_error from publication_error
-                    await self._publish_persisted_terminal_event(committed)
             metric_status = (
                 "CANCELLED"
                 if committed.status is ExecutionStatus.CANCELLING
