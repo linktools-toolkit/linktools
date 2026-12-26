@@ -26,7 +26,7 @@ from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.runtime._step_store import RuntimeStepStore
-from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._start_commands import StartStateCommands
 from pydantic_ai.messages import ModelResponse, ToolReturnPart
 from pydantic_ai.models.test import TestModel
 from sqlalchemy.engine import URL
@@ -120,9 +120,9 @@ def _crash_session_process(
     original_success = LocalExecutionBackend._commit_success
     original_reconcile_handoff = _TerminalHandoffCoordinator.reconcile
     original_commit_reconciled = _TerminalHandoffCoordinator._commit_reconciled_terminal
-    original_activate = StateCommands.commit_agent_attempt_checkpoint
+    original_activate = StartStateCommands.commit_agent_attempt_checkpoint
 
-    async def activate(self: StateCommands, *args: Any, **kwargs: Any) -> Any:
+    async def activate(self: StartStateCommands, *args: Any, **kwargs: Any) -> Any:
         result = await original_activate(self, *args, **kwargs)
         if phase == "activated":
             os._exit(91)
@@ -194,7 +194,7 @@ def _crash_session_process(
         )
 
     RuntimeToolOperationBridge.complete = complete
-    StateCommands.commit_agent_attempt_checkpoint = activate
+    StartStateCommands.commit_agent_attempt_checkpoint = activate
     RuntimeStepStore.commit_step = commit_step
     SqliteStepStore.save_snapshot = save_snapshot
     LocalExecutionBackend._commit_success = commit_success

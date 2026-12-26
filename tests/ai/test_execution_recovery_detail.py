@@ -48,15 +48,15 @@ async def test_attempt_and_source_are_distinct_execution_details(tmp_path: Path,
             repository, namespace="recovery-detail", events=state.execution.events,
             background_tasks=set(),
         )
-        first = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        first = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", 0, 0, ExecutionRecoveryState.ADMITTED,
         ))
         first = first.value
-        second = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        second = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", first.revision, 1, ExecutionRecoveryState.ACTIVE,
         ), source_agent_run_id=first.recovery.agent_run_id)
         second = second.value
-        third = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        third = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", second.revision, 2, ExecutionRecoveryState.ACTIVE,
         ), source_agent_run_id=first.recovery.agent_run_id)
         third = third.value
@@ -214,7 +214,7 @@ async def test_activation_returns_real_physical_receipt_after_independent_guard(
         await repository.state_store.mutate(lambda tx: tx.guard_record_revision(
             repository.execution_record_key("execution"), expected_storage_revision=before.storage_revision,
         ))
-        receipt = await _commands(state).commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        receipt = await _commands(state).start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", initial.revision, 0, ExecutionRecoveryState.ADMITTED,
         ))
         assert receipt.storage_revision == before.storage_revision + 2

@@ -203,12 +203,12 @@ async def test_child_attempt_readback_keeps_committed_receipt_after_parent_stops
         monkeypatch.setattr(group, "mutate", lose_acknowledgement)
         claim = AgentAttemptClaim("child", 1, 0, ExecutionRecoveryState.ADMITTED)
         if prepared:
-            active = await commands.commit_prepared_agent_attempt_checkpoint(
+            active = await commands.start_commands.commit_prepared_agent_attempt_checkpoint(
                 claim, RuntimePayloadRef(StoredPayload.inline_json({"prepared": True}), None),
             )
             active = active.value
         else:
-            active = await commands.commit_agent_attempt_checkpoint(claim)
+            active = await commands.start_commands.commit_agent_attempt_checkpoint(claim)
             active = active.value
         assert active.agent_run_seq == 1 and active.recovery_state is ExecutionRecoveryState.ACTIVE
         assert (await repository.get("parent", tenant_id="tenant")).status is ExecutionStatus.CANCELLED

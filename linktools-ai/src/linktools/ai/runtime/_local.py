@@ -134,6 +134,7 @@ from ..execution import ExecutionRequest
 from ._conversation_service import ConversationService
 from ..persistence import PersistenceDomain
 from ..persistence.commands import StateCommands, TerminalConversationWrite, TerminalTraceWrite
+from ..persistence.commands import StartStateCommands
 from ..persistence.graph_turns import GraphDeferredWait
 from ..persistence.turns import ExecutionAuthority, SourceTurnRevoked, SourceTurnWriteFence
 from ..persistence.repositories import ExecutionRepositoryImpl
@@ -523,7 +524,7 @@ class LocalExecutionBackend:
             if execution.session_id is not None
             else None
         )
-        return await self._runtime_commands.commit_start_checkpoint(
+        return await self._runtime_commands.start_commands.commit_start_checkpoint(
             ExecutionStartClaim(
                 execution.execution_id,
                 execution.revision,
@@ -576,7 +577,7 @@ class LocalExecutionBackend:
                             *execution.recovery.pending_tools.approvals, *execution.recovery.pending_tools.calls,
                         ) if call.tool_call_id not in unresolved
                     )
-        result = await self._runtime_commands.commit_agent_attempt_checkpoint(
+        result = await self._runtime_commands.start_commands.commit_agent_attempt_checkpoint(
             AgentAttemptClaim(
                 execution_id=execution.execution_id,
                 expected_execution_revision=execution.revision,
@@ -1173,7 +1174,7 @@ class LocalExecutionBackend:
             # service's idempotency read. Confirm the source after winning a new
             # ephemeral claim, before starting any model work.
             repository = self._execution.idempotency
-            existing, current_session = await StateCommands.read_pending_admission(
+            existing, current_session = await StartStateCommands.read_pending_admission(
                 repository, identity.scope, identity.idempotency_key, tenant_id=self._tenant_id,
                 sessions=self._conversation.sessions if session is not None else None,
                 session_id=session.session_id if session is not None else None,
@@ -2026,7 +2027,7 @@ class LocalExecutionBackend:
             if reservation.execution.session_id is not None else None
         )
         owner = self._turn_owners.get(reservation.execution.execution_id)
-        result = await self._runtime_commands.reserve_start_checkpoint(
+        result = await self._runtime_commands.start_commands.reserve_start_checkpoint(
             reservation, expected_cursor=expected, expected_session=session, authority=authority,
         )
         if owner is not None:
@@ -2096,7 +2097,7 @@ class LocalExecutionBackend:
             self._require_turn_dispatch(owner)
             self._parent_turn(owner.reservation, native)
         else:
-            started = await self._runtime_commands.commit_start_attempt_checkpoint(
+            started = await self._runtime_commands.start_commands.commit_start_attempt_checkpoint(
                 claim, session_id=execution.session_id,
                 expected_cursor=(await self._expected_session_cursor(execution)
                                  if execution.session_id is not None else None),
@@ -4337,7 +4338,7 @@ class LocalExecutionBackend:
                 else:
                     try:
                         activated = (
-                            await self._runtime_commands.commit_agent_attempt_checkpoint(
+                            await self._runtime_commands.start_commands.commit_agent_attempt_checkpoint(
                                 admission_claim, turn_fence=self._source_turn_fence(owner),
                             )
                         )
@@ -4632,7 +4633,7 @@ class LocalExecutionBackend:
                             prepared = await self._context_archive.prepare(accepted_context, history_root=loaded_context.archive_root, history_digest=loaded_context.archive_digest)
                             prepared_context = prepared.reference
                             context_write = (prepared.archive, prepared.records)
-                        activated = await self._runtime_commands.commit_prepared_agent_attempt_checkpoint(
+                        activated = await self._runtime_commands.start_commands.commit_prepared_agent_attempt_checkpoint(
                             prepared_admission, prepared_context, context_write=context_write,
                             observed=None if owner is None else owner.observed,
                             turn_fence=self._source_turn_fence(owner),
@@ -4657,7 +4658,7 @@ class LocalExecutionBackend:
                                     prepared = await self._context_archive.prepare(accepted_context, history_root=loaded_context.archive_root, history_digest=loaded_context.archive_digest)
                                     prepared_context = prepared.reference
                                     context_write = (prepared.archive, prepared.records)
-                                activated = await self._runtime_commands.commit_prepared_agent_attempt_checkpoint(
+                                activated = await self._runtime_commands.start_commands.commit_prepared_agent_attempt_checkpoint(
                                     prepared_admission, prepared_context, context_write=context_write,
                                     observed=None if owner is None else owner.observed,
                                     turn_fence=self._source_turn_fence(owner),
@@ -7186,7 +7187,7 @@ class LocalExecutionBackend:
                 prepared = replace(recovery_checkpoint, recovery=replace(recovery_checkpoint.recovery, handoff_phase=RecoveryHandoffPhase.PREPARED, terminal_handoff=handoff, pending_tools=None) , revision=recovery_checkpoint.revision + 1, updated_at=now)
                 try:
                     if producer_generation is not None:
-                        recovery_checkpoint = await self._runtime_commands.commit_recovery_handoff(
+                        recovery_checkpoint = await self._runtime_commands.start_commands.commit_recovery_handoff(
                             prepared,
                             expected_revision=recovery_checkpoint.revision,
                             producer_generation=producer_generation,

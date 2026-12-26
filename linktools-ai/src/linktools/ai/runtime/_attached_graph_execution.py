@@ -477,7 +477,7 @@ class _AttachedGraphExecution:
         # the provider can already be running. A failed capture must not dispatch.
         await record_task_invocation(started.execution_id, task_invocation)
         try:
-            claimed = await self._backend._runtime_commands.commit_agent_attempt_checkpoint(
+            claimed = await self._backend._runtime_commands.start_commands.commit_agent_attempt_checkpoint(
                 AgentAttemptClaim(
                     execution_id=started.execution_id, expected_execution_revision=started.revision,
                     expected_agent_run_seq=started.agent_run_seq, expected_recovery_state=started.recovery_state,

@@ -32,7 +32,6 @@ from linktools.ai.persistence.contracts import (
     ExecutionTerminalCommitResult,
     ResultRecord,
     ExecutionRecoveryDetail,
-    ExecutionRecoveryState,
     RecoveryHandoffPhase,
     RecoveryTerminalHandoff,
     RecoveryTerminalOutcome,
@@ -434,7 +433,6 @@ async def test_terminal_rebase_rejects_semantic_changes_without_writes(
         else:
             from linktools.ai.persistence.contracts import (
                 ExecutionRecoveryDetail,
-                ExecutionRecoveryState,
                 RecoveryHandoffPhase,
             )
 
@@ -537,7 +535,7 @@ async def test_stale_cancelled_worker_cannot_seal_resumed_attempt_before_run_reg
             ),
         ))
         with pytest.raises(AIError) as stale_handoff:
-            await commands.commit_recovery_handoff(
+            await commands.start_commands.commit_recovery_handoff(
                 handoff, expected_revision=checkpoint.revision,
                 producer_generation=original.revision,
             )

@@ -1899,7 +1899,7 @@ class _RegenerableTurnRunner:
             leaf for feature in binding.compiled_agent.selected_capabilities
             for leaf in runtime_feature_leaves(feature.value) if isinstance(leaf, AgentCallCapability)
         )
-        if guards and await commands._prepare_fresh_canonical_graph_start(
+        if guards and await commands.start_commands._prepare_fresh_canonical_graph_start(
             reservation, task_repository=task_repository, task_lease=lease,
         ):
             prepared_prompt = native_graph_prompt_for_preparation(captured, native_input)
@@ -1964,7 +1964,7 @@ class _RegenerableTurnRunner:
             remaining=_CONTEXT_BYTES - input_bytes,
             remaining_media=self.attachment_limits.max_binary_input_bytes - media_bytes,
         )
-        result = await commands._reserve_canonical_graph_start(
+        result = await commands.start_commands._reserve_canonical_graph_start(
             reservation, turns=self._store, key=key, expected_revision=revision,
             context_from=context_from, context_through=through, request_key=request_key,
             request=request, lease_seconds=_LEASE_SECONDS,

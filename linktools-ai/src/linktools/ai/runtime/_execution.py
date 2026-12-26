@@ -1103,8 +1103,8 @@ class DefaultExecutionService(TaskExecutionService):
         return self._sessions
 
     async def _read_session_start(self, session_id: str, idempotency_key: str, *, tenant_id: str) -> _SessionStartRead:
-        from ..persistence.commands import StateCommands
-        session, identity = await StateCommands.read_session_start(
+        from ..persistence.commands import StartStateCommands
+        session, identity = await StartStateCommands.read_session_start(
             self._legacy_sessions(), self._state.idempotency, session_id, idempotency_key, tenant_id=tenant_id,
         )
         return _SessionStartRead(session, identity)

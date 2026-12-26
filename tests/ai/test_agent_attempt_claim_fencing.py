@@ -50,7 +50,7 @@ async def test_admission_readback_requires_own_receipt(
 
         async def claim():
             if pending is None:
-                observed = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+                observed = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
                     execution.execution_id, execution.revision, execution.agent_run_seq,
                     execution.recovery_state,
                 ), source_agent_run_id=execution.recovery.agent_run_id)

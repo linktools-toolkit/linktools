@@ -18,7 +18,6 @@ from pydantic_ai.models.function import FunctionModel
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.capability import TraceCapability
-from pydantic_ai_harness.step_persistence import StepPersistence
 from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage, PersistencePlan
@@ -190,7 +189,7 @@ def _runtime_process(
                     if mode == "standalone":
                         # Exercise the reserve-before-claim protocol rather than grouped admission.
                         runtime._execution_service._runtime_bridge.prepare_reserved_start = None
-                        original_claim = backend._runtime_commands.commit_start_attempt_checkpoint
+                        original_claim = backend._runtime_commands.start_commands.commit_start_attempt_checkpoint
                     else:
                         original_claim = runtime._state.execution.executions.claim_start
 
@@ -202,7 +201,7 @@ def _runtime_process(
                         return await original_claim(claim, **kwargs)
 
                     if mode == "standalone":
-                        backend._runtime_commands.commit_start_attempt_checkpoint = pause_claim
+                        backend._runtime_commands.start_commands.commit_start_attempt_checkpoint = pause_claim
                     else:
                         runtime._state.execution.executions.claim_start = pause_claim
                 elif phase == "finalizing":

@@ -293,8 +293,8 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
                                                  session_id=session.session_id),
         ),))
         # Instrument only SELECTs attributable to the opt-in preflight, rather than unrelated Graph polls.
-        from linktools.ai.persistence.commands import StateCommands
-        preflight = StateCommands._prepare_fresh_canonical_graph_start
+        from linktools.ai.persistence._start_commands import StartStateCommands
+        preflight = StartStateCommands._prepare_fresh_canonical_graph_start
         sql = []
         # The shielded SQLite work inherits this marker; independent Graph polls do not.
         count_preflight_sql = ContextVar("count_preflight_sql", default=False)
@@ -313,7 +313,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
                 event.remove(sync_engine, "after_cursor_execute", executed)
                 count_preflight_sql.reset(token)
 
-        monkeypatch.setattr(StateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
+        monkeypatch.setattr(StartStateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
         run = await engine.start(graph, principal=principal, idempotency_key="once")
         finished = (await run.wait(timeout_seconds=15)).result
         if outcome == "rejected":

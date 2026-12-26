@@ -121,7 +121,7 @@ class _CanonicalTurnSubagents:
         )
         result_payload, error_code, error_payload = await tools.native_delegate_payload(original, child, result)
         try:
-            receipt = await self._backend._runtime_commands.settle_native_subagent_result(
+            receipt = await self._backend._runtime_commands.start_commands.settle_native_subagent_result(
                 self._state.session_turns, key, generation=generation, principal=principal, original=original,
                 child=child, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
                 tool_name=original.tool_name,

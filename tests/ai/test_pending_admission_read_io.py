@@ -106,28 +106,28 @@ async def test_pending_admission_shares_fresh_identity_and_session_transaction(
 async def test_pending_admission_read_refreshes_session_and_supports_no_session(
     tmp_path: Path, backend: str,
 ) -> None:
-    from linktools.ai.persistence.commands import StateCommands
+    from linktools.ai.persistence._start_commands import StartStateCommands
     from .test_session_admission_conformance import _session
 
     storage = (PersistenceStorage.in_memory() if backend == "memory"
                else PersistenceStorage.sqlite(tmp_path / "fresh.db"))
     async with Persistence.open("pending-fresh", tenant_id="tenant", storage=storage) as state:
         sessions, identities = state.conversation.sessions, state.execution.idempotency
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "execution.start", "request", tenant_id="tenant",
         ) == (None, None)
         if backend == "sqlite":
             assert sessions is None  # SQL only owns the independent Execution branch here.
             return
         created = await sessions.create(_session())
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "session.resume", "request", tenant_id="tenant",
             sessions=sessions, session_id="session",
         ) == (None, created)
         admitted = await sessions.admit_execution(
             "session", tenant_id="tenant", execution_id="other-execution", expected=None,
         )
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "session.resume", "request", tenant_id="tenant",
             sessions=sessions, session_id="session",
         ) == (None, admitted)
@@ -139,7 +139,7 @@ async def test_pending_replay_precedes_corrupt_session(
 ) -> None:
     from datetime import datetime, timezone
     from linktools.ai.core import IdempotencyStatus, ResourceKind
-    from linktools.ai.persistence.commands import StateCommands
+    from linktools.ai.persistence._start_commands import StartStateCommands
     from linktools.ai.persistence.contracts import IdempotencyRecord
     from .test_session_admission_conformance import _session
 
@@ -162,7 +162,7 @@ async def test_pending_replay_precedes_corrupt_session(
             )
 
         await store.mutate(corrupt)
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "session.resume", "request", tenant_id="tenant",
             sessions=sessions, session_id="session",
         ) == (identity, None)
@@ -175,7 +175,7 @@ async def test_pending_replay_precedes_corrupt_session(
 
 @pytest.mark.asyncio
 async def test_pending_admission_reads_authority_across_separate_groups(tmp_path: Path) -> None:
-    from linktools.ai.persistence.commands import StateCommands
+    from linktools.ai.persistence._start_commands import StartStateCommands
     from .test_session_admission_conformance import _session
 
     async with (
@@ -188,14 +188,14 @@ async def test_pending_admission_reads_authority_across_separate_groups(tmp_path
         identities = identities_state.execution.idempotency
         created = await sessions.create(_session())
         assert sessions.state_store.storage_group is not identities.state_store.storage_group
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "session.resume", "request", tenant_id="tenant",
             sessions=sessions, session_id="session",
         ) == (None, created)
         admitted = await sessions.admit_execution(
             "session", tenant_id="tenant", execution_id="other-execution", expected=None,
         )
-        assert await StateCommands.read_pending_admission(
+        assert await StartStateCommands.read_pending_admission(
             identities, "session.resume", "request", tenant_id="tenant",
             sessions=sessions, session_id="session",
         ) == (None, admitted)

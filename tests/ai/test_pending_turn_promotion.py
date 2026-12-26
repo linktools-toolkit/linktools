@@ -163,7 +163,7 @@ async def test_pending_turn_promotion_commits_one_boundary_and_can_prepare_after
         if not prepared:
             execution = result
             context = _context()
-            activated = await state.commands.commit_prepared_agent_attempt_checkpoint(
+            activated = await state.commands.start_commands.commit_prepared_agent_attempt_checkpoint(
                 AgentAttemptClaim(execution.execution_id, execution.revision, execution.agent_run_seq,
                                   execution.recovery_state), context,
             )
