@@ -122,7 +122,6 @@ from ..persistence.objects import ObjectKeyFactory, put_runtime_object, read_run
 from ._tool import (
     RecordUpdate,
     RuntimeToolOperationBridge,
-    _ToolOperationRuntimeRepository,
 )
 from ._tool_boundary import _NativeDelegateInterruption
 from ..execution import ExecutionRecoveryEffect, ResolveToolEffectRequest, ToolEffectResolutionResult
@@ -141,11 +140,9 @@ from ..persistence.contracts import (
     ExecutionStartReceipt,
     ExecutionTerminalPublication,
     AgentAttemptClaim,
-    ConversationRepositories,
     ExecutionEventAppend,
     ModelInteractionRecord,
     ExecutionRepository,
-    ExecutionRepositories,
     ExternalCallRecord,
     LoadedModelContext,
     LoadedContextMessage,
@@ -153,7 +150,6 @@ from ..persistence.contracts import (
     PendingToolContinuation,
     ExecutionRecoveryState,
     RecoveryHandoffPhase,
-    CheckpointRepositories,
     ExecutionRecoveryDetail,
     RecoveryConversationIntent,
     RecoveryTerminalHandoff,
@@ -182,7 +178,7 @@ from ..persistence.repositories import operation_identity_matches
 from ..persistence.runs import ExecutionTerminalSealPlan, RuntimeAgentRunStore, StateStepArchive
 from ..persistence.state import Observed, SqlStateTransaction, StateGroupTransaction, StateStore, StoredRecord
 from ..persistence import NativeToolErrorReference, SqlStepStore, StepWriteReceipt
-from ..storage import SqlStorageContext, sql_observation_phase
+from ..storage import SqlStorageContext, StorageRetentionMode, sql_observation_phase
 
 
 class _SubagentDispatcher(Protocol):
@@ -233,7 +229,6 @@ class _SubagentDispatcher(Protocol):
 
 
 from ._agent_run import (
-    _AgentRunLifecycle,
     _WorkerFailure,
 )
 from ._recovery_coordinator import _DeferredResume, _RecoveryCoordinator, _is_standalone_prepared_terminal
@@ -246,6 +241,7 @@ from ._repository_instructions import (
 if TYPE_CHECKING:
     from pydantic_ai_harness.step_persistence import RunRecord as NativeRunRecord
     from ..core import AuthorizationPolicy
+    from ..persistence import Persistence
     from ..persistence.turns import SessionTurnKey, SqlSessionTurns
     from ..persistence import NativeMessageRoot
     from ..persistence.contracts import TaskRepository
@@ -361,18 +357,12 @@ class LocalExecutionBackend:
 
     def __init__(
         self,
-        conversation: ConversationRepositories,
-        execution_state: ExecutionRepositories,
-        checkpoint: CheckpointRepositories,
-        execution_objects: ObjectStore,
-        checkpoint_objects: ObjectStore,
+        persistence: "Persistence",
         namespace: str,
-        run_store: AgentRunStore,
+        run_store: RuntimeAgentRunStore,
         executor: AgentExecutor,
         catalog: AgentCatalog,
         *,
-        archive_objects: ObjectStore | None = None,
-        archive_object_reader: Callable[[ObjectRef], Awaitable[bytes]] | None = None,
         asset_sources: Mapping[str, AssetStoreReader] | None = None,
         restore_binding: "Callable[[AgentBindingContract], Awaitable[AgentBinding]] | None" = None,
         native_step_source: Callable[[AgentBinding], Awaitable[NativeStepSource | None]] | None = None,
@@ -382,25 +372,38 @@ class LocalExecutionBackend:
         instruction_resolver: RepositoryInstructionResolver | None = None,
         app: object,
         tenant_id: str,
-        run_stores: Mapping[PersistenceDomain, AgentRunStore],
-        agent_run_lifecycle: _AgentRunLifecycle,
         memory_store_factory: "Callable[[str, str, str], MemoryStore] | None" = None,
-        conversation_durable: bool = False,
         input_materializer: ExecutionInputMaterializer | None = None,
         subagent_dispatcher: "_SubagentDispatcher | None" = None,
         live_broker: "LiveExecutionEventBroker | None" = None,
-        execution_objects_durable: bool = True,
-        tool_operations: "_ToolOperationRuntimeRepository | None" = None,
         metric_recorder: "MetricRecorder | None" = None,
         worker_completed: "Callable[[str], Awaitable[None]] | None" = None,
-        terminal_publication: Callable[[ExecutionRecord | ExecutionTerminalPublication], None] | None = None,
-        retained_publication: Callable[..., ExecutionTerminalPublication | None] | None = None,
         exclusive_execution_writer: bool = False,
         commit: CommitPolicy = CommitPolicy.sync(),
         pending_turns: _PendingExecutionTurns | None = None,
         pending_cancel: Callable[[str, Principal], Awaitable[object]] | None = None,
         execution_trace_atomic: bool = True,
     ) -> None:
+        conversation = persistence.conversation
+        execution_state = persistence.execution
+        checkpoint = persistence.checkpoint
+        execution_objects = persistence.object_store(PersistenceDomain.EXECUTION)
+        checkpoint_objects = persistence.object_store(PersistenceDomain.CHECKPOINT)
+        archive_objects = persistence.archive_object_store(PersistenceDomain.EXECUTION)
+        archive_object_reader = lambda reference: persistence.read_archive_object(PersistenceDomain.EXECUTION, reference)
+        run_stores = {
+            domain: run_store.read_store(domain)
+            for domain in (PersistenceDomain.CONVERSATION, PersistenceDomain.TRACE, PersistenceDomain.CHECKPOINT)
+        }
+        conversation_durable = (
+            persistence.plan.route(PersistenceDomain.CONVERSATION).retention is StorageRetentionMode.DURABLE
+        )
+        execution_objects_durable = (
+            persistence.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
+        )
+        tool_operations = persistence.checkpoint.tools
+        terminal_publication = persistence.retention.confirm_terminal_publication
+        retained_publication = persistence.retention.terminal_publication
         self._execution_trace_atomic = execution_trace_atomic
         if not isinstance(commit, CommitPolicy) or commit.mode not in {"sync", "terminal"}:
             raise ValueError("Execution requires sync or terminal commit")
@@ -446,18 +449,8 @@ class LocalExecutionBackend:
         self._live_broker = live_broker or LiveExecutionEventBroker()
         self._tool_operations = tool_operations
         self._execution_objects_durable = execution_objects_durable
-        self._run_stores = dict(run_stores)
-        if frozenset(self._run_stores) != frozenset(
-            {
-                PersistenceDomain.CONVERSATION,
-                PersistenceDomain.TRACE,
-                PersistenceDomain.CHECKPOINT,
-            }
-        ):
-            raise ValueError(
-                "run_stores must contain exactly the three AgentRun owner domains"
-            )
-        self._agent_run_lifecycle = agent_run_lifecycle
+        self._run_stores = run_stores
+        self._agent_run_lifecycle = run_store
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._worker_failures: dict[str, _WorkerFailure] = {}
         self._captured_usage: dict[str, UsageMetrics] = {}

@@ -757,17 +757,11 @@ async def _build_local_components(
 
     exclusive_execution_writer = state.exclusive_execution_writer
     backend = LocalExecutionBackend(
-        state.conversation,
-        state.execution,
-        state.checkpoint,
-        state.object_store(PersistenceDomain.EXECUTION),
-        state.object_store(PersistenceDomain.CHECKPOINT),
+        state,
         namespace,
         run_store,
         executor,
         catalog,
-        archive_objects=state.archive_object_store(PersistenceDomain.EXECUTION),
-        archive_object_reader=lambda reference: state.read_archive_object(PersistenceDomain.EXECUTION, reference),
         asset_sources=live_features.asset_sources,
         restore_binding=binding_resolver.restore,
         native_step_source=native_step_source,
@@ -778,32 +772,12 @@ async def _build_local_components(
         execution_cwd=execution_cwd,
         instruction_resolver=instruction_resolver,
         app=app,
-        run_stores={
-            domain: run_store.read_store(domain)
-            for domain in (
-                PersistenceDomain.CONVERSATION,
-                PersistenceDomain.TRACE,
-                PersistenceDomain.CHECKPOINT,
-            )
-        },
-        agent_run_lifecycle=run_store,
         memory_store_factory=build_memory_store,
-        conversation_durable=(
-            state.plan.route(PersistenceDomain.CONVERSATION).retention
-            is StorageRetentionMode.DURABLE
-        ),
         input_materializer=input_materializer,
         subagent_dispatcher=dispatcher,
         live_broker=live_broker,
-        execution_objects_durable=(
-            state.plan.route(PersistenceDomain.EXECUTION).retention
-            is StorageRetentionMode.DURABLE
-        ),
-        tool_operations=state.checkpoint.tools,
         metric_recorder=metric_buffer,
         worker_completed=worker_completed,
-        terminal_publication=state.retention.confirm_terminal_publication,
-        retained_publication=state.retention.terminal_publication,
         exclusive_execution_writer=exclusive_execution_writer,
         commit=live_features.execution_commit,
         pending_turns=runtime_bridge.pending_turns,
