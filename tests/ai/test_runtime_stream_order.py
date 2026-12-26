@@ -11,6 +11,7 @@ from typing import TypeVar
 
 import pytest
 import linktools.ai.execution.events as event_module
+from linktools.ai.persistence.commands import TerminalConversationWrite
 from linktools.ai.agent import AgentBindingContract
 from linktools.ai.agent._output import bind_output
 from linktools.ai.core import (
@@ -1003,13 +1004,13 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
             self,
             actual: ExecutionTerminalCommit,
             *,
-            session_id: str | None,
+            conversation: TerminalConversationWrite,
             expected_execution: ExecutionRecord | None = None,
             audit_events: tuple[ExecutionEventAppend, ...],
             background_tasks: set[asyncio.Task[object]] | None = None,
             turn_fence=None,
         ) -> ExecutionTerminalCommitResult:
-            del session_id, background_tasks, expected_execution, turn_fence
+            del conversation, background_tasks, expected_execution, turn_fence
             assert actual is commit
             assert audit_events == (pending,)
             self.started.set()

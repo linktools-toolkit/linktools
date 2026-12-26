@@ -10,6 +10,7 @@ import pytest
 from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart, TextPart
 from sqlalchemy import event
 
+from linktools.ai.persistence.commands import TerminalTraceWrite
 from linktools.ai.core import ExecutionEventType, ExecutionStatus, StopReason, UsageMetrics
 from linktools.ai.model import StoredUserInput
 from linktools.ai.errors import AIError, ErrorCode
@@ -86,8 +87,14 @@ async def test_nonterminal_input_reference_survives_terminal_cas(tmp_path: Path,
         assert reference is not None
         # Keep the admitted run identity, including its original started_at.
         # The generic helper creates a new run and is only for first publication.
-        await commands.commit_terminal_checkpoint(commit, expected_execution=current,
-            execution_run=run, execution_checkpoints=(checkpoint,))
+        await commands.commit_terminal_checkpoint(
+            commit,
+            expected_execution=current,
+            trace=TerminalTraceWrite(
+                run=run,
+                checkpoints=(checkpoint,),
+            ),
+        )
         record = await repository.state_store.read_record(repository.execution_record_key("execution"))
         assert native_user_input_reference(decode_envelope(record.data).value["payload"]["fields"]["stored_user_input"]) == reference
         assert (await repository.get_fresh("execution", tenant_id="tenant")).stored_user_input == original

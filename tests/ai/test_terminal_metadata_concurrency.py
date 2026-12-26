@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from linktools.ai.persistence import Persistence
+from linktools.ai.persistence.commands import TerminalConversationWrite
 """Terminal ownership preserves concurrent dependency retention metadata."""
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import model_features
@@ -357,7 +357,7 @@ async def test_unknown_terminal_commit_verifies_semantics_and_seal(
             observed = await commands.commit_terminal_checkpoint(
                 commit,
                 expected_execution=current,
-                session_id=current.session_id,
+                conversation=TerminalConversationWrite(session_id=current.session_id),
             )
             assert observed.execution.status is ExecutionStatus.FAILED
             assert observed.result == result
@@ -370,8 +370,8 @@ async def test_unknown_terminal_commit_verifies_semantics_and_seal(
                 await commands.commit_terminal_checkpoint(
                     commit,
                     expected_execution=current,
-                    session_id=current.session_id,
-                    )
+                    conversation=TerminalConversationWrite(session_id=current.session_id),
+                )
             assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
         assert len(written) == 1
     finally:

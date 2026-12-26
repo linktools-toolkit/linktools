@@ -8,7 +8,7 @@ from ..errors import AIError, ErrorCode
 from .graph_turns import GraphDeferredWait
 
 from ._execution_commands import ExecutionStateCommands
-from ._runtime_commands import StateCommands
+from ._runtime_commands import StateCommands, TerminalConversationWrite, TerminalTraceWrite
 from ._tool_commands import ToolStateCommands
 
 from ._execution_management import StoredExecutionManagementAdapter
@@ -44,4 +44,4 @@ def graph_deferred_wait(
     )
 
 
-__all__ = ['ExecutionStateCommands', 'RuntimeRecoveryCommands', 'StateCommands', 'ToolStateCommands', 'StoredExecutionManagementAdapter', 'graph_task_repository', 'graph_deferred_wait']
+__all__ = ['ExecutionStateCommands', 'RuntimeRecoveryCommands', 'StateCommands', 'TerminalConversationWrite', 'TerminalTraceWrite', 'ToolStateCommands', 'StoredExecutionManagementAdapter', 'graph_task_repository', 'graph_deferred_wait']

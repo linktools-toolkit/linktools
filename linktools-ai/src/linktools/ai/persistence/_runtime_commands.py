@@ -15,7 +15,6 @@ from ..agent import AgentBindingContract
 
 from ..core import (
     ApprovalStatus,
-    PersistenceDomain,
     ExecutionEventType,
     ExecutionLineageKind,
     ExecutionStatus,
@@ -117,7 +116,7 @@ from ._repository_common import (
     validate_recovery_operation,
 )
 from ._tool_commands import ToolStateCommands
-from .state import Observed, GroupRecordReader, RecordQuery, StateGroupTransaction, StateStore, StateTransaction, StoredRecord, state_store_key
+from .state import Observed, GroupRecordReader, RecordQuery, StateGroupTransaction, StateStore, StateTransaction, state_store_key
 
 _logger = environ.get_logger("ai.runtime.state.commands")
 
@@ -211,6 +210,29 @@ class _NativeChildResume(Protocol):
     ) -> ExecutionRecord: ...
 
     def require_deferred_child(self, child: ExecutionRecord) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalConversationWrite:
+    """The conversation publication and admitted session timeline, when present."""
+
+    session_id: str | None = None
+    session_turn: SessionTurnRef | None = None
+    expected_cursor: ConversationCursor | None = None
+    next_cursor: ConversationCursor | None = None
+    run: AgentRunRecord | None = None
+    checkpoint: AgentRunCheckpoint | None = None
+    message_range: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalTraceWrite:
+    """The selected terminal Trace run, events, checkpoints and projections."""
+
+    run: AgentRunRecord | None = None
+    events: Sequence[StepEvent] = ()
+    checkpoints: Sequence[AgentRunCheckpoint] = ()
+    projections: Sequence[PreparedExecutionProjection] = ()
 
 
 class _TerminalArchivePreparation(NamedTuple):
@@ -4418,12 +4440,18 @@ class StateCommands:
         return confirmed
 
     async def _prepare_terminal_checkpoint_archives(
-        self, *, session_id: str | None, expected_cursor: ConversationCursor | None,
-        next_cursor: ConversationCursor | None, conversation_agent_run: AgentRunRecord | None,
-        conversation_checkpoint: AgentRunCheckpoint | None, conversation_message_range: tuple[int, int] | None,
-        execution_run: AgentRunRecord | None, execution_checkpoints: Sequence[AgentRunCheckpoint],
-        execution_projections: Sequence[PreparedExecutionProjection], turn_fence: SourceTurnWriteFence | None,
+        self, *, conversation: TerminalConversationWrite, trace: TerminalTraceWrite,
+        turn_fence: SourceTurnWriteFence | None,
     ) -> _TerminalArchivePreparation:
+        session_id = conversation.session_id
+        expected_cursor = conversation.expected_cursor
+        next_cursor = conversation.next_cursor
+        conversation_agent_run = conversation.run
+        conversation_checkpoint = conversation.checkpoint
+        conversation_message_range = conversation.message_range
+        execution_run = trace.run
+        execution_checkpoints = trace.checkpoints
+        execution_projections = trace.projections
         stores = [self._execution.state_store]
         if session_id is not None:
             self._require_conversation()
@@ -4546,22 +4574,24 @@ class StateCommands:
         *,
         expected_execution: ExecutionRecord | None = None,
         start_identity: IdempotencyRecord | None = None,
-        session_turn: SessionTurnRef | None = None,
         capability_run_id: str | None = None,
-        session_id: str | None = None,
-        expected_cursor: ConversationCursor | None = None,
-        next_cursor: ConversationCursor | None = None,
-        conversation_agent_run: AgentRunRecord | None = None,
-        conversation_checkpoint: AgentRunCheckpoint | None = None,
-        conversation_message_range: tuple[int, int] | None = None,
-        execution_run: AgentRunRecord | None = None,
-        execution_events: Sequence[StepEvent] = (),
-        execution_checkpoints: Sequence[AgentRunCheckpoint] = (),
-        execution_projections: Sequence[PreparedExecutionProjection] = (),
+        conversation: TerminalConversationWrite = TerminalConversationWrite(),
+        trace: TerminalTraceWrite = TerminalTraceWrite(),
         audit_events: Sequence[ExecutionEventAppend] = (),
         background_tasks: "set[asyncio.Task[object]] | None" = None,
         turn_fence: SourceTurnWriteFence | None = None,
     ) -> ExecutionTerminalCommitResult:
+        session_turn = conversation.session_turn
+        session_id = conversation.session_id
+        expected_cursor = conversation.expected_cursor
+        next_cursor = conversation.next_cursor
+        conversation_agent_run = conversation.run
+        conversation_checkpoint = conversation.checkpoint
+        conversation_message_range = conversation.message_range
+        execution_run = trace.run
+        execution_events = trace.events
+        execution_checkpoints = trace.checkpoints
+        execution_projections = trace.projections
         if expected_execution is not None and (
             expected_execution.execution_id != commit.execution.execution_id
             or expected_execution.revision != commit.expected_revision
@@ -4620,11 +4650,7 @@ class StateCommands:
             next_cursor,
             prepared_execution,
         ) = await self._prepare_terminal_checkpoint_archives(
-            session_id=session_id, expected_cursor=expected_cursor, next_cursor=next_cursor,
-            conversation_agent_run=conversation_agent_run, conversation_checkpoint=conversation_checkpoint,
-            conversation_message_range=conversation_message_range, execution_run=execution_run,
-            execution_checkpoints=execution_checkpoints, execution_projections=execution_projections,
-            turn_fence=turn_fence,
+            conversation=conversation, trace=trace, turn_fence=turn_fence,
         )
         seal = _execution_history_seal(
             commit,
@@ -6209,4 +6235,4 @@ def _require_durable_record(
     raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "durable_record_confirmation"}) from outcome.error
 
 
-__all__ = ["StateCommands"]
+__all__ = ["StateCommands", "TerminalConversationWrite", "TerminalTraceWrite"]

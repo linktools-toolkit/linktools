@@ -13,6 +13,7 @@ from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, Tex
 import pytest
 from sqlalchemy import event, select
 
+from linktools.ai.persistence.commands import TerminalConversationWrite, TerminalTraceWrite
 from linktools.ai.capability import SessionCapability, TraceCapability
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, RunRecord
 from linktools.ai.core import (
@@ -203,7 +204,7 @@ async def test_terminal_archive_batch_preserves_tool_history_and_caller_proofs(
 
     async def commit(self, value, **kwargs):
         nonlocal checked_plans
-        projections = tuple(kwargs.get("execution_projections", ()))
+        projections = tuple(kwargs.get("trace", TerminalTraceWrite()).projections)
         bundles = {id(bundle): bundle for projection in projections for bundle in (
             projection.archive,
             *(item.archive for item in projection.checkpoints),
@@ -397,9 +398,16 @@ async def test_terminal_archive_batch_keeps_distinct_content_scopes_independent(
 
         async def commit_terminal():
             return await commands.commit_terminal_checkpoint(
-                commit, expected_execution=current,
-                conversation_agent_run=run, conversation_checkpoint=checkpoint,
-                execution_run=run, execution_checkpoints=(checkpoint,),
+                commit,
+                expected_execution=current,
+                conversation=TerminalConversationWrite(
+                    run=run,
+                    checkpoint=checkpoint,
+                ),
+                trace=TerminalTraceWrite(
+                    run=run,
+                    checkpoints=(checkpoint,),
+                ),
             )
 
         if owner_conflict:
@@ -465,7 +473,9 @@ async def test_terminal_archive_batch_does_not_open_scope_without_preparation(
             execution_run_store=state.run_store.read_store(PersistenceDomain.TRACE), background_tasks=set(),
         )
         committed = await commands.commit_terminal_checkpoint(
-            commit, expected_execution=current, execution_checkpoints=(_checkpoint(1),),
+            commit,
+            expected_execution=current,
+            trace=TerminalTraceWrite(checkpoints=(_checkpoint(1),)),
         )
         assert committed.execution.status is ExecutionStatus.FAILED
         assert await group.open_archive() == scope_before

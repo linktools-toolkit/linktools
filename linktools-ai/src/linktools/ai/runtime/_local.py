@@ -135,7 +135,7 @@ from ._budget import RunBudgetContext
 from ..execution import ExecutionRequest
 from ._conversation_service import ConversationService
 from ..persistence import PersistenceDomain
-from ..persistence.commands import StateCommands
+from ..persistence.commands import StateCommands, TerminalConversationWrite, TerminalTraceWrite
 from ..persistence.graph_turns import GraphCancelOwner, GraphDeferredWait
 from ..persistence.turns import ExecutionAuthority, SourceTurnRevoked, SourceTurnWriteFence
 from ..persistence.repositories import ExecutionRepositoryImpl
@@ -892,7 +892,7 @@ class LocalExecutionBackend:
             pending = await self._source_audit_prefix(execution_id)
             committed = await self._runtime_commands.commit_terminal_checkpoint(
                 commit,
-                session_id=session_id,
+                conversation=TerminalConversationWrite(session_id=session_id),
                 expected_execution=expected_execution,
                 audit_events=pending,
                 background_tasks=self._execution_task_set(execution_id),
@@ -9166,19 +9166,23 @@ class LocalExecutionBackend:
             commit,
             start_identity=(None if owner is None or owner.reservation.idempotency.status is not IdempotencyStatus.STARTED
                             else owner.reservation.idempotency),
-            session_turn=None if owner is None else owner.session_turn,
+            conversation=TerminalConversationWrite(
+                session_turn=None if owner is None else owner.session_turn,
+                session_id=current.session_id,
+                expected_cursor=expected_cursor,
+                next_cursor=next_cursor,
+                run=conversation_agent_run,
+                checkpoint=conversation_checkpoint,
+                message_range=conversation_message_range,
+            ),
             expected_execution=current,
             turn_fence=self._source_turn_fence(owner),
-            session_id=current.session_id,
-            expected_cursor=expected_cursor,
-            next_cursor=next_cursor,
-            conversation_agent_run=conversation_agent_run,
-            conversation_checkpoint=conversation_checkpoint,
-            conversation_message_range=conversation_message_range,
-            execution_run=agent_run,
-            execution_events=step_events,
-            execution_checkpoints=checkpoints,
-            execution_projections=execution_projections,
+            trace=TerminalTraceWrite(
+                run=agent_run,
+                events=step_events,
+                checkpoints=checkpoints,
+                projections=execution_projections,
+            ),
             capability_run_id=agent_run_id,
             audit_events=pending_audit,
             background_tasks=self._execution_task_set(current.execution_id),
