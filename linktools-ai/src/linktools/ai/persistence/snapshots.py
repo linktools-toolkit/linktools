@@ -104,10 +104,13 @@ from .state import (
 from ._snapshot import (
     SnapshotLimits,
     SnapshotExclusiveGuard,
-    validate_snapshot_native_rows,
-    encode_native_message_row, decode_native_message_row, encode_native_sequence_row, decode_native_sequence_row,
+    validate_snapshot_native_rows, validate_native_partition,
+    encode_native_message_row, decode_native_message_row, encode_native_sequence_row,
     snapshot_object_ref_payload as _object_ref_payload,
     snapshot_object_ref_from_payload as _object_ref_from_payload,
+)
+from ._snapshot_manifest_closures import (
+    decode_archive_closures, decode_native_message_closures, decode_native_checkpoint_closures,
 )
 from ._object_cleanup import (
     ObjectCleanupResult, CaptureCleanupResult,
@@ -883,7 +886,7 @@ class RuntimeSnapshotOperations:
                     if opened is None or any(ref.group_id != opened[0] for ref in event_references):
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     for reference in event_references:
-                        _validate_native_partition(reference.store_key, self._resources.namespace, self._resources.tenant_id)
+                        validate_native_partition(reference.store_key, self._resources.namespace, self._resources.tenant_id)
                     source = event_references[0]
                     if source.group_id not in native_checkpoints:
                         resolver = self._resources.checkpoint_backup_source
@@ -974,7 +977,7 @@ class RuntimeSnapshotOperations:
                                 },
                             )
                         for root in roots:
-                            _validate_native_partition(root.store_key, self._resources.namespace, self._resources.tenant_id)
+                            validate_native_partition(root.store_key, self._resources.namespace, self._resources.tenant_id)
                         sequences, messages = await _read_native_messages(store, roots, budget=capture_budget)
                         native_domain = (PersistenceDomain.EXECUTION if scope in native_checkpoints
                                          and PersistenceDomain.EXECUTION in {item[0] for item in members} else domain)
@@ -1160,7 +1163,7 @@ async def _export_snapshot(
         if archive_owner:
             _mark_archive_value(archive_closures, encoded)
             for root in iter_native_message_roots(encoded):
-                _validate_native_partition(root.store_key, source.namespace, source.tenant_id)
+                validate_native_partition(root.store_key, source.namespace, source.tenant_id)
                 native_roots.setdefault(root.group_id, []).append(root)
         for source_domain, reference in iter_runtime_object_refs(
             encoded,
@@ -1320,7 +1323,7 @@ async def _export_snapshot(
         native_checkpoints.append({"group_id": group_id, **raw})
     if source.ordinary_sessions is not None:
         for root in ordinary_message_roots(source.ordinary_sessions):
-            _validate_native_partition(root.store_key, source.namespace, source.tenant_id)
+            validate_native_partition(root.store_key, source.namespace, source.tenant_id)
             native_roots.setdefault(root.group_id, []).append(root)
     native_messages = []
     for group_id, roots in native_roots.items():
@@ -1510,79 +1513,18 @@ async def restore_snapshot(
             safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_objects_not_list"},
         )
 
-    raw_archives = manifest.get("archives", [])
-    if not isinstance(raw_archives, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "archive_closures_not_list"},
-        )
-    archive_closures: dict[str, ArchiveClosure] = {}
-    archive_domains: dict[str, PersistenceDomain] = {}
-    entry_count = len(raw_objects) + len(run_registrations)
-    for item in raw_archives:
-        if not isinstance(item, dict) or set(item) != {"scope_id", "domain", "records"}:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_fields_invalid"},
-            )
-        scope, records = item["scope_id"], item["records"]
-        if not isinstance(scope, str) or not scope or scope in archive_closures or not isinstance(records, list):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "archive_closure_scope_duplicate_or_fields_invalid",
-                },
-            )
-        try:
-            archive_domains[scope] = PersistenceDomain(item["domain"])
-        except (ValueError, TypeError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_domain_invalid"},
-            ) from error
-        archive_closures[scope] = ArchiveClosure(scope, tuple(decode_record(record) for record in records))
-        entry_count += len(records)
-    if entry_count > limits.max_entries:
-        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+    archive_closures, archive_domains, entry_count = decode_archive_closures(
+        manifest.get("archives", []), entry_count=len(raw_objects) + len(run_registrations), limits=limits,
+    )
     ordinary_bindings = (
         _mark_ordinary_bindings(
             archive_closures, ordinary_binding_archive, ordinary_sessions,
             namespace=namespace, tenant_id=tenant_id,
         ) if ordinary_sessions is not None else set()
     )
-    raw_native = manifest.get("native_messages", [])
-    if not isinstance(raw_native, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_not_list"},
-        )
-    native_closures = {}
-    native_entries = {}
-    for entry in raw_native:
-        if (not isinstance(entry, dict) or set(entry) != {"group_id", "domain", "sequences", "messages"}
-                or not isinstance(entry["group_id"], str) or not entry["group_id"]
-                or entry["group_id"] in native_entries
-                or not isinstance(entry["sequences"], list) or not isinstance(entry["messages"], list)):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_fields_invalid"},
-            )
-        try:
-            PersistenceDomain(entry["domain"])
-        except (ValueError, TypeError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_domain_invalid"},
-            ) from error
-        entry_count += len(entry["sequences"]) + len(entry["messages"])
-        if entry_count > limits.max_entries:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        validate_snapshot_native_rows(entry["sequences"], entry["messages"])
-        entry = {**entry, "sequences": [decode_native_sequence_row(row) for row in entry["sequences"]],
-                 "messages": [decode_native_message_row(row) for row in entry["messages"]]}
-        native_closures[entry["group_id"]] = NativeMessageClosure(entry["sequences"])
-        native_entries[entry["group_id"]] = entry
+    native_closures, native_entries, entry_count = decode_native_message_closures(
+        manifest.get("native_messages", []), entry_count=entry_count, limits=limits,
+    )
     ordinary_roots = tuple(ordinary_message_roots(ordinary_sessions)) if ordinary_sessions is not None else ()
     ordinary_group_ids = {root.group_id for root in ordinary_roots}
     structured_turns: dict[str, list[tuple[NativeMessageRoot, list[int]]]] = {}
@@ -1599,7 +1541,7 @@ async def restore_snapshot(
                 transcript_root = decode_session_transcript_root(result)
                 structured_turns.setdefault(transcript_root.group_id, []).append((transcript_root, result["output_ref"]))
     for transcript_root in ordinary_roots:
-        _validate_native_partition(transcript_root.store_key, namespace, tenant_id)
+        validate_native_partition(transcript_root.store_key, namespace, tenant_id)
         closure = native_closures.get(transcript_root.group_id)
         if closure is None:
             raise AIError(
@@ -1607,44 +1549,11 @@ async def restore_snapshot(
                 safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_missing_archive_closure"},
             )
         closure.mark(transcript_root.store_key, transcript_root.slices)
-    raw_checkpoints = manifest.get("native_checkpoints", [])
-    if not isinstance(raw_checkpoints, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_groups_not_list"},
-        )
-    native_checkpoints = {}
-    for entry in raw_checkpoints:
-        if not isinstance(entry, dict) or not isinstance(entry.get("group_id"), str):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_group_fields_invalid"},
-            )
-        group_id = entry["group_id"]
-        if group_id in native_checkpoints or group_id not in native_entries:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "native_checkpoint_group_duplicate_or_without_message_group",
-                },
-            )
-        from ._step_store import SqlStepStore
-        try:
-            backup = decode_checkpoint_registration_refs(entry, run_registrations)
-            SqlStepStore.validate_backup(backup)
-        except (TypeError, ValueError, KeyError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_bundle_decode_failed"},
-            ) from error
-        _validate_native_partition(backup.store_key, namespace, tenant_id)
-        native_checkpoints[group_id] = backup
-        entry_count += len(backup.runs) + len(backup.events) + len(backup.snapshots)
-        if entry_count > limits.max_entries:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        for message_root in backup.message_roots(group_id):
-            native_closures[group_id].mark(message_root.store_key, message_root.slices)
+    native_checkpoints, entry_count = decode_native_checkpoint_closures(
+        manifest.get("native_checkpoints", []), native_entries=native_entries,
+        native_closures=native_closures, run_registrations=run_registrations,
+        namespace=namespace, tenant_id=tenant_id, entry_count=entry_count, limits=limits,
+    )
     paired_split = PairedSplitTerminalRestore.decode(
         raw_split_pairs, ordinary_sessions, native_checkpoints, native_entries,
         conversation_group=ordinary_binding_archive,
@@ -1866,7 +1775,7 @@ async def restore_snapshot(
                          and value.kind in CAPTURE_RECORD_KINDS else dict(value.data))
             _mark_archive_value(archive_closures, projected)
             for reference in iter_native_event_references(projected):
-                _validate_native_partition(reference.store_key, namespace, tenant_id)
+                validate_native_partition(reference.store_key, namespace, tenant_id)
                 if reference.group_id not in native_checkpoints:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1877,7 +1786,7 @@ async def restore_snapshot(
                     )
                 required_checkpoint_groups.add(reference.group_id)
             for native_root in iter_native_message_roots(projected):
-                _validate_native_partition(native_root.store_key, namespace, tenant_id)
+                validate_native_partition(native_root.store_key, namespace, tenant_id)
                 closure = native_closures.get(native_root.group_id)
                 if closure is None:
                     raise AIError(
@@ -2838,16 +2747,6 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
     })
 
 
-def _validate_native_partition(store_key: bytes, namespace: str, tenant_id: str) -> None:
-    from ._step_store import SqlStepStore
-
-    if store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_store_key_does_not_match_scope"},
-        )
-
-
 def _validate_native_checkpoint_payloads(
     backup: NativeStepBackup, closure: NativeMessageClosure,
     payloads: Mapping[tuple[bytes, str], bytes],
@@ -2880,7 +2779,7 @@ def _expand_snapshot_native_content(
         if event_reference is not None:
             from ._step_store import SqlStepStore
             from ..steps import decode_native_replay_key
-            _validate_native_partition(event_reference.store_key, namespace, tenant_id)
+            validate_native_partition(event_reference.store_key, namespace, tenant_id)
             backup = (event_backups or {}).get(event_reference.group_id)
             if backup is None or backup.store_key != event_reference.store_key:
                 raise AIError(
@@ -2925,7 +2824,7 @@ def _expand_snapshot_native_content(
             binding = binding_reference(value["fields"].get("binding"))
             if binding is None or binding[0] != root.group_id:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        _validate_native_partition(root.store_key, namespace, tenant_id)
+        validate_native_partition(root.store_key, namespace, tenant_id)
         owner = rows.get(root.group_id)
         if owner is None:
             raise AIError(
