@@ -5513,7 +5513,6 @@ class LocalExecutionBackend:
             recovery_operation_ids, graph_pending_approvals,
         )
 
-    @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _bind_attempt_producer(
         self, current: ExecutionRecord, *, execution_id: str,
         agent_run_id: str, producer_generation: int,
@@ -5596,6 +5595,7 @@ class LocalExecutionBackend:
                 source_run=(recovery_source.run if current.restart_checkpoints and recovery_source.agent_run_id is not None else None),
             )
 
+    @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _run(
         self,
         request: ExecutionRequest,
