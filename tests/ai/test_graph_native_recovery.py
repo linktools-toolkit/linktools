@@ -120,7 +120,7 @@ async def test_run_only_actor_recovers_native_captured_agent_graph(
             assert before.status is ExecutionStatus.STARTED
             assert bound.nodes[0].input_capture == task_capture
 
-            commit_failure = backend._commit_failure
+            commit_failure = backend.terminal_outcomes.commit_failure
 
             async def commit_stopped_owner(
                 execution: ExecutionRecord, error: Exception, *,
@@ -137,7 +137,7 @@ async def test_run_only_actor_recovers_native_captured_agent_graph(
                 )
 
             with monkeypatch.context() as fault:
-                fault.setattr(backend, "_commit_failure", commit_stopped_owner)
+                fault.setattr(backend.terminal_outcomes, "commit_failure", commit_stopped_owner)
                 stop_owner.set()
                 await asyncio.wait_for(asyncio.shield(worker), 10)
             interrupted = (await run.wait(timeout_seconds=10)).result

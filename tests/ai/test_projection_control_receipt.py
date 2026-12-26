@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Guard-only receipts never stand in for a changed execution value."""
 from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -34,6 +35,7 @@ async def test_projection_receipt_updates_only_its_exact_live_owner(case: str) -
         owner = SimpleNamespace(observed=observed)
         backend = LocalExecutionBackend.__new__(LocalExecutionBackend)
         backend.pending_execution_ops = _RuntimePendingExecution(backend)
+        backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
         backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
         backend.publication = _RuntimeExecutionPublication(backend)

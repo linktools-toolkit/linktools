@@ -27,7 +27,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.persistence.contracts import (
     ExecutionTerminalCommit,
     ExecutionTerminalCommitResult,
@@ -86,7 +86,7 @@ async def test_terminal_preserves_concurrent_hold_metadata(
     split_session: bool,
     hold_change: str,
 ) -> None:
-    original_success = LocalExecutionBackend._commit_success
+    original_success = _RuntimeTerminalOutcome.commit_success
     original_body = (
         _TerminalCheckpointPublisher.commit_locked
     )
@@ -95,9 +95,9 @@ async def test_terminal_preserves_concurrent_hold_metadata(
 
     async def prepare_hold(self, execution, binding, output, usage, agent_run_id, **kwargs):
         if hold_change == "release":
-            await self._execution.executions.acquire_dependency_hold(
+            await self._backend._execution.executions.acquire_dependency_hold(
                 execution.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
                 hold_id="dependent",
             )
         return await original_success(
@@ -135,7 +135,7 @@ async def test_terminal_preserves_concurrent_hold_metadata(
             terminal_results.append(commit.result)
         return await original_body(self, current, commit, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_commit_success", prepare_hold)
+    monkeypatch.setattr(_RuntimeTerminalOutcome, "commit_success", prepare_hold)
     monkeypatch.setattr(
         _TerminalCheckpointPublisher,
         "commit_locked",

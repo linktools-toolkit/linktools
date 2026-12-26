@@ -35,10 +35,9 @@ from ..core import (
     ResourceKind,
     StopReason,
     ToolOperationStatus,
-    UsageMetrics,
     canonical_sha256,
 )
-from ..errors import AIError, ErrorCode, ErrorDiagnostics
+from ..errors import AIError, ErrorCode
 from ..storage import StoredPayload
 from ..spec import CapabilityRef, RepositoryInstructionResolver, RepositoryInstructions
 from ..inputs import CanonicalUserInput
@@ -69,10 +68,11 @@ from ..persistence.contracts import (
 )
 from ..session import ConversationCursor
 from ..execution import ExecutionRecord, ExecutionRecoveryState, IdempotencyRecord, RuntimePayloadRef
-from ..persistence.runs import AgentRunCheckpoint, AgentRunRecord
+from ..persistence.runs import AgentRunCheckpoint
 
 if TYPE_CHECKING:
     from ._turn_lifecycle import _RuntimeTurnLifecycle
+    from ._runtime_terminal_outcome import _RuntimeTerminalOutcome
     from ._terminal_handoff import _TerminalHandoffCoordinator
 
 _logger = environ.get_logger("ai.runtime.local")
@@ -112,6 +112,7 @@ class _RecoveryCoordinatorPort(Protocol):
     def tenant_id(self) -> str: ...
 
     turn_lifecycle: "_RuntimeTurnLifecycle"
+    terminal_outcomes: "_RuntimeTerminalOutcome"
 
     async def _list_recoverable_executions(
         self,
@@ -315,26 +316,6 @@ class _RecoveryCoordinatorPort(Protocol):
         self,
         execution: ExecutionRecord,
     ) -> ConversationCursor | None: ...
-
-    async def _commit_terminal(
-        self,
-        execution: ExecutionRecord,
-        status: ExecutionStatus,
-        output: StoredPayload | None,
-        error_code: str | None,
-        stop_reason: StopReason,
-        *,
-        binding: AgentBinding | None = None,
-        agent_run_id: str | None = None,
-        usage: UsageMetrics | None = None,
-        safe_error_details: Mapping[str, JsonValue] | None = None,
-        error_diagnostics: ErrorDiagnostics | None = None,
-        expected_cursor: ConversationCursor | None = None,
-        conversation_agent_run: AgentRunRecord | None = None,
-        conversation_checkpoint: AgentRunCheckpoint | None = None,
-        producer_generation: int | None = None,
-        expected_revision: int | None = None,
-    ) -> ExecutionRecord: ...
 
     async def _commit_start_recovery_checkpoint(
         self,
@@ -958,7 +939,7 @@ class _RecoveryCoordinator:
                 identity,
             )
         elif execution.status is ExecutionStatus.CANCELLING:
-            await self._port._commit_terminal(
+            await self._port.terminal_outcomes.commit_terminal(
                 execution,
                 ExecutionStatus.CANCELLED,
                 None,

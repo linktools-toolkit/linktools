@@ -21,7 +21,7 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.storage import InMemoryCacheBackend
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.core import CommitPolicy
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.execution import CancelExecutionRequest
 
 from .test_live_history_readback_integration import _Models
@@ -52,7 +52,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
             model_exited.set()
 
     if cancel_at == "success":
-        original_success = LocalExecutionBackend._commit_success
+        original_success = _RuntimeTerminalOutcome.commit_success
 
         async def pause_success(backend, *args, **kwargs):
             try:
@@ -62,7 +62,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
             finally:
                 success_exited.set()
 
-        monkeypatch.setattr(LocalExecutionBackend, "_commit_success", pause_success)
+        monkeypatch.setattr(_RuntimeTerminalOutcome, "commit_success", pause_success)
 
     owner_storage = PersistenceStorage.sqlite(tmp_path / "runtime.db")
     group = RuntimeFeatures("remote-cancel-release", defaults={"execution": {"retain_history": True}})

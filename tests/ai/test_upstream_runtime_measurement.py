@@ -30,6 +30,7 @@ from linktools.ai.persistence import SqlStepStore
 from linktools.ai.migrate import provision_database
 from linktools.ai.core import CommitPolicy, ExecutionStatus
 from linktools.ai.execution import ExecutionManager
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._conversation_service import ConversationService
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence import _sql
@@ -133,8 +134,9 @@ async def test_two_turn_storage_measurement(
             "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal")),
         (ExecutionManager, "execution", ("load_result_authorized",)),
         (RuntimeRetentionController, "retention", ("release_execution_handoff", "release_session")),
+        (_RuntimeTerminalOutcome, "runtime", ("commit_success",)),
         (local_module.LocalExecutionBackend, "runtime", (
-            "_commit_success", "release_runtime_execution", "_release_session_execution",
+            "release_runtime_execution", "_release_session_execution",
         )),
     ):
         for name in names:

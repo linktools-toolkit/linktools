@@ -22,7 +22,7 @@ from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.runtime._step_store import RuntimeStepStore
@@ -117,7 +117,7 @@ def _crash_session_process(
     original_complete = RuntimeToolOperationBridge.complete
     original_step = RuntimeStepStore.commit_step
     original_snapshot = SqliteStepStore.save_snapshot
-    original_success = LocalExecutionBackend._commit_success
+    original_success = _RuntimeTerminalOutcome.commit_success
     original_reconcile_handoff = _TerminalHandoffCoordinator.reconcile
     original_commit_reconciled = _TerminalHandoffCoordinator._commit_reconciled_terminal
     original_activate = StartStateCommands.commit_agent_attempt_checkpoint
@@ -161,7 +161,7 @@ def _crash_session_process(
             os._exit(91)
 
     async def commit_success(
-        self: LocalExecutionBackend, *args: Any, **kwargs: Any
+        self: _RuntimeTerminalOutcome, *args: Any, **kwargs: Any
     ) -> Any:
         if phase in {"before_terminal", "recovered_before_terminal"}:
             os._exit(91)
@@ -197,7 +197,7 @@ def _crash_session_process(
     StartStateCommands.commit_agent_attempt_checkpoint = activate
     RuntimeStepStore.commit_step = commit_step
     SqliteStepStore.save_snapshot = save_snapshot
-    LocalExecutionBackend._commit_success = commit_success
+    _RuntimeTerminalOutcome.commit_success = commit_success
     _TerminalHandoffCoordinator.reconcile = reconcile_handoff
     _TerminalHandoffCoordinator._commit_reconciled_terminal = commit_reconciled
 

@@ -290,7 +290,7 @@ class _RuntimePendingExecution:
                 if failure is not None and not self._backend.worker_installed(execution_id):
                     # Its known effects are settled before the stopped worker's
                     # failure. Confirmation never permits a model replay.
-                    terminal = await self._backend._commit_failure(
+                    terminal = await self._backend.terminal_outcomes.commit_failure(
                         execution, failure, agent_run_id=checkpoint.recovery.agent_run_id,
                         producer_generation=None if context is None else 2,
                     )

@@ -643,7 +643,7 @@ async def test_zero_prefix_source_failure_retains_control_until_same_execution_c
             run_id = agent_run_id(namespace=runtime.namespace, tenant_id=runtime.tenant_id,
                 execution_id=execution.execution_id, agent_run_seq=current.agent_run_seq)
             generation = runtime._run_store.execution_producer_generation(run_id, execution_id=execution.execution_id)
-            confirmed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
+            confirmed = await backend.terminal_outcomes.commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
                 agent_run_id=run_id, producer_generation=generation)
             assert confirmed.status is ExecutionStatus.FAILED
             assert confirmed.execution_id == execution.execution_id

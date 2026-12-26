@@ -87,7 +87,7 @@ async def settle_provider_error(
         ExecutionStatus.CANCELLED,
     }:
         try:
-            committed_failure = await backend._commit_failure(
+            committed_failure = await backend.terminal_outcomes.commit_failure(
                 current,
                 error,
                 agent_run_id=agent_run_id,
@@ -211,7 +211,7 @@ async def settle_worker_cancel(
                 producer_generation=producer_generation,
             )
         elif not current.restart_checkpoints:
-            current = await backend._commit_failure(
+            current = await backend.terminal_outcomes.commit_failure(
                 current, AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
                     "phase": "turn_owner_stopped", "restart_checkpoints": False,
                 }), agent_run_id=agent_run_id, producer_generation=producer_generation,
@@ -222,7 +222,7 @@ async def settle_worker_cancel(
         return current.status.value, current.error_code, True
     if current is not None and current.status is ExecutionStatus.CANCELLING:
         backend._worker_shutdown_requests.discard(execution_id)
-        current = await backend._commit_terminal(
+        current = await backend.terminal_outcomes.commit_terminal(
             current,
             ExecutionStatus.CANCELLED,
             None,
@@ -241,7 +241,7 @@ async def settle_worker_cancel(
             ExecutionStatus.CANCELLED,
         }
     ):
-        current = await backend._commit_terminal(
+        current = await backend.terminal_outcomes.commit_terminal(
             current,
             ExecutionStatus.CANCELLED,
             None,

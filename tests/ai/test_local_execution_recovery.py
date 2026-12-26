@@ -3,6 +3,7 @@
 """Local execution recovery and worker-supervision contracts."""
 
 from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -147,6 +148,7 @@ def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
     backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
@@ -217,7 +219,7 @@ async def test_text_output_keeps_terminal_authority_without_object_storage(
 
     monkeypatch.setattr(objects, "put", reject_object_write)
     monkeypatch.setattr(backend, "_check_reconcile_tool_effects", observe_terminal_authority)
-    observed = await backend._commit_success(
+    observed = await backend.terminal_outcomes.commit_success(
         current, _binding(), "answer" * 20000, UsageMetrics(), "agent-run",
     )
     assert observed == current
@@ -560,7 +562,7 @@ async def test_local_failure_uses_tool_ledger_even_for_an_unrelated_exception(
 
     monkeypatch.setattr(backend, "_commit_recovery_required", commit_recovery)
 
-    failed = await backend._commit_failure(current, ValueError("unrelated"))
+    failed = await backend.terminal_outcomes.commit_failure(current, ValueError("unrelated"))
 
     assert failed.status is ExecutionStatus.RECOVERY_REQUIRED
     assert failed.error_code == ErrorCode.TOOL_EFFECT_UNKNOWN.value
@@ -698,7 +700,7 @@ async def test_local_failure_does_not_terminalize_when_tool_ledger_read_fails() 
     backend._tool_operations = _FailingToolOperations()
 
     with pytest.raises(AIError) as raised:
-        await backend._commit_failure(current, ValueError("unrelated"))
+        await backend.terminal_outcomes.commit_failure(current, ValueError("unrelated"))
 
     assert raised.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
     assert backend._execution.executions.record is current
@@ -775,7 +777,7 @@ async def test_recovered_started_cancel_commits_cancel_event_before_terminal(
         settled.append((candidate, execution))
 
     monkeypatch.setattr(backend, "commit_cancel_checkpoint", commit_cancel_checkpoint)
-    monkeypatch.setattr(backend, "_commit_terminal", commit_terminal)
+    monkeypatch.setattr(backend.terminal_outcomes, "commit_terminal", commit_terminal)
     monkeypatch.setattr(backend, "_settle_cancel_operation", settle_cancel_operation)
 
     terminal = await backend._complete_recovered_cancel(
@@ -934,7 +936,7 @@ async def test_cancel_terminal_does_not_rebuild_without_known_cancel_transition(
     monkeypatch.setattr(backend.terminal_checkpoints, "same_storage_group", lambda *args, **kwargs: True)
     monkeypatch.setattr(backend.terminal_checkpoints, "commit_same_group_recovery", terminal)
     with pytest.raises(AIError) as raised:
-        await backend._commit_terminal(current, ExecutionStatus.CANCELLED, None,
+        await backend.terminal_outcomes.commit_terminal(current, ExecutionStatus.CANCELLED, None,
             ErrorCode.EXECUTION_CANCELLED.value, StopReason.CANCELLED,
             expected_revision=current.revision if boundary == "expected_revision" else None)
     assert raised.value is failure
