@@ -173,6 +173,18 @@ class ExecutionStartIdentity:
 
 
 @dataclass(frozen=True, slots=True)
+class _ExecutionStartLineage:
+    """The durable lineage identity used for admission and request replay."""
+
+    kind: ExecutionLineageKind = ExecutionLineageKind.RUN
+    previous_execution_id: str | None = None
+    fork_base_execution_id: str | None = None
+    parent_execution_id: str | None = None
+    root_execution_id: str | None = None
+    parent_invocation_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _ExecutionStartContext:
     request: ExecutionRequest
     canonical_files: tuple[str, ...]
@@ -1028,12 +1040,7 @@ class DefaultExecutionService(TaskExecutionService):
             request,
             binding_digest,
             session_id=None,
-            previous_execution_id=None,
-            fork_base_execution_id=None,
-            parent_execution_id=None,
-            root_execution_id=None,
-            parent_invocation_id=None,
-            lineage_kind=ExecutionLineageKind.RUN,
+            lineage=_ExecutionStartLineage(),
             request_intent_digest=context.request_intent_digest,
             requires_task_invocation_capture=requires_task_invocation_capture,
             budget_scope_id=budget_scope_id,
@@ -1151,11 +1158,11 @@ class DefaultExecutionService(TaskExecutionService):
         return await self._start(
             binding_digest,
             request,
-            parent_execution_id=parent_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.SUBAGENT, parent_execution_id=parent_execution_id,
+                root_execution_id=root_execution_id, parent_invocation_id=parent_invocation_id,
+            ),
             parent_producer_generation=parent_producer_generation,
-            root_execution_id=root_execution_id,
-            parent_invocation_id=parent_invocation_id,
-            lineage_kind=ExecutionLineageKind.SUBAGENT,
             scope="execution.subagent",
             binding_contract=binding_contract,
             resolved_binding=resolved_binding, _native_parent=_native_parent,
@@ -1176,10 +1183,12 @@ class DefaultExecutionService(TaskExecutionService):
         # Memory scope is inherited by the child, not supplied by the delegate tool.
         context = await self._canonicalize_request(replace(request, memory_scope=child.memory_scope))
         digest = _request_digest(
-            context.request, binding_digest, session_id=None, previous_execution_id=None,
-            fork_base_execution_id=None, parent_execution_id=parent_execution_id,
-            root_execution_id=parent_execution_id, parent_invocation_id=invocation_id,
-            lineage_kind=ExecutionLineageKind.SUBAGENT, request_intent_digest=context.request_intent_digest,
+            context.request, binding_digest, session_id=None,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.SUBAGENT, parent_execution_id=parent_execution_id,
+                root_execution_id=parent_execution_id, parent_invocation_id=invocation_id,
+            ),
+            request_intent_digest=context.request_intent_digest,
         )
         if existing.request_digest != digest:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -1385,14 +1394,9 @@ class DefaultExecutionService(TaskExecutionService):
         session_id: "str | None" = None,
         session_agent_id: "str | None" = None,
         session: "SessionRecord | None" = None,
-        previous_execution_id: "str | None" = None,
-        fork_base_execution_id: "str | None" = None,
+        lineage: _ExecutionStartLineage = _ExecutionStartLineage(),
         conversation_agent_run_id: "str | None" = None,
-        parent_execution_id: "str | None" = None,
         parent_producer_generation: int | None = None,
-        root_execution_id: "str | None" = None,
-        parent_invocation_id: "str | None" = None,
-        lineage_kind: ExecutionLineageKind = ExecutionLineageKind.RUN,
         scope: str = "execution.run",
         prepare_local_stream: bool = False,
         dependency_hold_id: "str | None" = None,
@@ -1421,14 +1425,9 @@ class DefaultExecutionService(TaskExecutionService):
                 session_id=session_id,
                 session_agent_id=session_agent_id,
                 session=session,
-                previous_execution_id=previous_execution_id,
-                fork_base_execution_id=fork_base_execution_id,
+                lineage=lineage,
                 conversation_agent_run_id=conversation_agent_run_id,
-                parent_execution_id=parent_execution_id,
                 parent_producer_generation=parent_producer_generation,
-                root_execution_id=root_execution_id,
-                parent_invocation_id=parent_invocation_id,
-                lineage_kind=lineage_kind,
                 scope=scope,
                 prepare_local_stream=prepare_local_stream,
                 dependency_hold_id=dependency_hold_id,
@@ -1459,14 +1458,9 @@ class DefaultExecutionService(TaskExecutionService):
         session_id: "str | None" = None,
         session_agent_id: "str | None" = None,
         session: "SessionRecord | None" = None,
-        previous_execution_id: "str | None" = None,
-        fork_base_execution_id: "str | None" = None,
+        lineage: _ExecutionStartLineage = _ExecutionStartLineage(),
         conversation_agent_run_id: "str | None" = None,
-        parent_execution_id: "str | None" = None,
         parent_producer_generation: int | None = None,
-        root_execution_id: "str | None" = None,
-        parent_invocation_id: "str | None" = None,
-        lineage_kind: ExecutionLineageKind = ExecutionLineageKind.RUN,
         scope: str = "execution.run",
         prepare_local_stream: bool = False,
         dependency_hold_id: "str | None" = None,
@@ -1501,34 +1495,34 @@ class DefaultExecutionService(TaskExecutionService):
             })
         policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
         fixture = policy.tool_responses
-        if request.tool_response_ref is None and fixture is not None and lineage_kind is ExecutionLineageKind.RUN:
+        if request.tool_response_ref is None and fixture is not None and lineage.kind is ExecutionLineageKind.RUN:
             request = replace(request, tool_response_ref=fixture.ref)
         request = replace(request, resolved_binding=binding)
         context = replace(context, request=request)
         parent: ExecutionRecord | None = None
         if _native_parent is not None:
-            if (lineage_kind is not ExecutionLineageKind.SUBAGENT or scope != "execution.subagent"
+            if (lineage.kind is not ExecutionLineageKind.SUBAGENT or scope != "execution.subagent"
                     or session_id is not None or graph_task is not None or request.budget is not None
                     or budget_scope_id is not None or request.input_context is not None
                     or request.tool_response_ref is not None
-                    or (parent_execution_id, root_execution_id, parent_producer_generation, parent_invocation_id, request.principal)
+                    or (lineage.parent_execution_id, lineage.root_execution_id, parent_producer_generation, lineage.parent_invocation_id, request.principal)
                     != (_native_parent.key.turn_id, _native_parent.key.turn_id, _native_parent.generation,
                         _native_parent.invocation_id, _native_parent.principal)):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        elif lineage_kind is ExecutionLineageKind.SUBAGENT:
-            if parent_execution_id is None or not parent_invocation_id:
+        elif lineage.kind is ExecutionLineageKind.SUBAGENT:
+            if lineage.parent_execution_id is None or not lineage.parent_invocation_id:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "subagent_admission", "reason": "parent_execution_or_invocation_missing"},
                 )
             if self._runtime_bridge.pending_promote is not None:
-                await self._runtime_bridge.pending_promote(parent_execution_id)
+                await self._runtime_bridge.pending_promote(lineage.parent_execution_id)
             parent = await self._state.executions.get(
-                parent_execution_id,
+                lineage.parent_execution_id,
                 tenant_id=request.principal.tenant_id,
             )
             if parent is None or parent.root_execution_id != (
-                root_execution_id or parent.root_execution_id
+                lineage.root_execution_id or parent.root_execution_id
             ):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1540,7 +1534,7 @@ class DefaultExecutionService(TaskExecutionService):
             request = replace(request, correlation=parent.correlation, tool_response_ref=parent.tool_response_ref,
                               tool_effects=parent.tool_effects)
             context = replace(context, request=request)
-        if session_id is not None and previous_execution_id is None:
+        if session_id is not None and lineage.previous_execution_id is None:
             settled = await self._runtime_bridge.pending_turns.settle_session(
                 session_id, tenant_id=request.principal.tenant_id,
             )
@@ -1578,10 +1572,9 @@ class DefaultExecutionService(TaskExecutionService):
                 if session.continuation is None
                 else session.continuation.agent_run_id
             )
-            fork_base_execution_id = None
-            lineage_kind = ExecutionLineageKind.SESSION_RESUME
+            lineage = replace(lineage, fork_base_execution_id=None, kind=ExecutionLineageKind.SESSION_RESUME)
         execution_id = validate_execution_id(self._operation_ids())
-        if lineage_kind is not ExecutionLineageKind.SESSION_RESUME:
+        if lineage.kind is not ExecutionLineageKind.SESSION_RESUME:
             await self._authorize_start_execution(request, execution_id)
         if request.session_context != "all" and session_id is None and graph_task is None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
@@ -1591,7 +1584,7 @@ class DefaultExecutionService(TaskExecutionService):
                 budget_scope_id,
                 request.principal,
                 source_execution_id=(
-                    previous_execution_id or fork_base_execution_id or parent_execution_id
+                    lineage.previous_execution_id or lineage.fork_base_execution_id or lineage.parent_execution_id
                 ),
             )
         idempotency_key = request.idempotency_key
@@ -1603,12 +1596,7 @@ class DefaultExecutionService(TaskExecutionService):
             request,
             binding_digest,
             session_id=session_id if graph_task is None else graph_task[0],
-            previous_execution_id=previous_execution_id,
-            fork_base_execution_id=fork_base_execution_id,
-            parent_execution_id=parent_execution_id,
-            root_execution_id=root_execution_id,
-            parent_invocation_id=parent_invocation_id,
-            lineage_kind=lineage_kind,
+            lineage=lineage,
             request_intent_digest=context.request_intent_digest,
             requires_task_invocation_capture=requires_task_invocation_capture,
             budget_scope_id=budget_scope_id,
@@ -1741,16 +1729,16 @@ class DefaultExecutionService(TaskExecutionService):
             )
             return ExecutionHandle(existing.resource_id)
 
-        if lineage_kind is ExecutionLineageKind.SESSION_RESUME:
+        if lineage.kind is ExecutionLineageKind.SESSION_RESUME:
             await self._authorize_start_execution(request, execution_id)
 
         if session_id is not None and not policy.session.enabled:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         await self._validate_tool_response_input(request.tool_response_ref, session_id=session_id, fixture=fixture)
-        if (lineage_kind is ExecutionLineageKind.SUBAGENT
+        if (lineage.kind is ExecutionLineageKind.SUBAGENT
                 or (scope == "execution.run" and session_id is None and graph_task is None
-                    and parent_execution_id is None)):
+                    and lineage.parent_execution_id is None)):
             prepared_prompt = request.user_prompt
             for feature in binding.compiled_agent.selected_capabilities:
                 for leaf in runtime_feature_leaves(feature.value):
@@ -1772,7 +1760,7 @@ class DefaultExecutionService(TaskExecutionService):
 
         input_context, repository_instructions, session = await self._capture_start_instruction_context(
             request, binding, input_instruction_paths,
-            session_id=session_id, session=session, lineage_kind=lineage_kind,
+            session_id=session_id, session=session, lineage_kind=lineage.kind,
             parent=parent, native_parent=_native_parent, attached_graph=graph_task is not None,
         )
 
@@ -1791,9 +1779,9 @@ class DefaultExecutionService(TaskExecutionService):
         execution = ExecutionRecord(
             execution_id=execution_id,
             session_id=session_id,
-            parent_execution_id=parent_execution_id,
-            root_execution_id=root_execution_id or execution_id,
-            parent_invocation_id=parent_invocation_id,
+            parent_execution_id=lineage.parent_execution_id,
+            root_execution_id=lineage.root_execution_id or execution_id,
+            parent_invocation_id=lineage.parent_invocation_id,
             status=ExecutionStatus.PENDING_START,
             revision=0,
             event_seq=0,
@@ -1801,9 +1789,9 @@ class DefaultExecutionService(TaskExecutionService):
             safe_error_details={},
             created_at=now,
             updated_at=now,
-            previous_execution_id=previous_execution_id,
-            fork_base_execution_id=fork_base_execution_id,
-            lineage_kind=lineage_kind,
+            previous_execution_id=lineage.previous_execution_id,
+            fork_base_execution_id=lineage.fork_base_execution_id,
+            lineage_kind=lineage.kind,
             agent_run_seq=0,
             memory_scope=("capture:" + deterministic_id(execution_id, "capture-memory"))
             if request.input_context is not None else request.memory_scope,
@@ -2894,12 +2882,12 @@ class DefaultExecutionService(TaskExecutionService):
             binding_digest,
             retry_request,
             session_id=previous.session_id,
-            parent_execution_id=previous.parent_execution_id,
-            root_execution_id=previous.root_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.RETRY, parent_execution_id=previous.parent_execution_id,
+                root_execution_id=previous.root_execution_id, previous_execution_id=previous.execution_id,
+                fork_base_execution_id=previous.fork_base_execution_id,
+            ),
             scope="execution.retry",
-            previous_execution_id=previous.execution_id,
-            lineage_kind=ExecutionLineageKind.RETRY,
-            fork_base_execution_id=previous.fork_base_execution_id,
             conversation_agent_run_id=previous.conversation_agent_run_id,
             binding_contract=previous.binding,
             budget_scope_id=previous.budget_scope_id,
@@ -2925,12 +2913,12 @@ class DefaultExecutionService(TaskExecutionService):
             binding_digest,
             fork_request,
             session_id=previous.session_id,
-            parent_execution_id=previous.parent_execution_id,
-            root_execution_id=previous.root_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.FORK, parent_execution_id=previous.parent_execution_id,
+                root_execution_id=previous.root_execution_id, previous_execution_id=previous.execution_id,
+                fork_base_execution_id=previous.execution_id,
+            ),
             scope="execution.fork",
-            previous_execution_id=previous.execution_id,
-            lineage_kind=ExecutionLineageKind.FORK,
-            fork_base_execution_id=previous.execution_id,
             binding_contract=previous.binding,
             budget_scope_id=previous.budget_scope_id if request.budget is None else None,
         )
@@ -3449,12 +3437,7 @@ def _request_digest(
     binding_digest: str,
     *,
     session_id: str | None,
-    previous_execution_id: str | None,
-    fork_base_execution_id: str | None,
-    parent_execution_id: str | None,
-    root_execution_id: str | None,
-    parent_invocation_id: str | None,
-    lineage_kind: ExecutionLineageKind,
+    lineage: _ExecutionStartLineage,
     request_intent_digest: str | None = None,
     requires_task_invocation_capture: bool = False,
     budget_scope_id: str | None = None,
@@ -3480,12 +3463,12 @@ def _request_digest(
             "scope": session_id or "execution",
             "principal": principal_identity_payload(request.principal),
             "session_id": session_id,
-            "previous_execution_id": previous_execution_id,
-            "fork_base_execution_id": fork_base_execution_id,
-            "parent_execution_id": parent_execution_id,
-            "parent_invocation_id": parent_invocation_id,
-            "root_identity": root_execution_id or "$self",
-            "lineage_kind": lineage_kind.value,
+            "previous_execution_id": lineage.previous_execution_id,
+            "fork_base_execution_id": lineage.fork_base_execution_id,
+            "parent_execution_id": lineage.parent_execution_id,
+            "parent_invocation_id": lineage.parent_invocation_id,
+            "root_identity": lineage.root_execution_id or "$self",
+            "lineage_kind": lineage.kind.value,
             "memory_scope": request.memory_scope,
             "mode": request.mode,
             "planning": request.planning,

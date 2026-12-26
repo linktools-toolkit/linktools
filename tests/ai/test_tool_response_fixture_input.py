@@ -40,7 +40,7 @@ from linktools.ai.inputs import CaptureInputRequest
 from linktools.ai.execution import ExecutionRequest
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
-from linktools.ai.runtime._execution import _request_digest
+from linktools.ai.runtime._execution import _request_digest, _ExecutionStartLineage
 from linktools.ai.inputs import input_intent
 from linktools.ai.persistence.codec import _decode_enveloped_domain, decode_domain, encode_domain
 from linktools.ai.persistence.contracts import ExecutionRecord, ExecutionStartReservation
@@ -85,9 +85,7 @@ def test_fixture_reference_uses_declared_default_and_validates_explicit_values()
 
 def test_fixture_request_identity_preserves_live_digest_and_pins_asset_version() -> None:
     request = ExecutionRequest("question", Principal("owner", "tenant"), "request-key", None, "run", False, False)
-    lineage = dict(session_id=None, previous_execution_id=None, fork_base_execution_id=None,
-                   parent_execution_id=None, root_execution_id=None, parent_invocation_id=None,
-                   lineage_kind=ExecutionLineageKind.RUN)
+    lineage = dict(session_id=None, lineage=_ExecutionStartLineage())
     original = canonical_sha256({
         "input_intent": input_intent("question", ()).digest,
         "binding_digest": "b" * 64, "scope": "execution",

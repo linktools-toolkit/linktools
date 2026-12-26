@@ -9,7 +9,7 @@ import pytest
 from linktools.ai.core import ExecutionLineageKind, Principal
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ExecutionHandle, ExecutionRequest
-from linktools.ai.runtime._execution import DefaultExecutionService
+from linktools.ai.runtime._execution import DefaultExecutionService, _ExecutionStartLineage
 
 
 @pytest.mark.asyncio
@@ -30,10 +30,12 @@ async def test_execution_start_preserves_route_and_admission_lifetime(route: str
     native_parent = object() if route in {"native", "conflict"} else None
     common = {
         "session_id": session_id, "session_agent_id": "agent" if session_id else None, "session": None,
-        "previous_execution_id": "prior", "fork_base_execution_id": "base",
-        "conversation_agent_run_id": "conversation", "parent_execution_id": "parent",
-        "parent_producer_generation": 1, "root_execution_id": "root", "parent_invocation_id": "invocation",
-        "lineage_kind": ExecutionLineageKind.RUN, "scope": "execution.run", "prepare_local_stream": True,
+        "lineage": _ExecutionStartLineage(
+            kind=ExecutionLineageKind.RUN, previous_execution_id="prior", fork_base_execution_id="base",
+            parent_execution_id="parent", root_execution_id="root", parent_invocation_id="invocation",
+        ),
+        "conversation_agent_run_id": "conversation", "parent_producer_generation": 1,
+        "scope": "execution.run", "prepare_local_stream": True,
         "dependency_hold_id": "dependency", "binding_contract": None, "resolved_binding": None,
         "requires_task_invocation_capture": route == "graph", "budget_scope_id": "budget", "start_read": None,
     }

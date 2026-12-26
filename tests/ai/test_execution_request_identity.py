@@ -20,7 +20,7 @@ from linktools.ai.execution import (ExecutionHandle, ExecutionInputContext, Exec
 from linktools.ai.inputs import ExecutionInputMaterializer, encode_user_content
 from linktools.ai.model import ModelBinding, create_model_binding
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.runtime._execution import DefaultExecutionService, ExecutionStartIdentity, _request_digest
+from linktools.ai.runtime._execution import DefaultExecutionService, ExecutionStartIdentity, _request_digest, _ExecutionStartLineage
 from linktools.ai.storage import StorageEntryRevision, StoredPayload
 
 from .persistence.test_execution_start_service import _Launcher, _binding, _request, _service
@@ -38,9 +38,7 @@ def _structured(value: int = 1, tag: str = "state") -> StructuredContent:
 
 def _digest(request: ExecutionRequest, binding_digest: str) -> str:
     return _request_digest(
-        request, binding_digest, session_id=None, previous_execution_id=None,
-        fork_base_execution_id=None, parent_execution_id=None, root_execution_id=None,
-        parent_invocation_id=None, lineage_kind=ExecutionLineageKind.RUN,
+        request, binding_digest, session_id=None, lineage=_ExecutionStartLineage(),
     )
 
 
@@ -245,11 +243,13 @@ async def test_derived_execution_preserves_inherited_request_and_distinct_lineag
         tool_effects=previous.tool_effects, session_context=previous.session_context,
     )
     start_arguments = {
-        "session_id": previous.session_id, "parent_execution_id": previous.parent_execution_id,
-        "root_execution_id": previous.root_execution_id, "scope": "execution.retry" if retry else "execution.fork",
-        "previous_execution_id": previous.execution_id,
-        "lineage_kind": ExecutionLineageKind.RETRY if retry else ExecutionLineageKind.FORK,
-        "fork_base_execution_id": previous.fork_base_execution_id if retry else previous.execution_id,
+        "session_id": previous.session_id, "scope": "execution.retry" if retry else "execution.fork",
+        "lineage": _ExecutionStartLineage(
+            kind=ExecutionLineageKind.RETRY if retry else ExecutionLineageKind.FORK,
+            parent_execution_id=previous.parent_execution_id, root_execution_id=previous.root_execution_id,
+            previous_execution_id=previous.execution_id,
+            fork_base_execution_id=previous.fork_base_execution_id if retry else previous.execution_id,
+        ),
         "binding_contract": previous.binding, "budget_scope_id": previous.budget_scope_id if budget is None else None,
     }
     if retry:
