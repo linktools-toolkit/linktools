@@ -147,7 +147,10 @@ async def test_agent_node_deadline_uses_tighter_limit_without_replacing_shared_b
 
     # First establish a real shared-budget reservation, then expire only the
     # tighter limit. Startup speed must not decide whether a request exists.
-    for module in ("task.engine._agent", "execution._service", "runtime._execution", "runtime._local", "persistence._budget"):
+    for module in (
+        "task.engine._agent", "execution._service", "runtime._execution", "runtime._local",
+        "runtime._terminal_checkpoint_publisher", "runtime._attached_graph_execution", "persistence._budget",
+    ):
         monkeypatch.setattr(f"linktools.ai.{module}.datetime", Clock)
     monkeypatch.setattr(AgentTaskRunner, "_wait_execution", wait_after_model_started)
 
