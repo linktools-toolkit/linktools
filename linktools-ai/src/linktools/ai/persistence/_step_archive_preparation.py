@@ -64,8 +64,9 @@ if TYPE_CHECKING:
 class _StepArchivePreparation:
     """Prepare interaction and checkpoint records with the archive's existing durable authority."""
 
-    def __init__(self, archive: "StateStepArchive") -> None:
+    def __init__(self, archive: "StateStepArchive", default_archive_type: "type[StateStepArchive]") -> None:
         self._archive = archive
+        self._default_archive_type = default_archive_type
 
     async def prepare_interactions(
         self,
@@ -300,12 +301,11 @@ class _StepArchivePreparation:
         self, run: AgentRunRecord, checkpoint: AgentRunCheckpoint,
     ) -> Mapping[StateStore, tuple[bytes, ...]] | None:
         """Name the records a built-in conversation preparation can capture together."""
-        from ._step_archive import StateStepArchive
         self._archive._ensure_open()
         require_no_run_history_lock("StateStepArchive.conversation_preparation_record_keys")
         if (
-            type(self._archive).relocate_conversation_checkpoint is not StateStepArchive.relocate_conversation_checkpoint
-            or type(self._archive).prepare_checkpoints is not StateStepArchive.prepare_checkpoints
+            type(self._archive).relocate_conversation_checkpoint is not self._default_archive_type.relocate_conversation_checkpoint
+            or type(self._archive).prepare_checkpoints is not self._default_archive_type.prepare_checkpoints
             or not isinstance(self._archive._store.storage_group, GroupRecordReader)
         ):
             return None
@@ -333,7 +333,6 @@ class _StepArchivePreparation:
         observed_records: Mapping[StateStore, Mapping[bytes, StoredRecord | None]] | None = None,
     ) -> tuple[AgentRunCheckpoint, PreparedAgentRunCheckpointBatch]:
         """Relocate and prepare one conversation checkpoint from one metadata capture."""
-        from ._step_archive import StateStepArchive
         self._archive._ensure_open()
         require_no_run_history_lock("StateStepArchive.prepare_conversation_checkpoint")
         if observed_records is not None and active_state_scope() is not None:
@@ -342,8 +341,8 @@ class _StepArchivePreparation:
                 safe_details={"phase": "step_archive", "reason": "captured_preparation_inside_state_scope"},
             )
         if (
-            type(self._archive).relocate_conversation_checkpoint is not StateStepArchive.relocate_conversation_checkpoint
-            or type(self._archive).prepare_checkpoints is not StateStepArchive.prepare_checkpoints
+            type(self._archive).relocate_conversation_checkpoint is not self._default_archive_type.relocate_conversation_checkpoint
+            or type(self._archive).prepare_checkpoints is not self._default_archive_type.prepare_checkpoints
         ):
             if observed_records is not None:
                 raise AIError(

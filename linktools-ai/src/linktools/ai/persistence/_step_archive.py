@@ -217,7 +217,7 @@ class StateStepArchive(AgentRunStore):
         self._context_cache = cache if isinstance(cache, CacheBackend) else None
         self._context_cache_keys: OrderedDict[str, str] = OrderedDict()
         self._history_lock = _AgentRunHistoryLock()
-        self.preparation = _StepArchivePreparation(self)
+        self.preparation = _StepArchivePreparation(self, StateStepArchive)
         self.history_reads = _StepArchiveHistoryReads(self)
         self._closed = False
         self._native_runs: NativeRunReferences | None = None
