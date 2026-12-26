@@ -244,6 +244,7 @@ from ._repository_instructions import (
 )
 
 if TYPE_CHECKING:
+    from pydantic_ai_harness.step_persistence import RunRecord as NativeRunRecord
     from ..core import AuthorizationPolicy
     from ..persistence.turns import SessionTurnKey, SqlSessionTurns
     from ..persistence import NativeMessageRoot
@@ -281,6 +282,15 @@ _CheckpointT = TypeVar("_CheckpointT")
 
 
 
+
+
+@dataclass(frozen=True, slots=True)
+class _RecoverySource:
+    agent_run_id: str | None
+    run: "NativeRunRecord | AgentRunRecord | None"
+    checkpoint: AgentRunCheckpoint | None
+    operation_ids: dict[str, str]
+    pending_approvals: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -5379,6 +5389,137 @@ class LocalExecutionBackend:
                 return observed
         return None
 
+    async def _prepare_recovery_source(
+        self, current: ExecutionRecord, checkpoint: ExecutionRecord, execution_id: str, *,
+        producer_generation: int | None, graph_turn: "_AttachedGraphTurn | None", resume: _DeferredResume | None,
+    ) -> "_RecoverySource | ExecutionRecord":
+        recovery_run = None
+        recovery_history_checkpoint = None
+        recovery_operation_ids: dict[str, str] = {}
+        graph_pending_approvals: frozenset[str] = frozenset()
+        recovery_history_agent_run_id = checkpoint.recovery.source_agent_run_id
+        if recovery_history_agent_run_id is not None:
+            recovery_domain = (PersistenceDomain.CHECKPOINT if current.restart_checkpoints else
+                               PersistenceDomain.TRACE if current.durable_trace else PersistenceDomain.CONVERSATION)
+            checkpoint_archive = self._get_run_store(recovery_domain)
+            recovery_run = (await checkpoint_archive.get_run(run_id=recovery_history_agent_run_id)
+                            if current.restart_checkpoints else
+                            await checkpoint_archive.get_agent_run(agent_run_id=recovery_history_agent_run_id))
+            recovery_history_checkpoint = (
+                await checkpoint_archive.latest_checkpoint(
+                    agent_run_id=recovery_history_agent_run_id, include_interrupted=True,
+                    **({"include_transcript": False} if current.restart_checkpoints else {}),
+                )
+            )
+            if recovery_history_checkpoint is None:
+                if recovery_run is not None:
+                    raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
+                if (
+                    self._tool_operations is not None
+                    and await self._tool_operations.list_by_agent_run(
+                        recovery_history_agent_run_id,
+                        tenant_id=self._tenant_id, execution_id=execution_id,
+                    )
+                ):
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_recovery", "reason": "tool_operations_without_source_checkpoint"},
+                    )
+                # Attempt admission can commit before the first model checkpoint.
+                recovery_history_agent_run_id = None
+            elif self._tool_operations is not None:
+                recovery_operation_ids = await self._tool_operation_references(current, recovery_history_agent_run_id)
+                # The effect owner can precede its event in a split publication.
+                # Reuse these records for reconciliation, including unprojected admissions.
+                admitted = await self._tool_operations.list_by_agent_run(
+                    recovery_history_agent_run_id, tenant_id=self._tenant_id, execution_id=execution_id,
+                )
+                operations = {operation.tool_operation_id: operation for operation in admitted}
+                for operation in admitted:
+                    if (operation.execution_id != execution_id
+                            or operation.agent_run_id != recovery_history_agent_run_id
+                            or operation.tool_call_id in recovery_operation_ids
+                            and recovery_operation_ids[operation.tool_call_id] != operation.tool_operation_id):
+                        raise AIError(
+                            ErrorCode.STORAGE_INTEGRITY_ERROR,
+                            safe_details={"phase": "execution_recovery", "reason": "source_tool_operation_owner_or_id_mismatch"},
+                        )
+                    recovery_operation_ids[operation.tool_call_id] = operation.tool_operation_id
+                missing = tuple(identity for identity in recovery_operation_ids.values() if identity not in operations)
+                if missing:
+                    for operation in await self._tool_operations.get_operations(missing, tenant_id=self._tenant_id):
+                        if (operation.execution_id != execution_id
+                                or recovery_operation_ids.get(operation.tool_call_id) != operation.tool_operation_id):
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_recovery", "reason": "fallback_tool_operation_owner_or_id_mismatch"},
+                            )
+                        operations[operation.tool_operation_id] = operation
+                if graph_turn is not None and resume is not None:
+                    pending = checkpoint.recovery.pending_tools
+                    if pending is None or pending.source_agent_run_id != recovery_history_agent_run_id:
+                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+                    approved = tuple(item for item in pending.approvals
+                                     if isinstance(resume.results.approvals.get(item.tool_call_id), ToolApproved))
+                    for item in approved:
+                        operation = operations.get(item.operation_id)
+                        if (operation is None
+                                or recovery_operation_ids.get(item.tool_call_id) != item.operation_id
+                                or operation.status not in {ToolOperationStatus.PENDING,
+                                                            ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
+                                or operation.status is ToolOperationStatus.PENDING and operation.owner is not None):
+                            raise AIError(
+                                ErrorCode.TOOL_EFFECT_UNKNOWN,
+                                safe_details={"phase": "approved_tool_recovery", "reason": "approved_receipt_not_recoverable"},
+                            )
+                    graph_pending_approvals = frozenset(item.operation_id for item in approved
+                        if operations[item.operation_id].status is ToolOperationStatus.PENDING)
+                    settled = {item.operation_id for item in pending.approvals if item not in approved}
+                    if any(operation.tool_operation_id not in graph_pending_approvals
+                           and (operation.status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
+                                and not (operation.status is ToolOperationStatus.CANCELLED
+                                         and operation.tool_operation_id in settled))
+                           for operation in operations.values()):
+                        raise AIError(
+                            ErrorCode.TOOL_EFFECT_UNKNOWN,
+                            safe_details={"phase": "approved_tool_recovery", "reason": "unexpected_unsettled_receipt"},
+                        )
+                    unresolved = ()
+                else:
+                    unresolved = tuple(operation for operation in operations.values()
+                        if operation.status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED})
+                if unresolved:
+                    try:
+                        await self._reconcile_unresolved_tool_operations(
+                            recovery_history_agent_run_id,
+                            unresolved,
+                            tenant_id=self._tenant_id,
+                            execution=current, producer_generation=producer_generation,
+                        )
+                    except AIError as error:
+                        if error.code is not ErrorCode.TOOL_EFFECT_UNKNOWN:
+                            raise
+                        persisted = await self.load_execution(
+                            execution_id,
+                            tenant_id=self._tenant_id,
+                        )
+                        if persisted is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_recovery", "reason": "admitted_execution_readback_missing"},
+                            )
+                        recovered = await self._check_reconcile_tool_effects(
+                            persisted, producer_generation=producer_generation,
+                        )
+                        if recovered is not None:
+                            if recovered.status is not ExecutionStatus.RECOVERY_REQUIRED:
+                                raise
+                            return recovered
+        return _RecoverySource(
+            recovery_history_agent_run_id, recovery_run, recovery_history_checkpoint,
+            recovery_operation_ids, graph_pending_approvals,
+        )
+
     @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _run(
         self,
@@ -5402,9 +5543,6 @@ class LocalExecutionBackend:
         execution_tasks = self._execution_task_set(execution_id)
         checkpoint: ExecutionRecord | None = None
         agent_run_id: str | None = None
-        recovery_history_agent_run_id: str | None = None
-        recovery_operation_ids: dict[str, str] = {}
-        graph_pending_approvals: frozenset[str] = frozenset()
         metric_recorder = self._metric_recorder
         agent_success_metrics: list[Observation] = []
         metric_id = uuid.uuid4().hex if metric_recorder is not None else None
@@ -5568,128 +5706,14 @@ class LocalExecutionBackend:
             deferred_tool_results = None if resume is None else resume.results
             resumed_deferred_attempt = deferred_tool_results is not None
             output_retries_used = 0 if resume is None else resume.output_retries_used
-            exact_recovery_context = checkpoint.recovery.source_agent_run_id is not None
-            recovery_history_agent_run_id = checkpoint.recovery.source_agent_run_id
-            if recovery_history_agent_run_id is not None:
-                recovery_domain = (PersistenceDomain.CHECKPOINT if current.restart_checkpoints else
-                                   PersistenceDomain.TRACE if current.durable_trace else PersistenceDomain.CONVERSATION)
-                checkpoint_archive = self._get_run_store(recovery_domain)
-                recovery_run = (await checkpoint_archive.get_run(run_id=recovery_history_agent_run_id)
-                                if current.restart_checkpoints else
-                                await checkpoint_archive.get_agent_run(agent_run_id=recovery_history_agent_run_id))
-                recovery_history_checkpoint = (
-                    await checkpoint_archive.latest_checkpoint(
-                        agent_run_id=recovery_history_agent_run_id, include_interrupted=True,
-                        **({"include_transcript": False} if current.restart_checkpoints else {}),
-                    )
-                )
-                if recovery_history_checkpoint is None:
-                    if recovery_run is not None:
-                        raise AIError(ErrorCode.EXECUTION_HISTORY_UNAVAILABLE)
-                    if (
-                        self._tool_operations is not None
-                        and await self._tool_operations.list_by_agent_run(
-                            recovery_history_agent_run_id,
-                            tenant_id=self._tenant_id, execution_id=execution_id,
-                        )
-                    ):
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "execution_recovery", "reason": "tool_operations_without_source_checkpoint"},
-                        )
-                    # Attempt admission can commit before the first model checkpoint.
-                    recovery_history_agent_run_id = None
-                    exact_recovery_context = False
-                elif self._tool_operations is not None:
-                    recovery_operation_ids = await self._tool_operation_references(current, recovery_history_agent_run_id)
-                    # The effect owner can precede its event in a split publication.
-                    # Reuse these records for reconciliation, including unprojected admissions.
-                    admitted = await self._tool_operations.list_by_agent_run(
-                        recovery_history_agent_run_id, tenant_id=self._tenant_id, execution_id=execution_id,
-                    )
-                    operations = {operation.tool_operation_id: operation for operation in admitted}
-                    for operation in admitted:
-                        if (operation.execution_id != execution_id
-                                or operation.agent_run_id != recovery_history_agent_run_id
-                                or operation.tool_call_id in recovery_operation_ids
-                                and recovery_operation_ids[operation.tool_call_id] != operation.tool_operation_id):
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "execution_recovery", "reason": "source_tool_operation_owner_or_id_mismatch"},
-                            )
-                        recovery_operation_ids[operation.tool_call_id] = operation.tool_operation_id
-                    missing = tuple(identity for identity in recovery_operation_ids.values() if identity not in operations)
-                    if missing:
-                        for operation in await self._tool_operations.get_operations(missing, tenant_id=self._tenant_id):
-                            if (operation.execution_id != execution_id
-                                    or recovery_operation_ids.get(operation.tool_call_id) != operation.tool_operation_id):
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "execution_recovery", "reason": "fallback_tool_operation_owner_or_id_mismatch"},
-                                )
-                            operations[operation.tool_operation_id] = operation
-                    if graph_turn is not None and resume is not None:
-                        pending = checkpoint.recovery.pending_tools
-                        if pending is None or pending.source_agent_run_id != recovery_history_agent_run_id:
-                            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                        approved = tuple(item for item in pending.approvals
-                                         if isinstance(resume.results.approvals.get(item.tool_call_id), ToolApproved))
-                        for item in approved:
-                            operation = operations.get(item.operation_id)
-                            if (operation is None
-                                    or recovery_operation_ids.get(item.tool_call_id) != item.operation_id
-                                    or operation.status not in {ToolOperationStatus.PENDING,
-                                                                ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
-                                    or operation.status is ToolOperationStatus.PENDING and operation.owner is not None):
-                                raise AIError(
-                                    ErrorCode.TOOL_EFFECT_UNKNOWN,
-                                    safe_details={"phase": "approved_tool_recovery", "reason": "approved_receipt_not_recoverable"},
-                                )
-                        graph_pending_approvals = frozenset(item.operation_id for item in approved
-                            if operations[item.operation_id].status is ToolOperationStatus.PENDING)
-                        settled = {item.operation_id for item in pending.approvals if item not in approved}
-                        if any(operation.tool_operation_id not in graph_pending_approvals
-                               and (operation.status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}
-                                    and not (operation.status is ToolOperationStatus.CANCELLED
-                                             and operation.tool_operation_id in settled))
-                               for operation in operations.values()):
-                            raise AIError(
-                                ErrorCode.TOOL_EFFECT_UNKNOWN,
-                                safe_details={"phase": "approved_tool_recovery", "reason": "unexpected_unsettled_receipt"},
-                            )
-                        unresolved = ()
-                    else:
-                        unresolved = tuple(operation for operation in operations.values()
-                            if operation.status not in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED})
-                    if unresolved:
-                        try:
-                            await self._reconcile_unresolved_tool_operations(
-                                recovery_history_agent_run_id,
-                                unresolved,
-                                tenant_id=self._tenant_id,
-                                execution=current, producer_generation=producer_generation,
-                            )
-                        except AIError as error:
-                            if error.code is not ErrorCode.TOOL_EFFECT_UNKNOWN:
-                                raise
-                            persisted = await self.load_execution(
-                                execution_id,
-                                tenant_id=self._tenant_id,
-                            )
-                            if persisted is None:
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "execution_recovery", "reason": "admitted_execution_readback_missing"},
-                                )
-                            recovered = await self._check_reconcile_tool_effects(
-                                persisted, producer_generation=producer_generation,
-                            )
-                            if recovered is not None:
-                                if recovered.status is not ExecutionStatus.RECOVERY_REQUIRED:
-                                    raise
-                                metric_status = recovered.status.value
-                                metric_error_code = recovered.error_code
-                                return
+            recovery_source = await self._prepare_recovery_source(
+                current, checkpoint, execution_id, producer_generation=producer_generation,
+                graph_turn=graph_turn, resume=resume,
+            )
+            if isinstance(recovery_source, ExecutionRecord):
+                metric_status = recovery_source.status.value
+                metric_error_code = recovery_source.error_code
+                return
             loaded_context = LoadedModelContext(())
             session_history_source = (
                 current.lineage_kind is ExecutionLineageKind.SESSION_RESUME
@@ -5701,14 +5725,14 @@ class LocalExecutionBackend:
                     loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in history))
                 elif source_replay_history is not None:
                     history = source_replay_history
-                elif recovery_history_agent_run_id is not None:
-                    output_retries_used = recovery_history_checkpoint.output_retries_used
+                elif recovery_source.agent_run_id is not None:
+                    output_retries_used = recovery_source.checkpoint.output_retries_used
                     if output_retries_used is None:
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
                             safe_details={"phase": "execution_recovery", "reason": "output_retry_count_missing"},
                         )
-                    context_messages = recovery_history_checkpoint.context_messages
+                    context_messages = recovery_source.checkpoint.context_messages
                     if context_messages is None:
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -5747,7 +5771,7 @@ class LocalExecutionBackend:
             )
             run_user_prompt = (
                 None
-                if resumed_deferred_attempt or recovery_history_agent_run_id is not None
+                if resumed_deferred_attempt or recovery_source.agent_run_id is not None
                 else request.user_prompt
             )
 
@@ -5981,7 +6005,7 @@ class LocalExecutionBackend:
                         shared.cover_tree(execution_id, producer_generation)
                 self._run_store.register_context_baseline(
                     agent_run_id, loaded_context,
-                    source_run=(recovery_run if current.restart_checkpoints and recovery_history_agent_run_id is not None else None),
+                    source_run=(recovery_source.run if current.restart_checkpoints and recovery_source.agent_run_id is not None else None),
                 )
                 if graph_resume_source is not None and current.durable_trace:
                     self._run_store.confirm_graph_step_trace_source(
@@ -5989,7 +6013,7 @@ class LocalExecutionBackend:
                     )
                 if owner is not None:
                     await self._bind_native_boundary(owner, current, agent_run_id,
-                                                     graph_pending_approvals=graph_pending_approvals)
+                                                     graph_pending_approvals=recovery_source.pending_approvals)
             repository_boundary = _RepositoryInstructionBoundary(
                 partial(
                     self._recovery_coordinator.check_repository_instructions,
@@ -6029,8 +6053,8 @@ class LocalExecutionBackend:
                     binding_digest=current.binding_digest,
                     owner=current.producer_claim_id,
                     background_tasks=execution_tasks,
-                    recovery_agent_run_id=recovery_history_agent_run_id,
-                    operation_ids=recovery_operation_ids,
+                    recovery_agent_run_id=recovery_source.agent_run_id,
+                    operation_ids=recovery_source.operation_ids,
                     fresh_execution=original.agent_run_seq == 0 and current.agent_run_seq == 1,
                     producer_generation=producer_generation,
                     terminal_commands=self._runtime_commands,
@@ -6113,7 +6137,7 @@ class LocalExecutionBackend:
                         history=history,
                         output_retries_used=output_retries_used,
                         resume_pending_response=(
-                            recovery_history_agent_run_id is not None
+                            recovery_source.agent_run_id is not None
                             and not resumed_deferred_attempt
                             and deferred_tool_results is None
                         ),
@@ -6166,7 +6190,7 @@ class LocalExecutionBackend:
                             current.execution_id, agent_run_id,
                         )),
                         replace_history_system_prompt=(
-                            session_history_start and not exact_recovery_context
+                            session_history_start and recovery_source.agent_run_id is None
                         ),
                         repository_instructions=initial_repository_instructions,
                         repository_instruction_boundary=repository_boundary,
