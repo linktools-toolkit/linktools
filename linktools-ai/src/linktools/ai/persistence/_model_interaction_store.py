@@ -16,7 +16,8 @@ from .contracts import (
 from ._history import PreparedTranscriptObservation
 from ._step_contracts import AgentRunRecord, StepEvent
 from ._step_projection_contracts import PreparedAgentRunCheckpoint, _validate_interaction_page
-from ._step_archive import StateStepArchive, _decode_step, _encode_step
+from ._step_archive import StateStepArchive
+from .codec import _decode_step_envelope, _encode_step_envelope
 from ._sql import SqlStateStorageGroup
 from ._step_store import StepWriteReceipt
 from .state import (
@@ -165,7 +166,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             records = (await transaction.get_records(keys) if run_key is None
                        else await self.read_run_records(transaction, (*keys, run_key), registrations=registrations))
             stored_run = records.get(run_key) if run_key is not None else None
-            run = None if stored_run is None else _decode_step(stored_run.data)
+            run = None if stored_run is None else _decode_step_envelope(stored_run.data)
             if run is not None and not isinstance(run, AgentRunRecord):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -255,11 +256,11 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             None,
             0,
             None,
-            _encode_step(value),
+            _encode_step_envelope(value),
         )
 
     def _decode_interaction_record(self, record: StoredRecord) -> ModelInteractionRecord:
-        value = _decode_step(record.data)
+        value = _decode_step_envelope(record.data)
         if not isinstance(value, ModelInteractionRecord):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -303,7 +304,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
             owner = (await self.read_run_records(transaction, (owner_key,), registrations=registrations)).get(owner_key)
             if owner is None:
                 return
-            run = _decode_step(owner.data)
+            run = _decode_step_envelope(owner.data)
             if not isinstance(run, AgentRunRecord) or run.agent_run_id != agent_run_id:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -467,7 +468,7 @@ class ModelInteractionStateStepArchive(StateStepArchive):
                         replace(
                             previous,
                             state=value.status,
-                            data=_encode_step(value),
+                            data=_encode_step_envelope(value),
                             storage_revision=previous.storage_revision + 1,
                         ),
                         previous.storage_revision,

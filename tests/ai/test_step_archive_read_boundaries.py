@@ -62,7 +62,7 @@ async def test_observation_commit_bounds_immutable_owner_reads(
         owner_decodes = 0
         original_get = _MemoryTransaction.get_record
         original_batch = _MemoryTransaction.get_records
-        original_decode = _step_archive._decode_step
+        original_decode = _step_archive._decode_step_envelope
 
         async def read_one(self, key):
             nonlocal owner_reads
@@ -83,7 +83,7 @@ async def test_observation_commit_bounds_immutable_owner_reads(
         with monkeypatch.context() as patch:
             patch.setattr(_MemoryTransaction, "get_record", read_one)
             patch.setattr(_MemoryTransaction, "get_records", read_many)
-            patch.setattr(_step_archive, "_decode_step", decode)
+            patch.setattr(_step_archive, "_decode_step_envelope", decode)
             await archive.sync_prepared_projection(
                 run, events=events, checkpoints=checkpoints, observation=observation,
                 execution_id="execution", producer_generation=1,

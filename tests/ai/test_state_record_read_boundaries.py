@@ -139,14 +139,14 @@ def test_interaction_read_does_not_encode_a_second_body(
     value = _terminal(_prepared(_running()))
     record = interaction_archive._stored_interaction(value)
     encodes = 0
-    encode = _model_interaction_store._encode_step
+    encode = _model_interaction_store._encode_step_envelope
 
     def encode_step(value):
         nonlocal encodes
         encodes += 1
         return encode(value)
 
-    monkeypatch.setattr(_model_interaction_store, "_encode_step", encode_step)
+    monkeypatch.setattr(_model_interaction_store, "_encode_step_envelope", encode_step)
     assert interaction_archive._decode_interaction_record(record) == value
     assert encodes == 0
 

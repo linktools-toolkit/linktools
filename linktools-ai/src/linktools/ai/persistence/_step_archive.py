@@ -30,7 +30,6 @@ from ._model_interaction import (
     StagedContextInline,
     StagedContextProjection,
     StagedModelInteraction,
-    context_projection_to_durable,
     pair_relocated_interactions,
 )
 from ._archive import ArchiveRoot, PreparedArchive
@@ -59,7 +58,6 @@ from .contracts import (
     RuntimePayloadRef,
     StoredAgentRunCheckpoint,
     TranscriptChunk,
-    TranscriptHeadRecord,
     TranscriptMessageRef,
     TranscriptOrigin,
     TranscriptSpanRef,
@@ -111,6 +109,7 @@ from .state import (
     stream_key,
 )
 
+from ._step_archive_history_reads import _StepArchiveHistoryReads
 from ._step_projection_contracts import (
     CapturedExecutionProjection,
     ExecutionProjectionBatch,
@@ -174,7 +173,6 @@ class _AgentRunDurabilityFlight:
 
 
 _AgentRunProjectionFlight = _AgentRunDurabilityFlight
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +331,7 @@ class StateStepArchive(AgentRunStore):
         self._context_cache = cache if isinstance(cache, CacheBackend) else None
         self._context_cache_keys: OrderedDict[str, str] = OrderedDict()
         self._history_lock = _AgentRunHistoryLock()
+        self.history_reads = _StepArchiveHistoryReads(self)
         self._closed = False
         self._native_runs: NativeRunReferences | None = None
         self._native_events: NativeEventReferences | None = None
@@ -513,7 +512,7 @@ class StateStepArchive(AgentRunStore):
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "step_archive", "reason": "run_projection_source_missing"},
                     )
-                record = replace(record, data=_encode_step(reference.project(source)))
+                record = replace(record, data=_encode_step_envelope(reference.project(source)))
             result.append(record)
         return tuple(result)
 
@@ -1308,7 +1307,7 @@ class StateStepArchive(AgentRunStore):
         )))
         return len(facts) == len(checkpoints) and all(
             fact.sequence == after_sequence + index + 1
-            and _decode_step(fact.data) == checkpoint.stored
+            and _decode_step_envelope(fact.data) == checkpoint.stored
             for index, (fact, checkpoint) in enumerate(zip(facts, checkpoints, strict=True))
         )
 
@@ -1328,7 +1327,7 @@ class StateStepArchive(AgentRunStore):
             records = await self._store.read(lambda transaction: self._native_runs.read(transaction,
                 keys=(self._agent_run_key(projection.run.agent_run_id),), expected_run=source[0],
                 expected_start=source[1], expected_terminal=source[2]))
-            observed_run = None if not records else _decode_step(records[0].data)
+            observed_run = None if not records else _decode_step_envelope(records[0].data)
         if observed_run != expected_run:
             return False
         head = await self.execution_history_head_record(projection.run.agent_run_id)
@@ -1494,7 +1493,7 @@ class StateStepArchive(AgentRunStore):
         record = records.get(run_key)
         if record is not None:
             record = (await self._project_run_records((record,)))[0]
-        existing_run = None if record is None else _decode_step(record.data)
+        existing_run = None if record is None else _decode_step_envelope(record.data)
         relocated = await self._relocate_conversation_checkpoint(run, checkpoint, existing_run)
         # Existing runs validate checkpoint bodies and then recapture metadata.
         # A new run can consume this observation; publication still checks fresh records.
@@ -1649,7 +1648,7 @@ class StateStepArchive(AgentRunStore):
     ) -> StoredRecord:
         key = self._agent_run_key(record.agent_run_id)
         source = self._registration_sources.get(record.agent_run_id)
-        data = (_encode_step(record) if trace_owned else
+        data = (_encode_step_envelope(record) if trace_owned else
                 self._native_runs.encode(record, source_receipt=source_receipt)
                 if source_receipt is not None and self._native_runs is not None else
                 RunRegistrationReference.capture(source, record).to_data() if source is not None else
@@ -1688,7 +1687,7 @@ class StateStepArchive(AgentRunStore):
             None,
             0,
             None,
-            data if data is not None else _encode_step(record),
+            data if data is not None else _encode_step_envelope(record),
         )
 
     async def get_agent_run(self, *, agent_run_id: str) -> AgentRunRecord | None:
@@ -1698,7 +1697,7 @@ class StateStepArchive(AgentRunStore):
         records = await self._store.read(lambda transaction: self.read_run_records(
             transaction, (key,), registrations=registrations))
         stored = records.get(key)
-        return None if stored is None else _decode_step(stored.data)
+        return None if stored is None else _decode_step_envelope(stored.data)
 
     async def list_agent_runs(
         self, *, parent_agent_run_id: str | None = None, agent_conversation_id: str | None = None
@@ -1738,7 +1737,7 @@ class StateStepArchive(AgentRunStore):
         )
         if self._native_runs is None:
             records = await self._project_run_records(records)
-        values = [_decode_step(record.data) for record in records]
+        values = [_decode_step_envelope(record.data) for record in records]
         return [value for value in values if isinstance(value, AgentRunRecord)]
 
     async def _prepare_checkpoints(
@@ -2212,7 +2211,7 @@ class StateStepArchive(AgentRunStore):
             checkpoints,
         )
         facts = tuple(
-            ("event", event, _step_event_type(event)) for event in events
+            ("event", event, str(event.event_type)) for event in events
         ) + tuple(
             ("checkpoint", checkpoint.stored, checkpoint.stored.state)
             for checkpoint in checkpoints
@@ -2290,7 +2289,7 @@ class StateStepArchive(AgentRunStore):
                         None,
                         kind,
                         ((self._native_events.encode(value) if not trace_owned and self._native_events is not None and family == "event" else None)
-                         or _encode_step(value)),
+                         or _encode_step_envelope(value)),
                     )
                 )
         if checkpoints:
@@ -2392,7 +2391,7 @@ class StateStepArchive(AgentRunStore):
             ),
         )
         stream = self._stream(run.agent_run_id, "checkpoint")
-        data = _encode_step(checkpoint.stored)
+        data = _encode_step_envelope(checkpoint.stored)
         existing = () if created else await transaction.list_facts(
             FactQuery(stream, latest=True)
         )
@@ -2554,12 +2553,12 @@ class StateStepArchive(AgentRunStore):
         else:
             if trace_owned:
                 # This lane never reads or rewrites a Step-backed registration.
-                matches = not is_native_run_reference(owner_record.data) and _decode_step(owner_record.data) == run
+                matches = not is_native_run_reference(owner_record.data) and _decode_step_envelope(owner_record.data) == run
             elif self._native_runs is not None and is_native_run_reference(owner_record.data):
                 matches = self._native_runs.matches(owner_record.data, run, transaction=transaction)
             else:
                 projected = (await self._project_run_records((owner_record,)))[0]
-                matches = _decode_step(projected.data) == run
+                matches = _decode_step_envelope(projected.data) == run
             if not matches:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
         if head_record is None:
@@ -2590,14 +2589,14 @@ class StateStepArchive(AgentRunStore):
             event.agent_run_id,
             "event",
             event,
-            _step_event_type(event),
+            str(event.event_type),
             execution_id=execution_id,
         )
 
     async def list_events(self, *, agent_run_id: str) -> list[StepEvent]:
         require_no_run_history_lock("StateStepArchive.list_events")
         values = await self._facts(agent_run_id, "event")
-        return [_decode_step(value.data) for value in values]
+        return [_decode_step_envelope(value.data) for value in values]
 
     async def interrupt_model_interactions(
         self, *, agent_run_id: str, execution_id: str, producer_generation: int,
@@ -2707,7 +2706,7 @@ class StateStepArchive(AgentRunStore):
         values = await self._facts(agent_run_id, "checkpoint", latest=True)
         if not values:
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
-        checkpoint = _decode_step(values[0].data)
+        checkpoint = _decode_step_envelope(values[0].data)
         if not isinstance(checkpoint, StoredAgentRunCheckpoint):
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -2778,7 +2777,7 @@ class StateStepArchive(AgentRunStore):
         )))
         if not values or values[0].sequence != checkpoint_sequence:
             raise AIError(ErrorCode.SESSION_HISTORY_UNAVAILABLE)
-        stored = _decode_step(values[0].data)
+        stored = _decode_step_envelope(values[0].data)
         if (not isinstance(stored, StoredAgentRunCheckpoint) or stored.agent_run_id != agent_run_id
                 or stored.state != values[0].state):
             raise AIError(
@@ -2959,7 +2958,7 @@ class StateStepArchive(AgentRunStore):
             values = await self._facts(agent_run_id, "checkpoint", latest=True)
             if not values:
                 return None
-            stored = _decode_step(values[0].data)
+            stored = _decode_step_envelope(values[0].data)
             if not isinstance(stored, StoredAgentRunCheckpoint):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -2968,7 +2967,7 @@ class StateStepArchive(AgentRunStore):
             records = await self._store.read(lambda transaction: self.read_run_records(
                 transaction, (run_key,), registrations=registrations))
             record = records.get(run_key)
-            run = None if record is None else _decode_step(record.data)
+            run = None if record is None else _decode_step_envelope(record.data)
             if run is None:
                 return None
             owner_id = (
@@ -3028,7 +3027,7 @@ class StateStepArchive(AgentRunStore):
             values = await self._facts(agent_run_id, "checkpoint", latest=True)
             if not values:
                 return None
-            latest = _decode_step(values[0].data)
+            latest = _decode_step_envelope(values[0].data)
             if not isinstance(latest, StoredAgentRunCheckpoint):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -3037,7 +3036,7 @@ class StateStepArchive(AgentRunStore):
             records = await self._store.read(lambda transaction: self.read_run_records(
                 transaction, (run_key,), registrations=registrations))
             record = records.get(run_key)
-            run = None if record is None else _decode_step(record.data)
+            run = None if record is None else _decode_step_envelope(record.data)
             if run is None:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -3144,7 +3143,7 @@ class StateStepArchive(AgentRunStore):
             "event": "step_event",
             "checkpoint": "step_checkpoint",
         }[family]
-        data = _encode_step(value)
+        data = _encode_step_envelope(value)
         registrations = await self.read_run_registrations((agent_run_id,))
 
         async def mutate(transaction: StateTransaction) -> None:
@@ -3167,7 +3166,7 @@ class StateStepArchive(AgentRunStore):
                 await self._trace_events.insert(transaction, (fact,), (value,))
             else:
                 if isinstance(value, StepEvent):
-                    run = _decode_step(owner_record.data)
+                    run = _decode_step_envelope(owner_record.data)
                     if not isinstance(run, AgentRunRecord):
                         raise AIError(
                             ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -3292,160 +3291,17 @@ class StateStepArchive(AgentRunStore):
         if inserts:
             await transaction.insert_records(tuple(inserts))
 
-    async def _captured_history_events(
-        self, transaction: StateTransaction, agent_run_id: str, event_high_water: int,
-    ) -> list[tuple[int, StepEvent]]:
-        facts = await self.read_event_facts(transaction, FactQuery(
-            self._stream(agent_run_id, "event"), after_sequence=0, limit=event_high_water,
-        )) if event_high_water else ()
-        if len(facts) != event_high_water:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "step_archive", "reason": "captured_event_count_mismatch"},
-            )
-        events: list[tuple[int, StepEvent]] = []
-        for sequence, fact in enumerate(facts, 1):
-            event = _decode_step(fact.data)
-            if fact.sequence != sequence or not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "captured_event_sequence_or_owner_mismatch"},
-                )
-            events.append((sequence, event))
-        return events
 
     async def read_history_associations(
         self, *, agent_run_id: str, message_seqs: Sequence[int],
         tool_call_ids: Sequence[str], event_high_water: int,
     ) -> list[StepEvent]:
-        """Resolve bounded immutable event references at a captured event cutoff."""
-        require_no_run_history_lock("StateStepArchive.read_history_associations")
-        if self._trace_events is not None:
-            return await self._read_sql_history_associations(agent_run_id=agent_run_id,
-                message_seqs=message_seqs, tool_call_ids=tool_call_ids, event_high_water=event_high_water)
-        keys = tuple(dict.fromkeys((
-            *(self._history_association_key(agent_run_id, "response", str(value)) for value in message_seqs),
-            *(self._history_association_key(agent_run_id, kind, value)
-              for value in tool_call_ids
-              for kind in ("TOOL_CALL_STARTED", "TOOL_CALL_SUCCEEDED", "TOOL_CALL_FAILED")),
-        )))
-        if not keys:
-            return []
+        return await self.history_reads.read_history_associations(
+            agent_run_id=agent_run_id, message_seqs=message_seqs,
+            tool_call_ids=tool_call_ids,
+            event_high_water=event_high_water,
+        )
 
-        async def read(transaction: StateTransaction) -> list[StepEvent]:
-            selected: dict[int, StepEvent] = {}
-            coverage_key = self._history_association_key(agent_run_id, "coverage", "event")
-            records = await transaction.get_records((*keys, coverage_key))
-            coverage = self._history_association_coverage(agent_run_id, records.get(coverage_key))
-            if coverage < event_high_water:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "event_association_coverage_below_high_water"},
-                )
-
-            async def resolve(
-                index_keys: Sequence[bytes], indexed: Mapping[bytes, StoredRecord] | None = None,
-            ) -> None:
-                if indexed is None:
-                    indexed = await transaction.get_records(index_keys)
-                locators: list[tuple[bytes, StoredRecord, int]] = []
-                for key in index_keys:
-                    record = indexed.get(key)
-                    if record is None:
-                        continue
-                    sequence = record.data.get("sequence")
-                    if record.kind != "history_association" or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "step_archive", "reason": "history_association_sequence_invalid"},
-                        )
-                    if sequence > event_high_water:
-                        continue
-                    locators.append((key, record, sequence))
-                missing = sorted({sequence for _, _, sequence in locators if sequence not in selected})
-                for offset in range(0, len(missing), 32):
-                    facts = await self._read_selected_history_facts(transaction, agent_run_id, missing[offset:offset + 32])
-                    for sequence, fact in facts.items():
-                        event = _decode_step(fact.data)
-                        if not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "step_archive", "reason": "selected_event_owner_or_type_mismatch"},
-                            )
-                        selected[sequence] = event
-                    del facts, fact
-                for key, record, sequence in locators:
-                    event = selected[sequence]
-                    if self._history_association_records(agent_run_id, ((sequence, event),)).get(key) != record:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "step_archive", "reason": "reconstructed_history_association_mismatch"},
-                        )
-
-            await resolve(keys, records)
-            requests = tuple(dict.fromkeys(
-                event.metadata["linktools.ai.model_request_seq"]
-                for event in selected.values()
-                if "linktools.ai.model_request_seq" in event.metadata
-            ))
-            await resolve(tuple(
-                self._history_association_key(agent_run_id, f"request:{kind}", value)
-                for value in requests
-                for kind in ("MODEL_REQUEST_STARTED", "MODEL_REQUEST_SUCCEEDED", "MODEL_REQUEST_FAILED", "MODEL_REQUEST_CANCELLED")
-            ))
-            return [selected[sequence] for sequence in sorted(selected)]
-
-        return await self._store.read(read)
-
-    async def _read_sql_history_associations(
-        self, *, agent_run_id: str, message_seqs: Sequence[int],
-        tool_call_ids: Sequence[str], event_high_water: int,
-    ) -> list[StepEvent]:
-        """Resolve response/tool events, then their raw request identities at one cutoff."""
-        require_no_run_history_lock("StateStepArchive.read_history_associations")
-        if not message_seqs and not tool_call_ids:
-            return []
-
-        if self._trace_events is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-        async def read(transaction: StateTransaction) -> list[StepEvent]:
-            facts = await self._trace_events.history_associations(
-                transaction, agent_run_id, event_stream=self._stream(agent_run_id, "event"),
-                high_water=event_high_water, message_identities=tuple(map(str, message_seqs)),
-                tool_call_ids=tool_call_ids)
-            return [_decode_step(fact.data) for fact in facts]
-        return await self._store.read(read)
-
-    async def _read_selected_history_facts(
-        self, transaction: StateTransaction, agent_run_id: str, ordered: Sequence[int],
-    ) -> dict[int, StoredFact]:
-        """Read a sorted window of selected identities without including gaps."""
-        if isinstance(transaction, FactReader):
-            facts = await self.read_event_facts(transaction, FactQuery(self._stream(agent_run_id, "event")), sequences=ordered)
-            if [fact.sequence for fact in facts] != list(ordered):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "selected_history_sequence_mismatch"},
-                )
-            return {fact.sequence: fact for fact in facts}
-        selected: dict[int, StoredFact] = {}
-        offset = 0
-        while offset < len(ordered):
-            end = offset + 1
-            while end < len(ordered) and ordered[end] == ordered[end - 1] + 1:
-                end += 1
-            facts = await transaction.list_facts(FactQuery(
-                self._stream(agent_run_id, "event"),
-                after_sequence=ordered[offset] - 1, limit=end - offset,
-            ))
-            if [fact.sequence for fact in facts] != list(ordered[offset:end]):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "selected_history_page_sequence_mismatch"},
-                )
-            selected.update((fact.sequence, fact) for fact in facts)
-            offset = end
-        return selected
 
     async def list_trace_events(
         self, *, agent_run_id: str, event_high_water: int,
@@ -3453,273 +3309,57 @@ class StateStepArchive(AgentRunStore):
         model_request_seq: int | None = None, step_index: int | None = None,
         tool_call_id: str | None = None, model_requests_only: bool = False,
     ) -> list[tuple[int, StepEvent]]:
-        """Read immutable events in timestamp order using their derived locators."""
-        require_no_run_history_lock("StateStepArchive.list_trace_events")
-        if self._trace_events is not None:
-            return await self._list_sql_trace_events(agent_run_id=agent_run_id, event_high_water=event_high_water,
-                after_timestamp=after_timestamp, after_sequence=after_sequence, limit=limit,
-                model_request_seq=model_request_seq, step_index=step_index, tool_call_id=tool_call_id,
-                model_requests_only=model_requests_only)
-        if event_high_water < 0 or after_sequence < 0 or limit < 1:
-            raise AIError(ErrorCode.CURSOR_INVALID)
-        after_sort_key = (
-            None if after_timestamp is None else
-            f"trace:{after_timestamp.astimezone(timezone.utc).isoformat(timespec='microseconds')}:{after_sequence:020d}".encode("ascii")
+        return await self.history_reads.list_trace_events(
+            agent_run_id=agent_run_id, event_high_water=event_high_water,
+            after_timestamp=after_timestamp,
+            after_sequence=after_sequence,
+            limit=limit,
+            model_request_seq=model_request_seq,
+            step_index=step_index,
+            tool_call_id=tool_call_id,
+            model_requests_only=model_requests_only,
         )
-
-        if event_high_water == 0:
-            return []
-        filtered = model_requests_only or any(value is not None for value in (model_request_seq, step_index, tool_call_id))
-
-        def matches(sequence: int, event: StepEvent) -> bool:
-            kinds = ("MODEL_REQUEST_",) if model_requests_only else ("MODEL_REQUEST_", "TOOL_CALL_")
-            if not event.event_type.startswith(kinds):
-                return False
-            request = event.metadata.get("linktools.ai.model_request_seq")
-            if request is not None and (not request.isdigit() or int(request) < 1):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "association_request_sequence_invalid"},
-                )
-            return not (
-                model_request_seq is not None and (request is None or int(request) != model_request_seq)
-                or step_index is not None and event.step_index != step_index
-                or tool_call_id is not None and event.tool_call_id != tool_call_id
-                or after_timestamp is not None and (event.timestamp, sequence) <= (after_timestamp, after_sequence)
-            )
-
-        async def scan_captured(transaction: StateTransaction) -> list[tuple[int, StepEvent]]:
-            events = await self._captured_history_events(transaction, agent_run_id, event_high_water)
-            expected = self._history_association_records(agent_run_id, events)
-            records = await transaction.get_records(tuple(
-                key for key, record in expected.items() if record.sort_key.startswith(b"trace:")
-            ))
-            for key, record in expected.items():
-                if record.sort_key.startswith(b"trace:") and records.get(key) != record:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "step_archive", "reason": "captured_trace_association_mismatch"},
-                    )
-            result: list[tuple[int, StepEvent]] = []
-            for sequence, event in events:
-                if matches(sequence, event):
-                    result.append((sequence, event))
-            result.sort(key=lambda value: (value[1].timestamp, value[0]))
-            return result[:limit]
-
-        async def read(transaction: StateTransaction) -> list[tuple[int, StepEvent]]:
-            coverage_record = await transaction.get_record(
-                self._history_association_key(agent_run_id, "coverage", "event"),
-            )
-            coverage = self._history_association_coverage(agent_run_id, coverage_record)
-            if coverage < event_high_water:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "trace_association_coverage_below_high_water"},
-                )
-            if filtered:
-                return await scan_captured(transaction)
-            records = await transaction.list_records(RecordQuery(
-                parent_key=self._agent_run_key(agent_run_id), kind="history_association",
-                sort_key_prefix=b"trace:", after_sort_key=after_sort_key,
-                limit=limit,
-            ))
-            sequences: list[int] = []
-            for record in records:
-                sequence = record.data.get("sequence")
-                if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "step_archive", "reason": "trace_association_sequence_invalid"},
-                    )
-                if sequence > event_high_water:
-                    return await scan_captured(transaction)
-                sequences.append(sequence)
-            result: list[tuple[int, StepEvent]] = []
-            start = 0
-            while start < len(sequences):
-                window_end = start
-                while window_end < len(sequences):
-                    end = window_end + 1
-                    while (end < len(sequences) and end - window_end < 32
-                           and sequences[end] == sequences[end - 1] + 1):
-                        end += 1
-                    # Do not split an already contiguous read to fill a window.
-                    if end - start > 32:
-                        break
-                    window_end = end
-                window = sequences[start:window_end]
-                ordered = sorted(set(window))
-                selected = await self._read_selected_history_facts(transaction, agent_run_id, ordered)
-                for index, sequence in enumerate(window, start):
-                    record, fact = records[index], selected[sequence]
-                    event = _decode_step(fact.data)
-                    if (not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id
-                            or record.sort_key != f"trace:{event.timestamp.astimezone(timezone.utc).isoformat(timespec='microseconds')}:{sequence:020d}".encode("ascii")
-                            or not matches(sequence, event)):
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "step_archive", "reason": "trace_association_event_or_sort_key_mismatch"},
-                        )
-                    result.append((sequence, event))
-                del selected, fact
-                start = window_end
-            return result
-
-        return await self._store.read(read)
 
     async def list_turn_trace_events(
         self, *, turn_id: str, high_water: int | None, after_timestamp: datetime | None,
         after_sequence: int, limit: int,
     ) -> tuple[int, list[tuple[int, StepEvent]]]:
-        """Capture the exact canonical run and a bounded Trace page."""
-        require_no_run_history_lock("StateStepArchive.list_turn_trace_events")
-        if self._trace_events is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-
-        async def read(transaction: StateTransaction) -> tuple[int, list[tuple[int, StepEvent]]]:
-            head = high_water
-            if head is None:
-                head = await transaction.get_sequence(self._stream(turn_id, "event"))
-            facts = await self._trace_events.select(
-                transaction, turn_id, high_water=head, after_timestamp=after_timestamp,
-                after_sequence=after_sequence, limit=limit,
-            )
-            return head, [(fact.sequence, _decode_step(fact.data)) for fact in facts]
-
-        return await self._store.read(read)
+        return await self.history_reads.list_turn_trace_events(
+            turn_id=turn_id, high_water=high_water,
+            after_timestamp=after_timestamp,
+            after_sequence=after_sequence,
+            limit=limit,
+        )
 
     @property
     def has_turn_trace(self) -> bool:
-        return self._trace_events is not None
+        return self.history_reads.has_turn_trace
 
-    async def _list_sql_trace_events(
-        self, *, agent_run_id: str, event_high_water: int,
-        after_timestamp: datetime | None, after_sequence: int, limit: int,
-        model_request_seq: int | None = None, step_index: int | None = None,
-        tool_call_id: str | None = None, model_requests_only: bool = False,
-    ) -> list[tuple[int, StepEvent]]:
-        """Filter before limiting, with stable timestamp/sequence pagination."""
-        require_no_run_history_lock("StateStepArchive.list_trace_events")
-        if event_high_water < 0 or after_sequence < 0 or limit < 1:
-            raise AIError(ErrorCode.CURSOR_INVALID)
-        if event_high_water == 0:
-            return []
-        if self._trace_events is None:
-            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-        async def read(transaction: StateTransaction) -> list[tuple[int, StepEvent]]:
-            facts = await self._trace_events.select(transaction, agent_run_id, high_water=event_high_water,
-                after_timestamp=after_timestamp, after_sequence=after_sequence, limit=limit,
-                model_request_seq=model_request_seq, step_index=step_index, tool_call_id=tool_call_id,
-                model_requests_only=model_requests_only)
-            return [(fact.sequence, _decode_step(fact.data)) for fact in facts]
-        return await self._store.read(read)
 
     async def capture_history(
         self, agent_run_ids: Sequence[str], *, include_pending: bool = False,
     ) -> Mapping[str, AgentRunHistoryCapture]:
-        """Read run identities and all observable high waters in one snapshot."""
-        require_no_run_history_lock("StateStepArchive.capture_history")
-        self._ensure_open()
-        if self._runtime_domain is not PersistenceDomain.TRACE:
-            raise AIError(
-                ErrorCode.STORAGE_DEPENDENCY_NOT_READY,
-                safe_details={"phase": "step_archive", "reason": "trace_archive_required_for_history_capture"},
-            )
-        run_ids = tuple(dict.fromkeys(agent_run_ids))
-        if not run_ids:
-            return {}
-        registrations = await self.read_run_registrations(run_ids)
-        keys = tuple(key for run_id in run_ids for key in (
-            self._agent_run_key(run_id), self._history.head_key(run_id),
-        ))
-        sequence_keys = tuple(key for run_id in run_ids for key in (
-            self._stream(run_id, "event"), self._stream(run_id, "interaction"),
-        ))
-
-        pending_loaders = {}
-
-        async def read(transaction: StateTransaction) -> Mapping[str, AgentRunHistoryCapture]:
-            records: dict[bytes, StoredRecord] = {}
-            for offset in range(0, len(run_ids), 64):
-                records.update(await self.read_run_records(
-                    transaction, keys[offset * 2:(offset + 64) * 2], registrations=registrations,
-                    sequence_keys=sequence_keys[offset * 2:(offset + 64) * 2],
-                ))
-            sequences = await transaction.get_sequences(sequence_keys)
-            captured: dict[str, AgentRunHistoryCapture] = {}
-            for run_id in run_ids:
-                owner = records.get(self._agent_run_key(run_id))
-                head_record = records.get(self._history.head_key(run_id))
-                event_count = sequences.get(self._stream(run_id, "event"), 0)
-                interaction_count = sequences.get(self._stream(run_id, "interaction"), 0)
-                if owner is None:
-                    if head_record is not None or event_count or interaction_count:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "step_archive", "reason": "orphan_run_history_records"},
-                        )
-                    captured[run_id] = AgentRunHistoryCapture(None, 0, 0, 0)
-                    continue
-                run = _decode_step(owner.data)
-                if not isinstance(run, AgentRunRecord) or run.agent_run_id != run_id or head_record is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "step_archive", "reason": "run_history_record_or_head_invalid"},
-                    )
-                head = self._history.decode_head(head_record)
-                pending_parts, pending_keys = (
-                    await self._history.capture_pending_in_transaction(transaction, head)
-                    if include_pending else ((), ())
-                )
-                captured[run_id] = AgentRunHistoryCapture(
-                    run, event_count, head.message_count, interaction_count,
-                    head.pending, pending_keys, pending_parts,
-                )
-                if include_pending and head.pending is not None:
-                    pending_loaders[run_id] = await self._history.capture_pending_message(head.pending, pending_parts)
-            return captured
-
-        captured = await self._history.read_content(lambda: self._store.read(read)) if include_pending else await self._store.read(read)
-        return {run_id: (replace(value, pending_message=await pending_loaders[run_id]())
-                         if run_id in pending_loaders else value) for run_id, value in captured.items()}
+        return await self.history_reads.capture_history(
+            agent_run_ids, include_pending=include_pending,
+        )
 
     async def read_pending_message(self, capture: AgentRunHistoryCapture) -> ModelMessage | None:
-        """Resolve the immutable tail body retained by a committed capture."""
-        require_no_run_history_lock("StateStepArchive.read_pending_message")
-        if capture.pending_message is not None or capture.pending is None:
-            return capture.pending_message
-        return await self._history.read_pending_message(capture.pending, capture.pending_parts)
+        return await self.history_reads.read_pending_message(
+            capture,
+        )
 
     async def list_event_range(
         self, *, agent_run_id: str, start: int, end: int, verify_native_source: bool = False,
     ) -> list[StepEvent]:
-        """Read only the requested zero-based half-open committed event range."""
-        require_no_run_history_lock("StateStepArchive.list_event_range")
-        if start < 0 or end < start:
-            raise AIError(ErrorCode.CURSOR_INVALID)
-        if start == end:
-            return []
-        facts = await self._store.read(lambda transaction: self.read_event_facts(transaction, FactQuery(
-            self._stream(agent_run_id, "event"), after_sequence=start, limit=end - start,
-        ), full_source=verify_native_source))
-        events: list[StepEvent] = []
-        for sequence, fact in enumerate(facts, start + 1):
-            event = _decode_step(fact.data)
-            if fact.sequence != sequence or not isinstance(event, StepEvent) or event.agent_run_id != agent_run_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "step_archive", "reason": "event_range_sequence_or_owner_mismatch"},
-                )
-            events.append(event)
-        if len(events) != end - start:
-            raise AIError(ErrorCode.CURSOR_INVALID)
-        return events
+        return await self.history_reads.list_event_range(
+            agent_run_id=agent_run_id, start=start,
+            end=end,
+            verify_native_source=verify_native_source,
+        )
 
     def _ensure_open(self) -> None:
         if self._closed:
             raise AIError(ErrorCode.STORAGE_CLOSED)
-
 
 
 def _conversation_relocated_checkpoint_matches(
@@ -3822,18 +3462,6 @@ async def _materialize_checkpoint(
         return
     await target.register_agent_run(run, execution_id=execution_id)
     await target.save_checkpoint(checkpoint, execution_id=execution_id)
-
-
-def _encode_step(value: object) -> dict[str, object]:
-    return _encode_step_envelope(value)
-
-
-def _step_event_type(value: StepEvent) -> str:
-    return str(value.event_type)
-
-
-def _decode_step(value: Mapping[str, object]) -> object:
-    return _decode_step_envelope(value)
 
 
 _PROJECTION_DEFAULTS = (
