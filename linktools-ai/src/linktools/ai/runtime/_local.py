@@ -3264,7 +3264,6 @@ class LocalExecutionBackend:
             await self.publication.publish_persisted_terminal(committed)
         return committed
 
-    @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _load_attempt_history(
         self,
         current: ExecutionRecord,
@@ -3316,6 +3315,7 @@ class LocalExecutionBackend:
                 history = cast("list[ModelMessage]", await self._history(current))
         return history, loaded_context, output_retries_used
 
+    @sql_observation_phase("runtime.execution.worker", inherit=False)
     async def _run(
         self,
         request: ExecutionRequest,
