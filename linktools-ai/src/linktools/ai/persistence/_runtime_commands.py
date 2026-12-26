@@ -4584,10 +4584,8 @@ class StateCommands:
         session_turn = conversation.session_turn
         session_id = conversation.session_id
         expected_cursor = conversation.expected_cursor
-        next_cursor = conversation.next_cursor
         conversation_agent_run = conversation.run
         conversation_checkpoint = conversation.checkpoint
-        conversation_message_range = conversation.message_range
         execution_run = trace.run
         execution_events = trace.events
         execution_checkpoints = trace.checkpoints
@@ -4601,7 +4599,6 @@ class StateCommands:
         if isinstance(self._execution, ExecutionRepositoryImpl):
             await self._execution.prepare_content(replace(commit.execution, result=commit.result))
         publish_turn = session_id is not None and commit.execution.conversation
-        effective_commit = commit
         if not commit.execution.durable_trace and (
             execution_run is not None or execution_events or execution_checkpoints or execution_projections
         ):
@@ -4637,6 +4634,9 @@ class StateCommands:
             if background_tasks is None
             else background_tasks
         )
+        archive_preparation = await self._prepare_terminal_checkpoint_archives(
+            conversation=conversation, trace=trace, turn_fence=turn_fence,
+        )
         (
             stores,
             terminal_archives,
@@ -4649,9 +4649,7 @@ class StateCommands:
             timeline_range,
             next_cursor,
             prepared_execution,
-        ) = await self._prepare_terminal_checkpoint_archives(
-            conversation=conversation, trace=trace, turn_fence=turn_fence,
-        )
+        ) = archive_preparation
         seal = _execution_history_seal(
             commit,
             audit_events=audit_events,
@@ -4668,407 +4666,442 @@ class StateCommands:
             commit.execution, history_seal_digest=None if seal is None else seal.seal_digest,
         ))
         effective_commit = commit
-        if _same_group(stores):
-            terminal_projections = execution_projections
-            if shared_archive is not None:
-                shared_archive = _copy_archive_union((
-                    shared_archive,
-                    *(checkpoint.archive for batch in (
-                        prepared_conversation, prepared_execution,
-                    ) for checkpoint in batch),
+        if not _same_group(stores):
+            return await self._commit_split_terminal_checkpoint(
+                commit, expected_execution=expected_execution, start_identity=start_identity,
+                capability_run_id=capability_run_id, conversation=conversation, trace=trace,
+                archive_preparation=archive_preparation, audit_events=audit_events,
+                owner_tasks=owner_tasks, seal=seal, publish_turn=publish_turn,
+            )
+        del archive_preparation
+        terminal_projections = execution_projections
+        if shared_archive is not None:
+            shared_archive = _copy_archive_union((
+                shared_archive,
+                *(checkpoint.archive for batch in (
+                    prepared_conversation, prepared_execution,
+                ) for checkpoint in batch),
+            ))
+            if prepared_conversation:
+                prepared_conversation = replace(prepared_conversation, checkpoints=tuple(
+                    replace(checkpoint, archive=PreparedArchive()) for checkpoint in prepared_conversation
                 ))
-                if prepared_conversation:
-                    prepared_conversation = replace(prepared_conversation, checkpoints=tuple(
-                        replace(checkpoint, archive=PreparedArchive()) for checkpoint in prepared_conversation
-                    ))
-                if prepared_execution:
-                    prepared_execution = replace(prepared_execution, checkpoints=tuple(
-                        replace(checkpoint, archive=PreparedArchive()) for checkpoint in prepared_execution
-                    ))
-                terminal_projections = tuple(replace(
-                    projection,
-                    archive=PreparedArchive(),
-                    checkpoints=tuple(replace(checkpoint, archive=PreparedArchive())
-                                      for checkpoint in projection.checkpoints),
-                    observation=(None if projection.observation is None else
-                                 replace(projection.observation, archive=PreparedArchive())),
-                ) for projection in execution_projections)
-            result_source = None
-            if type(self._execution) is ExecutionRepositoryImpl:
-                for checkpoints in (tuple(prepared_conversation), tuple(prepared_execution),
-                        tuple(checkpoint for projection in terminal_projections for checkpoint in projection.checkpoints)):
-                    result_source = self._native_terminal_text(commit.result.output, checkpoints)
-                    if result_source is not None:
-                        break
-                if shared_archive is not None and shared_execution_scope:
-                    await self._execution.prepare_terminal_content(commit, shared_archive, result_source=result_source)
-                elif self._execution_run_store is not None and (prepared_execution or terminal_projections):
-                    content = await self._execution_run_store.transcript_repository.content_archive(create=True)
-                    if content.content_scope == execution_archive_scope:
-                        if prepared_execution:
-                            checkpoint = prepared_execution[0]
-                            bundle = _copy_archive_union((checkpoint.archive,))
-                            await self._execution.prepare_terminal_content(commit, bundle, result_source=result_source)
-                            prepared_execution = replace(prepared_execution, checkpoints=(
-                                replace(checkpoint, archive=bundle), *prepared_execution.checkpoints[1:],
-                            ))
-                        else:
-                            projection = terminal_projections[0]
-                            bundle = _copy_archive_union((projection.archive,))
-                            await self._execution.prepare_terminal_content(commit, bundle, result_source=result_source)
-                            terminal_projections = (replace(projection, archive=bundle), *terminal_projections[1:])
-            prepared = (await self._capability_writes.prepare_terminal(
-                commit.execution.execution_id, capability_run_id, stores[0].storage_group,
-            ) if self._capability_writes is not None else None)
-            if prepared is not None:
-                stores.extend(prepared.stores)
-                if turn_fence is not None and not _same_group(stores):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH,
-                                  "A source-owned terminal commit cannot publish across SQL groups")
-            fresh_record_keys: dict[StateStore, tuple[bytes, ...]] = {}
-            if (shared_archive is not None
-                    and isinstance(stores[0].storage_group, GroupRecordReader)
-                    and type(self._execution) is ExecutionRepositoryImpl
-                    and type(self._conversation) is SessionRepositoryImpl
-                    and type(self._conversation_history) is ConversationHistoryRepositoryImpl
-                    and type(self._conversation_run_store) in {StateStepArchive, ModelInteractionStateStepArchive}
-                    and conversation_agent_run is not None and prepared_conversation
-                    and session_id is not None and next_cursor is not None):
-                content = await terminal_archives[0].transcript_repository.content_archive(create=True)
-                entries = [
-                    (self._execution.state_store, self._execution.terminal_record_keys(
-                        commit.execution, include_history_seal=seal is not None,
-                    )),
-                    (content.store, content.publication_record_keys(shared_archive)),
-                    (self._conversation.state_store, (
-                        self._conversation.session_record_key(session_id),
-                        self._conversation_history.history_record_key(next_cursor.history_id),
-                    )),
-                    *(await self._conversation_run_store.checkpoint_publication_record_keys(
-                        conversation_agent_run, prepared_conversation[0],
-                    )).items(),
-                ]
-                if all(store.storage_group is stores[0].storage_group for store, _keys in entries):
-                    for store, keys in entries:
-                        fresh_record_keys[store] = tuple(dict.fromkeys((*fresh_record_keys.get(store, ()), *keys)))
-                    stores = list(_dedupe_stores((*stores, *fresh_record_keys)))
-            if fresh_record_keys:
-                if start_identity is not None:
-                    store = self._execution.state_store
-                    fresh_record_keys[store] = (*fresh_record_keys.get(store, ()), self._execution.start_idempotency_record_key(start_identity))
-                if session_turn is not None and session_id is not None:
-                    store = self._conversation.state_store
-                    fresh_record_keys[store] = (*fresh_record_keys.get(store, ()), *self._conversation.timeline_commit_record_keys(
-                        session_id, start_turn_seq=session_turn.turn_seq, end_turn_seq=session_turn.turn_seq + 1,
-                    ))
-            try:
-                async def callback(group: StateGroupTransaction) -> ExecutionTerminalCommitResult:
-                    nonlocal effective_commit, next_cursor
-                    if turn_fence is not None:
-                        await turn_fence.guard(commit.execution.execution_id)
-                    if isinstance(self._execution, ExecutionRepositoryImpl):
-                        await self._execution.prefetch_terminal_records(
-                            commit.execution.execution_id, additional_records=fresh_record_keys,
-                            **({"terminal_write_sources": True} if type(self._execution) is ExecutionRepositoryImpl else {}),
-                        )
-                    if fresh_record_keys and isinstance(group, GroupRecordReader):
-                        await group.get_records(fresh_record_keys)
-                    execution_transaction = group.transaction(self._execution.state_store)
-                    closed_result = None
-                    final_session = turn_commit = None
-                    if (type(self._execution) is ExecutionRepositoryImpl
-                            and not commit.execution.durable_trace and execution_run is None):
-                        effective_commit = await self._effective_terminal_commit(
-                            execution_transaction, commit, expected_execution=expected_execution, start_identity=start_identity,
-                        )
-                        # Establish the execution-first fence and final control CAS
-                        # before dependent writes in this same atomic transaction.
-                        closed_result = await self._execution.commit_closed_terminal_in_transaction(
-                            execution_transaction, effective_commit, pending_events=audit_events,
+            if prepared_execution:
+                prepared_execution = replace(prepared_execution, checkpoints=tuple(
+                    replace(checkpoint, archive=PreparedArchive()) for checkpoint in prepared_execution
+                ))
+            terminal_projections = tuple(replace(
+                projection,
+                archive=PreparedArchive(),
+                checkpoints=tuple(replace(checkpoint, archive=PreparedArchive())
+                                  for checkpoint in projection.checkpoints),
+                observation=(None if projection.observation is None else
+                             replace(projection.observation, archive=PreparedArchive())),
+            ) for projection in execution_projections)
+        result_source = None
+        if type(self._execution) is ExecutionRepositoryImpl:
+            for checkpoints in (tuple(prepared_conversation), tuple(prepared_execution),
+                    tuple(checkpoint for projection in terminal_projections for checkpoint in projection.checkpoints)):
+                result_source = self._native_terminal_text(commit.result.output, checkpoints)
+                if result_source is not None:
+                    break
+            if shared_archive is not None and shared_execution_scope:
+                await self._execution.prepare_terminal_content(commit, shared_archive, result_source=result_source)
+            elif self._execution_run_store is not None and (prepared_execution or terminal_projections):
+                content = await self._execution_run_store.transcript_repository.content_archive(create=True)
+                if content.content_scope == execution_archive_scope:
+                    if prepared_execution:
+                        checkpoint = prepared_execution[0]
+                        bundle = _copy_archive_union((checkpoint.archive,))
+                        await self._execution.prepare_terminal_content(commit, bundle, result_source=result_source)
+                        prepared_execution = replace(prepared_execution, checkpoints=(
+                            replace(checkpoint, archive=bundle), *prepared_execution.checkpoints[1:],
+                        ))
+                    else:
+                        projection = terminal_projections[0]
+                        bundle = _copy_archive_union((projection.archive,))
+                        await self._execution.prepare_terminal_content(commit, bundle, result_source=result_source)
+                        terminal_projections = (replace(projection, archive=bundle), *terminal_projections[1:])
+        prepared = (await self._capability_writes.prepare_terminal(
+            commit.execution.execution_id, capability_run_id, stores[0].storage_group,
+        ) if self._capability_writes is not None else None)
+        if prepared is not None:
+            stores.extend(prepared.stores)
+            if turn_fence is not None and not _same_group(stores):
+                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH,
+                              "A source-owned terminal commit cannot publish across SQL groups")
+        fresh_record_keys: dict[StateStore, tuple[bytes, ...]] = {}
+        if (shared_archive is not None
+                and isinstance(stores[0].storage_group, GroupRecordReader)
+                and type(self._execution) is ExecutionRepositoryImpl
+                and type(self._conversation) is SessionRepositoryImpl
+                and type(self._conversation_history) is ConversationHistoryRepositoryImpl
+                and type(self._conversation_run_store) in {StateStepArchive, ModelInteractionStateStepArchive}
+                and conversation_agent_run is not None and prepared_conversation
+                and session_id is not None and next_cursor is not None):
+            content = await terminal_archives[0].transcript_repository.content_archive(create=True)
+            entries = [
+                (self._execution.state_store, self._execution.terminal_record_keys(
+                    commit.execution, include_history_seal=seal is not None,
+                )),
+                (content.store, content.publication_record_keys(shared_archive)),
+                (self._conversation.state_store, (
+                    self._conversation.session_record_key(session_id),
+                    self._conversation_history.history_record_key(next_cursor.history_id),
+                )),
+                *(await self._conversation_run_store.checkpoint_publication_record_keys(
+                    conversation_agent_run, prepared_conversation[0],
+                )).items(),
+            ]
+            if all(store.storage_group is stores[0].storage_group for store, _keys in entries):
+                for store, keys in entries:
+                    fresh_record_keys[store] = tuple(dict.fromkeys((*fresh_record_keys.get(store, ()), *keys)))
+                stores = list(_dedupe_stores((*stores, *fresh_record_keys)))
+        if fresh_record_keys:
+            if start_identity is not None:
+                store = self._execution.state_store
+                fresh_record_keys[store] = (*fresh_record_keys.get(store, ()), self._execution.start_idempotency_record_key(start_identity))
+            if session_turn is not None and session_id is not None:
+                store = self._conversation.state_store
+                fresh_record_keys[store] = (*fresh_record_keys.get(store, ()), *self._conversation.timeline_commit_record_keys(
+                    session_id, start_turn_seq=session_turn.turn_seq, end_turn_seq=session_turn.turn_seq + 1,
+                ))
+        try:
+            async def callback(group: StateGroupTransaction) -> ExecutionTerminalCommitResult:
+                nonlocal effective_commit, next_cursor
+                if turn_fence is not None:
+                    await turn_fence.guard(commit.execution.execution_id)
+                if isinstance(self._execution, ExecutionRepositoryImpl):
+                    await self._execution.prefetch_terminal_records(
+                        commit.execution.execution_id, additional_records=fresh_record_keys,
+                        **({"terminal_write_sources": True} if type(self._execution) is ExecutionRepositoryImpl else {}),
+                    )
+                if fresh_record_keys and isinstance(group, GroupRecordReader):
+                    await group.get_records(fresh_record_keys)
+                execution_transaction = group.transaction(self._execution.state_store)
+                closed_result = None
+                final_session = turn_commit = None
+                if (type(self._execution) is ExecutionRepositoryImpl
+                        and not commit.execution.durable_trace and execution_run is None):
+                    effective_commit = await self._effective_terminal_commit(
+                        execution_transaction, commit, expected_execution=expected_execution, start_identity=start_identity,
+                    )
+                    # Establish the execution-first fence and final control CAS
+                    # before dependent writes in this same atomic transaction.
+                    closed_result = await self._execution.commit_closed_terminal_in_transaction(
+                        execution_transaction, effective_commit, pending_events=audit_events,
+                    )
+                else:
+                    if commit.producer_generation is not None:
+                        execution_guard = await self._execution.require_execution_producer_in_transaction(
+                            execution_transaction, commit.execution.execution_id,
+                            expected_producer_generation=commit.producer_generation,
                         )
                     else:
-                        if commit.producer_generation is not None:
-                            execution_guard = await self._execution.require_execution_producer_in_transaction(
-                                execution_transaction, commit.execution.execution_id,
-                                expected_producer_generation=commit.producer_generation,
-                            )
-                        else:
-                            execution_guard = await self._execution.require_execution_history_write_in_transaction(
-                                execution_transaction, commit.execution.execution_id,
-                            )
-                        effective_commit = await self._effective_terminal_commit(
-                            execution_transaction,
-                            commit,
-                            expected_execution=expected_execution, start_identity=start_identity,
+                        execution_guard = await self._execution.require_execution_history_write_in_transaction(
+                            execution_transaction, commit.execution.execution_id,
                         )
-                    if shared_archive is not None:
-                        await terminal_archives[0].transcript_repository.publish_archive(shared_archive)
-                    if session_id is not None:
-                        conversation_transaction = group.transaction(self._conversation.state_store)
-                        if conversation_agent_run is None or conversation_checkpoint is None:
-                            if publish_turn:
-                                final_session, turn_commit = await self._conversation.publish_and_release_turn_in_transaction(
-                                    conversation_transaction, session_id, tenant_id=self._tenant_id,
-                                    execution_id=commit.execution.execution_id,
-                                    start_message_index=0 if timeline_range is None else timeline_range[0],
-                                    end_message_index=0 if timeline_range is None else timeline_range[1],
-                                    history_unavailable=commit.execution.invalidates_session_history,
-                                    allow_unadmitted=commit.execution.started_at is None,
-                                )
-                            else:
-                                final_session = await self._conversation.release_execution_in_transaction(
-                                    conversation_transaction,
-                                    session_id,
-                                    tenant_id=self._tenant_id,
-                                    execution_id=commit.execution.execution_id,
-                                    history_unavailable=commit.execution.invalidates_session_history,
-                                )
+                    effective_commit = await self._effective_terminal_commit(
+                        execution_transaction,
+                        commit,
+                        expected_execution=expected_execution, start_identity=start_identity,
+                    )
+                if shared_archive is not None:
+                    await terminal_archives[0].transcript_repository.publish_archive(shared_archive)
+                if session_id is not None:
+                    conversation_transaction = group.transaction(self._conversation.state_store)
+                    if conversation_agent_run is None or conversation_checkpoint is None:
+                        if publish_turn:
+                            final_session, turn_commit = await self._conversation.publish_and_release_turn_in_transaction(
+                                conversation_transaction, session_id, tenant_id=self._tenant_id,
+                                execution_id=commit.execution.execution_id,
+                                start_message_index=0 if timeline_range is None else timeline_range[0],
+                                end_message_index=0 if timeline_range is None else timeline_range[1],
+                                history_unavailable=commit.execution.invalidates_session_history,
+                                allow_unadmitted=commit.execution.started_at is None,
+                            )
                         else:
-                            if next_cursor is None or self._conversation_run_store is None:
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_cursor_or_store_missing"},
-                                )
-                            sequence = await self._conversation_run_store.materialize_checkpoint_in_transaction(
-                                group.transaction(self._conversation_run_store.state_store),
-                                conversation_agent_run,
-                                prepared_conversation[0],
-                            )
-                            next_cursor = self._pin_conversation_cursor(
-                                next_cursor, prepared_conversation[0], sequence,
-                            )
-                            session = await self._conversation.get_in_transaction(
-                                conversation_transaction,
-                                session_id,
-                                tenant_id=self._tenant_id,
-                            )
-                            await self._promote_history_in_transaction(
-                                conversation_transaction,
-                                session,
-                                prepared_conversation[0],
-                            )
-                            final_session = await self._conversation.complete_execution_in_transaction(
+                            final_session = await self._conversation.release_execution_in_transaction(
                                 conversation_transaction,
                                 session_id,
                                 tenant_id=self._tenant_id,
                                 execution_id=commit.execution.execution_id,
-                                expected=expected_cursor,
-                                next_cursor=next_cursor,
-                                history_quality="complete",
+                                history_unavailable=commit.execution.invalidates_session_history,
                             )
-                            if timeline_range is None:
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_message_range_missing"},
-                                )
-                            turn_commit = await self._conversation.commit_timeline_turn_in_transaction(
-                                conversation_transaction,
-                                session_id,
-                                tenant_id=self._tenant_id,
-                                execution_id=commit.execution.execution_id,
-                                start_message_index=timeline_range[0],
-                                end_message_index=timeline_range[1],
-                                admitted_turn=session_turn,
+                    else:
+                        if next_cursor is None or self._conversation_run_store is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_cursor_or_store_missing"},
                             )
-                    elif conversation_agent_run is not None:
-                        await self._conversation_run_store.materialize_checkpoint_in_transaction(
+                        sequence = await self._conversation_run_store.materialize_checkpoint_in_transaction(
                             group.transaction(self._conversation_run_store.state_store),
-                            conversation_agent_run, prepared_conversation[0],
+                            conversation_agent_run,
+                            prepared_conversation[0],
                         )
-                    if execution_run is not None:
-                        execution_transaction_for_steps = group.transaction(
-                            self._execution_run_store.state_store
+                        next_cursor = self._pin_conversation_cursor(
+                            next_cursor, prepared_conversation[0], sequence,
                         )
-                        if execution_projections:
-                            for projection in terminal_projections:
-                                await self._execution_run_store.sync_projection_in_transaction(
-                                    execution_transaction_for_steps,
-                                    projection.run,
-                                    events=projection.events,
-                                    checkpoints=projection.checkpoints,
-                                    interactions=projection.interactions,
-                                    observation=projection.observation,
-                                    producer_generation=projection.producer_generation,
-                                    archive=projection.archive,
-                                    execution_id=commit.execution.execution_id,
-                                    execution_guard=execution_guard,
-                                )
-                        else:
+                        session = await self._conversation.get_in_transaction(
+                            conversation_transaction,
+                            session_id,
+                            tenant_id=self._tenant_id,
+                        )
+                        await self._promote_history_in_transaction(
+                            conversation_transaction,
+                            session,
+                            prepared_conversation[0],
+                        )
+                        final_session = await self._conversation.complete_execution_in_transaction(
+                            conversation_transaction,
+                            session_id,
+                            tenant_id=self._tenant_id,
+                            execution_id=commit.execution.execution_id,
+                            expected=expected_cursor,
+                            next_cursor=next_cursor,
+                            history_quality="complete",
+                        )
+                        if timeline_range is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_message_range_missing"},
+                            )
+                        turn_commit = await self._conversation.commit_timeline_turn_in_transaction(
+                            conversation_transaction,
+                            session_id,
+                            tenant_id=self._tenant_id,
+                            execution_id=commit.execution.execution_id,
+                            start_message_index=timeline_range[0],
+                            end_message_index=timeline_range[1],
+                            admitted_turn=session_turn,
+                        )
+                elif conversation_agent_run is not None:
+                    await self._conversation_run_store.materialize_checkpoint_in_transaction(
+                        group.transaction(self._conversation_run_store.state_store),
+                        conversation_agent_run, prepared_conversation[0],
+                    )
+                if execution_run is not None:
+                    execution_transaction_for_steps = group.transaction(
+                        self._execution_run_store.state_store
+                    )
+                    if execution_projections:
+                        for projection in terminal_projections:
                             await self._execution_run_store.sync_projection_in_transaction(
                                 execution_transaction_for_steps,
-                                execution_run,
-                                events=execution_events,
-                                checkpoints=(
-                                    prepared_execution.checkpoints
-                                    if isinstance(
-                                        prepared_execution,
-                                        PreparedAgentRunCheckpointBatch,
-                                    )
-                                    else ()
-                                ),
+                                projection.run,
+                                events=projection.events,
+                                checkpoints=projection.checkpoints,
+                                interactions=projection.interactions,
+                                observation=projection.observation,
+                                producer_generation=projection.producer_generation,
+                                archive=projection.archive,
                                 execution_id=commit.execution.execution_id,
                                 execution_guard=execution_guard,
                             )
-                    if prepared is not None:
-                        await prepared.apply(group)
-                    if shared_archive is not None:
-                        await terminal_archives[0].transcript_repository.publish_native_archive(
-                            group.transaction(terminal_archives[0].state_store), shared_archive, owner_written=True,
-                        )
-                        if self._execution_run_store is not None:
-                            for projection in terminal_projections:
-                                await self._execution_run_store.share_published_content(
-                                    projection.run, execution_id=commit.execution.execution_id,
-                                    checkpoints=projection.checkpoints, observation=projection.observation,
-                                    archive=shared_archive,
+                    else:
+                        await self._execution_run_store.sync_projection_in_transaction(
+                            execution_transaction_for_steps,
+                            execution_run,
+                            events=execution_events,
+                            checkpoints=(
+                                prepared_execution.checkpoints
+                                if isinstance(
+                                    prepared_execution,
+                                    PreparedAgentRunCheckpointBatch,
                                 )
-                            if not terminal_projections and execution_run is not None:
-                                await self._execution_run_store.share_published_content(
-                                    execution_run, execution_id=commit.execution.execution_id,
-                                    checkpoints=tuple(prepared_execution), observation=None, archive=shared_archive,
-                                )
-                    if closed_result is None:
-                        if seal is not None:
-                            await self._execution.put_history_seal_in_transaction(execution_transaction, seal)
-                        if result_source is None:
-                            closed_result = await self._execution.commit_terminal_in_transaction(
-                                execution_transaction, effective_commit, pending_events=audit_events,
-                            )
-                        else:
-                            closed_result = await self._execution.commit_terminal_in_transaction(
-                                execution_transaction, effective_commit, pending_events=audit_events, result_source=result_source,
-                            )
-                    if closed_result.execution.recovery_state is ExecutionRecoveryState.HANDOFF:
-                        return closed_result
-                    observed = (await self._execution.confirm_terminal_write_in_transaction(
-                            execution_transaction, closed_result)
-                        if isinstance(self._execution, ExecutionRepositoryImpl)
-                        and isinstance(closed_result, ExecutionTerminalWriteReceipt)
-                        else await self._execution.get_observed_in_transaction(
-                            execution_transaction, closed_result.execution.execution_id, tenant_id=self._tenant_id,
-                        ))
-                    if observed is None or observed.value != closed_result.execution:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "runtime_commit", "reason": "terminal_execution_readback_differs_from_closed_result"},
-                        )
-                    after_image = None
-                    if (isinstance(closed_result, ExecutionTerminalWriteReceipt)
-                            and type(self._conversation) is SessionRepositoryImpl and final_session is not None
-                            and turn_commit is not None and final_session.active_execution_id is None):
-                        messages = (() if turn_commit.start_message_index == turn_commit.end_message_index else
-                            prepared_conversation.session_turn_messages(
-                                turn_commit, inherited_message_count=timeline_history.inherited_message_count,
-                            ) if isinstance(prepared_conversation, PreparedAgentRunCheckpointBatch)
-                            and timeline_history is not None else None)
-                        if messages is not None:
-                            after_image = SessionTurnAfterImage(
-                                turn_commit, final_session.owner_principal_id, final_session.revision,
-                                messages, commit.result.output,
-                            )
-                    return ExecutionTerminalPublication(
-                        closed_result.execution, closed_result.result, observed=observed,
-                        session_released=session_id is not None, history_seal=seal, turn_after_image=after_image,
-                    )
-
-                async def readback() -> CommitObservation[ExecutionTerminalCommitResult]:
-                    try:
-                        visible = await self._terminal_targets_visible(
-                            effective_commit,
-                            expected_execution=expected_execution,
-                            pending_event_count=len(audit_events),
-                            session_id=session_id,
-                            next_cursor=next_cursor,
-                            conversation_agent_run=conversation_agent_run,
-                            conversation_checkpoint=conversation_checkpoint,
-                            prepared_conversation_checkpoint=prepared_conversation[0] if prepared_conversation else None,
-                            execution_run=execution_run,
-                            execution_events=execution_events,
-                            execution_checkpoints=execution_checkpoints,
-                            execution_projections=execution_projections,
-                            audit_events=audit_events,
-                        )
-                        if not visible:
-                            return CommitObservation(DurableCommitState.NOT_COMMITTED)
-                        if prepared is not None and not await prepared.readback():
-                            return CommitObservation(
-                                DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_checkpoint_prefix_not_confirmed"},
-                                ),
-                            )
-                        execution = await read_execution(self._execution,
-                            commit.execution.execution_id,
-                            tenant_id=self._tenant_id,
-                        )
-                        if execution is None:
-                            return CommitObservation(
-                                DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={"phase": "runtime_commit", "reason": "terminal_checkpoint_readback_execution_missing"},
-                                ),
-                            )
-                        return CommitObservation(
-                            DurableCommitState.COMMITTED,
-                            value=ExecutionTerminalCommitResult(
-                                execution,
-                                commit.result,
+                                else ()
                             ),
+                            execution_id=commit.execution.execution_id,
+                            execution_guard=execution_guard,
                         )
-                    except AIError as error:
-                        if error.code is ErrorCode.EXECUTION_RESULT_CONFLICT:
-                            return CommitObservation(DurableCommitState.NOT_COMMITTED, error=error)
-                        if error.code is ErrorCode.STORAGE_INTEGRITY_ERROR:
-                            return CommitObservation(
-                                DurableCommitState.PARTIAL_INTEGRITY_ERROR,
-                                error=error,
+                if prepared is not None:
+                    await prepared.apply(group)
+                if shared_archive is not None:
+                    await terminal_archives[0].transcript_repository.publish_native_archive(
+                        group.transaction(terminal_archives[0].state_store), shared_archive, owner_written=True,
+                    )
+                    if self._execution_run_store is not None:
+                        for projection in terminal_projections:
+                            await self._execution_run_store.share_published_content(
+                                projection.run, execution_id=commit.execution.execution_id,
+                                checkpoints=projection.checkpoints, observation=projection.observation,
+                                archive=shared_archive,
                             )
-                        return CommitObservation(
-                            DurableCommitState.UNRESOLVED,
-                            error=error,
+                        if not terminal_projections and execution_run is not None:
+                            await self._execution_run_store.share_published_content(
+                                execution_run, execution_id=commit.execution.execution_id,
+                                checkpoints=tuple(prepared_execution), observation=None, archive=shared_archive,
+                            )
+                if closed_result is None:
+                    if seal is not None:
+                        await self._execution.put_history_seal_in_transaction(execution_transaction, seal)
+                    if result_source is None:
+                        closed_result = await self._execution.commit_terminal_in_transaction(
+                            execution_transaction, effective_commit, pending_events=audit_events,
                         )
-
-                publication_confirmed = False
-
-                async def publish_terminal() -> ExecutionTerminalCommitResult:
-                    nonlocal publication_confirmed
-                    value = await stores[0].storage_group.mutate(stores, callback)
-                    publication_confirmed = True
-                    return value
-
-                result = await run_durable_commit(
-                    publish_terminal,
-                    readback,
-                    background_tasks=owner_tasks,
-                )
-                if result.state is DurableCommitState.COMMITTED:
-                    if result.value is None:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "runtime_commit", "reason": "confirmed_terminal_checkpoint_receipt_missing"},
+                    else:
+                        closed_result = await self._execution.commit_terminal_in_transaction(
+                            execution_transaction, effective_commit, pending_events=audit_events, result_source=result_source,
                         )
-                    if prepared is not None:
-                        await prepared.settle()
-                    if publication_confirmed and publish_turn and next_cursor is not None and prepared_conversation:
-                        await self._confirm_conversation_context(self._conversation_run_store, next_cursor, prepared_conversation[0], archive_records=shared_archive)
-                    if result.cancelled:
-                        raise asyncio.CancelledError
-                    return result.value
-                if result.state is DurableCommitState.NOT_COMMITTED:
-                    if result.error is not None:
-                        raise result.error
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
+                if closed_result.execution.recovery_state is ExecutionRecoveryState.HANDOFF:
+                    return closed_result
+                observed = (await self._execution.confirm_terminal_write_in_transaction(
+                        execution_transaction, closed_result)
+                    if isinstance(self._execution, ExecutionRepositoryImpl)
+                    and isinstance(closed_result, ExecutionTerminalWriteReceipt)
+                    else await self._execution.get_observed_in_transaction(
+                        execution_transaction, closed_result.execution.execution_id, tenant_id=self._tenant_id,
+                    ))
+                if observed is None or observed.value != closed_result.execution:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        "terminal checkpoint left partial durable state",
-                    ) from result.error
-                raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "terminal_checkpoint_commit"}) from result.error
-            finally:
+                        safe_details={"phase": "runtime_commit", "reason": "terminal_execution_readback_differs_from_closed_result"},
+                    )
+                after_image = None
+                if (isinstance(closed_result, ExecutionTerminalWriteReceipt)
+                        and type(self._conversation) is SessionRepositoryImpl and final_session is not None
+                        and turn_commit is not None and final_session.active_execution_id is None):
+                    messages = (() if turn_commit.start_message_index == turn_commit.end_message_index else
+                        prepared_conversation.session_turn_messages(
+                            turn_commit, inherited_message_count=timeline_history.inherited_message_count,
+                        ) if isinstance(prepared_conversation, PreparedAgentRunCheckpointBatch)
+                        and timeline_history is not None else None)
+                    if messages is not None:
+                        after_image = SessionTurnAfterImage(
+                            turn_commit, final_session.owner_principal_id, final_session.revision,
+                            messages, commit.result.output,
+                        )
+                return ExecutionTerminalPublication(
+                    closed_result.execution, closed_result.result, observed=observed,
+                    session_released=session_id is not None, history_seal=seal, turn_after_image=after_image,
+                )
+
+            async def readback() -> CommitObservation[ExecutionTerminalCommitResult]:
+                try:
+                    visible = await self._terminal_targets_visible(
+                        effective_commit,
+                        expected_execution=expected_execution,
+                        pending_event_count=len(audit_events),
+                        session_id=session_id,
+                        next_cursor=next_cursor,
+                        conversation_agent_run=conversation_agent_run,
+                        conversation_checkpoint=conversation_checkpoint,
+                        prepared_conversation_checkpoint=prepared_conversation[0] if prepared_conversation else None,
+                        execution_run=execution_run,
+                        execution_events=execution_events,
+                        execution_checkpoints=execution_checkpoints,
+                        execution_projections=execution_projections,
+                        audit_events=audit_events,
+                    )
+                    if not visible:
+                        return CommitObservation(DurableCommitState.NOT_COMMITTED)
+                    if prepared is not None and not await prepared.readback():
+                        return CommitObservation(
+                            DurableCommitState.PARTIAL_INTEGRITY_ERROR,
+                            error=AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "terminal_conversation_checkpoint_prefix_not_confirmed"},
+                            ),
+                        )
+                    execution = await read_execution(self._execution,
+                        commit.execution.execution_id,
+                        tenant_id=self._tenant_id,
+                    )
+                    if execution is None:
+                        return CommitObservation(
+                            DurableCommitState.PARTIAL_INTEGRITY_ERROR,
+                            error=AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "runtime_commit", "reason": "terminal_checkpoint_readback_execution_missing"},
+                            ),
+                        )
+                    return CommitObservation(
+                        DurableCommitState.COMMITTED,
+                        value=ExecutionTerminalCommitResult(
+                            execution,
+                            commit.result,
+                        ),
+                    )
+                except AIError as error:
+                    if error.code is ErrorCode.EXECUTION_RESULT_CONFLICT:
+                        return CommitObservation(DurableCommitState.NOT_COMMITTED, error=error)
+                    if error.code is ErrorCode.STORAGE_INTEGRITY_ERROR:
+                        return CommitObservation(
+                            DurableCommitState.PARTIAL_INTEGRITY_ERROR,
+                            error=error,
+                        )
+                    return CommitObservation(
+                        DurableCommitState.UNRESOLVED,
+                        error=error,
+                    )
+
+            publication_confirmed = False
+
+            async def publish_terminal() -> ExecutionTerminalCommitResult:
+                nonlocal publication_confirmed
+                value = await stores[0].storage_group.mutate(stores, callback)
+                publication_confirmed = True
+                return value
+
+            result = await run_durable_commit(
+                publish_terminal,
+                readback,
+                background_tasks=owner_tasks,
+            )
+            if result.state is DurableCommitState.COMMITTED:
+                if result.value is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "runtime_commit", "reason": "confirmed_terminal_checkpoint_receipt_missing"},
+                    )
                 if prepared is not None:
-                    await prepared.abort()
+                    await prepared.settle()
+                if publication_confirmed and publish_turn and next_cursor is not None and prepared_conversation:
+                    await self._confirm_conversation_context(self._conversation_run_store, next_cursor, prepared_conversation[0], archive_records=shared_archive)
+                if result.cancelled:
+                    raise asyncio.CancelledError
+                return result.value
+            if result.state is DurableCommitState.NOT_COMMITTED:
+                if result.error is not None:
+                    raise result.error
+                raise AIError(ErrorCode.STORAGE_CONFLICT)
+            if result.state is DurableCommitState.PARTIAL_INTEGRITY_ERROR:
+                raise AIError(
+                    ErrorCode.STORAGE_INTEGRITY_ERROR,
+                    "terminal checkpoint left partial durable state",
+                ) from result.error
+            raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "terminal_checkpoint_commit"}) from result.error
+        finally:
+            if prepared is not None:
+                await prepared.abort()
+
+    async def _commit_split_terminal_checkpoint(
+        self, commit: ExecutionTerminalCommit, *,
+        expected_execution: ExecutionRecord | None,
+        start_identity: IdempotencyRecord | None,
+        capability_run_id: str | None,
+        conversation: TerminalConversationWrite,
+        trace: TerminalTraceWrite,
+        archive_preparation: _TerminalArchivePreparation,
+        audit_events: Sequence[ExecutionEventAppend],
+        owner_tasks: "set[asyncio.Task[object]]",
+        seal: ExecutionHistorySealRecord | None,
+        publish_turn: bool,
+    ) -> ExecutionTerminalCommitResult:
+        """Publish a terminal result across independently owned storage groups."""
+        session_id = conversation.session_id
+        expected_cursor = conversation.expected_cursor
+        conversation_agent_run = conversation.run
+        conversation_checkpoint = archive_preparation.conversation_checkpoint
+        next_cursor = archive_preparation.next_cursor
+        prepared_conversation = archive_preparation.prepared_conversation
+        prepared_execution = archive_preparation.prepared_execution
+        timeline_range = archive_preparation.timeline_range
+        execution_run = trace.run
+        execution_events = trace.events
+        execution_checkpoints = trace.checkpoints
+        execution_projections = trace.projections
+        effective_commit = commit
         if (session_id is not None and commit.execution.started_at is None
                 and (commit.execution.recovery is None
                      or commit.execution.recovery.handoff_phase is RecoveryHandoffPhase.NONE)):
