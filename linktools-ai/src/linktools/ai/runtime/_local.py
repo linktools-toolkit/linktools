@@ -5514,6 +5514,88 @@ class LocalExecutionBackend:
         )
 
     @sql_observation_phase("runtime.execution.worker", inherit=False)
+    async def _bind_attempt_producer(
+        self, current: ExecutionRecord, *, execution_id: str,
+        agent_run_id: str, producer_generation: int,
+        loaded_context: LoadedModelContext, recovery_source: _RecoverySource,
+    ) -> None:
+        """Bind one admitted producer to live streams, buffered writes and run archives."""
+        pending = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
+        shared_claim = None
+        if pending is not None and pending.coordination is not None:
+            pending.require_active(producer_generation, allow_cancelling=True)
+            shared_claim = pending.execution.producer_claim_id
+            assert shared_claim is not None
+            self._live_broker.admit_shared_producer(
+                execution_id, producer_generation, shared_claim,
+            )
+        if (self._live_broker.shared is not None
+                and self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is None):
+            shared_execution = await self._execution.executions.get(
+                execution_id, tenant_id=self._tenant_id,
+            )
+            if (shared_execution is not None
+                    and shared_execution.producer_generation == producer_generation
+                    and shared_execution.producer_claim_id is not None):
+                shared_claim = shared_execution.producer_claim_id
+                self._live_broker.admit_shared_producer(
+                    execution_id, producer_generation, shared_claim, durable_seq=shared_execution.event_seq,
+                )
+        if self._execution_buffer is not None:
+            self._execution_buffer.bind_producer(execution_id, producer_generation)
+        if isinstance(self._run_store, RuntimeAgentRunStore):
+            shared = self._live_broker.shared
+            claim = shared_claim
+            model_progress = None
+            if (shared is not None and claim is not None and current.durable_trace
+                    and type(self._execution.executions) is ExecutionRepositoryImpl
+                    and self._run_store.supports_committed_model_progress):
+                run_sequence = current.agent_run_seq
+
+                def model_progress(records: tuple[ModelInteractionRecord, ...] | None) -> None:
+                    try:
+                        for item in records or ():
+                            shared.model(execution_id, producer_generation, claim, encode_model_progress(
+                                project_committed_model_progress(execution_id, run_sequence, item),
+                            ))
+                    except (TypeError, ValueError):
+                        records = None
+                    if records is None:
+                        shared.model(execution_id, producer_generation, claim, None)
+
+            self._run_store.bind_execution_producer(
+                agent_run_id,
+                execution_id=execution_id,
+                producer_generation=producer_generation,
+                conversation=current.conversation,
+                restart_checkpoints=current.restart_checkpoints,
+                durable_trace=current.durable_trace,
+                model_progress=model_progress,
+            )
+            if current.durable_trace and current.agent_run_seq > 1:
+                trace_archive = self._run_stores[PersistenceDomain.TRACE]
+                if isinstance(trace_archive, StateStepArchive):
+                    # A fresh native run does not reopen its predecessor's
+                    # Trace. Settle only requests fenced by this producer.
+                    for sequence in range(1, current.agent_run_seq):
+                        await trace_archive.interrupt_model_interactions(
+                            agent_run_id=make_agent_run_id(
+                                namespace=self._namespace, tenant_id=self._tenant_id,
+                                execution_id=execution_id, agent_run_seq=sequence,
+                            ),
+                            execution_id=execution_id,
+                            producer_generation=producer_generation,
+                        )
+            if shared is not None:
+                if model_progress is not None and claim is not None:
+                    shared.cover_models(execution_id, producer_generation, claim)
+                if type(self) is LocalExecutionBackend and type(self._execution.executions) is ExecutionRepositoryImpl:
+                    shared.cover_tree(execution_id, producer_generation)
+            self._run_store.register_context_baseline(
+                agent_run_id, loaded_context,
+                source_run=(recovery_source.run if current.restart_checkpoints and recovery_source.agent_run_id is not None else None),
+            )
+
     async def _run(
         self,
         request: ExecutionRequest,
@@ -5925,81 +6007,12 @@ class LocalExecutionBackend:
             if owner is not None:
                 owner.producer_generation = producer_generation
                 owner.attempt = _InitialAttemptCapture(current, session)
-            pending = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
-            shared_claim = None
-            if pending is not None and pending.coordination is not None:
-                pending.require_active(producer_generation, allow_cancelling=True)
-                shared_claim = pending.execution.producer_claim_id
-                assert shared_claim is not None
-                self._live_broker.admit_shared_producer(
-                    execution_id, producer_generation, shared_claim,
-                )
-            if (self._live_broker.shared is not None
-                    and self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is None):
-                shared_execution = await self._execution.executions.get(
-                    execution_id, tenant_id=self._tenant_id,
-                )
-                if (shared_execution is not None
-                        and shared_execution.producer_generation == producer_generation
-                        and shared_execution.producer_claim_id is not None):
-                    shared_claim = shared_execution.producer_claim_id
-                    self._live_broker.admit_shared_producer(
-                        execution_id, producer_generation, shared_claim, durable_seq=shared_execution.event_seq,
-                    )
-            if self._execution_buffer is not None:
-                self._execution_buffer.bind_producer(execution_id, producer_generation)
+            await self._bind_attempt_producer(
+                current, execution_id=execution_id, agent_run_id=agent_run_id,
+                producer_generation=producer_generation, loaded_context=loaded_context,
+                recovery_source=recovery_source,
+            )
             if isinstance(self._run_store, RuntimeAgentRunStore):
-                shared = self._live_broker.shared
-                claim = shared_claim
-                model_progress = None
-                if (shared is not None and claim is not None and current.durable_trace
-                        and type(self._execution.executions) is ExecutionRepositoryImpl
-                        and self._run_store.supports_committed_model_progress):
-                    run_sequence = current.agent_run_seq
-
-                    def model_progress(records: tuple[ModelInteractionRecord, ...] | None) -> None:
-                        try:
-                            for item in records or ():
-                                shared.model(execution_id, producer_generation, claim, encode_model_progress(
-                                    project_committed_model_progress(execution_id, run_sequence, item),
-                                ))
-                        except (TypeError, ValueError):
-                            records = None
-                        if records is None:
-                            shared.model(execution_id, producer_generation, claim, None)
-
-                self._run_store.bind_execution_producer(
-                    agent_run_id,
-                    execution_id=execution_id,
-                    producer_generation=producer_generation,
-                    conversation=current.conversation,
-                    restart_checkpoints=current.restart_checkpoints,
-                    durable_trace=current.durable_trace,
-                    model_progress=model_progress,
-                )
-                if current.durable_trace and current.agent_run_seq > 1:
-                    trace_archive = self._run_stores[PersistenceDomain.TRACE]
-                    if isinstance(trace_archive, StateStepArchive):
-                        # A fresh native run does not reopen its predecessor's
-                        # Trace. Settle only requests fenced by this producer.
-                        for sequence in range(1, current.agent_run_seq):
-                            await trace_archive.interrupt_model_interactions(
-                                agent_run_id=make_agent_run_id(
-                                    namespace=self._namespace, tenant_id=self._tenant_id,
-                                    execution_id=execution_id, agent_run_seq=sequence,
-                                ),
-                                execution_id=execution_id,
-                                producer_generation=producer_generation,
-                            )
-                if shared is not None:
-                    if model_progress is not None and claim is not None:
-                        shared.cover_models(execution_id, producer_generation, claim)
-                    if type(self) is LocalExecutionBackend and type(self._execution.executions) is ExecutionRepositoryImpl:
-                        shared.cover_tree(execution_id, producer_generation)
-                self._run_store.register_context_baseline(
-                    agent_run_id, loaded_context,
-                    source_run=(recovery_source.run if current.restart_checkpoints and recovery_source.agent_run_id is not None else None),
-                )
                 if graph_resume_source is not None and current.durable_trace:
                     self._run_store.confirm_graph_step_trace_source(
                         agent_run_id, producer_generation, graph_resume_source[0], history, resumed=True,
