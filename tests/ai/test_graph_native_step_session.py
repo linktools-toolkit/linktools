@@ -9,12 +9,12 @@ import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai_harness.step_persistence import StepPersistence
 
-from linktools.ai.core import CommitPolicy, TaskStatus, TenantAuthorizationPolicy
+from linktools.ai.core import TaskStatus, TenantAuthorizationPolicy
 from linktools.ai.history import History
 from linktools.ai.inputs import AgentTaskInput
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._attached_graph_execution import _AttachedGraphExecution
 from linktools.ai.session import CreateSessionRequest
 from linktools.ai.task import Task, TaskGraph, TaskNode
 from linktools.ai.task.engine import TaskEngine
@@ -110,7 +110,7 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
             learned = await state.session_turns.get_session(created.session_id)
             assert "remembered" in learned["config_json"]["instruction_scopes"]
             remembered_rule.write_text("CAPTURED REMEMBERED RULE", encoding="utf-8")
-            dispatch = LocalExecutionBackend._dispatch_attached_graph
+            dispatch = _AttachedGraphExecution.dispatch
 
             async def dispatch_from_capture(backend, request, execution, identity, turn, **kwargs):
                 assert turn.cwd == "package"
@@ -122,14 +122,14 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
                 package_rule.unlink()
                 remembered_rule.unlink()
                 runner = kwargs["runner"]
-                restored = await backend._hydrate_attached_graph_recovery(
+                restored = await backend.hydrate_recovery(
                     execution, turn.key, turn.generation, runner=runner,
                     principal=request.principal, authorization=authorization,
                 )
                 assert restored.cwd == "package" and restored.repository_instructions == turn.repository_instructions
                 return await dispatch(backend, request, execution, identity, restored, **kwargs)
 
-            monkeypatch.setattr(LocalExecutionBackend, "_dispatch_attached_graph", dispatch_from_capture)
+            monkeypatch.setattr(_AttachedGraphExecution, "dispatch", dispatch_from_capture)
         task = Task.from_agent("native.agent", runtime.agents.get())
         engine = await stack.enter_async_context(TaskEngine.open(
             task, persistence=state, context=runtime.context, authorization=authorization,
@@ -212,7 +212,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
 
     authorization = Authorization()
     projected, sent, preflights, hydrated = [], [], [], []
-    start = LocalExecutionBackend._start_attached_graph
+    start = _AttachedGraphExecution.start
     original_start = None
 
     def prepare(principal, agent_id, prompt):
@@ -240,8 +240,8 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         original_start = (backend, request, reservation, kwargs)
         return await start(backend, request, reservation, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_start_attached_graph", remember_start)
-    dispatch = LocalExecutionBackend._dispatch_attached_graph
+    monkeypatch.setattr(_AttachedGraphExecution, "start", remember_start)
+    dispatch = _AttachedGraphExecution.dispatch
 
     async def cold_read_before_dispatch(backend, request, execution, identity, turn, **kwargs):
         if outcome == "prepared":
@@ -252,7 +252,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
             assert replay.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
             assert len(projected) == 1
         runner = kwargs["runner"]
-        reloaded = await backend._hydrate_attached_graph_recovery(
+        reloaded = await backend.hydrate_recovery(
             execution, turn.key, turn.generation, runner=runner, principal=request.principal,
             authorization=authorization,
         )
@@ -260,7 +260,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         hydrated.append(reloaded.model_prompt or reloaded.prompt)
         return await dispatch(backend, request, execution, identity, reloaded, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_dispatch_attached_graph", cold_read_before_dispatch)
+    monkeypatch.setattr(_AttachedGraphExecution, "dispatch", cold_read_before_dispatch)
 
     @asynccontextmanager
     async def components():

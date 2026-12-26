@@ -11,7 +11,8 @@ import pytest
 from linktools.ai.core import ExecutionLineageKind, ExecutionStatus, Principal
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ExecutionHandle
-from linktools.ai.runtime._local import LocalExecutionBackend, _OwnedExecutionTurn
+from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._turn_owner import _OwnedExecutionTurn
 from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 from linktools.ai.persistence.coordination import PendingTurnCoordination
 from linktools.ai.storage import InMemoryCacheBackend

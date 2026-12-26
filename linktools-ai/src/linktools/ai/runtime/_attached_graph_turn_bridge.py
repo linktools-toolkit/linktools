@@ -71,7 +71,7 @@ class _AttachedGraphTurnBridge:
         task_repository = graph_task_repository(self._state.task.tasks)
         if task_repository is None:
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-        return await self._backend._start_attached_graph(
+        return await self._backend.graph_execution.start(
             request, reservation, session_id=session_id, session_row=session_row, runner=self._turn_runner,
             authorization=self._authorization, task_repository=task_repository,
             task_admission=task_admission, task_invocation=task_invocation,
@@ -136,7 +136,7 @@ class _AttachedGraphTurnBridge:
         task_repository = graph_task_repository(self._state.task.tasks)
         if task_repository is None:
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-        finished = await self._backend._settle_cold_graph_cancel(
+        finished = await self._backend.graph_execution.settle_cold_cancel(
             record, turns=turns, key=key, generation=generation, turn_no=turn["turn_no"],
             task_repository=task_repository, node_id=node_id, operation=operation,
         )
@@ -166,7 +166,7 @@ class _AttachedGraphTurnBridge:
         task_repository = graph_task_repository(self._state.task.tasks)
         if task_repository is None:
             raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-        handle = await self._backend._recover_undispatched_attached_graph(
+        handle = await self._backend.graph_execution.recover_undispatched(
             record, runner=self._turn_runner, authorization=self._authorization, task_repository=task_repository,
             task_invocation=invocation, recovery_operation=operation,
             record_task_invocation=self._input_captures().record_invocation,
@@ -249,7 +249,7 @@ class _AttachedGraphTurnBridge:
         if invocation.task_lease is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         proof = self._graph_wait_proof(record, turns, key, generation, turn, invocation.task_lease)
-        handle = await self._backend._resume_ready_attached_graph(
+        handle = await self._backend.graph_execution.resume_ready(
             record, runner=self._turn_runner, authorization=self._authorization, graph=proof,
             task_invocation=invocation, recovery_operation=None,
         )
