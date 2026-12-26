@@ -54,19 +54,20 @@ from ._run_registration import RunRegistrationStore
 from ._plan import PersistenceDomain
 from ._archive import PreparedArchive
 from ._message_root import NativeMessageRoot
-from ._step_archive import (
+from ._step_projection_contracts import (
     CapturedExecutionProjection,
     ExecutionProjectionBatch,
     ExecutionTerminalSealPlan,
-    InMemoryStepArchive,
-    LockOrderError,
     PreparedExecutionProjection,
     PreparedAgentRunCheckpoint,
     PreparedAgentRunCheckpointBatch,
-    StagingAgentRunStore,
+    _ProjectionOffset,
+)
+from ._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
+from ._step_archive import (
+    LockOrderError,
     StateStepArchive,
     _LocalExecutionTerminalSeal,
-    _ProjectionOffset,
     _AgentRunDurabilityFlight,
     _AgentRunDurabilityKind,
     _AgentRunHistoryLock,

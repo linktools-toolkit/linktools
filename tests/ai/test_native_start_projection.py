@@ -1014,7 +1014,7 @@ async def test_terminal_unknown_verification_checks_pending_source_in_original_r
     tmp_path: Path, damage: str, large: bool, record_property,
 ) -> None:
     from linktools.ai.persistence._official_step_reader import OfficialStepReader
-    from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+    from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 
     async with _shared_candidate_source(tmp_path, large=large) as (state, native, original, _):
         archive = state.run_store.read_store(PersistenceDomain.TRACE)

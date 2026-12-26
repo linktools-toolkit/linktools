@@ -252,7 +252,7 @@ async def test_ongoing_observations_do_not_reset_first_dirty_deadline(
 
 @pytest.mark.asyncio
 async def test_transient_observations_do_not_schedule_durability_tasks() -> None:
-    from linktools.ai.persistence._step_archive import InMemoryStepArchive, StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
 
     store = _steps.RuntimeAgentRunStore(
         StagingAgentRunStore(),

@@ -13,7 +13,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain, Persistence, _step_archive
 from linktools.ai.persistence.codec import decode_envelope, encode_envelope
 from linktools.ai.persistence._memory_transaction import _MemoryTransaction
-from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 
 from .test_incremental_projection_boundaries import _storage

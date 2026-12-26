@@ -42,7 +42,7 @@ from linktools.ai.persistence.durability import (
 )
 from linktools.ai.persistence._materializer import _RuntimeObjectRouter
 from linktools.ai.persistence._plan import PersistenceDomain
-from linktools.ai.persistence._step_archive import InMemoryStepArchive, StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
 from linktools.ai.persistence._retention import RuntimeRetentionController
 from linktools.ai.persistence.runs import RuntimeAgentRunStore
 from linktools.ai.spec import AgentSpec

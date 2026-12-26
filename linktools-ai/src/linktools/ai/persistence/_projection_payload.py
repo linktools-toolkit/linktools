@@ -15,7 +15,7 @@ from ._model_interaction import (
     StagedContextInline, StagedContextProjection, StagedContextSpan,
     StagedModelInteraction, StagedStreamAttemptRecord,
 )
-from ._step_archive import CapturedExecutionProjection
+from ._step_projection_contracts import CapturedExecutionProjection
 from ._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 from ._transcript_staging import StagedTranscript
 from ._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_domain

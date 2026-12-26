@@ -48,7 +48,7 @@ from linktools.ai.persistence._model_interaction import (
     project_public_messages,
     request_envelope,
 )
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 
 

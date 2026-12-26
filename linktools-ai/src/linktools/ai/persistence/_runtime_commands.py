@@ -109,13 +109,13 @@ from ._step_contracts import (
     AgentRunRecord,
     StepEvent,
 )
-from ._step_archive import (
+from ._step_projection_contracts import (
     ExecutionTerminalSealPlan,
     PreparedExecutionProjection,
     PreparedAgentRunCheckpoint,
     PreparedAgentRunCheckpointBatch,
-    StateStepArchive,
 )
+from ._step_archive import StateStepArchive
 from ._repository_common import operation_identity_matches, validate_recovery_operation
 from .state import Observed, GroupRecordReader, RecordQuery, StateGroupTransaction, StateStore, StateTransaction, StoredRecord, state_store_key
 

@@ -15,13 +15,8 @@ from .contracts import (
 )
 from ._history import PreparedTranscriptObservation
 from ._step_contracts import AgentRunRecord, StepEvent
-from ._step_archive import (
-    PreparedAgentRunCheckpoint,
-    StateStepArchive,
-    _decode_step,
-    _encode_step,
-    _validate_interaction_page,
-)
+from ._step_projection_contracts import PreparedAgentRunCheckpoint, _validate_interaction_page
+from ._step_archive import StateStepArchive, _decode_step, _encode_step
 from ._sql import SqlStateStorageGroup
 from ._step_store import StepWriteReceipt
 from .state import (

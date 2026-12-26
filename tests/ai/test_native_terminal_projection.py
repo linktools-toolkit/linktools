@@ -15,7 +15,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain, SqlStepStore
 from linktools.ai.persistence._native_event_reference import NativeEventReferences
 from linktools.ai.persistence._official_step_reader import OfficialStepReader
-from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 from linktools.ai.persistence._step_schema import build_step_sql_metadata
 from linktools.ai.persistence.codec import _decode_step_envelope, _encode_step_envelope
 from linktools.ai.steps import NativeLifecycleEvent

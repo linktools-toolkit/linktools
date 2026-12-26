@@ -18,7 +18,8 @@ from linktools.ai.persistence._model_interaction import (
     StagedModelInteraction, StagedStreamAttemptRecord,
 )
 from linktools.ai.persistence._projection_payload import decode_projection_payload, encode_projection_payload
-from linktools.ai.persistence._step_archive import CapturedExecutionProjection, StagingAgentRunStore, _ProjectionOffset
+from linktools.ai.persistence._step_projection_contracts import CapturedExecutionProjection, _ProjectionOffset
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 from linktools.ai.persistence._transcript_staging import StagedTranscript
 

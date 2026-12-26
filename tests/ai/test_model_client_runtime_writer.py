@@ -28,7 +28,7 @@ from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.runtime._metric_capability import ModelObservationCapability
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.capability import TraceCapability
 
 from .test_model_client_request_capture import _agents, _model, _binding, _response

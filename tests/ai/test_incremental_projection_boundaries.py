@@ -285,7 +285,7 @@ async def test_native_context_recovery_does_not_invent_unpublished_trace_history
 
     from linktools.ai.core import HmacCursorSigner, agent_conversation_id, agent_run_id
     from linktools.ai.history._projection import StepExecutionHistoryReader
-    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
     from linktools.ai.persistence._step_contracts import StepEvent
     from linktools.ai.persistence.runs import RuntimeAgentRunStore
 

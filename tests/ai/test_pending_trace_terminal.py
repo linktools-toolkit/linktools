@@ -11,7 +11,7 @@ from pydantic_ai_harness.step_persistence import RunRecord
 from linktools.ai.core import ExecutionStatus, agent_run_id
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 
 
 from .test_pending_turn_source_confirmation import _SOURCE_CASES, _source_state
