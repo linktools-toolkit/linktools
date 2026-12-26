@@ -13,7 +13,7 @@ from linktools.ai.core import ExecutionStatus, Principal, TenantAuthorizationPol
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.history import History
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._execution_content import ExecutionContent
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 

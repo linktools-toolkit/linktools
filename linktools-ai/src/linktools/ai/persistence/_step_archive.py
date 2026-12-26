@@ -64,7 +64,7 @@ from .contracts import (
     TranscriptOrigin,
     TranscriptSpanRef,
 )
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 from ._history import (
     PreparedTranscriptObservation,
     TranscriptCapture,

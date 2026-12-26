@@ -24,7 +24,7 @@ from ._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 from ._step_projection_contracts import PreparedExecutionProjection, PreparedAgentRunCheckpointBatch
 from ._step_archive import StateStepArchive
 from .state import StateGroupTransaction, StateStore, StateTransaction
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 
 
 class ExecutionStateCommands:

@@ -11,7 +11,7 @@ import pytest
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence.state import RecordQuery
 
 from .test_execution_result_read_io import _seed

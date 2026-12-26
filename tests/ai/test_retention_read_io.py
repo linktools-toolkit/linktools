@@ -14,7 +14,7 @@ from linktools.ai.persistence import Persistence, PersistenceDomain, Persistence
 from linktools.ai.storage import StorageRoute
 from linktools.ai.core import ExecutionStatus
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._retention import RuntimeRetentionController
 from linktools.ai.persistence.state import active_state_scope
 

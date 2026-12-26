@@ -15,7 +15,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import Execution
 from linktools.ai.execution.handle import ExecutionBinding
 from linktools.ai.execution.tree import ExecutionTreeBroker, ExecutionTreeStreamer
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 
 from .test_execution_result_read_io import _PRINCIPAL, _seed, _service
 from .test_incremental_projection_boundaries import _storage

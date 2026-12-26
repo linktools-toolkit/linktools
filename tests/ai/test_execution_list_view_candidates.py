@@ -10,7 +10,7 @@ from linktools.ai.core import Principal
 from linktools.ai.execution import ListExecutionRequest, StoredUserInput, project_execution_view
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence._execution_content import ExecutionContent
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.storage import StoredPayload
 
 from .test_runtime_execution_query import _record, _service

@@ -19,7 +19,7 @@ from linktools.ai.storage import InMemoryCacheBackend
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._checkpoint_persistence import CheckpointPersistence
 from linktools.ai.persistence._conversation_persistence import ConversationPersistence
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._memory import InMemoryStateStorageGroup, InMemoryStateStore
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
 from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore

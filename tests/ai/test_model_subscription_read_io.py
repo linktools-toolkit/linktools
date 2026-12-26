@@ -13,7 +13,7 @@ from linktools.ai.core import HmacCursorSigner
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.history._projection import StepExecutionHistoryReader
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence.state import active_state_scope
 
 from .test_incremental_projection_boundaries import _storage

@@ -123,7 +123,7 @@ async def test_execution_contents_share_content_and_survive_cold_reads(tmp_path:
         _, archive = await repository.state_store.storage_group.open_archive()
         contents = await archive.read(lambda tx: tx.list_records(RecordQuery(kind="archive_content")))
         assert len([record for record in contents if record.data["codec"] == "execution-binding"]) == 1
-        from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+        from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
         cold = ExecutionRepositoryImpl(repository.state_store, namespace="bindings", tenant_id="tenant")
         await cold.initialize_content(create=False)
         assert (await repository.state_store.read(lambda tx: cold.get_in_transaction(
@@ -150,7 +150,7 @@ async def test_execution_contents_share_content_and_survive_cold_reads(tmp_path:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("external_transaction", (False, True))
 async def test_uninitialized_repository_prepares_fixed_binding_before_publication(external_transaction: bool) -> None:
-    from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+    from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
     from linktools.ai.persistence._memory import InMemoryStateStorageGroup, InMemoryStateStore
 
     group = InMemoryStateStorageGroup()
@@ -420,7 +420,7 @@ async def test_small_bindings_share_complete_content_across_executions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, kind: str,
 ) -> None:
     from linktools.ai.persistence._archive import ContentArchive
-    from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+    from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
     from linktools.ai.storage import PayloadPolicy
     from linktools.ai.task import TaskBindingContract
 
@@ -512,7 +512,7 @@ async def test_archived_binding_views_read_the_fixed_contract_in_the_owner_snaps
     from linktools.ai.execution import project_execution_view
     from linktools.ai.core import ExecutionLineageKind
     from linktools.ai.persistence._archive import ContentArchive
-    from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+    from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
     from linktools.ai.task import TaskBindingContract
 
     state = Persistence(_storage(backend, tmp_path))

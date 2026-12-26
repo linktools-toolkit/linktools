@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Execution-domain repository implementations."""
+"""Durable execution record repository."""
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
@@ -20,16 +20,35 @@ from ..core import (
     OperationLedgerRecord,
     Page,
     ResourceKind,
-    validate_resource_id,
-    validate_idempotency_key,
-    validate_execution_request_key,
     ResourceRef,
 )
 from ..errors import AIError, ErrorCode
 from ..storage import ObjectRef
 from ..task import TaskBindingContract
 from ..execution import ExecutionMetadataRecord, ExecutionControlRecord, ExecutionResultRecord, ExecutionRetentionRecord, ExecutionTimelineRecord, ExecutionView
-from .codec import decode_execution_attachment_input, execution_prepared_handoff, decode_execution_observation, decode_execution_event_control, decode_execution_membership, pending_operation_reference, decode_execution_producer_authority, runtime_policy_reference, binding_reference, execution_payload_slots, native_user_input_reference, native_text_reference, decode_execution_metadata, decode_execution_control, decode_execution_retention, encode_envelope, encode_domain, decode_execution_producer_control, decode_execution_timeline, decode_execution_header, decode_execution_view, decode_envelope, decode_execution_content
+from .codec import (
+    decode_execution_attachment_input,
+    execution_prepared_handoff,
+    decode_execution_observation,
+    decode_execution_membership,
+    pending_operation_reference,
+    decode_execution_producer_authority,
+    runtime_policy_reference,
+    binding_reference,
+    execution_payload_slots,
+    native_user_input_reference,
+    native_text_reference,
+    decode_execution_metadata,
+    decode_execution_control,
+    decode_execution_retention,
+    encode_envelope,
+    encode_domain,
+    decode_execution_producer_control,
+    decode_execution_header,
+    decode_execution_view,
+    decode_envelope,
+    decode_execution_content,
+)
 from ._archive import ContentArchive, PreparedArchive
 from ._execution_content import _ContentReadRequired
 from ._budget import BudgetRepositoryImpl
@@ -42,7 +61,6 @@ from .contracts import (
     ExecutionViewCandidatePage,
     ExecutionCancelRequestCommit,
     ExecutionEventAppend,
-    ExecutionEventRecord,
     ExecutionInsertionReceipt,
     ExecutionHistorySealRecord,
     ExecutionRecord,
@@ -61,9 +79,9 @@ from .contracts import (
 )
 from .contracts import RuntimePayloadRef, ExecutionAttachmentInput, ExecutionMembershipRecord, ExecutionObservationRecord
 from ._plan import PersistenceDomain
+from ._idempotency_repository import IdempotencyRepositoryImpl, _same_idempotency, _same_idempotency_identity
 from .turns import SourceTurnWriteFence
 from .state import (
-    FactQuery,
     Observed,
     RecordQuery,
     RecordReplacement,
@@ -78,7 +96,6 @@ from .state import (
     stream_key,
 )
 from ._repository_common import (
-    RepositoryBase as _RepositoryBase,
     ResourceRepository as _ResourceRepository,
     decode_operation as _decode_operation,
     projected_record as _projected_record,
@@ -97,119 +114,6 @@ if TYPE_CHECKING:
     from ._execution_authority import ExecutionAuthority, InitialExecutionAuthority
     from ._checkpoint_repositories import ToolRepositoryImpl
     from ._session_turn_sql import SessionTurnKey, SqlSessionTurns
-
-
-class IdempotencyRepositoryImpl(_ResourceRepository[IdempotencyRecord]):
-    def __init__(
-        self,
-        store: StateStore,
-        *,
-        namespace: str,
-        tenant_id: str,
-        domain: PersistenceDomain,
-    ) -> None:
-        super().__init__(
-            store,
-            namespace=namespace,
-            tenant_id=tenant_id,
-            domain=domain,
-            kind="idempotency",
-            resource_kind=ResourceKind.EXECUTION
-            if domain is PersistenceDomain.EXECUTION
-            else ResourceKind.EVALUATION,
-            value_type=IdempotencyRecord,
-        )
-
-    def _require_resource_kind(self, record: IdempotencyRecord) -> None:
-        if record.resource_kind is not self._resource_kind:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "execution_repository", "reason": "idempotency_resource_kind_mismatch"},
-            )
-
-    def _identity_key(self, scope: str, key: str) -> tuple[str, str]:
-        validate_key = (validate_execution_request_key if self._resource_kind is ResourceKind.EXECUTION
-                        else validate_idempotency_key)
-        return validate_resource_id(scope), validate_key(key)
-
-    async def reserve(self, record: IdempotencyRecord) -> IdempotencyRecord:
-        _require_tenant(record, self._tenant_id)
-        self._require_resource_kind(record)
-        identity = self._identity_key(record.scope, record.idempotency_key)
-        try:
-            await self._insert(
-                await self._stored_content("idempotency", identity, record, state=record.status.value)
-            )
-            return record
-        except AIError as error:
-            if error.code is not ErrorCode.STORAGE_CONFLICT:
-                raise
-            stored = await self._record(self._key(self._kind, identity))
-            existing = None if stored is None else await self._decode(stored, IdempotencyRecord)
-            if existing is not None and _same_idempotency(existing, record):
-                return existing
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-
-    async def get(
-        self,
-        scope: str,
-        idempotency_key: str,
-        *,
-        tenant_id: str,
-    ) -> IdempotencyRecord | None:  # type: ignore[override]
-        if tenant_id != self._tenant_id:
-            return None
-        record = await self._record(self._key(self._kind, self._identity_key(scope, idempotency_key)))
-        return None if record is None else await self._decode(record, IdempotencyRecord)
-
-    async def list_by_resource(
-        self, resource_kind: ResourceKind, resource_id: str, *, tenant_id: str
-    ) -> tuple[IdempotencyRecord, ...]:
-        if tenant_id != self._tenant_id:
-            return ()
-        records = await self._records(
-            self._kind,
-            scope=self._scope(
-                "idempotency", "resource", [resource_kind.value, resource_id]
-            ),
-        )
-        values = [await self._decode(record, self._value_type) for record in records]
-        return tuple(values)
-
-    async def compare_and_swap(
-        self,
-        scope: str,
-        idempotency_key: str,
-        *,
-        tenant_id: str,
-        expected_status: IdempotencyStatus,
-        next_record: IdempotencyRecord,
-    ) -> IdempotencyRecord:  # type: ignore[override]
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        _require_tenant(next_record, self._tenant_id)
-        self._require_resource_kind(next_record)
-        if next_record.scope != scope or next_record.idempotency_key != idempotency_key:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
-        identity = self._identity_key(scope, idempotency_key)
-
-        async def mutate(transaction: StateTransaction) -> IdempotencyRecord:
-            current_record = await transaction.get_record(
-                self._key(self._kind, identity)
-            )
-            if current_record is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
-            current = await self._decode(current_record, IdempotencyRecord)
-            if current.status is not expected_status:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
-            await _replace_checked(
-                transaction,
-                await self._projected_content(current_record, next_record),
-                current_record.storage_revision,
-            )
-            return next_record
-
-        return await self._store.mutate(mutate)
 
 
 _ContentValueT = TypeVar("_ContentValueT")
@@ -3022,225 +2926,5 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         return seal
 
 
-class EventRepositoryImpl(_RepositoryBase):
-    def __init__(self, store: StateStore, *, namespace: str, tenant_id: str) -> None:
-        super().__init__(
-            store,
-            namespace=namespace,
-            tenant_id=tenant_id,
-            domain=PersistenceDomain.EXECUTION,
-        )
-
-    async def append_many(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-        events: Sequence[ExecutionEventAppend],
-        expected_event_seq: int | None = None,
-    ) -> tuple[ExecutionEventRecord, ...]:
-        _require_repository_tenant(tenant_id, self._tenant_id)
-        if not events:
-            return ()
-        result = await self._store.mutate(
-            lambda transaction: self.append_many_in_transaction(
-                transaction,
-                execution_id,
-                tenant_id=tenant_id,
-                events=events,
-                expected_event_seq=expected_event_seq,
-            )
-        )
-        _logger.debug(
-            "execution events appended: execution=%s count=%s last_sequence=%s",
-            execution_id,
-            len(events),
-            result[-1].event_seq,
-        )
-        return result
-
-    async def append_many_in_transaction(
-        self,
-        transaction: StateTransaction,
-        execution_id: str,
-        *,
-        tenant_id: str,
-        events: Sequence[ExecutionEventAppend],
-        expected_event_seq: int | None = None,
-    ) -> tuple[ExecutionEventRecord, ...]:
-        _require_repository_tenant(tenant_id, self._tenant_id)
-        if not events:
-            return ()
-        if any(
-            not isinstance(event.event_type, str) for event in events
-        ):
-            raise TypeError("event repository requires a string event type")
-        if any(not isinstance(event.payload, Mapping) for event in events):
-            raise TypeError("event payload must be a mapping")
-        key = self._key("execution", (execution_id,))
-        stream = stream_key(
-            self._namespace,
-            self._tenant_id,
-            self._domain.value,
-            "execution",
-            (execution_id,),
-        )
-        current = await transaction.get_record(key)
-        if current is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-        identity, event_seq, revision = decode_execution_event_control(current.data)
-        if current.kind != "execution" or identity != execution_id:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "execution_repository", "reason": "append_execution_row_identity_mismatch"},
-            )
-        if expected_event_seq is not None and event_seq != expected_event_seq:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
-        now = await transaction.now()
-        first_sequence = event_seq + 1
-        last_sequence = event_seq + len(events)
-        # Audit publication changes no execution facts or content owners. Keep
-        # their original wire representation, including all terminal fields.
-        envelope = decode_envelope(current.data)
-        payload = envelope.value["payload"]
-        data = encode_envelope({**envelope.value, "payload": {**payload, "fields": {
-            **payload["fields"], "event_seq": last_sequence,
-            "revision": revision + len(events), "updated_at": encode_domain(now),
-        }}})
-        await _replace_checked(transaction, replace(current, data=data,
-            storage_revision=current.storage_revision + 1), current.storage_revision)
-        facts = tuple(
-            StoredFact(
-                stream,
-                first_sequence + index,
-                key,
-                event.event_type,
-                None,
-                None,
-                event.payload,
-            )
-            for index, event in enumerate(events)
-        )
-        await transaction.insert_facts(facts)
-        return tuple(
-            ExecutionEventRecord(
-                execution_id,
-                first_sequence + index,
-                event.event_type,
-                event.payload,
-            )
-            for index, event in enumerate(events)
-        )
-
-    async def append_next(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-        event_type: str,
-        payload: object,
-    ) -> ExecutionEventRecord:
-        values = await self.append_many(
-            execution_id,
-            tenant_id=tenant_id,
-            events=(ExecutionEventAppend(event_type, _event_payload(payload)),),
-            expected_event_seq=None,
-        )
-        return values[0]
-
-    async def append_expected(
-        self,
-        execution_id: str,
-        *,
-        tenant_id: str,
-        expected_event_seq: int,
-        event_type: str,
-        payload: object,
-    ) -> ExecutionEventRecord:
-        values = await self.append_many(
-            execution_id,
-            tenant_id=tenant_id,
-            events=(ExecutionEventAppend(event_type, _event_payload(payload)),),
-            expected_event_seq=expected_event_seq,
-        )
-        return values[0]
-
-    async def list(
-        self, execution_id: str, *, tenant_id: str, after_event_seq: int, limit: int
-    ) -> Page[ExecutionEventRecord]:
-        if tenant_id != self._tenant_id:
-            return Page(())
-        _validate_page_limit(limit)
-        stream = stream_key(
-            self._namespace,
-            self._tenant_id,
-            self._domain.value,
-            "execution",
-            (execution_id,),
-        )
-        values = await self._store.read(
-            lambda transaction: transaction.list_facts(
-                FactQuery(
-                    stream,
-                    after_sequence=after_event_seq,
-                    limit=min(limit + 1, 1000),
-                )
-            )
-        )
-        if limit == 1000 and len(values) == 1000:
-            extra = await self._store.read(
-                lambda transaction: transaction.list_facts(
-                    FactQuery(
-                        stream,
-                        after_sequence=values[-1].sequence,
-                        limit=1,
-                    )
-                )
-            )
-            if extra:
-                values = (*values, extra[0])
-        items = tuple(
-            ExecutionEventRecord(
-                execution_id,
-                value.sequence,
-                value.kind,
-                value.data,
-            )
-            for value in values[:limit]
-        )
-        return Page(
-            items, str(items[-1].event_seq) if len(values) > limit and items else None
-        )
-
-
-def _event_payload(value: object) -> Mapping[str, JsonValue]:
-    if isinstance(value, Mapping):
-        return value  # type: ignore[return-value]
-    return {"value": value}  # type: ignore[dict-item]
-
-
-def _same_idempotency(left: IdempotencyRecord, right: IdempotencyRecord) -> bool:
-    return (
-        _same_idempotency_identity(left, right)
-        and left.resource_id == right.resource_id
-    )
-
-
-def _same_idempotency_identity(
-    left: IdempotencyRecord, right: IdempotencyRecord
-) -> bool:
-    """Compare only the immutable request identity, never a candidate resource id."""
-    return (
-        left.scope == right.scope
-        and left.idempotency_key == right.idempotency_key
-        and left.request_digest == right.request_digest
-        and left.resource_kind is right.resource_kind
-    )
-
-
-__all__ = [
-    "EventRepositoryImpl",
-    "ExecutionRepositoryImpl",
-    "IdempotencyRepositoryImpl",
-]
+__all__ = ["ExecutionRepositoryImpl"]
 
