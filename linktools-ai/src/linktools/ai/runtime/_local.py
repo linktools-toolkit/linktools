@@ -218,6 +218,7 @@ class _SubagentDispatcher(Protocol):
 
 
 from ._attached_graph_execution import _AttachedGraphExecution
+from ._worker_outcome import settle_provider_error, settle_worker_cancel
 from ._turn_owner import _InitialAttemptCapture, _ChildWorkerScope, _OwnedNativeParent, _OwnedExecutionTurn
 from ._agent_run import (
     _WorkerFailure,
@@ -4889,93 +4890,14 @@ class LocalExecutionBackend:
             except SourceTurnRevoked:
                 raise
             except Exception as error:
-                if isinstance(error, AIError) and error.code is ErrorCode.EXECUTION_CANCELLED:
-                    raise asyncio.CancelledError from error
-                current = await self.load_execution(
-                    execution_id,
-                    tenant_id=self._tenant_id,
+                current, published = await settle_provider_error(
+                    self, execution_id, error, agent_run_id=agent_run_id,
+                    producer_generation=producer_generation,
                 )
-                if current is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "execution_run", "reason": "execution_missing_after_provider_error"},
-                    )
-                terminal = current.status in {
-                    ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED,
-                }
-                capability_writes = (self._run_store.capability_writes
-                                     if isinstance(self._run_store, RuntimeAgentRunStore) else None)
-                rejected_capability_write = (
-                    agent_run_id is not None and capability_writes is not None
-                    and capability_writes.is_buffer_rejection(
-                        agent_run_id, execution_id=execution_id, error=error,
-                    )
-                )
-                rejected_execution_payload = (
-                    self._execution_buffer is not None
-                    and self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is None
-                    and await self._execution_buffer.settle_rejection(execution_id, error)
-                )
-                if _is_infrastructure_error(error) and not (
-                    rejected_execution_payload or rejected_capability_write
-                    or isinstance(error, AIError) and error.code is ErrorCode.STORAGE_CONFLICT and terminal
-                ):
-                    if (terminal or agent_run_id is None or producer_generation is None
-                            or not await self._agent_run_lifecycle.settle_trace_buffer_failure(
-                                agent_run_id, execution_id=execution_id,
-                                producer_generation=producer_generation, error=error,
-                            )):
-                        raise
-                if terminal and producer_generation is not None:
-                    await self._discard_terminal_producer_tail(
-                        current, agent_run_id=agent_run_id, producer_generation=producer_generation,
-                    )
-                    await self._publish_persisted_terminal_event(current)
-                    metric_status = current.status.value
-                    metric_error_code = current.error_code
-                    return
-                if current.status not in {
-                    ExecutionStatus.SUCCEEDED,
-                    ExecutionStatus.FAILED,
-                    ExecutionStatus.CANCELLED,
-                }:
-                    try:
-                        committed_failure = await self._commit_failure(
-                            current,
-                            error,
-                            agent_run_id=agent_run_id,
-                            producer_generation=producer_generation,
-                        )
-                        current = committed_failure
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as commit_error:
-                        try:
-                            persisted = await self.load_execution(
-                                execution_id,
-                                tenant_id=self._tenant_id,
-                            )
-                        except asyncio.CancelledError:
-                            raise
-                        except Exception as readback_error:  # noqa: BLE001
-                            raise _secondary_execution_error(
-                                readback_error, error
-                            ) from error
-                        if persisted is not None and persisted.status in {
-                            ExecutionStatus.SUCCEEDED,
-                            ExecutionStatus.FAILED,
-                            ExecutionStatus.CANCELLED,
-                        }:
-                            _logger.exception(
-                                "terminal finalization failed after durable execution terminal: execution=%s",
-                                execution_id,
-                            )
-                        raise _secondary_execution_error(commit_error, error) from error
-                if (isinstance(self._run_store, RuntimeAgentRunStore)
-                        and current.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}):
-                    self._run_store.release_step_event_receipt(agent_run_id)
                 metric_status = current.status.value
                 metric_error_code = current.error_code
+                if published:
+                    return
                 if current.status is ExecutionStatus.RECOVERY_REQUIRED:
                     if (revoked := await self._finish_revoked_worker(
                         execution_id, agent_run_id=agent_run_id,
@@ -5128,148 +5050,16 @@ class LocalExecutionBackend:
                     agent_run_id,
                 )
         except asyncio.CancelledError as error:
-            if graph_turn is not None:
-                observed = await self.load_execution(execution_id, tenant_id=self._tenant_id)
-                if observed is not None and observed.status is ExecutionStatus.CANCELLING:
-                    assert graph_turns is not None
-                    if producer_generation is None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                    await self._reconcile_cancelled_tool_claims(observed)
-                    effects, active_claims = await self._reconcile_tool_effects(
-                        execution_id, tenant_id=self._tenant_id,
-                    )
-                    if effects or active_claims:
-                        raise AIError(
-                            ErrorCode.TOOL_EFFECT_UNKNOWN if effects else ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={
-                                "phase": "graph_cancel",
-                                "reason": "unconfirmed_tool_effects" if effects else "active_tool_claims",
-                            },
-                        )
-                    settled = await self.graph_execution.commit_error(
-                        observed, ExecutionStatus.CANCELLED, self._captured_usage.get(execution_id, UsageMetrics()),
-                        turn=graph_turn, turns=graph_turns, producer_generation=producer_generation,
-                        error_code=ErrorCode.EXECUTION_CANCELLED.value, safe_error_details={},
-                        agent_run_id=agent_run_id,
-                    )
-                    metric_status, metric_error_code = settled.status.value, settled.error_code
-                raise
-            # Cancellation can arrive outside the backend's request path. Once
-            # settlement starts, a later control request must only drain it.
-            if self._tasks.get(execution_id) is asyncio.current_task():
-                self._worker_cancel_requests.add(execution_id)
-            cleanup_details: dict[str, JsonValue] = {}
-            if (
-                isinstance(error.__cause__, AIError)
-                and error.__cause__.code is ErrorCode.SANDBOX_CLEANUP_FAILED
-            ):
-                cleanup_details["secondary_error_code"] = (
-                    ErrorCode.SANDBOX_CLEANUP_FAILED.value
-                )
-            if (not cleanup_details and producer_generation is not None
-                    and (revoked := await self._finish_revoked_worker(
-                        execution_id, agent_run_id=agent_run_id,
-                        producer_generation=producer_generation, admission=None,
-                    )) is not None):
-                metric_status = (
-                    "SUPERSEDED" if producer_generation is None or revoked.producer_generation > producer_generation
-                    else revoked.status.value
-                )
-                metric_error_code = None if metric_status == "SUPERSEDED" else revoked.error_code
-                return
-            current = await self.load_execution(
-                execution_id,
-                tenant_id=self._tenant_id,
+            outcome = await settle_worker_cancel(
+                self, execution_id, error, agent_run_id=agent_run_id,
+                producer_generation=producer_generation, graph_turn=graph_turn,
+                graph_turns=graph_turns, handoff_scope=handoff_scope,
+                metric_error_code=metric_error_code,
             )
-            if (
-                producer_generation is None
-                and current is not None
-                and current.agent_run_seq > 0
-            ):
-                # An interrupted admission has not established this worker's
-                # authority over whichever attempt won the durable claim.
-                raise
-            if current is not None and current.status is ExecutionStatus.FINALIZING:
-                metric_status = "CANCELLED"
-                raise
-            if (handoff_scope.stopping and not cleanup_details
-                    and current is not None and current.status is ExecutionStatus.STARTED):
-                effects, active_claims = await self._reconcile_tool_effects(
-                    execution_id, tenant_id=self._tenant_id,
-                )
-                if active_claims:
-                    raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "runtime_handoff", "active_tool_claims": active_claims})
-                if effects:
-                    current = await self._commit_recovery_required(
-                        current, AIError(
-                            ErrorCode.TOOL_EFFECT_UNKNOWN,
-                            safe_details={"phase": "graph_cancel", "reason": "unconfirmed_tool_effects"},
-                        ), effects,
-                        producer_generation=producer_generation,
-                    )
-                elif not current.restart_checkpoints:
-                    current = await self._commit_failure(
-                        current, AIError(ErrorCode.STORAGE_CONFLICT, safe_details={
-                            "phase": "turn_owner_stopped", "restart_checkpoints": False,
-                        }), agent_run_id=agent_run_id, producer_generation=producer_generation,
-                    )
-                if current.status is ExecutionStatus.STARTED:
-                    self._agent_run_only_worker_exits.add(execution_id)
-                    self._live_broker.handoff(execution_id)
-                metric_status = current.status.value
-                metric_error_code = current.error_code
-                return
-            if current is not None and current.status is ExecutionStatus.CANCELLING:
-                self._worker_shutdown_requests.discard(execution_id)
-                current = await self._commit_terminal(
-                    current,
-                    ExecutionStatus.CANCELLED,
-                    None,
-                    ErrorCode.EXECUTION_CANCELLED.value,
-                    StopReason.CANCELLED,
-                    agent_run_id=agent_run_id,
-                    producer_generation=producer_generation,
-                    safe_error_details=cleanup_details,
-                )
-            elif (
-                current is not None
-                and current.status
-                not in {
-                    ExecutionStatus.SUCCEEDED,
-                    ExecutionStatus.FAILED,
-                    ExecutionStatus.CANCELLED,
-                }
-            ):
-                current = await self._commit_terminal(
-                    current,
-                    ExecutionStatus.CANCELLED,
-                    None,
-                    ErrorCode.EXECUTION_CANCELLED.value,
-                    StopReason.CANCELLED,
-                    agent_run_id=agent_run_id,
-                    producer_generation=producer_generation,
-                    safe_error_details=cleanup_details,
-                )
-            if (
-                current is not None
-                and current.status is ExecutionStatus.RECOVERY_REQUIRED
-            ):
-                metric_status = current.status.value
-                metric_error_code = current.error_code
-            elif current is not None and current.status in {
-                ExecutionStatus.SUCCEEDED,
-                ExecutionStatus.FAILED,
-                ExecutionStatus.CANCELLED,
-            }:
-                if producer_generation is not None and agent_run_id is not None:
-                    await self._discard_terminal_producer_tail(
-                        current, agent_run_id=agent_run_id, producer_generation=producer_generation,
-                    )
-                metric_status = current.status.value
-                metric_error_code = current.error_code
-            else:
-                metric_status = "CANCELLED"
+            if outcome is not None:
+                metric_status, metric_error_code, suppress = outcome
+                if suppress:
+                    return
             raise
         except SourceTurnRevoked as error:
             revoked = await self._finish_revoked_worker(
@@ -8348,17 +8138,6 @@ def _unknown_tool_effects(records: Sequence[ToolOperationRecord]) -> tuple[Execu
         for record in records
         if record.status is ToolOperationStatus.EFFECT_UNKNOWN
     )
-
-
-def _is_infrastructure_error(error: Exception) -> bool:
-    if not isinstance(error, AIError):
-        return False
-    return error.code.value.startswith("STORAGE_") or error.code in {
-        ErrorCode.AGENT_BINDING_UNAVAILABLE,
-        ErrorCode.EXECUTION_HISTORY_UNAVAILABLE,
-        ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-        ErrorCode.SERVICE_NOT_READY,
-    }
 
 
 __all__ = ["LocalExecutionBackend"]

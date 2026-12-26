@@ -28,7 +28,8 @@ from linktools.ai.core import (
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryEffect, ExecutionRecoveryState, ExecutionRequest
 from linktools.ai.runtime._execution import CancelEffectOutcome, ExecutionStartIdentity
-from linktools.ai.runtime._local import LocalExecutionBackend, _is_infrastructure_error
+from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._worker_outcome import _is_infrastructure_error
 from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 from linktools.ai.persistence import Persistence, PersistenceStorage
