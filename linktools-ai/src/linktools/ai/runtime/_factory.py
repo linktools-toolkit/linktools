@@ -5,7 +5,6 @@
 import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -99,15 +98,16 @@ from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
 from ._canonical_turn_storage import _CanonicalTurnStorage
+from ._canonical_turn_subagents import _CanonicalTurnSubagents
 from ._session import RuntimeSessionService
-from ._subagent import SubagentDispatcher, _delegation_tool_names
+from ._subagent import SubagentDispatcher
 from ..history import TransientExecutionHistoryStore
 from ..capability import ToolResponseFixture
 from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
 from ..persistence.commands import graph_deferred_wait, graph_task_repository
-from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
+from ..persistence.repositories import ExecutionRepositoryImpl
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.runs import StagingAgentRunStore, StateStepArchive
 
@@ -972,101 +972,9 @@ async def _build_local_components(
             conversation_group=conversation_group, namespace=namespace, tenant_id=tenant_id,
         )
 
-        async def cancel_native_subagents(key, admitted: Principal, actor: Principal) -> frozenset[str]:
-            repository = state.execution.executions
-            if type(repository) is not ExecutionRepositoryImpl:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"phase": "native_subagent_cancel", "reason": "canonical_execution_repository_required"},
-                )
-            return await dispatcher.cancel_native_children(repository, key, admitted, actor)
-
-        native_subagent_topology = (
-            type(state.checkpoint.tools) is ToolRepositoryImpl
-            and type(state.execution.executions) is ExecutionRepositoryImpl
-            and state.checkpoint.tools.state_store.storage_group is turn_state.storage_group
-            and state.execution.executions.state_store.storage_group is turn_state.storage_group
+        canonical_subagents = _CanonicalTurnSubagents(
+            state, backend, dispatcher, execution, turn_state=turn_state,
         )
-
-        @asynccontextmanager
-        async def prepare_native_subagents(
-            turn, binding: AgentBinding, principal: Principal,
-            instructions: Callable[[], RepositoryInstructions | None],
-        ):
-            turns = state.session_turns
-            tools = state.checkpoint.tools
-            executions = state.execution.executions
-            if (turns is None or turn.native_step is None or turn.split_source is not None
-                    or type(tools) is not ToolRepositoryImpl or turn.native_step[1]._repository is not tools
-                    or type(executions) is not ExecutionRepositoryImpl
-                    or tools.state_store.storage_group is not turn_state.storage_group
-                    or executions.state_store.storage_group is not turn_state.storage_group):
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            async def stop_children() -> frozenset[str] | None:
-                row = await turns.get_turn(turn.key)
-                if row is None or row["generation"] != turn.generation or row["state"] != "cancelling":
-                    return None
-                # Handoff also cancels the coroutine, but only a committed
-                # Stop authorizes durable child cancellation.
-                children = await dispatcher.cancel_native_children(executions, turn.key, principal, principal)
-                # The child drain verifies native lineage and durable terminal
-                # status. Match it to the original claimed parent receipt.
-                turn.native_stopped_delegates.update(
-                    (proof.decision.operation_id, proof.decision.owner, proof.decision.fence, proof.invocation_id)
-                    for proof in parent.child_approvals.values()
-                    if proof.invocation_id in children
-                )
-                return children
-
-            async with backend.canonical_subagent_parent(
-                turn.key, turn.generation, principal, stop_children=stop_children,
-            ) as parent:
-                yield lambda capability: dispatcher.claimed_native_leaf(
-                    turns=turns, key=turn.key, generation=turn.generation, tools=tools, principal=principal,
-                    binding=binding, capability=capability, mode=turn.mode,
-                    instructions=instructions,
-                )
-
-        async def recover_native_subagent(key, generation, principal, binding, mode, tools, original, args, start_reserved):
-            if original.tool_name not in _delegation_tool_names(binding.binding_contract):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-            reserved = None
-            if start_reserved:
-                from ._native_subagent import NativeSubagentAdmission
-                from ._tool import ToolOperationDecision
-
-                if original.owner is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"recovery_stage": "subagent", "reason": "native_child_original_claim_unowned"},
-                    )
-                reserved = NativeSubagentAdmission(
-                    state.session_turns, key, generation, state.checkpoint.tools,
-                    ToolOperationDecision(original.tool_operation_id, original.owner, original.fence, False),
-                    original.tool_call_id, principal, tool_name=original.tool_name, original=original,
-                )
-            child, result = await dispatcher.recover_native_result(
-                key=key, original=original, args=args, principal=principal,
-                binding=binding.binding_contract, mode=mode, timeout_seconds=0.0, reserved=reserved,
-            )
-            result_payload, error_code, error_payload = await tools.native_delegate_payload(original, child, result)
-            try:
-                receipt = await backend._runtime_commands.settle_native_subagent_result(
-                    state.session_turns, key, generation=generation, principal=principal, original=original,
-                    child=child, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
-                    tool_name=original.tool_name,
-                )
-            except AIError as error:
-                if error.code is not ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                    raise
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"recovery_stage": "subagent", "reason": "native_child_result_commit_unconfirmed"},
-                ) from error
-            await execution.request_terminal_handoff(
-                child.execution_id, tenant_id=principal.tenant_id, terminal_commit=child.conversation,
-            )
-            return receipt
 
         turn_runner = (
             None if state.session_turns is None or not enable_turn_sessions else _RegenerableTurnRunner(
@@ -1080,11 +988,11 @@ async def _build_local_components(
                 ),
                 instruction_resolver=instruction_resolver, instruction_resolver_for=instruction_resolver_for,
                 prepare_step=canonical_storage.prepare_canonical_step, prepare_plan=canonical_storage.prepare_canonical_plan,
-                abandon_child_repository=(state.execution.executions if native_subagent_topology else None),
-                cancel_subagents=cancel_native_subagents,
-                begin_child_stop=backend.begin_native_child_stop if native_subagent_topology else None,
-                prepare_subagents=prepare_native_subagents if native_subagent_topology else None,
-                recover_subagent=recover_native_subagent,
+                abandon_child_repository=(state.execution.executions if canonical_subagents.available else None),
+                cancel_subagents=canonical_subagents.cancel_native_subagents,
+                begin_child_stop=backend.begin_native_child_stop if canonical_subagents.available else None,
+                prepare_subagents=canonical_subagents.prepare_native_subagents if canonical_subagents.available else None,
+                recover_subagent=canonical_subagents.recover_native_subagent,
                 prepare_budget=canonical_storage.budget_preparer,
             )
         )
