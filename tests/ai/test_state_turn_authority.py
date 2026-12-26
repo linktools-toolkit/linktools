@@ -520,7 +520,7 @@ async def test_state_turn_failed_dual_retirement_rolls_back_every_old_edge(tmp_p
             return await retire(tx, graph, **changes)
         with monkeypatch.context() as patch:
             if backend == "sql":
-                from linktools.ai.persistence._sql import _SqlTransaction
+                from linktools.ai.persistence._sql_transaction import _SqlTransaction
                 original = _SqlTransaction._execute
 
                 async def failed_sql(tx, statement, parameters=None):
@@ -648,8 +648,8 @@ async def test_sql_admission_rechecks_an_expired_snapshot_after_concurrent_renew
 
         monkeypatch.setattr(store.context.dialect, "database_now", clock)
         from sqlalchemy import literal
-        from linktools.ai.persistence import _sql
-        monkeypatch.setattr(_sql, "_initial_turn_deadline", lambda _dialect, duration: literal(sampled + duration))
+        from linktools.ai.persistence import _sql_transaction
+        monkeypatch.setattr(_sql_transaction, "_initial_turn_deadline", lambda _dialect, duration: literal(sampled + duration))
         monkeypatch.setattr(store.context.dialect, "read_snapshot_time_expression", lambda: literal(sampled))
         claim = await _claim(authority, seconds=60)
         snapshotted, proceed = asyncio.Event(), asyncio.Event()
@@ -683,7 +683,8 @@ async def test_sql_admission_rechecks_an_expired_snapshot_after_concurrent_renew
 
 
 async def test_state_turn_sql_cross_session_reclamation_with_two_initial_snapshots(tmp_path, monkeypatch):
-    from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
+    from linktools.ai.persistence._sql import SqlStateStore
     async with _open_store("sql", tmp_path / "sql") as store:
         authority = _backend(store)
         await _claim(authority, session="s1", request="r1", execution="e1", owner="o1")

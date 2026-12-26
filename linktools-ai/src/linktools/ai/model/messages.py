@@ -20,15 +20,11 @@ from typing import get_args
 from pydantic_ai.messages import (
     BinaryContent, CompactionPart, FilePart, InstructionBaselinePart, InstructionDeltaPart, InstructionDigest,
     InstructionId, InstructionPart, SerializedInstructionId, ModelMessage, ModelMessagesTypeAdapter, ModelRequest,
-    ModelRequestAttempt, ModelResponse, NativeToolReturnPart, RetryFeedbackCause, RetryFeedbackPart, RetryInfo,
+    ModelRequestAttempt, ModelResponse, ModelSettingsDeltaPart, NativeToolReturnPart, RetryFeedbackCause,
+    RetryFeedbackPart, RetryInfo,
     SpeechPart, SystemPromptPart, TextContent, TextPart, ToolCallPart, ToolRetryCause, ToolReturn, ToolReturnPart,
     UserContent, UserPromptPart,
 )
-
-try:
-    from pydantic_ai.messages import ModelSettingsDeltaPart
-except ImportError:
-    ModelSettingsDeltaPart = None
 
 from ..core import JsonValue, canonical_json_bytes, normalize_json_value
 from ..errors import AIError, ErrorCode
@@ -813,7 +809,7 @@ def _encode_messages(messages: Sequence[ModelMessage]) -> list[JsonValue]:
             message = _project_model_response_attempts(message)
         parts = []
         for pi, part in enumerate(message.parts):
-            if ModelSettingsDeltaPart is not None and isinstance(part, ModelSettingsDeltaPart):
+            if isinstance(part, ModelSettingsDeltaPart):
                 settings = _recorded_settings(part.settings)
                 parts.append(replace(part, settings={}))
                 patches.append((mi, pi, "settings", settings))
@@ -1088,10 +1084,9 @@ def _encode_model_attempts(attempts: Sequence[object]) -> JsonValue:
                             + duration.microseconds),
             "usage": None if attempt.usage is None else _encode_usage(attempt.usage),
         }
-        # These facts are not available on every supported SDK.
-        if (kind := getattr(attempt, "kind", None)) is not None:
+        if (kind := attempt.kind) is not None:
             details["kind"] = kind
-        if (retry_after := getattr(attempt, "retry_after", None)) is not None:
+        if (retry_after := attempt.retry_after) is not None:
             details["retry_after"] = retry_after
         values.append(details)
     return values
@@ -1134,7 +1129,7 @@ def tool_error_message(part: ToolReturnPart) -> str | None:
     """Project model-visible tool feedback, without echoing structured validation inputs."""
     if part.outcome in {"failed", "denied", "retried"} and isinstance(part.content, str) and part.content:
         return part.content
-    retry = getattr(part, "retry", None)
+    retry = part.retry
     if part.outcome == "retried" and retry is not None and retry.cause == "validation_error" and isinstance(part.content, list):
         lines = []
         for error in part.content[:5]:

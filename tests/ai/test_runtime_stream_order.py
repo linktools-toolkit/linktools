@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import suppress
@@ -11,6 +16,7 @@ from typing import TypeVar
 
 import pytest
 import linktools.ai.execution.events as event_module
+from linktools.ai.persistence.commands import TerminalConversationWrite
 from linktools.ai.agent import AgentBindingContract
 from linktools.ai.agent._output import bind_output
 from linktools.ai.core import (
@@ -905,6 +911,11 @@ async def test_cancel_local_bookkeeping_survives_caller_cancellation() -> None:
 
     commands = _Commands()
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
     backend._tenant_id = "tenant"
@@ -912,8 +923,8 @@ async def test_cancel_local_bookkeeping_survives_caller_cancellation() -> None:
     backend._agent_run_lifecycle = SimpleNamespace(
         latest_local_producer_generation=lambda *, execution_id: 1,
     )
-    backend._pending_audit_events = {"execution": [pending]}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {"execution": [pending]}
+    backend.publication.pending_locks = {}
     backend._checkpoint_tasks = set()
     backend._execution_durable_tasks = {}
     backend._execution = SimpleNamespace(executions=_ExecutionReader(replace(
@@ -938,13 +949,13 @@ async def test_cancel_local_bookkeeping_survives_caller_cancellation() -> None:
     assert not task.done()
     owners = tuple(backend._checkpoint_tasks)
     assert len(owners) == 1
-    assert "execution" in backend._pending_audit_events
+    assert "execution" in backend.publication.pending_events
     commands.release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
     await asyncio.gather(*owners)
     assert not backend._checkpoint_tasks
-    assert "execution" not in backend._pending_audit_events
+    assert "execution" not in backend.publication.pending_events
     live = broker.subscribe("execution")
     first = await live.__anext__()
     second = await live.__anext__()
@@ -1003,13 +1014,13 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
             self,
             actual: ExecutionTerminalCommit,
             *,
-            session_id: str | None,
+            conversation: TerminalConversationWrite,
             expected_execution: ExecutionRecord | None = None,
             audit_events: tuple[ExecutionEventAppend, ...],
             background_tasks: set[asyncio.Task[object]] | None = None,
             turn_fence=None,
         ) -> ExecutionTerminalCommitResult:
-            del session_id, background_tasks, expected_execution, turn_fence
+            del conversation, background_tasks, expected_execution, turn_fence
             assert actual is commit
             assert audit_events == (pending,)
             self.started.set()
@@ -1018,11 +1029,16 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
 
     commands = _Commands()
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._tenant_id = "tenant"
-    backend._turn_owners = {}
-    backend._pending_audit_events = {"execution": [pending]}
-    backend._pending_audit_locks = {}
+    backend.turn_lifecycle.owners = {}
+    backend.publication.pending_events = {"execution": [pending]}
+    backend.publication.pending_locks = {}
     backend._checkpoint_tasks = set()
     backend._execution_durable_tasks = {}
     backend._live_broker = broker
@@ -1039,13 +1055,13 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
     assert not task.done()
     owners = tuple(backend._checkpoint_tasks)
     assert len(owners) == 1
-    assert "execution" in backend._pending_audit_events
+    assert "execution" in backend.publication.pending_events
     commands.release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
     await asyncio.gather(*owners)
     assert not backend._checkpoint_tasks
-    assert "execution" not in backend._pending_audit_events
+    assert "execution" not in backend.publication.pending_events
     assert published == [terminal]
     first = await live.__anext__()
     second = await live.__anext__()

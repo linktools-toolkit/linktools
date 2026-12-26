@@ -104,7 +104,6 @@ async def test_startup_unknown_commit_never_repeats_provider(
     from linktools.ai.errors import AIError, ErrorCode
     from linktools.ai.persistence.contracts import (
         ExecutionRecord,
-        ExecutionRecoveryDetail,
         ExecutionStartReservationResult,
     )
     from linktools.ai.persistence.state import Observed, active_state_scope
@@ -392,7 +391,7 @@ async def test_prepared_attempt_member_conflict_rolls_back_authority_and_context
     )
     from linktools.ai.persistence._record_owner import record_owner_table
     from linktools.ai.persistence._runtime_commands import StateCommands
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
     from linktools.ai.storage import StoredPayload
     from sqlalchemy import update
 
@@ -425,7 +424,7 @@ async def test_prepared_attempt_member_conflict_rolls_back_authority_and_context
         with monkeypatch.context() as patch:
             patch.setattr(_SqlTransaction, 'replace_records', conflict)
             with pytest.raises(AIError) as caught:
-                await commands.commit_prepared_agent_attempt_checkpoint(
+                await commands.start_commands.commit_prepared_agent_attempt_checkpoint(
                     AgentAttemptClaim(execution.execution_id, 1, 0, ExecutionRecoveryState.ADMITTED),
                     RuntimePayloadRef(StoredPayload.inline_json({'prepared': True}), None),
                 )
@@ -611,7 +610,7 @@ async def test_prepared_attempt_receipt_matches_persisted_revision_and_payload(t
         payload = RuntimePayloadRef(StoredPayload.inline_json({"prepared": True}), None)
         commands = StateCommands(repository, namespace="prepared-receipt", events=state.execution.events,
                                  checkpoint=state.checkpoint, background_tasks=set())
-        receipt = await commands.commit_prepared_agent_attempt_checkpoint(
+        receipt = await commands.start_commands.commit_prepared_agent_attempt_checkpoint(
             AgentAttemptClaim(value.execution_id, 1, 0, ExecutionRecoveryState.ADMITTED),
             payload, observed=before,
         )

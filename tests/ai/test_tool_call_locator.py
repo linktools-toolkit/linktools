@@ -12,7 +12,8 @@ from sqlalchemy import event
 
 from linktools.ai.core import ToolOperationStatus, canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage, _sql
+from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence._snapshot_validation import canonical_snapshot_indexes, validate_snapshot_domain
 from linktools.ai.persistence.codec import decode_record, encode_record
 from linktools.ai.persistence.snapshots import SnapshotLimits
@@ -78,7 +79,7 @@ async def test_exact_tool_lookup_bounds_materialized_payloads(tmp_path: Path, mo
         for index in range(128):
             await tools.admit(replace(_request(), tool_operation_id=f"opaque-{index:03d}", tool_call_id=f"call-{index:03d}"))
         counters = Counter()
-        original_row = _sql._record_from_row
+        original_row = _sql_state_rows._record_from_row
         original_read = tools.state_store.read
 
         def materialize(row):
@@ -96,7 +97,7 @@ async def test_exact_tool_lookup_bounds_materialized_payloads(tmp_path: Path, mo
         def capture(_connection, _cursor, statement, _parameters, _context, _many):
             counters[statement.split()[0].upper()] += 1
 
-        monkeypatch.setattr(_sql, "_record_from_row", materialize)
+        monkeypatch.setattr(_sql_state_rows, "_record_from_row", materialize)
         monkeypatch.setattr(tools.state_store, "read", read)
         engine = tools.state_store.storage_group.context.engine.sync_engine
         event.listen(engine, "before_cursor_execute", capture)

@@ -14,7 +14,7 @@ from ..core import ExecutionStatus
 from ..errors import AIError, ErrorCode
 from ..storage import ObjectStore
 from .contracts import ConversationCursor, ConversationRepositories, ExecutionRepositories, ExecutionTerminalPublication
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 from ._plan import PersistenceDomain, PersistencePlan
 
 if TYPE_CHECKING:

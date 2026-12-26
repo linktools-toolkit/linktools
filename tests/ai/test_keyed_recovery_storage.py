@@ -87,7 +87,7 @@ async def _admission(
     )
 
     async def admit(operation: OperationLedgerInput) -> ExecutionRecord:
-        current = await commands.commit_agent_attempt_checkpoint(
+        current = await commands.start_commands.commit_agent_attempt_checkpoint(
             claim, recovery_operation=operation,
         )
         current = current.value

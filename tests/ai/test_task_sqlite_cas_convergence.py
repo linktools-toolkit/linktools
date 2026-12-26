@@ -37,7 +37,7 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.task.engine._runner import TaskNodeExecutor
 from linktools.ai.task.engine import TaskEngine
 from linktools.ai.execution import ExecutionStreamEvent, ExecutionTreeEvent, ExecutionView, ModelInteractionReadBoundary
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._task_repository import TaskRepositoryImpl
 from linktools.ai.storage import FilesystemObjectStore, ObjectRef, StoredPayload
 from linktools.ai.task import (

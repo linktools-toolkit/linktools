@@ -13,7 +13,7 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._execution_authority import ExecutionAuthority
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
 from linktools.ai.persistence._split_turn_anchor import SplitSessionTurnTransactions
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._turn_sql_schema import RUNTIME_TURN_SCOPE, unoccupied_turn_route
 from linktools.ai.persistence.state import state_store_key
 from linktools.ai.persistence.turns import StateTurnCoordination

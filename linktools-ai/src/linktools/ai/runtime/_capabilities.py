@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import copy
 from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
@@ -31,7 +31,6 @@ from ._run_hooks import AgentRunCapture
 from ..spec import CapabilityRef
 from ._conversation_service import ConversationService
 from ._persistence_services import TraceService
-from ..persistence.runs import AgentRunStore
 from ..persistence.runs import RuntimeAgentRunStore
 
 if TYPE_CHECKING:
@@ -96,12 +95,10 @@ def runtime_feature_leaves(
 async def compose_platform_capabilities(
     *,
     agent_id: str,
-    agent_run_id: str,
-    execution_id: str | None = None,
+    recorder: AgentRunRecorder,
     agent_run_seq: int | None,
     history_id: str | None,
     memory_scope: str | None,
-    run_store: AgentRunStore,
     tool_policy: tuple[str, ...],
     tool_effects: ToolEffects = "live",
     compaction_policy: CompactionPolicy,
@@ -114,7 +111,6 @@ async def compose_platform_capabilities(
     deferred_capability_refs: dict[str, CapabilityRef] | None = None,
     model_journal: "ModelRequestJournal | None" = None,
     model_request_recorder: "ExternalModelRequestRecorder | None" = None,
-    recorder: AgentRunRecorder | None = None,
     budget: RunBudgetContext | None = None,
     runtime_capabilities: Sequence[AbstractCapability[None]] = (),
     capability_revisions: Mapping[str, int] | None = None,
@@ -126,11 +122,9 @@ async def compose_platform_capabilities(
     callbacks: RunCallbacks | None = None,
 ) -> tuple[tuple[AbstractCapability[None], ...], Mapping[str | int, TraceRun[object]]]:
     capabilities: list[AbstractCapability[None]] = []
-    run_recorder = recorder or AgentRunRecorder(
-        run_store,
-        execution_id=execution_id,
-        agent_run_id=agent_run_id,
-    )
+    run_store = recorder.store
+    execution_id = recorder.execution_id
+    agent_run_id = recorder.agent_run_id
     leaves = tuple(leaf for capability in runtime_capabilities for leaf in runtime_feature_leaves(capability))
     guarantees = (
         retain_history,
@@ -164,10 +158,10 @@ async def compose_platform_capabilities(
         )
 
     if isinstance(tool_operations, RuntimeToolOperationBridge):
-        tool_operations.bind_operation_observer(run_recorder.remember_tool_operation)
+        tool_operations.bind_operation_observer(recorder.remember_tool_operation)
 
     persistence = AgentRunCapture(
-        recorder=run_recorder,
+        recorder=recorder,
         initial_output_retries_used=initial_output_retries_used,
         agent_id=agent_id,
         agent_run_id=agent_run_id,
@@ -276,7 +270,7 @@ async def compose_platform_capabilities(
         capabilities.append(trace)
         trace_runs[trace.id] = TraceRun(trace.commit, TraceService(persistence), flush_trace)
     if callbacks is not None and trace_runs:
-        callbacks.bind_tool_request_sequence(run_recorder.model_request_seq_for_tool_call)
+        callbacks.bind_tool_request_sequence(recorder.model_request_seq_for_tool_call)
     selected_memory = MemoryCapability.select_tools(tool_policy)
     if memory_scope is not None and selected_memory:
         memory_capability = MemoryCapability(scope=memory_scope)

@@ -281,10 +281,10 @@ async def test_cold_start_readers_join_source_in_the_existing_select(tmp_path: P
             assert await measured("list", lambda: archive.list_events(agent_run_id=run.run_id)) == expected
             assert await measured("range", lambda: archive.list_event_range(agent_run_id=run.run_id, start=0, end=1)) == expected[:1]
             captured = await measured("captured", lambda: archive.state_store.read(
-                lambda tx: archive._captured_history_events(tx, run.run_id, len(expected))))
+                lambda tx: archive.history_reads._captured_history_events(tx, run.run_id, len(expected))))
             assert captured == list(enumerate(expected, 1))
             selected = await measured("selected", lambda: archive.state_store.read(
-                lambda tx: archive._read_selected_history_facts(tx, run.run_id, (1,))))
+                lambda tx: archive.history_reads._read_selected_history_facts(tx, run.run_id, (1,))))
             assert _decode_step_envelope(selected[1].data) == expected[0]
             assert (await _raw_events(archive, run.run_id))[0].data["value"]["type"] == "native_event_reference"
         finally:
@@ -1014,7 +1014,7 @@ async def test_terminal_unknown_verification_checks_pending_source_in_original_r
     tmp_path: Path, damage: str, large: bool, record_property,
 ) -> None:
     from linktools.ai.persistence._official_step_reader import OfficialStepReader
-    from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+    from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 
     async with _shared_candidate_source(tmp_path, large=large) as (state, native, original, _):
         archive = state.run_store.read_store(PersistenceDomain.TRACE)

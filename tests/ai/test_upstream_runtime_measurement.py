@@ -20,6 +20,9 @@ from sqlalchemy.engine import Engine
 from linktools.ai.capability import AgentContext, TraceCapability
 from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._pending_commands import PendingTurnStateCommands
+from linktools.ai.persistence._start_commands import StartStateCommands
+from linktools.ai.persistence.commands import ToolStateCommands
 from linktools.ai.persistence._retention import RuntimeRetentionController
 from pydantic_ai_harness.step_persistence import StepPersistence
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -27,9 +30,11 @@ from linktools.ai.persistence import SqlStepStore
 from linktools.ai.migrate import provision_database
 from linktools.ai.core import CommitPolicy, ExecutionStatus
 from linktools.ai.execution import ExecutionManager
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._conversation_service import ConversationService
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence.runs import RuntimeAgentRunStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime import _local as local_module
@@ -116,18 +121,22 @@ async def test_two_turn_storage_measurement(
         return invoke
 
     for cls, prefix, names in (
-        (StateCommands, "execution", (
+        (StartStateCommands, "execution", (
             "read_session_start", "reserve_start_checkpoint", "commit_start_checkpoint",
             "commit_agent_attempt_checkpoint", "commit_prepared_agent_attempt_checkpoint",
-            "commit_start_attempt_checkpoint", "commit_tool_admission_boundary",
-            "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal",
-            "commit_terminal_checkpoint", "commit_pending_turn", "commit_cancel_checkpoint",
-            "commit_recovery_handoff",
+            "commit_start_attempt_checkpoint", "commit_recovery_handoff",
         )),
+        (StateCommands, "execution", (
+            "commit_terminal_checkpoint", "commit_cancel_checkpoint",
+        )),
+        (PendingTurnStateCommands, "execution", ("commit_pending_turn",)),
+        (ToolStateCommands, "execution", ("commit_tool_admission_boundary",
+            "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal")),
         (ExecutionManager, "execution", ("load_result_authorized",)),
         (RuntimeRetentionController, "retention", ("release_execution_handoff", "release_session")),
+        (_RuntimeTerminalOutcome, "runtime", ("commit_success",)),
         (local_module.LocalExecutionBackend, "runtime", (
-            "_commit_success", "release_runtime_execution", "_release_session_execution",
+            "release_runtime_execution", "_release_session_execution",
         )),
     ):
         for name in names:
@@ -147,13 +156,13 @@ async def test_two_turn_storage_measurement(
     monkeypatch.setattr(AtomicStepPersistence, "_atomic_commit",
                         owned(AtomicStepPersistence._atomic_commit, native_boundary))
 
-    original_record = _sql._record_from_row
+    original_record = _sql_state_rows._record_from_row
     def record_from_row(row):
         result = original_record(row)
         count("state.source_records")
         count("state.source_record_json_bytes", len(json.dumps(dict(result.data), ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
         return result
-    monkeypatch.setattr(_sql, "_record_from_row", record_from_row)
+    monkeypatch.setattr(_sql_state_rows, "_record_from_row", record_from_row)
 
     original_put, original_open = SqlObjectStore.put, SqlObjectStore.open
     async def put(self, key, chunks, **kwargs):
@@ -290,7 +299,7 @@ async def test_two_turn_storage_measurement(
                 worker = backend._tasks.get(execution.execution_id)
                 if worker is not None:
                     await asyncio.wait_for(asyncio.shield(worker), 10)
-                owner = getattr(backend, "_turn_owners", {}).get(execution.execution_id)
+                owner = backend.turn_lifecycle.owners.get(execution.execution_id)
                 if owner is not None:
                     await asyncio.wait_for(owner.closed.wait(), 10)
                 active = False

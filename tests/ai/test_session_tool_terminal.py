@@ -40,7 +40,7 @@ from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.execution import CancelExecutionRequest
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence import _execution_repositories
+from linktools.ai.persistence import _execution_repository
 from linktools.ai.persistence._runtime_commands import StateCommands
 from linktools.ai.persistence._step_archive import StateStepArchive
 from linktools.ai.persistence._step_contracts import (
@@ -821,7 +821,7 @@ async def test_cancel_intent_replay_readback_preserves_sqlite_state(
                         )
                     if partial_projection:
                         patcher.setattr(
-                            _execution_repositories,
+                            _execution_repository,
                             "_replace_checked",
                             leave_projection_unchanged,
                         )

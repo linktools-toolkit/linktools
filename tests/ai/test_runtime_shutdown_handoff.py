@@ -294,13 +294,13 @@ async def test_handoff_rejects_worker_without_admission_identity(tmp_path: Path)
         execution = await runtime.agents.get().start("first", idempotency_key="first")
         await asyncio.wait_for(entered.wait(), 5)
         backend = runtime._execution_service.runtime_backend()
-        owner = backend._turn_owners.pop(execution.execution_id)
+        owner = backend.turn_lifecycle.owners.pop(execution.execution_id)
         try:
             with pytest.raises(AIError) as error:
                 await runtime.handoff()
             assert error.value.safe_details["reason"] == "unknown_active_execution"
         finally:
-            backend._turn_owners[execution.execution_id] = owner
+            backend.turn_lifecycle.owners[execution.execution_id] = owner
         await asyncio.wait_for(runtime.handoff(), 5)
 
 

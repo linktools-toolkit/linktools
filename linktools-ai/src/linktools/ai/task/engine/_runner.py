@@ -12,10 +12,9 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar, cast
 
 from linktools.core import environ
-from pydantic import BaseModel
 from pydantic_ai.messages import UserContent
 
-from ...agent import AgentBindingContract, bind_output, restore_output
+from ...agent import AgentBindingContract
 from ...core import (
     AuthorizationAction,
     AuthorizationPolicy,
@@ -63,10 +62,20 @@ from ...task import (
     TaskNodeResultRef,
     TaskInvocationInputContract,
     TaskInvocationInputRef,
-    TaskRef,
 )
 from ...inputs import InputCaptures
 from ._agent import AgentTaskRunner
+from ._handlers import (
+    DeferredInputHandler,
+    TaskCallableAdapter,
+    TaskRunnerAdapter,
+    handler_effect_policy,
+    handler_has_reconcile,
+    normalize_handler_body,
+    resolve_output_contract,
+    restore_output_contract,
+    validate_task_output,
+)
 from ...inputs import AgentTaskInput
 from ...task import AgentTaskNode
 from ...inputs import (
@@ -99,86 +108,6 @@ if TYPE_CHECKING:
 _logger = environ.get_logger("ai.runtime.planner")
 AppT = TypeVar("AppT")
 _TASK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
-
-
-class _TaskCallableAdapter:
-    def __init__(self, task: Task[AppT]) -> None:
-        if task.function is None:
-            raise TypeError("runner-backed Task cannot use function adapter")
-        self._task = task
-
-    @property
-    def effect_policy(self) -> str:
-        return self._task.effect_policy
-
-    @property
-    def output_type(self) -> type[BaseModel] | None:
-        return self._task.output_type
-
-    @property
-    def reconcile(self) -> object:
-        return self._task.reconcile_callback
-
-    def normalize(self, input: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
-        return self._task.normalize(input)
-
-    async def run(self, context: TaskNodeContext[AppT]) -> JsonValue:
-        function = self._task.function
-        if function is None:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "graph_run", "reason": "task_handler_missing"},
-            )
-        return await function(context)
-
-    async def cancel(self, context: TaskNodeContext[AppT]) -> None:
-        callback = self._task.cancel_callback
-        if callback is not None:
-            await callback(context)
-
-
-class _TaskRunnerAdapter:
-    def __init__(self, task: Task[AppT]) -> None:
-        runner = task.runner
-        if runner is None:
-            raise TypeError("function-backed Task cannot use runner adapter")
-        self.task = task
-        self.runner = runner
-        self.effect_policy = task.effect_policy
-        self.output_type = task.output_type
-        self.reconcile = task.contract["reconcile"]
-
-    def normalize(self, input: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
-        if isinstance(self.runner, AgentTaskRunner):
-            return self.runner.normalize(input)
-        return self.task.normalize(input)
-
-    def normalize_durable(
-        self,
-        input: Mapping[str, JsonValue],
-    ) -> Mapping[str, JsonValue]:
-        if isinstance(self.runner, AgentTaskRunner):
-            return self.runner.normalize_durable(input)
-        return self.normalize(input)
-
-
-class _DeferredInputHandler:
-    _ref = TaskRef.deferred_input()
-    id = _ref.id
-    revision = _ref.revision
-    effect_policy = "none"
-    output_type = None
-    reconcile = None
-
-    def normalize(self, input: Mapping[str, JsonValue]) -> Mapping[str, JsonValue]:
-        return normalize_json_value(dict(input))
-
-    async def run(self, context: TaskNodeContext[AppT]) -> JsonValue:
-        del context
-        raise AIError(ErrorCode.TASK_NOT_READY)
-
-    async def cancel(self, context: TaskNodeContext[AppT]) -> None:
-        del context
 
 
 class _TaskArtifactPublisher:
@@ -428,7 +357,7 @@ class TaskNodeExecutor(Generic[AppT]):
             ],
         ] = {}
         self._pending_definition_activations: dict[str, int] = {}
-        self._deferred_input = _DeferredInputHandler()
+        self._deferred_input = DeferredInputHandler()
         self._default_definitions = self._definition_maps(tasks, expanders)
         self._task_durable = task_durable
         self._execution_durable = execution_durable
@@ -1236,12 +1165,12 @@ class TaskNodeExecutor(Generic[AppT]):
                 request=True,
                 node_id=node.node_id,
             )
-        agent_input = isinstance(handler, _TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner)
+        agent_input = isinstance(handler, TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner)
         if isinstance(node, AgentTaskNode) and not agent_input:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, safe_details={"reason": "task_input_owner_changed"})
         try:
             normalized = {} if node.input_capture is not None else (body if node.original_input is not None else handler.normalize(body))
-            canonical_body = _normalize_handler_body(normalized)
+            canonical_body = normalize_handler_body(normalized)
             if (
                 agent_input
                 and node.input_capture is None
@@ -1262,13 +1191,13 @@ class TaskNodeExecutor(Generic[AppT]):
             if (
                 handler_output_type is not None
                 and node.output_type is not None
-                and _output_contract(handler, None)
-                != _output_contract(None, node.output_type)
+                and resolve_output_contract(handler, None)
+                != resolve_output_contract(None, node.output_type)
             ):
                 raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
-            output_contract = _output_contract(handler, node.output_type)
+            output_contract = resolve_output_contract(handler, node.output_type)
             if node.output_contract is not None:
-                _restore_output_contract(node.output_contract)
+                restore_output_contract(node.output_contract)
                 if output_contract is not None and node.output_contract != output_contract:
                     raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
                 output_contract = dict(node.output_contract)
@@ -1297,8 +1226,8 @@ class TaskNodeExecutor(Generic[AppT]):
             max_attempts=node.max_attempts,
             retry_delay_seconds=node.retry_delay_seconds,
             output_contract=output_contract,
-            effect_policy=_handler_effect_policy(handler, request=True),
-            reconcile=_handler_has_reconcile(handler),
+            effect_policy=handler_effect_policy(handler, request=True),
+            reconcile=handler_has_reconcile(handler),
             dependency_policy=node.dependency_policy,
             failure_policy=node.failure_policy,
         )
@@ -1386,7 +1315,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 task_id, task_revision, graph_id=graph_id,
                 node_id=node.node_id, request=False,
             )
-            if not isinstance(handler, _TaskRunnerAdapter) or not isinstance(
+            if not isinstance(handler, TaskRunnerAdapter) or not isinstance(
                 handler.runner, AgentTaskRunner,
             ):
                 continue
@@ -1543,7 +1472,7 @@ class TaskNodeExecutor(Generic[AppT]):
                     request=False,
                     node_id=node.node_id,
                 )
-            if node.effect_policy != _handler_effect_policy(handler, request=False):
+            if node.effect_policy != handler_effect_policy(handler, request=False):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={
@@ -1556,7 +1485,7 @@ class TaskNodeExecutor(Generic[AppT]):
             if (
                 isinstance(declared_output, Mapping)
                 and declared_output.get("kind") == "schema"
-                and node.output_contract != _output_contract(handler, None)
+                and node.output_contract != resolve_output_contract(handler, None)
             ):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1572,7 +1501,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 and node.output_contract is not None
             ):
                 try:
-                    _restore_output_contract(node.output_contract)
+                    restore_output_contract(node.output_contract)
                 except AIError as error:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1582,7 +1511,7 @@ class TaskNodeExecutor(Generic[AppT]):
                             "reason": "task_node_output_contract_invalid",
                         },
                     ) from error
-            if node.reconcile != _handler_has_reconcile(handler):
+            if node.reconcile != handler_has_reconcile(handler):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={
@@ -1594,10 +1523,10 @@ class TaskNodeExecutor(Generic[AppT]):
             try:
                 normalized_body = {} if node.input_capture is not None else (
                     handler.normalize_durable(body)
-                    if isinstance(handler, _TaskRunnerAdapter)
+                    if isinstance(handler, TaskRunnerAdapter)
                     else body
                 )
-                canonical_body = _normalize_handler_body(normalized_body)
+                canonical_body = normalize_handler_body(normalized_body)
             except (AIError, TypeError, ValueError) as error:
                 if (
                     isinstance(error, AIError)
@@ -1613,7 +1542,7 @@ class TaskNodeExecutor(Generic[AppT]):
                         "task_revision": task_revision,
                     },
                 ) from error
-            agent_input = isinstance(handler, _TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner)
+            agent_input = isinstance(handler, TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner)
             if isinstance(node, AgentTaskNode) != agent_input:
                 raise AIError(ErrorCode.STORAGE_INTEGRITY_ERROR, safe_details={"reason": "task_input_owner_changed"})
             node_type = AgentTaskNode if agent_input else TaskNode
@@ -1668,17 +1597,17 @@ class TaskNodeExecutor(Generic[AppT]):
             node = invocation.node
             body = contract.input
             handler = self._handler(node.task.id, node.task.revision, graph_id=invocation.graph_id, node_id=node.node_id, request=False)
-            if contract.input_mode == "reproject_input" and isinstance(handler, _TaskCallableAdapter):
+            if contract.input_mode == "reproject_input" and isinstance(handler, TaskCallableAdapter):
                 body = (
                     await self._input_captures.read_execution_input(invocation.execution_id, principal=invocation.principal)
                     if invocation.execution_id is not None
-                    else _normalize_handler_body(handler.normalize(contract.original_input))
+                    else normalize_handler_body(handler.normalize(contract.original_input))
                 )
-            elif contract.input_mode == "reproject_input" and isinstance(handler, _TaskRunnerAdapter):
-                body = _normalize_handler_body(handler.normalize(contract.input))
+            elif contract.input_mode == "reproject_input" and isinstance(handler, TaskRunnerAdapter):
+                body = normalize_handler_body(handler.normalize(contract.input))
             if contract.input.get("capture_context") is not None:
                 body = {**body, "capture_context": contract.input["capture_context"]}
-            node_type = AgentTaskNode if isinstance(handler, _TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner) else TaskNode
+            node_type = AgentTaskNode if isinstance(handler, TaskRunnerAdapter) and isinstance(handler.runner, AgentTaskRunner) else TaskNode
             restored = node_type.from_resolved(node.node_id, node.dependencies, task=node.task,
                 input=body, original_input=contract.original_input, budget_cost=node.budget_cost, expander=node.expander,
                 input_refs=node.input_refs, timeout_seconds=node.timeout_seconds, max_attempts=node.max_attempts,
@@ -1731,7 +1660,7 @@ class TaskNodeExecutor(Generic[AppT]):
             if self._input_captures is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             captured_input = await self._input_captures.read_task(invocation.input_capture, principal=principal)
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             if captured_input is not None:
                 invocation = replace(invocation, dependency_states={
                     **invocation.dependency_states,
@@ -1762,7 +1691,7 @@ class TaskNodeExecutor(Generic[AppT]):
             for item in captured_input.dependencies:
                 if item.state.status is TaskStatus.SUCCEEDED:
                     dependencies[item.name] = TaskDependency(item.source_ref.node_id, item.body_digest, item.execution_id, invocation.input_capture, item.name)
-        binding = _task_binding(node, handler, task_id, task_revision)
+        binding = _task_binding(node, task_id, task_revision)
         idempotency_key = _custom_idempotency_key(
             graph_id,
             node,
@@ -1869,10 +1798,32 @@ class TaskNodeExecutor(Generic[AppT]):
                 raise asyncio.CancelledError
             raise
 
+    async def _read_confirmed_custom_result(
+        self,
+        node: TaskNode,
+        status: ExecutionStatus,
+        *,
+        execution_id: str,
+        principal: Principal,
+        graph_id: str,
+    ) -> TaskNodeRunResult:
+        with self.confirm_execution_result(execution_id):
+            result = await self._execution_reads.result(execution_id, principal=principal)
+        if status is ExecutionStatus.SUCCEEDED:
+            return await self._complete_output(
+                node, result.output, execution_id=execution_id, principal=principal, graph_id=graph_id,
+            )
+        raise TaskNodeRunError(
+            ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
+            execution_id,
+            safe_details=result.safe_error_details,
+            terminal_status=result.status,
+        )
+
     async def _run_custom_execution(
         self,
         node: TaskNode,
-        handler: _TaskCallableAdapter,
+        handler: TaskCallableAdapter,
         body: Mapping[str, JsonValue],
         dependencies: Mapping[str, TaskDependency],
         dependency_states: Mapping[str, TaskDependencyState],
@@ -1884,24 +1835,9 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> TaskNodeRunResult:
         with self.confirm_execution_result(execution_id):
             view = await self._execution_reads.inspect(execution_id, principal=principal)
-        if view.status is ExecutionStatus.SUCCEEDED:
-            with self.confirm_execution_result(execution_id):
-                result = await self._execution_reads.result(execution_id, principal=principal)
-            return await self._complete_output(
-                node,
-                result.output,
-                execution_id=execution_id,
-                principal=principal,
-                graph_id=graph_id,
-            )
-        if view.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            with self.confirm_execution_result(execution_id):
-                result = await self._execution_reads.result(execution_id, principal=principal)
-            raise TaskNodeRunError(
-                ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                execution_id,
-                safe_details=result.safe_error_details,
-                terminal_status=result.status,
+        if view.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+            return await self._read_confirmed_custom_result(
+                node, view.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
             )
         if view.status is ExecutionStatus.RECOVERY_REQUIRED:
             return await self._reconcile_custom_execution(
@@ -1936,33 +1872,9 @@ class TaskNodeExecutor(Generic[AppT]):
                     execution_id,
                     retry_at=claimed.task_next_attempt_at,
                 )
-            if claimed.status in {
-                ExecutionStatus.FAILED,
-                ExecutionStatus.CANCELLED,
-            }:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                raise TaskNodeRunError(
-                    ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                    execution_id,
-                    safe_details=result.safe_error_details,
-                    terminal_status=result.status,
-                )
-            if claimed.status is ExecutionStatus.SUCCEEDED:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                return await self._complete_output(
-                    node,
-                    result.output,
-                    execution_id=execution_id,
-                    principal=principal,
-                    graph_id=graph_id,
+            if claimed.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+                return await self._read_confirmed_custom_result(
+                    node, claimed.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
                 )
             if (
                 claimed.status is not ExecutionStatus.STARTED
@@ -2001,33 +1913,9 @@ class TaskNodeExecutor(Generic[AppT]):
                     execution_id,
                     safe_details={"phase": "task_claim", "reason": "attempt_requires_recovery"},
                 )
-            if claimed.status in {
-                ExecutionStatus.FAILED,
-                ExecutionStatus.CANCELLED,
-            }:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                raise TaskNodeRunError(
-                    ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                    execution_id,
-                    safe_details=result.safe_error_details,
-                    terminal_status=result.status,
-                )
-            if claimed.status is ExecutionStatus.SUCCEEDED:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                return await self._complete_output(
-                    node,
-                    result.output,
-                    execution_id=execution_id,
-                    principal=principal,
-                    graph_id=graph_id,
+            if claimed.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+                return await self._read_confirmed_custom_result(
+                    node, claimed.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
                 )
             if claimed.status is not ExecutionStatus.STARTED:
                 raise AIError(
@@ -2130,7 +2018,7 @@ class TaskNodeExecutor(Generic[AppT]):
 
         try:
             output = normalize_json_value(raw_output)
-            _validate_task_output(node, output)
+            validate_task_output(node, output)
         except (AIError, TypeError, ValueError) as error:
             failure = (
                 error
@@ -2271,7 +2159,7 @@ class TaskNodeExecutor(Generic[AppT]):
     async def _reconcile_custom_execution(
         self,
         node: TaskNode,
-        handler: _TaskCallableAdapter,
+        handler: TaskCallableAdapter,
         body: Mapping[str, JsonValue],
         dependencies: Mapping[str, TaskDependency],
         dependency_states: Mapping[str, TaskDependencyState],
@@ -2431,7 +2319,7 @@ class TaskNodeExecutor(Generic[AppT]):
 
         output = normalize_json_value(resolution.value)
         try:
-            _validate_task_output(node, output)
+            validate_task_output(node, output)
         except (AIError, TypeError, ValueError) as error:
             failure = (
                 error
@@ -2479,7 +2367,7 @@ class TaskNodeExecutor(Generic[AppT]):
             node_id=invocation.node.node_id,
             request=False,
         )
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             runner_result = await handler.runner.supply_input(
                 invocation,
                 execution_id,
@@ -2526,7 +2414,7 @@ class TaskNodeExecutor(Generic[AppT]):
             node_id=invocation.node.node_id,
             request=False,
         )
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             runner_result = await handler.runner.resolve_effect(
                 invocation,
                 execution_id,
@@ -2605,7 +2493,7 @@ class TaskNodeExecutor(Generic[AppT]):
             node_id=invocation.node.node_id,
             request=False,
         )
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             if isinstance(handler.runner, AgentTaskRunner):
                 runner_result = await handler.runner.wait_bound(
                     invocation, execution_id, budget_scope=self._budget_scopes.get(invocation.graph_id),
@@ -2677,7 +2565,7 @@ class TaskNodeExecutor(Generic[AppT]):
             node_id=node.node_id,
             request=False,
         )
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             return await self.wait_bound(invocation, execution_id)
         if view.status is ExecutionStatus.SUCCEEDED:
             with self.confirm_execution_result(execution_id):
@@ -2717,7 +2605,7 @@ class TaskNodeExecutor(Generic[AppT]):
             task_id, task_revision, graph_id=invocation.graph_id,
             node_id=invocation.node.node_id, request=False,
         )
-        if not isinstance(handler, _TaskRunnerAdapter) or not isinstance(handler.runner, AgentTaskRunner):
+        if not isinstance(handler, TaskRunnerAdapter) or not isinstance(handler.runner, AgentTaskRunner):
             return
         invocation, _ = await self._restore_invocation(invocation)
         _, _, body = _parse_node(invocation.node, request=False)
@@ -2780,7 +2668,7 @@ class TaskNodeExecutor(Generic[AppT]):
             node_id=node.node_id,
             request=False,
         )
-        if (body.get("session_id") is not None and isinstance(handler, _TaskRunnerAdapter)
+        if (body.get("session_id") is not None and isinstance(handler, TaskRunnerAdapter)
                 and isinstance(handler.runner, AgentTaskRunner) and invocation.cancel_authority is not None):
             if await handler.runner.settle_bound_graph_cancel(
                 invocation, execution_id, invocation.cancel_authority,
@@ -2793,7 +2681,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 safe_details={"phase": "task_cancel", "reason": "attempt_requires_recovery"},
             )
 
-        if isinstance(handler, _TaskRunnerAdapter):
+        if isinstance(handler, TaskRunnerAdapter):
             if execution_cancelled and isinstance(
                 handler.runner,
                 AgentTaskRunner,
@@ -3154,7 +3042,7 @@ class TaskNodeExecutor(Generic[AppT]):
                 safe_details={"phase": "graph_complete_output", "reason": "completion_execution_id_missing"},
             )
         normalized = normalize_json_value(output)
-        _validate_task_output(node, normalized)
+        validate_task_output(node, normalized)
         digest = canonical_sha256(normalized)
         if node.expander is not None:
             await self._check_graph_budget(graph_id)
@@ -3505,7 +3393,7 @@ class TaskNodeExecutor(Generic[AppT]):
         graph_id: str,
         node_id: str,
         request: bool,
-    ) -> _TaskCallableAdapter | _TaskRunnerAdapter | _DeferredInputHandler:
+    ) -> TaskCallableAdapter | TaskRunnerAdapter | DeferredInputHandler:
         if (
             task_id == self._deferred_input.id
             and task_revision == self._deferred_input.revision
@@ -3515,9 +3403,9 @@ class TaskNodeExecutor(Generic[AppT]):
         task = tasks.get((task_id, task_revision))
         if task is not None:
             if task.function is not None:
-                return _TaskCallableAdapter(task)
+                return TaskCallableAdapter(task)
             if task.runner is not None:
-                return _TaskRunnerAdapter(task)
+                return TaskRunnerAdapter(task)
         raise AIError(
             ErrorCode.REQUEST_FIELD_INVALID
             if request
@@ -3563,23 +3451,6 @@ def _expansion_error(
     if conflict is not None:
         details["conflict"] = conflict
     return AIError(ErrorCode.TASK_DAG_INVALID, safe_details=details)
-
-
-def _normalize_handler_body(value: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
-    if not isinstance(value, Mapping):
-        raise TypeError("task handler normalize must return a mapping")
-    normalized = normalize_json_value(_copy_json_mappings(value))
-    if not isinstance(normalized, dict):
-        raise TypeError("task handler normalize must return a mapping")
-    return normalized
-
-
-def _copy_json_mappings(value: object) -> object:
-    if isinstance(value, Mapping):
-        return {key: _copy_json_mappings(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_copy_json_mappings(item) for item in value]
-    return value
 
 
 def _execution_failure(result: ExecutionResult) -> TaskNodeRunError:
@@ -3706,7 +3577,6 @@ def _custom_idempotency_key(
 
 def _task_binding(
     node: TaskNode,
-    handler: object,
     task_id: str,
     task_revision: int,
 ) -> TaskBindingContract:
@@ -3725,70 +3595,6 @@ def _task_binding(
         node.retry_delay_seconds,
         node.reconcile,
     )
-
-
-def _validate_task_output(node: TaskNode, output: JsonValue) -> None:
-    if node.output_contract is not None:
-        _restore_output_contract(node.output_contract).validate_payload(output)
-
-
-def _handler_effect_policy(handler: object, *, request: bool) -> str:
-    value = getattr(handler, "effect_policy", None)
-    if value not in {"none", "replay_safe", "non_replay_safe"}:
-        raise AIError(
-            ErrorCode.REQUEST_FIELD_INVALID
-            if request
-            else ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details=None if request else {"phase": "graph_handler_effect_policy", "reason": "handler_effect_policy_invalid"},
-        )
-    return value
-
-
-def _output_contract(
-    handler: object,
-    output_type: object | None,
-) -> dict[str, JsonValue] | None:
-    if isinstance(handler, _TaskRunnerAdapter):
-        declared = handler.task.contract.get("output_contract")
-        if isinstance(declared, Mapping) and declared.get("kind") == "schema":
-            schema = declared.get("schema")
-            if not isinstance(schema, Mapping):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
-            contract: dict[str, JsonValue] = {
-                "mode": "structured",
-                "schema": dict(schema),
-            }
-            _restore_output_contract(contract)
-            if (
-                output_type is not None
-                and _output_contract(None, output_type) != contract
-            ):
-                raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
-            return contract
-    handler_output_type = getattr(handler, "output_type", None)
-    output = output_type if handler_output_type is None else handler_output_type
-    if output is None:
-        return None
-    binding = bind_output(cast("type[BaseModel]", output))
-    return {
-        "mode": binding.mode,
-        "schema": binding.schema_definition,
-    }
-
-
-def _handler_has_reconcile(handler: object) -> bool:
-    if isinstance(handler, _TaskRunnerAdapter):
-        return handler.task.contract["reconcile"] is True
-    return getattr(handler, "reconcile", None) is not None
-
-
-def _restore_output_contract(
-    contract: Mapping[str, JsonValue],
-):
-    try:
-        return restore_output(contract["mode"], contract["schema"])
-    except (KeyError, TypeError, ValueError) as error:
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
 
 
 __all__ = ["TaskNodeExecutor"]

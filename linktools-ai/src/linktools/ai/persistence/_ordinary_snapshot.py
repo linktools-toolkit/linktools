@@ -4,12 +4,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from ..core import Principal, RUNTIME_OBJECT_STORE_ID, SESSION_REQUEST_KEY_MAX_BYTES, canonical_json_bytes, validate_resource_id
+from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+from ..core import JsonValue, Principal, RUNTIME_OBJECT_STORE_ID, SESSION_REQUEST_KEY_MAX_BYTES, canonical_json_bytes, validate_resource_id
 from ..errors import AIError, ErrorCode
 from ._ordinary_lineage import decode_session_lineage, fork_segments
 from ._session_turn_sql import (
@@ -17,8 +19,9 @@ from ._session_turn_sql import (
 )
 from ._turn_sql_schema import NATIVE_TURN_ID_MAX_BYTES, TURN_SESSION_MAX_BYTES
 from ..model import StoredUserInput
+from ..model.messages import canonical_structured_output, decode_model_message_payloads
 from ..steps import NATIVE_STORE_KEY_MAX_BYTES, encode_native_replay_key
-from ._message_root import NativeMessageRoot
+from ._message_root import NativeMessageRoot, NativeUserInputReference
 from ._session_transcript import (
     decode_session_compacted_context, decode_session_input_reference, decode_session_transcript_root,
 )
@@ -29,6 +32,7 @@ from ._plan import PersistenceDomain
 from .state import SqlStateRowReader, SqlStateTransaction, StateTransaction, state_store_key
 
 if TYPE_CHECKING:
+    from ._archive_closure import NativeMessageClosure
     from ._sql import SqlStateStore
 
 _AUDIT = ("created_at", "updated_at")
@@ -122,6 +126,75 @@ def ordinary_message_roots(
                 if row.get("split_source_receipt") is not None or row["request_json"].get("graph_execution") is not None:
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 yield compacted
+
+
+def validate_ordinary_turn_messages(
+    closure: NativeMessageClosure,
+    checkpoint_payloads: Mapping[tuple[bytes, str], bytes],
+    native_inputs: Sequence[NativeUserInputReference],
+    structured_turns: Sequence[tuple[NativeMessageRoot, list[int]]],
+) -> None:
+    for reference in native_inputs:
+        input_root = reference.root
+        try:
+            (identity,) = closure.message_identities(input_root.store_key, input_root.slices)
+            _, (message,) = decode_model_message_payloads((checkpoint_payloads[(input_root.store_key, identity)],))
+            if (not isinstance(message, ModelRequest) or len(message.parts) != 1
+                    or not isinstance(message.parts[0], UserPromptPart)
+                    or not isinstance(message.parts[0].content, str)):
+                raise ValueError("Graph input does not reference a singleton scalar prompt")
+        except (KeyError, TypeError, ValueError) as error:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "native_graph_input_is_not_singleton_scalar_prompt",
+                },
+            ) from error
+    for transcript_root, output_ref in structured_turns:
+        try:
+            _, messages = decode_model_message_payloads(tuple(
+                checkpoint_payloads[(transcript_root.store_key, identity)]
+                for identity in closure.message_identities(transcript_root.store_key, transcript_root.slices)
+            ))
+            canonical_structured_output(messages, output_ref)
+        except (KeyError, TypeError, ValueError) as error:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "structured_turn_output_does_not_match_transcript",
+                },
+            ) from error
+
+
+def validate_ordinary_turn_bindings(
+    ordinary_sessions: Mapping[str, list[dict[str, object]]],
+    ordinary_binding_payloads: Mapping[str, Mapping[str, JsonValue]],
+) -> None:
+    from ._archive import archive_content_identity
+
+    for row in ordinary_sessions["turns"]:
+        identity = archive_content_identity("execution-binding", row["binding_key"].hex())
+        binding = ordinary_binding_payloads.get(identity)
+        if binding is None:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "ordinary_session_turn_binding_missing"},
+            )
+        request = {**row["request_json"], "binding": binding}
+        frontier = request.pop("instruction_frontier", None)
+        if len(canonical_json_bytes(request)) + max(
+            len(canonical_json_bytes(row["result_json"])),
+            0 if frontier is None else len(canonical_json_bytes(frontier)),
+        ) > 64 * 1024:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "ordinary_session_turn_exceeds_row_payload_limits",
+                },
+            )
 
 
 def rekey_ordinary_messages(

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from linktools.ai.persistence import Persistence
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.persistence.commands import TerminalConversationWrite
 """Terminal ownership preserves concurrent dependency retention metadata."""
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import model_features
@@ -26,13 +27,12 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.persistence.contracts import (
     ExecutionTerminalCommit,
     ExecutionTerminalCommitResult,
     ResultRecord,
     ExecutionRecoveryDetail,
-    ExecutionRecoveryState,
     RecoveryHandoffPhase,
     RecoveryTerminalHandoff,
     RecoveryTerminalOutcome,
@@ -86,18 +86,18 @@ async def test_terminal_preserves_concurrent_hold_metadata(
     split_session: bool,
     hold_change: str,
 ) -> None:
-    original_success = LocalExecutionBackend._commit_success
+    original_success = _RuntimeTerminalOutcome.commit_success
     original_body = (
-        LocalExecutionBackend._commit_execution_terminal_checkpoint_locked_body
+        _TerminalCheckpointPublisher.commit_locked
     )
     changed = []
     terminal_results = []
 
     async def prepare_hold(self, execution, binding, output, usage, agent_run_id, **kwargs):
         if hold_change == "release":
-            await self._execution.executions.acquire_dependency_hold(
+            await self._backend._execution.executions.acquire_dependency_hold(
                 execution.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
                 hold_id="dependent",
             )
         return await original_success(
@@ -107,18 +107,18 @@ async def test_terminal_preserves_concurrent_hold_metadata(
     async def interleave(self, current, commit, **kwargs):
         if commit.execution.status is ExecutionStatus.SUCCEEDED:
             operation = (
-                self._execution.executions.acquire_dependency_hold
+                self._backend._execution.executions.acquire_dependency_hold
                 if hold_change == "acquire"
-                else self._execution.executions.release_dependency_hold
+                else self._backend._execution.executions.release_dependency_hold
             )
             await operation(
                 current.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
                 hold_id="dependent",
             )
-            observed = await self._execution.executions.get(
+            observed = await self._backend._execution.executions.get(
                 current.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
             )
             assert observed is not None
             assert observed.revision == current.revision + 1
@@ -135,10 +135,10 @@ async def test_terminal_preserves_concurrent_hold_metadata(
             terminal_results.append(commit.result)
         return await original_body(self, current, commit, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_commit_success", prepare_hold)
+    monkeypatch.setattr(_RuntimeTerminalOutcome, "commit_success", prepare_hold)
     monkeypatch.setattr(
-        LocalExecutionBackend,
-        "_commit_execution_terminal_checkpoint_locked_body",
+        _TerminalCheckpointPublisher,
+        "commit_locked",
         interleave,
     )
     group = RuntimeFeatures("terminal-metadata")
@@ -357,7 +357,7 @@ async def test_unknown_terminal_commit_verifies_semantics_and_seal(
             observed = await commands.commit_terminal_checkpoint(
                 commit,
                 expected_execution=current,
-                session_id=current.session_id,
+                conversation=TerminalConversationWrite(session_id=current.session_id),
             )
             assert observed.execution.status is ExecutionStatus.FAILED
             assert observed.result == result
@@ -370,8 +370,8 @@ async def test_unknown_terminal_commit_verifies_semantics_and_seal(
                 await commands.commit_terminal_checkpoint(
                     commit,
                     expected_execution=current,
-                    session_id=current.session_id,
-                    )
+                    conversation=TerminalConversationWrite(session_id=current.session_id),
+                )
             assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
         assert len(written) == 1
     finally:
@@ -434,7 +434,6 @@ async def test_terminal_rebase_rejects_semantic_changes_without_writes(
         else:
             from linktools.ai.persistence.contracts import (
                 ExecutionRecoveryDetail,
-                ExecutionRecoveryState,
                 RecoveryHandoffPhase,
             )
 
@@ -537,7 +536,7 @@ async def test_stale_cancelled_worker_cannot_seal_resumed_attempt_before_run_reg
             ),
         ))
         with pytest.raises(AIError) as stale_handoff:
-            await commands.commit_recovery_handoff(
+            await commands.start_commands.commit_recovery_handoff(
                 handoff, expected_revision=checkpoint.revision,
                 producer_generation=original.revision,
             )

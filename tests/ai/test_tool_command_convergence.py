@@ -11,7 +11,7 @@ import pytest
 from linktools.ai.core import ExecutionStatus, ToolOperationStatus, canonical_sha256
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime._tool import ToolOperationRecord
-from linktools.ai.persistence.commands import StateCommands
+from linktools.ai.persistence.commands import StateCommands, ToolStateCommands
 from linktools.ai.persistence.contracts import ToolOperationAdmission
 from linktools.ai.storage import StoredPayload
 from linktools.ai.persistence.state import Observed
@@ -133,7 +133,7 @@ async def test_tool_admission_conflict_reenters_fresh_repository_attempt() -> No
         events=SimpleNamespace(), tools=tools, background_tasks=set(),
     )
 
-    result = await commands.commit_tool_admission(_admission())
+    result = await commands.tool_commands.commit_tool_admission(_admission())
 
     assert result.value == current
     assert tools.group.attempts == 2
@@ -216,7 +216,7 @@ class _TerminalTools:
 @pytest.mark.asyncio
 async def test_tool_terminal_cancellation_finishes_durable_retry_before_propagating() -> None:
     tools = _TerminalTools()
-    commands = object.__new__(StateCommands)
+    commands = object.__new__(ToolStateCommands)
     commands._tools = tools
     commands._observe_cancellation = True
     commands._execution = _CommandExecution(tools.state_store)
@@ -247,7 +247,7 @@ async def test_tool_terminal_cancellation_finishes_durable_retry_before_propagat
 @pytest.mark.asyncio
 async def test_tool_terminal_command_rejects_mixed_success_and_failure() -> None:
     tools = _TerminalTools()
-    commands = object.__new__(StateCommands)
+    commands = object.__new__(ToolStateCommands)
     commands._tools = tools
     commands._observe_cancellation = True
     commands._execution = _CommandExecution(tools.state_store)
@@ -272,7 +272,7 @@ async def test_tool_terminal_command_rejects_mixed_success_and_failure() -> None
 @pytest.mark.asyncio
 async def test_tool_terminal_command_rejects_malformed_failure_payload() -> None:
     tools = _TerminalTools()
-    commands = object.__new__(StateCommands)
+    commands = object.__new__(ToolStateCommands)
     commands._tools = tools
     commands._observe_cancellation = True
     commands._execution = _CommandExecution(tools.state_store)

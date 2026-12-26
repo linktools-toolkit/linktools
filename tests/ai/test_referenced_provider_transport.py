@@ -210,7 +210,7 @@ async def test_native_error_echoes_of_referenced_bytes_are_omitted_from_safe_dia
     }
     assert error.diagnostics.content_omission_reason == _REASON
     assert error.diagnostics.exception_message == f"[content omitted: {_REASON}]"
-    rejection_type = getattr(sdk_errors, "ModelRequestRejectedError", sdk_errors.ModelHTTPError)
+    rejection_type = sdk_errors.ModelRequestRejectedError
     assert error.diagnostics.exception_type == rejection_type.__name__
     assert error.diagnostics.exception_chain[0]["exception_type"] == rejection_type.__name__
     assert f"root: {rejection_type.__name__}:" in error.diagnostics.traceback

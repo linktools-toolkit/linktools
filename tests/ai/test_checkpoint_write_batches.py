@@ -20,11 +20,11 @@ from linktools.ai.core import ExecutionEventType, ExecutionStatus, StopReason, U
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.contracts import ContextProjection, ExecutionEventAppend, ExecutionHistorySealRecord, ExecutionTerminalCommit, ExecutionTerminalCommitResult, HistoryQuality, ResultRecord, TranscriptChunk
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._history import TranscriptRepository
 from linktools.ai.persistence._archive_closure import rekey_archive_roots, rekey_native_message_roots
 from linktools.ai.persistence._runtime_commands import StateCommands
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 from linktools.ai.persistence.state import StateTransaction, StoredRecord
 

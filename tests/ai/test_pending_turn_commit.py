@@ -117,7 +117,7 @@ def _pending_turn(
 async def _commit(
     state: _TurnState, turn: _PendingTurn, *, include_publication: bool = False,
 ) -> ExecutionTerminalCommitResult:
-    return await state.commands.commit_pending_turn(
+    return await state.commands.pending_commands.commit_pending_turn(
         turn.reservation, turn.commit, expected_session=state.session,
         next_cursor=turn.cursor, conversation_agent_run=turn.run,
         conversation_checkpoint=turn.checkpoint, audit_events=turn.audit_events,

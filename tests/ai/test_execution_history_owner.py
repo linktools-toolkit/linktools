@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.persistence import Persistence
 """Execution owns captured history policy without consuming native SDK capability trees."""
 from ._runtime_test_helpers import model_features
@@ -35,8 +36,8 @@ async def test_admitted_promise_controls_conversation_service(retained: bool) ->
     store.bind_execution_producer("run", execution_id="execution", producer_generation=1,
                                   conversation=retained, restart_checkpoints=False, durable_trace=False)
     values, _ = await compose_platform_capabilities(
-        agent_id="agent", agent_run_id="run", execution_id="execution", agent_run_seq=1,
-        history_id=None, memory_scope=None, run_store=store,
+        agent_id="agent", recorder=AgentRunRecorder(store, execution_id="execution", agent_run_id="run"),
+        agent_run_seq=1, history_id=None, memory_scope=None,
         tool_policy=(), compaction_policy=CompactionPolicy(), limits=PromptLimits(), planning=False,
         context_target_tokens=None, parent_agent_run_id=None, plan_store_resolver=None,
         retain_history=not retained,

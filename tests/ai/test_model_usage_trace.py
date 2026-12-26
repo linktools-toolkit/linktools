@@ -12,7 +12,7 @@ from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.runtime._run_hooks import (
     AgentRunCapture,
 )
-from linktools.ai.history._projection import _trace_item
+from linktools.ai.history._step_event_projection import project_trace_item
 from linktools.ai.observe.journal import ModelRequestJournal
 from linktools.ai.runtime._metric_capability import ModelObservationCapability
 from linktools.ai.persistence._model_interaction import StagedContextSpan
@@ -68,7 +68,7 @@ def _response_usage(
 
 
 def _project_event(event: StepEvent, ordinal: int = 0) -> dict[str, object] | None:
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -275,7 +275,7 @@ async def test_asyncio_model_cancellation_preserves_cancelled_status() -> None:
     )
     assert cancelled.metadata["linktools.ai.model_request_seq"] == "1"
     assert cancelled.metadata["linktools.ai.request_purpose"] == "agent"
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -372,7 +372,7 @@ def test_successful_model_response_trace_allows_missing_usage_fact() -> None:
         step_index=1,
         metadata={},
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -393,7 +393,7 @@ def test_successful_model_response_trace_allows_partial_usage_fact() -> None:
             "linktools.ai.model_usage.output_tokens": "2",
         },
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -415,7 +415,7 @@ def test_model_response_trace_rejects_invalid_usage_value() -> None:
         metadata={"linktools.ai.model_usage.input_tokens": "-1"},
     )
     with pytest.raises(AIError) as error:
-        _trace_item(
+        project_trace_item(
             SimpleNamespace(execution_id="execution"),
             1,
             0,
@@ -440,7 +440,7 @@ def test_tool_trace_accepts_model_request_seq_without_request_purpose(
         tool_name="lookup",
         metadata={"linktools.ai.model_request_seq": "1"},
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -459,7 +459,7 @@ def test_model_trace_accepts_sparse_request_lineage() -> None:
         step_index=1,
         metadata={"linktools.ai.model_request_seq": "1"},
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -478,7 +478,7 @@ def test_model_trace_preserves_unknown_request_purpose() -> None:
         step_index=1,
         metadata={"linktools.ai.request_purpose": "future"},
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,
@@ -503,7 +503,7 @@ def test_failed_model_response_trace_has_no_request_usage(
         error=error_code,
         metadata={},
     )
-    item = _trace_item(
+    item = project_trace_item(
         SimpleNamespace(execution_id="execution"),
         1,
         0,

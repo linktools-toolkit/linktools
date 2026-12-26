@@ -15,7 +15,7 @@ from linktools.ai.persistence import PersistenceDomain, _model_interaction_store
 from linktools.ai.persistence.codec import decode_record, encode_record
 from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
-from linktools.ai.persistence._sql import _record_from_row, _record_values
+from linktools.ai.persistence._sql_state_rows import _record_from_row, _record_values
 from linktools.ai.persistence.state import StoredRecord, validate_record_identity
 
 from .test_model_interaction_records import _prepared, _running, _terminal
@@ -139,14 +139,14 @@ def test_interaction_read_does_not_encode_a_second_body(
     value = _terminal(_prepared(_running()))
     record = interaction_archive._stored_interaction(value)
     encodes = 0
-    encode = _model_interaction_store._encode_step
+    encode = _model_interaction_store._encode_step_envelope
 
     def encode_step(value):
         nonlocal encodes
         encodes += 1
         return encode(value)
 
-    monkeypatch.setattr(_model_interaction_store, "_encode_step", encode_step)
+    monkeypatch.setattr(_model_interaction_store, "_encode_step_envelope", encode_step)
     assert interaction_archive._decode_interaction_record(record) == value
     assert encodes == 0
 

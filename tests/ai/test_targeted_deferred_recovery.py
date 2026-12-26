@@ -246,7 +246,7 @@ async def test_deferred_claim_atomically_replays_operation_and_rejects_stale_cla
         return result
 
     async def claim(recovery_operation):
-        return await commands.claim_deferred_resume_checkpoint(
+        return await commands.deferred_commands.claim_deferred_resume_checkpoint(
             execution_id=execution.execution_id, tenant_id="tenant",
             expected_execution_revision=execution.revision + 1,
             expected_event_seq=execution.event_seq + 1,

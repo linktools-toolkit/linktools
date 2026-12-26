@@ -11,7 +11,7 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from linktools.ai.capability import TraceCapability
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistencePlan, PersistenceStorage
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._step_archive import StateStepArchive
 from linktools.ai.persistence.contracts import ExecutionTerminalPublication
 from linktools.ai.runtime import Runtime, RuntimeFeatures

@@ -11,7 +11,7 @@ from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import asdict, dataclass, field, replace
 
 from linktools.core import environ
-from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, RetryPromptPart, ToolCallPart, ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import BinaryContent, ModelRequest, ModelResponse, ToolCallPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolApproved
 from threading import BoundedSemaphore
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -40,7 +40,7 @@ from ..persistence.turns import (
 from ..session import SessionContext, SessionTurnAdmission, project_tool_process_event
 from ..spec import RepositoryInstructions
 from ._subagent import _delegation_tool_names
-from ._agent_executor import DurableBoundary, LiveDelta, _NativeSubagentLeaf
+from ._agent_executor import DurableBoundary, LiveDelta, _NativeSubagentLeaf, _RegenerableAttemptState
 from .agent_execution import resolve_execution_policy
 from ._regenerable_transcript import prepare_native_turn_transcript, reply_from_turn
 from ._step_store import RuntimeStepStore
@@ -1293,7 +1293,7 @@ class _RegenerableTurnRunner:
                         for message in continuation[latest_response + 1:]:
                             if isinstance(message, ModelRequest):
                                 for part in message.parts:
-                                    if isinstance(part, (ToolReturnPart, RetryPromptPart)):
+                                    if isinstance(part, ToolReturnPart):
                                         pending.pop(part.tool_call_id, None)
                     if ready is not None and checkpoint.state != "complete" and not pending:
                         self._gap(key)
@@ -1899,7 +1899,7 @@ class _RegenerableTurnRunner:
             leaf for feature in binding.compiled_agent.selected_capabilities
             for leaf in runtime_feature_leaves(feature.value) if isinstance(leaf, AgentCallCapability)
         )
-        if guards and await commands._prepare_fresh_canonical_graph_start(
+        if guards and await commands.start_commands._prepare_fresh_canonical_graph_start(
             reservation, task_repository=task_repository, task_lease=lease,
         ):
             prepared_prompt = native_graph_prompt_for_preparation(captured, native_input)
@@ -1964,7 +1964,7 @@ class _RegenerableTurnRunner:
             remaining=_CONTEXT_BYTES - input_bytes,
             remaining_media=self.attachment_limits.max_binary_input_bytes - media_bytes,
         )
-        result = await commands._reserve_canonical_graph_start(
+        result = await commands.start_commands._reserve_canonical_graph_start(
             reservation, turns=self._store, key=key, expected_revision=revision,
             context_from=context_from, context_through=through, request_key=request_key,
             request=request, lease_seconds=_LEASE_SECONDS,
@@ -2422,16 +2422,18 @@ class _RegenerableTurnRunner:
                         event_sink=event_sink, thinking=thinking, streamed_output_bytes=_CONTEXT_BYTES,
                         workspace=self._workspace, repository_instructions=turn.repository_instructions,
                         repository_instruction_boundary=repository_boundary,
-                        canonical_step=None if turn.native_step is None else turn.native_step[0],
-                        tool_operations=None if turn.native_step is None else turn.native_step[1],
-                        generation=turn.generation, continuation=turn.continuation,
-                        deferred_tool_results=deferred_results, deferred_approvals=turn.deferred_approvals,
-                        output_retries_used=turn.output_retries_used, mode=turn.mode, planning=turn.planning,
+                        native_step=turn.native_step,
+                        attempt=_RegenerableAttemptState(
+                            generation=turn.generation, continuation=turn.continuation,
+                            deferred_tool_results=deferred_results, deferred_approvals=turn.deferred_approvals,
+                            output_retries_used=turn.output_retries_used,
+                            settled_native_subagents=turn.settled_native_subagents,
+                            previous_turn_interrupted=turn.previous_turn_interrupted,
+                        ),
+                        mode=turn.mode, planning=turn.planning,
                         plan_store=turn.plan_store, budget=turn.budget,
                         preload_skill_inputs=turn.preload_skill_inputs, split_step=turn.split_source is not None,
-                        previous_turn_interrupted=turn.previous_turn_interrupted,
-                        native_subagent_leaf=native_subagent_leaf,
-                        settled_native_subagents=turn.settled_native_subagents, capture_trace=capture_trace,
+                        native_subagent_leaf=native_subagent_leaf, capture_trace=capture_trace,
                         capture_compacted_context=turn.capture_compacted_context,
                         before_first_model_dispatch=check_dispatch if turn.native_step is None else None,
                     )

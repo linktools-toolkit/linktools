@@ -9,12 +9,8 @@ from datetime import datetime, timezone
 import pytest
 from linktools.ai.core import SessionStatus
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain,
-    _decode_step_envelope,
-    _encode_persisted_domain,
-    wire_type_id,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, _decode_step_envelope, wire_type_id
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.contracts import (
     ContextProjection,

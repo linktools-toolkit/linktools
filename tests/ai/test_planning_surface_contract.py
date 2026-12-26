@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
+from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.persistence import Persistence
 from linktools.ai.core import PromptLimits
 from linktools.ai.errors import AIError, ErrorCode
@@ -25,7 +26,7 @@ from linktools.ai.persistence.runs import (
     StagingAgentRunStore,
 )
 from pydantic_ai import Agent
-from pydantic_ai.messages import CachePoint, ModelRequest, ModelResponse, TextContent, TextPart, UserPromptPart
+from pydantic_ai.messages import DataCapabilityPart, ModelRequest, ModelResponse, TextContent, TextPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
 from pydantic_ai.models.test import TestModel
@@ -44,11 +45,10 @@ pytestmark = pytest.mark.asyncio
 async def test_linktools_planning_registers_only_write_plan() -> None:
     capabilities, _ = await compose_platform_capabilities(
         agent_id="agent",
-        agent_run_id="run",
+        recorder=AgentRunRecorder(StagingAgentRunStore(), execution_id=None, agent_run_id="run"),
         agent_run_seq=1,
         history_id=None,
         memory_scope=None,
-        run_store=StagingAgentRunStore(),
         tool_policy=(),
         compaction_policy=CompactionPolicy(),
         limits=PromptLimits(),
@@ -90,10 +90,10 @@ async def test_harness_planning_prompt_is_visible_without_rewriting_history_or_d
     assert supplied == original
     history = first.all_messages()
     frozen_history = deepcopy(history)
-    await agent.run("continue again", message_history=history)
+    second = await agent.run("continue again", message_history=history)
     assert history == frozen_history
     await store.set_items([PlanItem(content="verify it", status=TaskStatus.in_progress)])
-    await agent.run("continue with updated plan", message_history=history)
+    third = await agent.run("continue with updated plan", message_history=history)
     assert history == frozen_history
     assert len(captured) == 3
     for messages, expected_plan in zip(captured, ("ship it", "ship it", "verify it"), strict=True):
@@ -108,13 +108,25 @@ async def test_harness_planning_prompt_is_visible_without_rewriting_history_or_d
         text = [token if isinstance(token, str) else token.content for token in tokens if isinstance(token, (str, TextContent))]
         assert sum(expected_plan in token for token in text) == 1
         assert any("continue" in token for token in text)
-        # Older supported Harness uses a request-only reminder after a cache
-        # point. New Harness appends a history reminder only when it changed,
-        # leaving cache policy to the model. Neither may rewrite caller history.
-        cache_points = [index for index, token in enumerate(tokens) if isinstance(token, CachePoint)]
-        if cache_points:
-            plan = next(index for index, token in enumerate(tokens) if expected_plan in str(token))
-            assert max(cache_points) < plan
+    # Harness records a new typed reminder before the user prompt only when
+    # the current plan is not already visible. Unchanged plans are not repeated.
+    for result, prompt, expected_plan in (
+        (first, "continue", "ship it"),
+        (second, "continue again", None),
+        (third, "continue with updated plan", "verify it"),
+    ):
+        request, = (message for message in result.new_messages() if isinstance(message, ModelRequest))
+        assert isinstance(request.parts[-1], UserPromptPart)
+        assert request.parts[-1].content == prompt
+        reminders = [
+            part for part in request.parts[:-1]
+            if isinstance(part, DataCapabilityPart) and part.kind == "planning.plan_reminder"
+        ]
+        if expected_plan is None:
+            assert not reminders
+        else:
+            reminder, = reminders
+            assert expected_plan in reminder.content
 
 
 async def test_runtime_plan_persistence_adds_no_arbitrary_size_limit() -> None:

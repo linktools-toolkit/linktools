@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from functools import partial
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from linktools.core import environ
@@ -38,7 +39,7 @@ from ..agent import (
     AgentCompiler,
 )
 from ..core import (
-    BudgetUsage,
+    BudgetUsage, RunBudget,
     AuthorizationAction,
     AuthorizationPolicy,
     CommitPolicy,
@@ -169,6 +170,18 @@ class ExecutionStartIdentity:
     def __post_init__(self) -> None:
         validate_resource_id(self.scope)
         validate_execution_request_key(self.idempotency_key)
+
+
+@dataclass(frozen=True, slots=True)
+class _ExecutionStartLineage:
+    """The durable lineage identity used for admission and request replay."""
+
+    kind: ExecutionLineageKind = ExecutionLineageKind.RUN
+    previous_execution_id: str | None = None
+    fork_base_execution_id: str | None = None
+    parent_execution_id: str | None = None
+    root_execution_id: str | None = None
+    parent_invocation_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,6 +561,131 @@ class DefaultExecutionService(TaskExecutionService):
             PersistenceDomain.EXECUTION,
         )
 
+    async def _capture_start_instruction_context(
+        self,
+        request: ExecutionRequest,
+        binding: AgentBinding,
+        input_instruction_paths: tuple[str, ...],
+        *,
+        session_id: str | None,
+        session: "SessionRecord | None",
+        lineage_kind: ExecutionLineageKind,
+        parent: ExecutionRecord | None,
+        native_parent: "NativeSubagentAdmission | None",
+        attached_graph: bool,
+    ) -> "tuple[RuntimePayloadRef | None, RuntimePayloadRef | None, SessionRecord | None]":
+        """Capture imported context or repository instructions before reserving a start."""
+        instruction_resolver = self._instruction_resolver
+        if binding.repository_instructions is not None and self._instruction_resolver_for is not None:
+            instruction_resolver = self._instruction_resolver_for(binding.repository_instructions)
+        input_context = None
+        repository_instructions = None
+        if request.input_context is not None:
+            if session_id is not None:
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            if self._context_archive is None:
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            port = self._runtime_bridge.port
+            if port is None:
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            await port.validate_preload_skill_inputs(binding, request.input_context.preload_skills)
+            input_context = RuntimePayloadRef(
+                StoredPayload.inline_json(request.input_context.to_payload()), PersistenceDomain.EXECUTION,
+            )
+            if request.input_context.repository_instructions is not None:
+                RepositoryInstructions.from_payload(request.input_context.repository_instructions)
+        elif native_parent is not None:
+            # The canonical parent has an instruction frontier, not a legacy
+            # ExecutionRecord. Inherit the committed frontier before resolving
+            # only the child's explicitly selected attachment paths.
+            inherited = native_parent.instructions
+            documents = {} if inherited is None else {doc.source: doc for doc in inherited.documents}
+            if instruction_resolver is not None:
+                for path in dict.fromkeys(input_instruction_paths):
+                    resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
+                    for document in resolved.documents:
+                        documents.setdefault(document.source, document)
+            if documents:
+                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                if instruction_resolver is not None:
+                    instruction_resolver.validate(resolved_instructions)
+                repository_instructions = await self._capture_repository_instructions(resolved_instructions)
+        elif instruction_resolver is not None and not attached_graph:
+            if lineage_kind is ExecutionLineageKind.SUBAGENT:
+                if parent is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "subagent_instructions", "reason": "parent_execution_missing"},
+                    )
+                repository_instructions = parent.repository_instructions
+                if parent.input_context is not None:
+                    port = self._runtime_bridge.port
+                    if port is None:
+                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    inherited = await port.load_input_repository_instructions(parent.input_context)
+                    repository_instructions = (
+                        None if inherited is None else await self._capture_repository_instructions(inherited)
+                    )
+                if repository_instructions is None or input_instruction_paths:
+                    documents = {}
+                    if repository_instructions is not None:
+                        port = self._runtime_bridge.port
+                        if port is None:
+                            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                        inherited = await port.load_repository_instructions(repository_instructions)
+                        if inherited is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "subagent_instructions", "reason": "inherited_instructions_missing"},
+                            )
+                        documents.update((document.source, document) for document in inherited.documents)
+                    for path in dict.fromkeys((
+                        *((".",) if repository_instructions is None else ()),
+                        *input_instruction_paths,
+                    )):
+                        resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
+                        for document in resolved.documents:
+                            documents.setdefault(document.source, document)
+                    resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                    instruction_resolver.validate(resolved_instructions)
+                    if resolved_instructions.documents:
+                        repository_instructions = await self._capture_repository_instructions(
+                            resolved_instructions,
+                        )
+            else:
+                instruction_path: str = "."
+                if session_id is not None:
+                    if session is None:
+                        session = await self._load_session(
+                            session_id,
+                            tenant_id=request.principal.tenant_id,
+                        )
+                        if session is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_instructions", "reason": "session_readback_missing"},
+                            )
+                    instruction_path = "." if session.cwd is None else session.cwd
+                instruction_paths = dict.fromkeys((
+                    instruction_path,
+                    *(() if session is None else session.repository_instruction_scopes),
+                    *input_instruction_paths,
+                ))
+                documents = {}
+                for path in instruction_paths:
+                    resolved = await instruction_resolver.resolve(
+                        path, exclude_sources=frozenset(documents),
+                    )
+                    for document in resolved.documents:
+                        documents.setdefault(document.source, document)
+                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                instruction_resolver.validate(resolved_instructions)
+                if resolved_instructions.documents:
+                    repository_instructions = await self._capture_repository_instructions(
+                        resolved_instructions,
+                    )
+        return input_context, repository_instructions, session
+
     def _validate_tool_response_mode(
         self, reference: AssetVersionRef | None, *, session_id: str | None, fixture: ToolResponseFixture | None,
     ) -> None:
@@ -902,12 +1040,7 @@ class DefaultExecutionService(TaskExecutionService):
             request,
             binding_digest,
             session_id=None,
-            previous_execution_id=None,
-            fork_base_execution_id=None,
-            parent_execution_id=None,
-            root_execution_id=None,
-            parent_invocation_id=None,
-            lineage_kind=ExecutionLineageKind.RUN,
+            lineage=_ExecutionStartLineage(),
             request_intent_digest=context.request_intent_digest,
             requires_task_invocation_capture=requires_task_invocation_capture,
             budget_scope_id=budget_scope_id,
@@ -970,8 +1103,8 @@ class DefaultExecutionService(TaskExecutionService):
         return self._sessions
 
     async def _read_session_start(self, session_id: str, idempotency_key: str, *, tenant_id: str) -> _SessionStartRead:
-        from ..persistence.commands import StateCommands
-        session, identity = await StateCommands.read_session_start(
+        from ..persistence.commands import StartStateCommands
+        session, identity = await StartStateCommands.read_session_start(
             self._legacy_sessions(), self._state.idempotency, session_id, idempotency_key, tenant_id=tenant_id,
         )
         return _SessionStartRead(session, identity)
@@ -1025,11 +1158,11 @@ class DefaultExecutionService(TaskExecutionService):
         return await self._start(
             binding_digest,
             request,
-            parent_execution_id=parent_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.SUBAGENT, parent_execution_id=parent_execution_id,
+                root_execution_id=root_execution_id, parent_invocation_id=parent_invocation_id,
+            ),
             parent_producer_generation=parent_producer_generation,
-            root_execution_id=root_execution_id,
-            parent_invocation_id=parent_invocation_id,
-            lineage_kind=ExecutionLineageKind.SUBAGENT,
             scope="execution.subagent",
             binding_contract=binding_contract,
             resolved_binding=resolved_binding, _native_parent=_native_parent,
@@ -1050,10 +1183,12 @@ class DefaultExecutionService(TaskExecutionService):
         # Memory scope is inherited by the child, not supplied by the delegate tool.
         context = await self._canonicalize_request(replace(request, memory_scope=child.memory_scope))
         digest = _request_digest(
-            context.request, binding_digest, session_id=None, previous_execution_id=None,
-            fork_base_execution_id=None, parent_execution_id=parent_execution_id,
-            root_execution_id=parent_execution_id, parent_invocation_id=invocation_id,
-            lineage_kind=ExecutionLineageKind.SUBAGENT, request_intent_digest=context.request_intent_digest,
+            context.request, binding_digest, session_id=None,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.SUBAGENT, parent_execution_id=parent_execution_id,
+                root_execution_id=parent_execution_id, parent_invocation_id=invocation_id,
+            ),
+            request_intent_digest=context.request_intent_digest,
         )
         if existing.request_digest != digest:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -1259,14 +1394,9 @@ class DefaultExecutionService(TaskExecutionService):
         session_id: "str | None" = None,
         session_agent_id: "str | None" = None,
         session: "SessionRecord | None" = None,
-        previous_execution_id: "str | None" = None,
-        fork_base_execution_id: "str | None" = None,
+        lineage: _ExecutionStartLineage = _ExecutionStartLineage(),
         conversation_agent_run_id: "str | None" = None,
-        parent_execution_id: "str | None" = None,
         parent_producer_generation: int | None = None,
-        root_execution_id: "str | None" = None,
-        parent_invocation_id: "str | None" = None,
-        lineage_kind: ExecutionLineageKind = ExecutionLineageKind.RUN,
         scope: str = "execution.run",
         prepare_local_stream: bool = False,
         dependency_hold_id: "str | None" = None,
@@ -1288,58 +1418,32 @@ class DefaultExecutionService(TaskExecutionService):
         admission_done = asyncio.get_running_loop().create_future()
         self._admission_tasks.add(admission_done)
         try:
+            start_unlocked = partial(
+                self._start_unlocked,
+                binding_digest,
+                request,
+                session_id=session_id,
+                session_agent_id=session_agent_id,
+                session=session,
+                lineage=lineage,
+                conversation_agent_run_id=conversation_agent_run_id,
+                parent_producer_generation=parent_producer_generation,
+                scope=scope,
+                prepare_local_stream=prepare_local_stream,
+                dependency_hold_id=dependency_hold_id,
+                requires_task_invocation_capture=requires_task_invocation_capture,
+                budget_scope_id=budget_scope_id,
+                binding_contract=binding_contract,
+                resolved_binding=resolved_binding,
+                capture_metric=capture_metric,
+                start_read=start_read,
+            )
             if session_id is None:
-                return await self._start_unlocked(
-                    binding_digest,
-                    request,
-                    session_id=session_id,
-                    session_agent_id=session_agent_id,
-                    session=session,
-                    previous_execution_id=previous_execution_id,
-                    fork_base_execution_id=fork_base_execution_id,
-                    conversation_agent_run_id=conversation_agent_run_id,
-                    parent_execution_id=parent_execution_id,
-                    parent_producer_generation=parent_producer_generation,
-                    root_execution_id=root_execution_id,
-                    parent_invocation_id=parent_invocation_id,
-                    lineage_kind=lineage_kind,
-                    scope=scope,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    requires_task_invocation_capture=requires_task_invocation_capture,
-                    budget_scope_id=budget_scope_id,
-                    binding_contract=binding_contract,
-                    resolved_binding=resolved_binding,
-                    capture_metric=capture_metric,
-                    start_read=start_read, graph_task=graph_task, _native_parent=_native_parent,
-                )
+                return await start_unlocked(graph_task=graph_task, _native_parent=_native_parent)
             if _native_parent is not None:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             async with self._session_guard(request.principal.tenant_id, session_id):
-                return await self._start_unlocked(
-                    binding_digest,
-                    request,
-                    session_id=session_id,
-                    session_agent_id=session_agent_id,
-                    session=session,
-                    previous_execution_id=previous_execution_id,
-                    fork_base_execution_id=fork_base_execution_id,
-                    conversation_agent_run_id=conversation_agent_run_id,
-                    parent_execution_id=parent_execution_id,
-                    parent_producer_generation=parent_producer_generation,
-                    root_execution_id=root_execution_id,
-                    parent_invocation_id=parent_invocation_id,
-                    lineage_kind=lineage_kind,
-                    scope=scope,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    requires_task_invocation_capture=requires_task_invocation_capture,
-                    budget_scope_id=budget_scope_id,
-                    binding_contract=binding_contract,
-                    resolved_binding=resolved_binding,
-                    capture_metric=capture_metric,
-                    start_read=start_read,
-                )
+                return await start_unlocked()
         finally:
             admission_done.set_result(None)
             self._admission_tasks.discard(admission_done)
@@ -1354,14 +1458,9 @@ class DefaultExecutionService(TaskExecutionService):
         session_id: "str | None" = None,
         session_agent_id: "str | None" = None,
         session: "SessionRecord | None" = None,
-        previous_execution_id: "str | None" = None,
-        fork_base_execution_id: "str | None" = None,
+        lineage: _ExecutionStartLineage = _ExecutionStartLineage(),
         conversation_agent_run_id: "str | None" = None,
-        parent_execution_id: "str | None" = None,
         parent_producer_generation: int | None = None,
-        root_execution_id: "str | None" = None,
-        parent_invocation_id: "str | None" = None,
-        lineage_kind: ExecutionLineageKind = ExecutionLineageKind.RUN,
         scope: str = "execution.run",
         prepare_local_stream: bool = False,
         dependency_hold_id: "str | None" = None,
@@ -1396,34 +1495,34 @@ class DefaultExecutionService(TaskExecutionService):
             })
         policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
         fixture = policy.tool_responses
-        if request.tool_response_ref is None and fixture is not None and lineage_kind is ExecutionLineageKind.RUN:
+        if request.tool_response_ref is None and fixture is not None and lineage.kind is ExecutionLineageKind.RUN:
             request = replace(request, tool_response_ref=fixture.ref)
         request = replace(request, resolved_binding=binding)
         context = replace(context, request=request)
         parent: ExecutionRecord | None = None
         if _native_parent is not None:
-            if (lineage_kind is not ExecutionLineageKind.SUBAGENT or scope != "execution.subagent"
+            if (lineage.kind is not ExecutionLineageKind.SUBAGENT or scope != "execution.subagent"
                     or session_id is not None or graph_task is not None or request.budget is not None
                     or budget_scope_id is not None or request.input_context is not None
                     or request.tool_response_ref is not None
-                    or (parent_execution_id, root_execution_id, parent_producer_generation, parent_invocation_id, request.principal)
+                    or (lineage.parent_execution_id, lineage.root_execution_id, parent_producer_generation, lineage.parent_invocation_id, request.principal)
                     != (_native_parent.key.turn_id, _native_parent.key.turn_id, _native_parent.generation,
                         _native_parent.invocation_id, _native_parent.principal)):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        elif lineage_kind is ExecutionLineageKind.SUBAGENT:
-            if parent_execution_id is None or not parent_invocation_id:
+        elif lineage.kind is ExecutionLineageKind.SUBAGENT:
+            if lineage.parent_execution_id is None or not lineage.parent_invocation_id:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "subagent_admission", "reason": "parent_execution_or_invocation_missing"},
                 )
             if self._runtime_bridge.pending_promote is not None:
-                await self._runtime_bridge.pending_promote(parent_execution_id)
+                await self._runtime_bridge.pending_promote(lineage.parent_execution_id)
             parent = await self._state.executions.get(
-                parent_execution_id,
+                lineage.parent_execution_id,
                 tenant_id=request.principal.tenant_id,
             )
             if parent is None or parent.root_execution_id != (
-                root_execution_id or parent.root_execution_id
+                lineage.root_execution_id or parent.root_execution_id
             ):
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1435,8 +1534,7 @@ class DefaultExecutionService(TaskExecutionService):
             request = replace(request, correlation=parent.correlation, tool_response_ref=parent.tool_response_ref,
                               tool_effects=parent.tool_effects)
             context = replace(context, request=request)
-        conversation_agent_run_id = conversation_agent_run_id
-        if session_id is not None and previous_execution_id is None:
+        if session_id is not None and lineage.previous_execution_id is None:
             settled = await self._runtime_bridge.pending_turns.settle_session(
                 session_id, tenant_id=request.principal.tenant_id,
             )
@@ -1474,10 +1572,9 @@ class DefaultExecutionService(TaskExecutionService):
                 if session.continuation is None
                 else session.continuation.agent_run_id
             )
-            fork_base_execution_id = None
-            lineage_kind = ExecutionLineageKind.SESSION_RESUME
+            lineage = replace(lineage, fork_base_execution_id=None, kind=ExecutionLineageKind.SESSION_RESUME)
         execution_id = validate_execution_id(self._operation_ids())
-        if lineage_kind is not ExecutionLineageKind.SESSION_RESUME:
+        if lineage.kind is not ExecutionLineageKind.SESSION_RESUME:
             await self._authorize_start_execution(request, execution_id)
         if request.session_context != "all" and session_id is None and graph_task is None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
@@ -1487,7 +1584,7 @@ class DefaultExecutionService(TaskExecutionService):
                 budget_scope_id,
                 request.principal,
                 source_execution_id=(
-                    previous_execution_id or fork_base_execution_id or parent_execution_id
+                    lineage.previous_execution_id or lineage.fork_base_execution_id or lineage.parent_execution_id
                 ),
             )
         idempotency_key = request.idempotency_key
@@ -1499,12 +1596,7 @@ class DefaultExecutionService(TaskExecutionService):
             request,
             binding_digest,
             session_id=session_id if graph_task is None else graph_task[0],
-            previous_execution_id=previous_execution_id,
-            fork_base_execution_id=fork_base_execution_id,
-            parent_execution_id=parent_execution_id,
-            root_execution_id=root_execution_id,
-            parent_invocation_id=parent_invocation_id,
-            lineage_kind=lineage_kind,
+            lineage=lineage,
             request_intent_digest=context.request_intent_digest,
             requires_task_invocation_capture=requires_task_invocation_capture,
             budget_scope_id=budget_scope_id,
@@ -1545,52 +1637,8 @@ class DefaultExecutionService(TaskExecutionService):
                     ErrorCode.EXECUTION_START_UNKNOWN,
                     safe_details={"phase": "execution_admission", "reason": "idempotency_start_unknown"},
                 )
-            if existing.status is IdempotencyStatus.RESERVED:
-                pending = await self.load_execution(
-                    existing.resource_id, tenant_id=request.principal.tenant_id
-                )
-                if pending is not None:
-                    await self._validate_start_replay(
-                        pending, binding, request,
-                        requires_task_invocation_capture=requires_task_invocation_capture,
-                        budget_scope_id=budget_scope_id,
-                    )
-                if pending is not None and pending.status is ExecutionStatus.STARTED:
-                    request = await self._request_for_execution(request, pending)
-                    await self._launch_started(
-                        request,
-                        pending,
-                        scope=scope,
-                        idempotency_key=idempotency_key,
-                        prepare_local_stream=prepare_local_stream,
-                        dependency_hold_id=dependency_hold_id,
-                        parent_producer_generation=parent_producer_generation,
-                    )
-                    return ExecutionHandle(existing.resource_id)
-                if (
-                    pending is None
-                    or pending.status is not ExecutionStatus.PENDING_START
-                ):
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "execution_start_replay", "reason": "reserved_execution_missing_or_not_pending"},
-                    )
-                request = await self._request_for_execution(request, pending)
-                await self._prepare_and_launch(
-                    request,
-                    pending,
-                    scope=scope,
-                    idempotency_key=idempotency_key,
-                    request_digest=request_digest,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    capture_metric=capture_metric,
-                    parent_producer_generation=parent_producer_generation,
-                    expected_session=session,
-                )
-                return ExecutionHandle(existing.resource_id)
             started = await self.load_execution(
-                existing.resource_id, tenant_id=request.principal.tenant_id
+                existing.resource_id, tenant_id=request.principal.tenant_id,
             )
             if started is not None:
                 await self._validate_start_replay(
@@ -1598,33 +1646,57 @@ class DefaultExecutionService(TaskExecutionService):
                     requires_task_invocation_capture=requires_task_invocation_capture,
                     budget_scope_id=budget_scope_id,
                 )
-            replay = await self._replay_terminal_start(
-                existing, started, scope=scope, tenant_id=request.principal.tenant_id,
-                dependency_hold_id=dependency_hold_id,
-            )
-            if replay is not None:
-                return replay
-            if started is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "execution_start_replay", "reason": "execution_missing"},
+            if existing.status is IdempotencyStatus.RESERVED:
+                if started is None or started.status not in {
+                    ExecutionStatus.PENDING_START, ExecutionStatus.STARTED,
+                }:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "reserved_execution_missing_or_not_pending"},
+                    )
+                if started.status is ExecutionStatus.PENDING_START:
+                    request = await self._request_for_execution(request, started)
+                    await self._prepare_and_launch(
+                        request,
+                        started,
+                        scope=scope,
+                        idempotency_key=idempotency_key,
+                        request_digest=request_digest,
+                        prepare_local_stream=prepare_local_stream,
+                        dependency_hold_id=dependency_hold_id,
+                        capture_metric=capture_metric,
+                        parent_producer_generation=parent_producer_generation,
+                        expected_session=session,
+                    )
+                    return ExecutionHandle(existing.resource_id)
+            else:
+                replay = await self._replay_terminal_start(
+                    existing, started, scope=scope, tenant_id=request.principal.tenant_id,
+                    dependency_hold_id=dependency_hold_id,
                 )
-            if existing.status is IdempotencyStatus.STARTED and started.status in {
-                ExecutionStatus.WAITING_DEFERRED,
-                ExecutionStatus.FINALIZING,
-                ExecutionStatus.RECOVERY_REQUIRED,
-                ExecutionStatus.CANCELLING,
-            }:
-                await self._acquire_start_dependency_hold(
-                    started,
-                    dependency_hold_id,
-                )
-                return ExecutionHandle(existing.resource_id)
-            if started.status is not ExecutionStatus.STARTED:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "execution_start_replay", "reason": "execution_not_started"},
-                )
+                if replay is not None:
+                    return replay
+                if started is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "execution_missing"},
+                    )
+                if existing.status is IdempotencyStatus.STARTED and started.status in {
+                    ExecutionStatus.WAITING_DEFERRED,
+                    ExecutionStatus.FINALIZING,
+                    ExecutionStatus.RECOVERY_REQUIRED,
+                    ExecutionStatus.CANCELLING,
+                }:
+                    await self._acquire_start_dependency_hold(
+                        started,
+                        dependency_hold_id,
+                    )
+                    return ExecutionHandle(existing.resource_id)
+                if started.status is not ExecutionStatus.STARTED:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "execution_not_started"},
+                    )
             request = await self._request_for_execution(request, started)
             await self._launch_started(
                 request,
@@ -1637,16 +1709,16 @@ class DefaultExecutionService(TaskExecutionService):
             )
             return ExecutionHandle(existing.resource_id)
 
-        if lineage_kind is ExecutionLineageKind.SESSION_RESUME:
+        if lineage.kind is ExecutionLineageKind.SESSION_RESUME:
             await self._authorize_start_execution(request, execution_id)
 
         if session_id is not None and not policy.session.enabled:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
 
         await self._validate_tool_response_input(request.tool_response_ref, session_id=session_id, fixture=fixture)
-        if (lineage_kind is ExecutionLineageKind.SUBAGENT
+        if (lineage.kind is ExecutionLineageKind.SUBAGENT
                 or (scope == "execution.run" and session_id is None and graph_task is None
-                    and parent_execution_id is None)):
+                    and lineage.parent_execution_id is None)):
             prepared_prompt = request.user_prompt
             for feature in binding.compiled_agent.selected_capabilities:
                 for leaf in runtime_feature_leaves(feature.value):
@@ -1666,115 +1738,11 @@ class DefaultExecutionService(TaskExecutionService):
         context = await self._freeze_input(context, binding)
         request = context.request
 
-        instruction_resolver = self._instruction_resolver
-        if binding.repository_instructions is not None and self._instruction_resolver_for is not None:
-            instruction_resolver = self._instruction_resolver_for(binding.repository_instructions)
-        input_context = None
-        repository_instructions = None
-        if request.input_context is not None:
-            if session_id is not None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-            if self._context_archive is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            port = self._runtime_bridge.port
-            if port is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            await port.validate_preload_skill_inputs(binding, request.input_context.preload_skills)
-            input_context = RuntimePayloadRef(
-                StoredPayload.inline_json(request.input_context.to_payload()), PersistenceDomain.EXECUTION,
-            )
-            if request.input_context.repository_instructions is not None:
-                RepositoryInstructions.from_payload(request.input_context.repository_instructions)
-        elif _native_parent is not None:
-            # The canonical parent has an instruction frontier, not a legacy
-            # ExecutionRecord. Inherit the committed frontier before resolving
-            # only the child's explicitly selected attachment paths.
-            inherited = _native_parent.instructions
-            documents = {} if inherited is None else {doc.source: doc for doc in inherited.documents}
-            if instruction_resolver is not None:
-                for path in dict.fromkeys(input_instruction_paths):
-                    resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
-                    for document in resolved.documents:
-                        documents.setdefault(document.source, document)
-            if documents:
-                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                if instruction_resolver is not None:
-                    instruction_resolver.validate(resolved_instructions)
-                repository_instructions = await self._capture_repository_instructions(resolved_instructions)
-        elif instruction_resolver is not None and graph_task is None:
-            if lineage_kind is ExecutionLineageKind.SUBAGENT:
-                if parent is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "subagent_instructions", "reason": "parent_execution_missing"},
-                    )
-                repository_instructions = parent.repository_instructions
-                if parent.input_context is not None:
-                    port = self._runtime_bridge.port
-                    if port is None:
-                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-                    inherited = await port.load_input_repository_instructions(parent.input_context)
-                    repository_instructions = (
-                        None if inherited is None else await self._capture_repository_instructions(inherited)
-                    )
-                if repository_instructions is None or input_instruction_paths:
-                    documents = {}
-                    if repository_instructions is not None:
-                        port = self._runtime_bridge.port
-                        if port is None:
-                            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-                        inherited = await port.load_repository_instructions(repository_instructions)
-                        if inherited is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "subagent_instructions", "reason": "inherited_instructions_missing"},
-                            )
-                        documents.update((document.source, document) for document in inherited.documents)
-                    for path in dict.fromkeys((
-                        *((".",) if repository_instructions is None else ()),
-                        *input_instruction_paths,
-                    )):
-                        resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
-                        for document in resolved.documents:
-                            documents.setdefault(document.source, document)
-                    resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                    instruction_resolver.validate(resolved_instructions)
-                    if resolved_instructions.documents:
-                        repository_instructions = await self._capture_repository_instructions(
-                            resolved_instructions,
-                        )
-            else:
-                instruction_path: str = "."
-                if session_id is not None:
-                    if session is None:
-                        session = await self._load_session(
-                            session_id,
-                            tenant_id=request.principal.tenant_id,
-                        )
-                        if session is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "execution_instructions", "reason": "session_readback_missing"},
-                            )
-                    instruction_path = "." if session.cwd is None else session.cwd
-                instruction_paths = dict.fromkeys((
-                    instruction_path,
-                    *(() if session is None else session.repository_instruction_scopes),
-                    *input_instruction_paths,
-                ))
-                documents = {}
-                for path in instruction_paths:
-                    resolved = await instruction_resolver.resolve(
-                        path, exclude_sources=frozenset(documents),
-                    )
-                    for document in resolved.documents:
-                        documents.setdefault(document.source, document)
-                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                instruction_resolver.validate(resolved_instructions)
-                if resolved_instructions.documents:
-                    repository_instructions = await self._capture_repository_instructions(
-                        resolved_instructions,
-                    )
+        input_context, repository_instructions, session = await self._capture_start_instruction_context(
+            request, binding, input_instruction_paths,
+            session_id=session_id, session=session, lineage_kind=lineage.kind,
+            parent=parent, native_parent=_native_parent, attached_graph=graph_task is not None,
+        )
 
         native_source = None
         if (policy.restart_checkpoints or parent is not None and parent.restart_checkpoints) and self._native_step_source is not None:
@@ -1791,9 +1759,9 @@ class DefaultExecutionService(TaskExecutionService):
         execution = ExecutionRecord(
             execution_id=execution_id,
             session_id=session_id,
-            parent_execution_id=parent_execution_id,
-            root_execution_id=root_execution_id or execution_id,
-            parent_invocation_id=parent_invocation_id,
+            parent_execution_id=lineage.parent_execution_id,
+            root_execution_id=lineage.root_execution_id or execution_id,
+            parent_invocation_id=lineage.parent_invocation_id,
             status=ExecutionStatus.PENDING_START,
             revision=0,
             event_seq=0,
@@ -1801,9 +1769,9 @@ class DefaultExecutionService(TaskExecutionService):
             safe_error_details={},
             created_at=now,
             updated_at=now,
-            previous_execution_id=previous_execution_id,
-            fork_base_execution_id=fork_base_execution_id,
-            lineage_kind=lineage_kind,
+            previous_execution_id=lineage.previous_execution_id,
+            fork_base_execution_id=lineage.fork_base_execution_id,
+            lineage_kind=lineage.kind,
             agent_run_seq=0,
             memory_scope=("capture:" + deterministic_id(execution_id, "capture-memory"))
             if request.input_context is not None else request.memory_scope,
@@ -2889,33 +2857,17 @@ class DefaultExecutionService(TaskExecutionService):
             if self._context_archive is None:
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
             input_context = await self._context_archive.load(previous.input_context)
-        retry_request = ExecutionRequest(
-            user_prompt=request.user_prompt,
-            principal=request.principal,
-            idempotency_key=request.idempotency_key,
-            memory_scope=None if input_context is not None else previous.memory_scope,
-            mode=previous.mode,
-            planning=previous.planning,
-            thinking=previous.thinking,
-            correlation=_overlay_execution_correlation(
-                previous.correlation, request.correlation
-            ),
-            files=request.files,
-            input_context=input_context,
-            tool_response_ref=previous.tool_response_ref,
-            tool_effects=previous.tool_effects,
-            session_context=previous.session_context,
-        )
+        retry_request = _derived_execution_request(previous, request, input_context=input_context)
         return await self._start(
             binding_digest,
             retry_request,
             session_id=previous.session_id,
-            parent_execution_id=previous.parent_execution_id,
-            root_execution_id=previous.root_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.RETRY, parent_execution_id=previous.parent_execution_id,
+                root_execution_id=previous.root_execution_id, previous_execution_id=previous.execution_id,
+                fork_base_execution_id=previous.fork_base_execution_id,
+            ),
             scope="execution.retry",
-            previous_execution_id=previous.execution_id,
-            lineage_kind=ExecutionLineageKind.RETRY,
-            fork_base_execution_id=previous.fork_base_execution_id,
             conversation_agent_run_id=previous.conversation_agent_run_id,
             binding_contract=previous.binding,
             budget_scope_id=previous.budget_scope_id,
@@ -2936,33 +2888,17 @@ class DefaultExecutionService(TaskExecutionService):
             raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING)
         binding_digest = previous.binding_digest
         await self._binding(binding_digest, previous.binding)
-        fork_request = ExecutionRequest(
-            user_prompt=request.user_prompt,
-            principal=request.principal,
-            idempotency_key=request.idempotency_key,
-            memory_scope=previous.memory_scope,
-            mode=previous.mode,
-            planning=previous.planning,
-            thinking=previous.thinking,
-            correlation=_overlay_execution_correlation(
-                previous.correlation, request.correlation
-            ),
-            files=request.files,
-            budget=request.budget,
-            tool_response_ref=previous.tool_response_ref,
-            tool_effects=previous.tool_effects,
-            session_context=previous.session_context,
-        )
+        fork_request = _derived_execution_request(previous, request, budget=request.budget)
         return await self._start(
             binding_digest,
             fork_request,
             session_id=previous.session_id,
-            parent_execution_id=previous.parent_execution_id,
-            root_execution_id=previous.root_execution_id,
+            lineage=_ExecutionStartLineage(
+                kind=ExecutionLineageKind.FORK, parent_execution_id=previous.parent_execution_id,
+                root_execution_id=previous.root_execution_id, previous_execution_id=previous.execution_id,
+                fork_base_execution_id=previous.execution_id,
+            ),
             scope="execution.fork",
-            previous_execution_id=previous.execution_id,
-            lineage_kind=ExecutionLineageKind.FORK,
-            fork_base_execution_id=previous.execution_id,
             binding_contract=previous.binding,
             budget_scope_id=previous.budget_scope_id if request.budget is None else None,
         )
@@ -3450,17 +3386,38 @@ def _failed_event_payload(
     }
 
 
+def _derived_execution_request(
+    previous: ExecutionRecord,
+    request: RetryExecutionRequest | ForkExecutionRequest,
+    *,
+    input_context: ExecutionInputContext | None = None,
+    budget: RunBudget | None = None,
+) -> ExecutionRequest:
+    """Inherit accepted execution settings without deciding retry or fork lineage."""
+    return ExecutionRequest(
+        user_prompt=request.user_prompt,
+        principal=request.principal,
+        idempotency_key=request.idempotency_key,
+        memory_scope=None if input_context is not None else previous.memory_scope,
+        mode=previous.mode,
+        planning=previous.planning,
+        thinking=previous.thinking,
+        correlation=_overlay_execution_correlation(previous.correlation, request.correlation),
+        files=request.files,
+        input_context=input_context,
+        budget=budget,
+        tool_response_ref=previous.tool_response_ref,
+        tool_effects=previous.tool_effects,
+        session_context=previous.session_context,
+    )
+
+
 def _request_digest(
     request: ExecutionRequest,
     binding_digest: str,
     *,
     session_id: str | None,
-    previous_execution_id: str | None,
-    fork_base_execution_id: str | None,
-    parent_execution_id: str | None,
-    root_execution_id: str | None,
-    parent_invocation_id: str | None,
-    lineage_kind: ExecutionLineageKind,
+    lineage: _ExecutionStartLineage,
     request_intent_digest: str | None = None,
     requires_task_invocation_capture: bool = False,
     budget_scope_id: str | None = None,
@@ -3486,12 +3443,12 @@ def _request_digest(
             "scope": session_id or "execution",
             "principal": principal_identity_payload(request.principal),
             "session_id": session_id,
-            "previous_execution_id": previous_execution_id,
-            "fork_base_execution_id": fork_base_execution_id,
-            "parent_execution_id": parent_execution_id,
-            "parent_invocation_id": parent_invocation_id,
-            "root_identity": root_execution_id or "$self",
-            "lineage_kind": lineage_kind.value,
+            "previous_execution_id": lineage.previous_execution_id,
+            "fork_base_execution_id": lineage.fork_base_execution_id,
+            "parent_execution_id": lineage.parent_execution_id,
+            "parent_invocation_id": lineage.parent_invocation_id,
+            "root_identity": lineage.root_execution_id or "$self",
+            "lineage_kind": lineage.kind.value,
             "memory_scope": request.memory_scope,
             "mode": request.mode,
             "planning": request.planning,

@@ -30,7 +30,7 @@ from linktools.ai.persistence.contracts import (
     SessionTurnCommit,
 )
 from linktools.ai.persistence._conversation_repositories import SessionRepositoryImpl
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from sqlalchemy import event
 
 from .test_session_timeline import _commit_empty_turn, _execution, _materialize_conversation, _session

@@ -26,9 +26,8 @@ from linktools.ai.core import ExecutionStatus
 from linktools.ai.runtime import Runtime
 from linktools.ai.execution import TaskModelProjection
 from linktools.ai.persistence import PersistenceStorage
-from linktools.ai.persistence._step_archive import (
-    CapturedExecutionProjection, _AgentRunProjectionFlight,
-)
+from linktools.ai.persistence._step_projection_contracts import CapturedExecutionProjection
+from linktools.ai.persistence._step_archive import _AgentRunProjectionFlight
 from linktools.ai.web import create_app
 
 from .test_model_client_request_capture import _binding, _response

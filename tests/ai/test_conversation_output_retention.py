@@ -22,9 +22,8 @@ from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime._agent_executor import AgentExecutor
 from linktools.ai.inputs import ExecutionInputMaterializer
 from linktools.ai.persistence import PersistenceDomain, PersistencePlan
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain, iter_runtime_object_refs,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import iter_runtime_object_refs
 from linktools.ai.persistence.state import OperationQuery, StateTransaction
 from linktools.ai.storage import FilesystemObjectStore, InMemoryCacheBackend, StorageRoute, StoredPayload, read_object
 

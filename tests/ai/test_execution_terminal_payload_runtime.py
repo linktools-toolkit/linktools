@@ -205,7 +205,7 @@ async def test_pending_payloads_and_checkpoint_are_read_from_buffer_before_sourc
             backend = runtime._execution_service.runtime_backend()
             source_preparing = False
             read = backend._execution_buffer.read
-            commit = backend._runtime_commands.commit_pending_turn
+            commit = backend._runtime_commands.pending_commands.commit_pending_turn
             get_run, get_checkpoint = runtime._run_store.get_agent_run, runtime._run_store.latest_checkpoint
 
             async def observe_read(*args, **kwargs):
@@ -230,7 +230,7 @@ async def test_pending_payloads_and_checkpoint_are_read_from_buffer_before_sourc
                 return await get_checkpoint(*args, **kwargs)
 
             monkeypatch.setattr(backend._execution_buffer, "read", observe_read)
-            monkeypatch.setattr(backend._runtime_commands, "commit_pending_turn", source_commit)
+            monkeypatch.setattr(backend._runtime_commands.pending_commands, "commit_pending_turn", source_commit)
             monkeypatch.setattr(runtime._run_store, "get_agent_run", guarded_run)
             monkeypatch.setattr(runtime._run_store, "latest_checkpoint", guarded_checkpoint)
             execution = await runtime.agents.get().start(prompt, idempotency_key="request")
@@ -287,7 +287,7 @@ async def test_pending_payload_dispatch_retains_exact_source_evidence(
         runtime = await context.__aenter__()
         owners = tuple(persistence._runtime_owners)
         backend = runtime._execution_service.runtime_backend()
-        source_commit = backend._runtime_commands.commit_pending_turn
+        source_commit = backend._runtime_commands.pending_commands.commit_pending_turn
         prepare = backend._context_archive.prepare
 
         async def gated_prepare(*args, **kwargs):
@@ -304,7 +304,7 @@ async def test_pending_payload_dispatch_retains_exact_source_evidence(
                     safe_details={"phase": "partial_publication_readback"})
             return value
 
-        monkeypatch.setattr(backend._runtime_commands, "commit_pending_turn", intercepted_commit)
+        monkeypatch.setattr(backend._runtime_commands.pending_commands, "commit_pending_turn", intercepted_commit)
         if interference == "late_audit":
             monkeypatch.setattr(backend._context_archive, "prepare", gated_prepare)
         try:
@@ -313,7 +313,7 @@ async def test_pending_payload_dispatch_retains_exact_source_evidence(
             if interference == "late_audit":
                 await asyncio.wait_for(prepare_entered.wait(), 5)
                 pending = backend._pending_turns.get(execution.execution_id, tenant_id=runtime.tenant_id)
-                await backend._append_event(pending.execution, ExecutionEventType.MODEL_REQUEST_STARTED,
+                await backend.publication.append(pending.execution, ExecutionEventType.MODEL_REQUEST_STARTED,
                     {"late": "must not be silently omitted"})
                 prepare_release.set()
             with pytest.raises(AIError) as failed:

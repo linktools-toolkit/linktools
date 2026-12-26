@@ -80,7 +80,7 @@ async def test_cancel_between_projection_and_chunks_leaves_no_owner_publication_
             raise asyncio.CancelledError
 
         with monkeypatch.context() as patch:
-            patch.setattr(archive, "_prepare_captured_chunks", cancelled)
+            patch.setattr(archive.preparation, "_prepare_captured_chunks", cancelled)
             with pytest.raises(asyncio.CancelledError):
                 await archive.prepare_checkpoints(run, (checkpoint,))
         assert await archive.get_agent_run(agent_run_id="run") is None

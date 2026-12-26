@@ -20,7 +20,7 @@ from linktools.ai.persistence._budget import BudgetRepositoryImpl
 from linktools.ai.persistence._snapshot_validation import (
     canonical_snapshot_indexes, validate_snapshot_domain,
 )
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 
 
 @pytest_asyncio.fixture(params=("memory", "local_sqlite", "sqlite"))

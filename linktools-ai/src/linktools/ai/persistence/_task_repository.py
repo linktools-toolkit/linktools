@@ -3,11 +3,10 @@
 """Canonical Task persistence repositories and durable event history."""
 
 import asyncio
-import heapq
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import datetime
 from typing import TypeVar
 
 from linktools.core import environ
@@ -27,8 +26,6 @@ from ..core import (
     canonical_sha256,
     validate_task_graph_id,
     principal_identity_payload,
-    validate_lease_owner,
-    validate_lease_seconds,
 )
 from ..errors import AIError, ErrorCode
 from ..task import (
@@ -51,15 +48,12 @@ from .graph_turns import GraphCancelOwner as _TaskGraphCancelOwner
 from .contracts import TaskPreparedInputRecord
 from .repositories import (
     RepositoryBase,
-    append_operation as _append_operation,
     projected_record,
     replace_checked,
     require_repository_tenant,
 )
 from .state import (
-    RecordLeaseTransition,
     FactQuery,
-    OperationQuery,
     RecordQuery,
     RecordReplacement,
     StateStore,
@@ -68,7 +62,6 @@ from .state import (
     StoredRecord,
     active_state_scope,
     operation_key,
-    stream_key,
 )
 from ._repository_common import decode_operation as _decode_operation
 
@@ -80,18 +73,24 @@ from ._task_events import (
     _decode_task_event,
     _task_event_head,
     _with_task_event_head,
-    _task_completion_event_drafts,
     _task_event_stream,
     _task_graph_event_drafts,
     _task_node_event_drafts,
 )
 from ._task_summary import _TaskSummary
+from ._task_graph_control import _TaskGraphControlCommands
+from ._task_graph_lease import _TaskGraphLeaseCommands
+from ._task_graph_result import _TaskGraphResultCommands
+from ._task_repository_contracts import (
+    _COMMIT_READBACK_CODES,
+    _require_live_task_lease,
+    _validate_task_lease_scope,
+)
 from ._task_state import (
-    _aggregate_graph_status,
     _apply_graph_cancellation,
     _effective_graph_status,
-    _is_sha256,
     _isolated_graph_status,
+    _reconciled_task_nodes,
     _require_canonical_graph_status,
 )
 
@@ -101,20 +100,6 @@ _TASK_EVENT_RETRY_LIMIT = 16
 _TASK_NODE_READ_BATCH_SIZE = 256
 _TASK_EVENT_RETRY_BASE_SECONDS = 0.001
 _TASK_EVENT_RETRY_MAX_SECONDS = 0.05
-_MAX_PENDING_TASK_OPERATIONS = 64
-_COMMIT_READBACK_CODES = frozenset(
-    {ErrorCode.STORAGE_CONFLICT, ErrorCode.STORAGE_COMMIT_UNKNOWN}
-)
-_RECOVERY_REQUIRED_CODES = frozenset(
-    {
-        ErrorCode.TASK_INPUT_PROJECTION_FAILED.value,
-        ErrorCode.TASK_EFFECT_UNKNOWN.value,
-        ErrorCode.TOOL_EFFECT_UNKNOWN.value,
-        ErrorCode.STORAGE_COMMIT_UNKNOWN.value,
-        ErrorCode.STORAGE_RECOVERY_REQUIRED.value,
-        ErrorCode.EXECUTION_START_UNKNOWN.value,
-    }
-)
 
 
 def _validate_node_ids(node_ids: tuple[str, ...]) -> None:
@@ -124,37 +109,6 @@ def _validate_node_ids(node_ids: tuple[str, ...]) -> None:
         raise ValueError("node_ids must contain non-empty strings")
     if len(set(node_ids)) != len(node_ids):
         raise ValueError("node_ids must not contain duplicates")
-
-
-
-
-def _resolve_task_execution_id(
-    current: str | None,
-    supplied: str | None,
-) -> str | None:
-    if current is None:
-        return supplied
-    if supplied is None or supplied == current:
-        return current
-    raise AIError(
-        ErrorCode.STORAGE_INTEGRITY_ERROR,
-        safe_details={"phase": "task_state_store", "reason": "node_execution_binding_does_not_match_supplied_execution"},
-    )
-
-
-def _require_live_task_lease(
-    node: TaskNodeView,
-    lease: TaskLease,
-    now: datetime,
-) -> None:
-    if (
-        node.status is not TaskStatus.RUNNING
-        or node.owner != lease.owner
-        or node.fence != lease.fence
-        or node.lease_expires_at is None
-        or node.lease_expires_at <= now
-    ):
-        raise AIError(ErrorCode.TASK_FENCE_STALE)
 
 
 def _reuse_prepared_input(
@@ -180,224 +134,15 @@ def _reuse_prepared_input(
     return existing
 
 
-def _validate_task_lease_scope(lease: TaskLease, tenant_id: str) -> None:
-    if lease.tenant_id != tenant_id:
-        raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _reconciled_task_nodes(
-    nodes: tuple[TaskNodeView, ...],
-    *,
-    definitions: Mapping[str, TaskNode],
-    now: datetime | None = None,
-) -> tuple[TaskNodeView, ...]:
-    values = {node.node_id: node for node in nodes}
-    if len(values) != len(nodes) or set(definitions) != set(values):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "task_state_store", "reason": "node_state_and_definition_id_sets_differ"},
-        )
-    indegree = {node.node_id: len(node.dependencies) for node in nodes}
-    dependents: dict[str, list[str]] = {node.node_id: [] for node in nodes}
-    for node in nodes:
-        for dependency in node.dependencies:
-            if dependency not in values:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "graph_dependency_node_missing"},
-                )
-            dependents[dependency].append(node.node_id)
-    ready = [node_id for node_id, degree in indegree.items() if degree == 0]
-    heapq.heapify(ready)
-    order: list[str] = []
-    while ready:
-        node_id = heapq.heappop(ready)
-        order.append(node_id)
-        for dependent in dependents[node_id]:
-            indegree[dependent] -= 1
-            if indegree[dependent] == 0:
-                heapq.heappush(ready, dependent)
-    if len(order) != len(nodes):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "task_state_store", "reason": "graph_topological_order_incomplete"},
-        )
-    for node_id in order:
-        node = values[node_id]
-        if node.status is TaskStatus.RUNNING and (
-            node.owner is None
-            or node.fence < 1
-            or node.lease_expires_at is None
-        ):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "task_state_store", "reason": "running_node_missing_valid_lease"},
-            )
-        if (
-            now is not None
-            and node.status is TaskStatus.RUNNING
-            and node.lease_expires_at is not None
-            and node.lease_expires_at <= now
-        ):
-            node = replace(
-                node,
-                status=TaskStatus.READY,
-                owner=None,
-                lease_expires_at=None,
-                next_attempt_at=None,
-                occupies_concurrency=False,
-            )
-            values[node_id] = node
-        if (
-            node.status in TERMINAL_TASK_STATUSES
-            or node.status is TaskStatus.RECOVERY_REQUIRED
-            or node.execution_id is not None
-        ):
-            continue
-        definition = definitions.get(node_id)
-        if definition is None or definition.dependencies != node.dependencies:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "task_state_store", "reason": "task_node_definition_missing_or_dependency_mismatch"},
-            )
-        dependency_state = {
-            dependency: values[dependency].status
-            for dependency in definition.dependencies
-        }
-        dependency_status = definition.dependency_status(dependency_state)
-        if dependency_status is TaskStatus.BLOCKED:
-            values[node_id] = replace(
-                node,
-                status=TaskStatus.BLOCKED,
-                error_code=ErrorCode.TASK_DEPENDENCY_FAILED.value,
-                error_digest=None,
-            )
-        elif dependency_status is TaskStatus.READY and node.status is TaskStatus.PENDING:
-            values[node_id] = replace(node, status=TaskStatus.READY)
-        elif dependency_status is TaskStatus.PENDING and node.status is TaskStatus.READY:
-            values[node_id] = replace(node, status=TaskStatus.PENDING)
-    return tuple(values[node.node_id] for node in nodes)
-
-
-def _expansion_error(
-    graph_id: str,
-    source_node_id: str,
-    reason: str,
-    *,
-    conflict: str | None = None,
-) -> AIError:
-    details: dict[str, object] = {
-        "phase": "task_graph_expansion",
-        "reason": reason,
-        "graph_id": graph_id,
-        "source_node_id": source_node_id,
-    }
-    if conflict is not None:
-        details["conflict"] = conflict
-    return AIError(ErrorCode.TASK_DAG_INVALID, safe_details=details)
-
-
-def _validate_expansion(
-    graph: TaskGraph,
-    source_node_id: str,
-    expanded_nodes: tuple[TaskNode, ...],
-    limits: TaskGraphLimits,
-) -> tuple[TaskNode, ...]:
-    source = next(
-        (node for node in graph.nodes if node.node_id == source_node_id),
-        None,
-    )
-    if source is None:
-        raise _expansion_error(graph.graph_id, source_node_id, "source_missing")
-    if source.expander is None and expanded_nodes:
-        raise _expansion_error(
-            graph.graph_id,
-            source_node_id,
-            "source_has_no_expander",
-        )
-    existing_ids = {node.node_id for node in graph.nodes}
-    expanded_ids = tuple(node.node_id for node in expanded_nodes)
-    if len(set(expanded_ids)) != len(expanded_ids):
-        raise _expansion_error(
-            graph.graph_id,
-            source_node_id,
-            "duplicate_node_id",
-        )
-    conflict = next(
-        (node_id for node_id in expanded_ids if node_id in existing_ids),
-        None,
-    )
-    if conflict is not None:
-        raise _expansion_error(
-            graph.graph_id,
-            source_node_id,
-            "node_id_conflict",
-            conflict=conflict,
-        )
-    all_ids = existing_ids.union(expanded_ids)
-    for node in expanded_nodes:
-        missing = next(
-            (dependency for dependency in node.dependencies if dependency not in all_ids),
-            None,
-        )
-        if missing is not None:
-            raise _expansion_error(
-                graph.graph_id,
-                source_node_id,
-                "dependency_unknown",
-                conflict=missing,
-            )
-    ordered = tuple(sorted(expanded_nodes, key=lambda node: node.node_id))
-    try:
-        TaskGraph(graph.graph_id, (*graph.nodes, *ordered)).validate_limits(limits)
-    except AIError as error:
-        reason = str(error.safe_details.get("reason", "limits_exceeded"))
-        raise _expansion_error(
-            graph.graph_id,
-            source_node_id,
-            reason,
-        ) from error
-    return ordered
-
-
-
-
-
-
-
-
-
-
-
-
 class TaskRepositoryImpl(RepositoryBase):
     def __init__(self, store: StateStore, *, namespace: str, tenant_id: str) -> None:
         super().__init__(
             store, namespace=namespace, tenant_id=tenant_id, domain=PersistenceDomain.TASK
         )
         self._scheduler_definitions: tuple[str, tuple[TaskNode, ...]] | None = None
+        self.control_commands = _TaskGraphControlCommands(self)
+        self.lease_commands = _TaskGraphLeaseCommands(self)
+        self.result_commands = _TaskGraphResultCommands(self)
 
     def _graph_key(self, graph_id: str) -> bytes:
         return self._key("task_graph", (validate_task_graph_id(graph_id),))
@@ -733,48 +478,10 @@ class TaskRepositoryImpl(RepositoryBase):
     async def renew(
         self, lease: TaskLease, *, tenant_id: str, lease_seconds: int
     ) -> TaskLease:
-        _validate_task_lease_scope(lease, tenant_id)
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        validate_lease_seconds(lease_seconds)
-
-        async def mutate(transaction: StateTransaction) -> TaskLease:
-            records = await transaction.get_records(
-                (
-                    self._graph_key(lease.graph_id),
-                    self._state_key(lease.graph_id, lease.node_id),
-                    self._definition_key(lease.graph_id, lease.node_id),
-                )
-            )
-            graph_record = records.get(self._graph_key(lease.graph_id))
-            node_record = records.get(self._state_key(lease.graph_id, lease.node_id))
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_graph_record(graph_record, lease.graph_id)
-            self._validate_state_record(node_record, lease.graph_id, lease.node_id)
-            node = await self._node_in_transaction(
-                transaction,
-                lease.graph_id,
-                lease.node_id,
-                missing_code=ErrorCode.TASK_FENCE_STALE,
-            )
-            now = await transaction.now()
-            _require_live_task_lease(node, lease, now)
-            renewed = await transaction.transition_record_lease(
-                node_record.key,
-                expected_storage_revision=node_record.storage_revision,
-                transition=RecordLeaseTransition("renew", lease.owner, lease.fence, lease_seconds),
-            )
-            if renewed is None or renewed.lease_expires_at is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            return replace(lease, lease_expires_at=renewed.lease_expires_at)
-
-        try:
-            return await self._store.mutate(mutate)
-        except AIError as error:
-            if error.code is ErrorCode.STORAGE_CONFLICT:
-                raise AIError(ErrorCode.TASK_FENCE_STALE) from error
-            raise
+        return await self.lease_commands.renew(
+            lease, tenant_id=tenant_id,
+            lease_seconds=lease_seconds,
+        )
 
     async def list_nodes(
         self, graph_id: str, *, tenant_id: str
@@ -1615,20 +1322,6 @@ class TaskRepositoryImpl(RepositoryBase):
         if await transaction.guard_record_revision(key, expected_storage_revision=record.storage_revision) is None:
             raise AIError(ErrorCode.TASK_FENCE_STALE)
 
-    async def _require_unbound_task_lease(self, lease: TaskLease) -> None:
-        _validate_task_lease_scope(lease, self._tenant_id)
-
-        async def read(transaction: StateTransaction) -> None:
-            record = await transaction.get_record(self._state_key(lease.graph_id, lease.node_id))
-            if record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_state_record(record, lease.graph_id, lease.node_id)
-            node = await self._decode(record, TaskNodeView)
-            _require_live_task_lease(node, lease, await transaction.now())
-            if node.execution_id is not None:
-                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-
-        await self.state_store.read(read)
 
     async def bind_execution(
         self,
@@ -1637,41 +1330,10 @@ class TaskRepositoryImpl(RepositoryBase):
         tenant_id: str,
         execution_id: str,
     ) -> TaskNodeView:
-        _validate_task_lease_scope(lease, tenant_id)
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise ValueError("execution_id must be a non-empty string")
-
-        async def mutate(transaction: StateTransaction) -> TaskNodeView:
-            graph_key = self._graph_key(lease.graph_id)
-            node_key = self._state_key(lease.graph_id, lease.node_id)
-            records = await transaction.get_records(
-                (graph_key, node_key, self._definition_key(lease.graph_id, lease.node_id)),
-            )
-            graph_record = records.get(graph_key)
-            node_record = records.get(node_key)
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_graph_record(graph_record, lease.graph_id)
-            self._validate_state_record(node_record, lease.graph_id, lease.node_id)
-            node = await self._node_in_transaction(
-                transaction,
-                lease.graph_id,
-                lease.node_id,
-                missing_code=ErrorCode.TASK_FENCE_STALE,
-            )
-            now = await transaction.now()
-            _require_live_task_lease(node, lease, now)
-            if node.execution_id is not None:
-                if node.execution_id == execution_id:
-                    return node
-                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-            value = replace(node, execution_id=execution_id)
-            await self._update_node_in_transaction(transaction, node, value, node_record, graph_record)
-            return value
-
-        return await self._mutate_with_event_retry(mutate)
+        return await self.lease_commands.bind_execution(
+            lease, tenant_id=tenant_id,
+            execution_id=execution_id,
+        )
 
 
     async def handoff_execution(
@@ -1682,114 +1344,11 @@ class TaskRepositoryImpl(RepositoryBase):
         execution_id: str,
         occupies_concurrency: bool = True,
     ) -> TaskNodeView:
-        _validate_task_lease_scope(lease, tenant_id)
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise ValueError("execution_id must be a non-empty string")
-        if not isinstance(occupies_concurrency, bool):
-            raise TypeError("occupies_concurrency must be bool")
-
-        async def mutate(transaction: StateTransaction) -> TaskNodeView:
-            graph_key = self._graph_key(lease.graph_id)
-            node_key = self._state_key(lease.graph_id, lease.node_id)
-            records = await transaction.get_records(
-                (graph_key, node_key, self._definition_key(lease.graph_id, lease.node_id)),
-            )
-            graph_record = records.get(graph_key)
-            node_record = records.get(node_key)
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_graph_record(graph_record, lease.graph_id)
-            self._validate_state_record(node_record, lease.graph_id, lease.node_id)
-            node = await self._node_in_transaction(
-                transaction,
-                lease.graph_id,
-                lease.node_id,
-                missing_code=ErrorCode.TASK_FENCE_STALE,
-            )
-            if node.status is TaskStatus.WAITING and node.execution_id == execution_id:
-                if node.fence != lease.fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if node.owner is not None or node.lease_expires_at is not None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "unclaimed_node_retains_owner_or_lease"},
-                    )
-                if node.occupies_concurrency != occupies_concurrency:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                return node
-            now = await transaction.now()
-            _require_live_task_lease(node, lease, now)
-            if (
-                node.execution_id is not None
-                and node.execution_id != execution_id
-            ):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "node_handoff_execution_mismatch"},
-                )
-            value = replace(
-                node,
-                status=TaskStatus.WAITING,
-                owner=None,
-                lease_expires_at=None,
-                execution_id=execution_id,
-                result_digest=None,
-                error_code=None,
-                error_digest=None,
-                next_attempt_at=None,
-                occupies_concurrency=occupies_concurrency,
-            )
-            await self._update_node_in_transaction(transaction, node, value, node_record, graph_record)
-            return value
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            current = await self._node(lease.graph_id, lease.node_id, tenant_id)
-            if current.fence != lease.fence:
-                raise AIError(ErrorCode.TASK_FENCE_STALE) from error
-            if current.status is TaskStatus.WAITING and current.execution_id == execution_id:
-                if (
-                    current.owner is None
-                    and current.lease_expires_at is None
-                    and current.occupies_concurrency == occupies_concurrency
-                ):
-                    return current
-                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-            if current.execution_id == execution_id and current.status in TERMINAL_TASK_STATUSES | {TaskStatus.RECOVERY_REQUIRED}:
-                raise AIError(ErrorCode.TASK_NOT_READY) from error
-            if current.status is TaskStatus.RUNNING and current.execution_id == execution_id:
-                if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={
-                            "phase": "task_execution_handoff",
-                            "graph_id": lease.graph_id,
-                            "node_id": lease.node_id,
-                        },
-                    ) from error
-                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-            if current.execution_id is not None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "node_handoff_already_has_execution"},
-                ) from error
-            if current.owner != lease.owner:
-                raise AIError(ErrorCode.TASK_OWNER_CONFLICT) from error
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_execution_handoff",
-                        "graph_id": lease.graph_id,
-                        "node_id": lease.node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.lease_commands.handoff_execution(
+            lease, tenant_id=tenant_id,
+            execution_id=execution_id,
+            occupies_concurrency=occupies_concurrency,
+        )
 
     async def requeue_retry(
         self,
@@ -1799,82 +1358,12 @@ class TaskRepositoryImpl(RepositoryBase):
         execution_id: str,
         next_attempt_at: datetime,
     ) -> TaskNodeView:
-        _validate_task_lease_scope(lease, tenant_id)
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if (
-            not isinstance(execution_id, str)
-            or not execution_id.strip()
-            or not isinstance(next_attempt_at, datetime)
-            or next_attempt_at.tzinfo is None
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+        return await self.lease_commands.requeue_retry(
+            lease, tenant_id=tenant_id,
+            execution_id=execution_id,
+            next_attempt_at=next_attempt_at,
+        )
 
-        async def mutate(transaction: StateTransaction) -> TaskNodeView:
-            before = await self._event_state_in_transaction(transaction, lease.graph_id)
-            if before is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            graph_record = await transaction.get_record(self._graph_key(lease.graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            current = next(
-                (node for node in before.node_states if node.node_id == lease.node_id),
-                None,
-            )
-            if current is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            now = await transaction.now()
-            _require_live_task_lease(current, lease, now)
-            if current.execution_id != execution_id:
-                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-            value = replace(
-                current,
-                status=TaskStatus.READY,
-                owner=None,
-                lease_expires_at=None,
-                next_attempt_at=next_attempt_at,
-                occupies_concurrency=False,
-                result_digest=None,
-                error_code=None,
-                error_digest=None,
-            )
-            next_nodes = tuple(
-                value if node.node_id == lease.node_id else node
-                for node in before.node_states
-            )
-            await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                _isolated_graph_status(next_nodes, before.graph.nodes),
-            )
-            return value
-
-        return await self._mutate_with_event_retry(mutate)
-
-
-    async def _mark_bound_graph_deferred_ready_in_transaction(
-        self, transaction: StateTransaction, *, graph_id: str, node_id: str, expected_fence: int, execution_id: str,
-    ) -> None:
-        """Queue the exact passive node only after the paired deferred receipts were proved."""
-        if type(expected_fence) is not int or expected_fence < 1:
-            raise AIError(ErrorCode.TASK_FENCE_STALE)
-        graph_key = self._graph_key(graph_id)
-        node_key = self._state_key(graph_id, node_id)
-        records = await transaction.get_records((graph_key, node_key))
-        graph_record, node_record = records.get(graph_key), records.get(node_key)
-        if graph_record is None or node_record is None:
-            raise AIError(ErrorCode.TASK_FENCE_STALE)
-        self._validate_graph_record(graph_record, graph_id)
-        self._validate_state_record(node_record, graph_id, node_id)
-        node = await self._decode(node_record, TaskNodeView)
-        if (node.graph_id != graph_id or node.node_id != node_id or node.execution_id != execution_id
-                or node.status is not TaskStatus.WAITING or node.fence != expected_fence
-                or node.owner is not None or node.lease_expires_at is not None):
-            raise AIError(ErrorCode.TASK_FENCE_STALE)
-        value = replace(node, status=TaskStatus.READY, occupies_concurrency=False, next_attempt_at=None)
-        await self._update_node_in_transaction(transaction, node, value, node_record, graph_record)
 
     async def requeue_waiting_retry(
         self,
@@ -1886,92 +1375,13 @@ class TaskRepositoryImpl(RepositoryBase):
         execution_id: str,
         next_attempt_at: datetime,
     ) -> TaskNodeView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if (
-            not isinstance(graph_id, str)
-            or not graph_id.strip()
-            or not isinstance(node_id, str)
-            or not node_id.strip()
-            or isinstance(expected_fence, bool)
-            or not isinstance(expected_fence, int)
-            or expected_fence < 1
-            or not isinstance(execution_id, str)
-            or not execution_id.strip()
-            or not isinstance(next_attempt_at, datetime)
-            or next_attempt_at.tzinfo is None
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        async def mutate(transaction: StateTransaction) -> TaskNodeView:
-            before = await self._event_state_in_transaction(transaction, graph_id)
-            if before is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            graph_record = await transaction.get_record(self._graph_key(graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            current = next(
-                (node for node in before.node_states if node.node_id == node_id),
-                None,
-            )
-            if (
-                current is None
-                or current.status is not TaskStatus.WAITING
-                or current.fence != expected_fence
-                or current.execution_id != execution_id
-                or current.owner is not None
-                or current.lease_expires_at is not None
-            ):
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            value = replace(
-                current,
-                status=TaskStatus.READY,
-                owner=None,
-                lease_expires_at=None,
-                next_attempt_at=next_attempt_at,
-                occupies_concurrency=False,
-                result_digest=None,
-                error_code=None,
-                error_digest=None,
-                error_origin=None,
-                safe_error_details={},
-            )
-            next_nodes = tuple(
-                value if node.node_id == node_id else node
-                for node in before.node_states
-            )
-            await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                _isolated_graph_status(next_nodes, before.graph.nodes),
-            )
-            return value
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            current = await self._node(graph_id, node_id, tenant_id)
-            if (
-                current.status is TaskStatus.READY
-                and current.fence == expected_fence
-                and current.execution_id == execution_id
-                and current.next_attempt_at == next_attempt_at
-            ):
-                return current
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_waiting_retry",
-                        "graph_id": graph_id,
-                        "node_id": node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.lease_commands.requeue_waiting_retry(
+            graph_id, node_id,
+            tenant_id=tenant_id,
+            expected_fence=expected_fence,
+            execution_id=execution_id,
+            next_attempt_at=next_attempt_at,
+        )
 
 
     async def mark_recovery_required(
@@ -1988,179 +1398,17 @@ class TaskRepositoryImpl(RepositoryBase):
         node_id: str | None = None,
         expected_fence: int | None = None,
     ) -> TaskNodeView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if error_code not in _RECOVERY_REQUIRED_CODES or not _is_sha256(error_digest):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if error_origin not in {"node", "execution"}:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if lease is None:
-            if (
-                not isinstance(graph_id, str)
-                or not graph_id.strip()
-                or not isinstance(node_id, str)
-                or not node_id.strip()
-                or not isinstance(execution_id, str)
-                or not execution_id.strip()
-            ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-            target_graph_id = graph_id
-            target_node_id = node_id
-        else:
-            _validate_task_lease_scope(lease, tenant_id)
-            if expected_fence is not None and expected_fence != lease.fence:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if graph_id is not None and graph_id != lease.graph_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "recovery_graph_differs_from_lease"},
-                )
-            if node_id is not None and node_id != lease.node_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "recovery_node_differs_from_lease"},
-                )
-            target_graph_id = lease.graph_id
-            target_node_id = lease.node_id
-
-        async def mutate(transaction: StateTransaction) -> TaskNodeView:
-            before = await self._event_state_in_transaction(transaction, target_graph_id)
-            if before is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            graph_record = await transaction.get_record(self._graph_key(target_graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            current = next(
-                (
-                    node
-                    for node in before.node_states
-                    if node.node_id == target_node_id
-                ),
-                None,
-            )
-            if current is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if current.status is TaskStatus.RECOVERY_REQUIRED:
-                if lease is not None and current.fence != lease.fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if expected_fence is not None and current.fence != expected_fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                resolved_execution_id = _resolve_task_execution_id(
-                    current.execution_id,
-                    execution_id,
-                )
-                if (
-                    current.error_code == error_code
-                    and current.error_digest == error_digest
-                    and current.execution_id == resolved_execution_id
-                ):
-                    return current
-                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-            now = await transaction.now()
-            if lease is None:
-                if (
-                    current.status
-                    not in {
-                        TaskStatus.WAITING,
-                        TaskStatus.READY,
-                        TaskStatus.RUNNING,
-                    }
-                    or current.execution_id != execution_id
-                    or (
-                        current.status in {TaskStatus.READY, TaskStatus.RUNNING}
-                        and expected_fence is None
-                    )
-                    or (
-                        expected_fence is not None
-                        and current.fence != expected_fence
-                    )
-                    or (
-                        current.status is not TaskStatus.RUNNING
-                        and (
-                            current.owner is not None
-                            or current.lease_expires_at is not None
-                        )
-                    )
-                    or (
-                        current.status is TaskStatus.RUNNING
-                        and (
-                            current.owner is None
-                            or current.lease_expires_at is None
-                        )
-                    )
-                ):
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-            else:
-                _require_live_task_lease(current, lease, now)
-            resolved_execution_id = _resolve_task_execution_id(
-                current.execution_id,
-                execution_id,
-            )
-            value = replace(
-                current,
-                status=TaskStatus.RECOVERY_REQUIRED,
-                owner=None,
-                lease_expires_at=None,
-                next_attempt_at=None,
-                occupies_concurrency=False,
-                result_digest=None,
-                error_code=error_code,
-                error_digest=error_digest,
-                execution_id=resolved_execution_id,
-                error_origin=error_origin,
-                safe_error_details=(
-                    {} if safe_error_details is None else safe_error_details
-                ),
-            )
-            next_nodes = tuple(
-                value if node.node_id == target_node_id else node
-                for node in before.node_states
-            )
-            await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                _isolated_graph_status(next_nodes, before.graph.nodes),
-            )
-            return value
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            current = await self._node(target_graph_id, target_node_id, tenant_id)
-            view, converged = await self._projection_readback(
-                target_graph_id,
-                tenant_id=tenant_id,
-            )
-            if (
-                converged
-                and view.status is TaskStatus.RECOVERY_REQUIRED
-                and current.status is TaskStatus.RECOVERY_REQUIRED
-                and (lease is None or current.fence == lease.fence)
-                and (
-                    expected_fence is None
-                    or current.fence == expected_fence
-                )
-                and current.error_code == error_code
-                and current.error_digest == error_digest
-                and current.execution_id == execution_id
-            ):
-                return current
-            if lease is not None and current.fence != lease.fence:
-                raise AIError(ErrorCode.TASK_FENCE_STALE) from error
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_recovery_required",
-                        "graph_id": target_graph_id,
-                        "node_id": target_node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.control_commands.mark_recovery_required(
+            lease, tenant_id=tenant_id,
+            error_code=error_code,
+            error_digest=error_digest,
+            error_origin=error_origin,
+            safe_error_details=safe_error_details,
+            execution_id=execution_id,
+            graph_id=graph_id,
+            node_id=node_id,
+            expected_fence=expected_fence,
+        )
 
     async def recover_graph(
         self,
@@ -2172,121 +1420,13 @@ class TaskRepositoryImpl(RepositoryBase):
         recovery_actor: Principal | None = None,
         linked_execution_ids: frozenset[str] = frozenset(),
     ) -> TaskGraphView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if not isinstance(cancel_requested, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        if linked_execution_ids and (
-                cancel_requested or recovery_operation is None or recovery_actor is None
-                or recovery_actor.tenant_id != tenant_id
-                or recovery_operation.request_digest != canonical_sha256({
-                    "action": "task.recover", "principal": principal_identity_payload(recovery_actor),
-                    "graph_id": graph_id,
-                })):
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-
-        async def mutate(transaction: StateTransaction) -> TaskGraphView:
-            before = await self._event_state_in_transaction(transaction, graph_id)
-            if before is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            if (
-                _effective_graph_status(before.graph, before.node_states)
-                is not TaskStatus.RECOVERY_REQUIRED
-            ):
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            graph_record = await transaction.get_record(self._graph_key(graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            if cancel_requested:
-                return before.graph
-            if linked_execution_ids:
-                assert recovery_operation is not None
-                await self._guard_graph_recovery_operation_in_transaction(transaction, graph_id, recovery_operation)
-                eligible = {node.execution_id for node in before.node_states if node.status is TaskStatus.RECOVERY_REQUIRED}
-                if not linked_execution_ids <= eligible:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-            cleared = tuple(
-                (
-                    replace(
-                        node,
-                        status=(
-                            TaskStatus.READY
-                            if node.execution_id is not None
-                            else TaskStatus.PENDING
-                        ),
-                        owner=None,
-                        lease_expires_at=None,
-                        next_attempt_at=(
-                            node.next_attempt_at
-                            if node.execution_id is not None
-                            else None
-                        ),
-                        occupies_concurrency=False,
-                        result_digest=None,
-                        error_code=None,
-                        error_digest=None,
-                        error_origin=None,
-                        safe_error_details={},
-                        recovery_operation_id=(recovery_operation.operation_id
-                            if node.execution_id in linked_execution_ids and recovery_operation is not None else None),
-                        recovery_actor=recovery_actor if node.execution_id in linked_execution_ids else None,
-                    )
-                    if (
-                        node.status is TaskStatus.RECOVERY_REQUIRED
-                        and not (
-                            node.error_code
-                            == ErrorCode.EXECUTION_START_UNKNOWN.value
-                            and node.error_origin == "execution"
-                            and node.execution_id is None
-                            and node.safe_error_details.get("reason")
-                            == "claimed_execution_unbound"
-                        )
-                    )
-                    else node
-                )
-                for node in before.node_states
-            )
-            next_nodes = _reconciled_task_nodes(
-                cleared,
-                definitions={
-                    node.node_id: node
-                    for node in before.graph.nodes
-                },
-            )
-            next_status = _isolated_graph_status(next_nodes, before.graph.nodes)
-            return (await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                next_status,
-            )).graph
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            view, converged = await self._projection_readback(
-                graph_id,
-                tenant_id=tenant_id,
-            )
-            if not linked_execution_ids and converged and (
-                view.status is TaskStatus.RECOVERY_REQUIRED
-                if cancel_requested
-                else view.status is not TaskStatus.RECOVERY_REQUIRED
-            ):
-                return view
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_recover",
-                        "graph_id": graph_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.control_commands.recover_graph(
+            graph_id, tenant_id=tenant_id,
+            cancel_requested=cancel_requested,
+            recovery_operation=recovery_operation,
+            recovery_actor=recovery_actor,
+            linked_execution_ids=linked_execution_ids,
+        )
 
     async def requeue_recovery(
         self,
@@ -2298,124 +1438,13 @@ class TaskRepositoryImpl(RepositoryBase):
         execution_id: "str | None" = None,
         next_attempt_at: "datetime | None" = None,
     ) -> TaskGraphView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if (
-            isinstance(expected_fence, bool)
-            or not isinstance(expected_fence, int)
-            or expected_fence < 1
-            or (
-                execution_id is not None
-                and (not isinstance(execution_id, str) or not execution_id.strip())
-            )
-            or (
-                next_attempt_at is not None
-                and (
-                    not isinstance(next_attempt_at, datetime)
-                    or next_attempt_at.tzinfo is None
-                )
-            )
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        async def mutate(transaction: StateTransaction) -> TaskGraphView:
-            before = await self._event_state_in_transaction(transaction, graph_id)
-            if before is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            graph_record = await transaction.get_record(self._graph_key(graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            selected = next(
-                (value for value in before.node_states if value.node_id == node_id),
-                None,
-            )
-            if selected is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            if (
-                selected.status is not TaskStatus.RECOVERY_REQUIRED
-                or selected.fence != expected_fence
-                or selected.execution_id is None
-                or (
-                    execution_id is not None
-                    and selected.execution_id != execution_id
-                )
-            ):
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            next_nodes = tuple(
-                replace(
-                    value,
-                    status=TaskStatus.READY,
-                    owner=None,
-                    lease_expires_at=None,
-                    execution_id=selected.execution_id,
-                    result_digest=None,
-                    error_code=None,
-                    error_digest=None,
-                    next_attempt_at=next_attempt_at,
-                    occupies_concurrency=False,
-                )
-                if value.node_id == node_id
-                else value
-                for value in before.node_states
-            )
-            next_nodes = _reconciled_task_nodes(
-                next_nodes,
-                definitions={
-                    node.node_id: node
-                    for node in before.graph.nodes
-                },
-            )
-            return (await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                _isolated_graph_status(next_nodes, before.graph.nodes),
-            )).graph
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            view, converged = await self._projection_readback(
-                graph_id,
-                tenant_id=tenant_id,
-            )
-            if converged:
-                current = next(
-                    (
-                        value
-                        for value in await self.list_nodes(
-                            graph_id,
-                            tenant_id=tenant_id,
-                        )
-                        if value.node_id == node_id
-                    ),
-                    None,
-                )
-                if (
-                    current is not None
-                    and current.status is TaskStatus.READY
-                    and current.fence == expected_fence
-                    and current.execution_id is not None
-                    and (
-                        execution_id is None
-                        or current.execution_id == execution_id
-                    )
-                    and current.next_attempt_at == next_attempt_at
-                ):
-                    return view
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_requeue_recovery",
-                        "graph_id": graph_id,
-                        "node_id": node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.control_commands.requeue_recovery(
+            graph_id, node_id,
+            tenant_id=tenant_id,
+            expected_fence=expected_fence,
+            execution_id=execution_id,
+            next_attempt_at=next_attempt_at,
+        )
 
     async def scheduler_state(self, graph_id: str, *, tenant_id: str) -> TaskGraphState:
         if tenant_id != self._tenant_id:
@@ -2503,282 +1532,18 @@ class TaskRepositoryImpl(RepositoryBase):
         cancel_confirmed: bool = False,
         expected_fence: int | None = None,
     ) -> TaskGraphView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if not isinstance(node_id, str) or not node_id.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if not isinstance(cancel_confirmed, bool):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if expected_fence is not None and (
-            isinstance(expected_fence, bool)
-            or not isinstance(expected_fence, int)
-            or expected_fence < 1
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        async def mutate(transaction: StateTransaction) -> TaskGraphView:
-            before = await self._event_state_in_transaction(transaction, graph_id)
-            if before is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            graph_record = await transaction.get_record(self._graph_key(graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            definitions = {node.node_id: node for node in before.graph.nodes}
-            definition = definitions.get(node_id)
-            current = next(
-                (node for node in before.node_states if node.node_id == node_id),
-                None,
-            )
-            if definition is None or current is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            if current.execution_id != execution_id:
-                raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-            if expected_fence is not None and current.fence != expected_fence:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if current.status in TERMINAL_TASK_STATUSES:
-                return before.graph
-            if (
-                current.status is TaskStatus.RECOVERY_REQUIRED
-                and not cancel_confirmed
-            ):
-                return before.graph
-            if not cancel_confirmed:
-                code = ErrorCode.TASK_EFFECT_UNKNOWN.value
-                value = replace(
-                    current,
-                    status=TaskStatus.RECOVERY_REQUIRED,
-                    owner=None,
-                    lease_expires_at=None,
-                    next_attempt_at=None,
-                    occupies_concurrency=False,
-                    result_digest=None,
-                    error_code=code,
-                    error_digest=canonical_sha256(
-                        {
-                            "graph_id": graph_id,
-                            "node_id": node_id,
-                            "code": code,
-                        }
-                    ),
-                    error_origin="execution",
-                    safe_error_details={},
-                )
-                next_nodes = tuple(
-                    value if node.node_id == node_id else node
-                    for node in before.node_states
-                )
-            else:
-                value = replace(
-                    current,
-                    status=TaskStatus.CANCELLED,
-                    owner=None,
-                    lease_expires_at=None,
-                    next_attempt_at=None,
-                    occupies_concurrency=False,
-                    result_digest=None,
-                    error_code=None,
-                    error_digest=None,
-                )
-                next_nodes = _reconciled_task_nodes(
-                    tuple(
-                        value if node.node_id == node_id else node
-                        for node in before.node_states
-                    ),
-                    definitions={
-                        node.node_id: node
-                        for node in before.graph.nodes
-                    },
-                )
-            return (await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                _isolated_graph_status(next_nodes, before.graph.nodes),
-            )).graph
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            state = await self.graph_state(graph_id, tenant_id=tenant_id)
-            if state is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "cancelled_graph_state_missing"},
-                ) from error
-            current = next(
-                (node for node in state.node_states if node.node_id == node_id),
-                None,
-            )
-            if current is None or current.execution_id != execution_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "cancelled_node_missing_or_execution_mismatch"},
-                ) from error
-            if current.status in {
-                TaskStatus.CANCELLED,
-                TaskStatus.RECOVERY_REQUIRED,
-                TaskStatus.SUCCEEDED,
-                TaskStatus.FAILED,
-            }:
-                if expected_fence is not None and current.fence != expected_fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE) from error
-                return TaskGraphView(
-                    state.graph_id,
-                    state.status,
-                    state.nodes,
-                )
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_node_cancel",
-                        "graph_id": graph_id,
-                        "node_id": node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.control_commands.cancel_node(
+            graph_id, node_id,
+            tenant_id=tenant_id,
+            execution_id=execution_id,
+            cancel_confirmed=cancel_confirmed,
+            expected_fence=expected_fence,
+        )
 
     async def cancel_graph(self, graph_id: str, *, tenant_id: str) -> TaskGraphView:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-
-        async def mutate(transaction: StateTransaction) -> TaskGraphView:
-            before = await self._event_state_in_transaction(transaction, graph_id)
-            if before is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            graph_record = await transaction.get_record(self._graph_key(graph_id))
-            if graph_record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            definitions = {
-                node.node_id: node for node in before.graph.nodes
-            }
-            next_values: list[TaskNodeView] = []
-            for node in before.node_states:
-                definition = definitions.get(node.node_id)
-                if definition is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "node_claim_definition_missing"},
-                    )
-                if node.status is TaskStatus.RECOVERY_REQUIRED:
-                    if (
-                        node.execution_id is None
-                        and node.error_origin == "node"
-                        and node.error_code == ErrorCode.TASK_INPUT_PROJECTION_FAILED.value
-                    ):
-                        next_values.append(replace(
-                            node, status=TaskStatus.CANCELLED,
-                            error_code=None, error_digest=None, error_origin=None,
-                            safe_error_details={},
-                        ))
-                        continue
-                    next_values.append(node)
-                    continue
-                if node.status in TERMINAL_TASK_STATUSES:
-                    next_values.append(node)
-                    continue
-                if (
-                    node.status in {TaskStatus.PENDING, TaskStatus.READY}
-                    and node.execution_id is None
-                ):
-                    if node.fence == 0:
-                        next_values.append(
-                            replace(
-                                node,
-                                status=TaskStatus.CANCELLED,
-                                owner=None,
-                                lease_expires_at=None,
-                                next_attempt_at=None,
-                                occupies_concurrency=False,
-                            )
-                        )
-                    else:
-                        code = ErrorCode.EXECUTION_START_UNKNOWN.value
-                        next_values.append(
-                            replace(
-                                node,
-                                status=TaskStatus.RECOVERY_REQUIRED,
-                                owner=None,
-                                lease_expires_at=None,
-                                next_attempt_at=None,
-                                occupies_concurrency=False,
-                                result_digest=None,
-                                error_code=code,
-                                error_digest=canonical_sha256(
-                                    {
-                                        "graph_id": graph_id,
-                                        "node_id": node.node_id,
-                                        "code": code,
-                                    }
-                                ),
-                                error_origin="execution",
-                                safe_error_details={
-                                    "phase": "task_cancel",
-                                    "reason": "claimed_execution_unbound",
-                                },
-                            )
-                        )
-                    continue
-                next_values.append(node)
-            next_nodes = tuple(next_values)
-            isolated = _isolated_graph_status(next_nodes, before.graph.nodes)
-            next_status = (
-                TaskStatus.CANCELLED
-                if (
-                    isolated is not TaskStatus.RECOVERY_REQUIRED
-                    and all(
-                        value.status in TERMINAL_TASK_STATUSES
-                        for value in next_nodes
-                    )
-                    and any(
-                        value.status is TaskStatus.CANCELLED
-                        for value in next_nodes
-                    )
-                )
-                else isolated
-            )
-            return (await self._apply_graph_transition(
-                transaction,
-                before,
-                graph_record,
-                next_nodes,
-                next_status,
-            )).graph
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            view, converged = await self._projection_readback(
-                graph_id,
-                tenant_id=tenant_id,
-            )
-            if converged and view.status in {
-                TaskStatus.CANCELLED,
-                TaskStatus.RECOVERY_REQUIRED,
-            }:
-                return view
-            if view.status in {
-                TaskStatus.SUCCEEDED,
-                TaskStatus.FAILED,
-                TaskStatus.BLOCKED,
-            }:
-                return view
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_cancel",
-                        "graph_id": graph_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.control_commands.cancel_graph(
+            graph_id, tenant_id=tenant_id,
+        )
 
     async def claim(
         self,
@@ -2789,267 +1554,20 @@ class TaskRepositoryImpl(RepositoryBase):
         owner: str,
         lease_seconds: int,
     ) -> TaskLease:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        validate_lease_owner(owner)
-        validate_lease_seconds(lease_seconds)
-        expected_fence: int | None = None
-
-        async def mutate(transaction: StateTransaction) -> TaskLease:
-            nonlocal expected_fence
-            graph_key = self._graph_key(graph_id)
-            node_key = self._state_key(graph_id, node_id)
-            definition_key = self._definition_key(graph_id, node_id)
-            records = await transaction.get_records(
-                (graph_key, node_key, definition_key, self._admission_key(graph_id))
-            )
-            graph_record = records.get(graph_key)
-            node_record = records.get(node_key)
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            self._validate_graph_record(graph_record, graph_id)
-            self._validate_state_record(node_record, graph_id, node_id)
-            graph = await self._decode(graph_record, TaskGraphView)
-            _require_canonical_graph_status(graph.status)
-            if graph.status in TERMINAL_TASK_STATUSES | {
-                TaskStatus.RECOVERY_REQUIRED
-            }:
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            definition_record = records.get(definition_key)
-            if definition_record is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "claim_node_definition_record_missing"},
-                )
-            definition = await self._decode(definition_record, TaskNode)
-            self._validate_definition_record(definition_record, graph_id, definition.node_id)
-            node = replace(
-                await self._decode(node_record, TaskNodeView),
-                dependencies=definition.dependencies,
-            )
-            pending_operations = await transaction.list_operations(
-                OperationQuery(
-                    stream_key=stream_key(
-                        self._namespace,
-                        self._tenant_id,
-                        self._domain.value,
-                        "operation",
-                        [ResourceKind.TASK_GRAPH.value, graph_id],
-                    ),
-                    states=frozenset(
-                        {
-                            OperationStatus.PENDING.value,
-                            OperationStatus.RUNNING.value,
-                            OperationStatus.EFFECT_UNKNOWN.value,
-                        }
-                    ),
-                    limit=_MAX_PENDING_TASK_OPERATIONS + 1,
-                )
-            )
-            if len(pending_operations) > _MAX_PENDING_TASK_OPERATIONS:
-                raise AIError(ErrorCode.TOO_MANY_PENDING_OPERATIONS)
-            for stored_operation in pending_operations:
-                operation = _decode_operation(stored_operation, namespace=self._namespace, tenant_id=self._tenant_id, domain=self._domain)
-                if (
-                    operation.operation_kind is OperationKind.TASK_CANCEL
-                    and (
-                        operation.execution_id is None
-                        or operation.execution_id == node.execution_id
-                    )
-                ):
-                    raise AIError(ErrorCode.TASK_NOT_READY)
-            if (
-                graph.graph_id != graph_id
-                or node.graph_id != graph_id
-                or node.node_id != node_id
-            ):
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "graph_or_node_claim_identity_mismatch"},
-                )
-            dependency_keys = tuple(
-                self._state_key(graph_id, dependency)
-                for dependency in definition.dependencies
-            )
-            dependency_records = await transaction.get_records(dependency_keys)
-            dependencies: dict[str, TaskNodeView] = {}
-            for dependency, key in zip(definition.dependencies, dependency_keys):
-                record = dependency_records.get(key)
-                if record is None:
-                    definition_record = await transaction.get_record(
-                        self._definition_key(graph_id, dependency)
-                    )
-                    if definition_record is None:
-                        raise AIError(ErrorCode.TASK_DAG_INVALID)
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "dependency_node_state_record_missing"},
-                    )
-                self._validate_state_record(record, graph_id, dependency)
-                value = await self._decode(record, TaskNodeView)
-                if value.graph_id != graph_id or value.node_id != dependency:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "dependency_graph_or_node_identity_mismatch"},
-                    )
-                dependencies[dependency] = value
-            now = await transaction.now()
-            limits = await self._graph_limits_in_transaction(transaction, graph_id)
-            active = 0
-            active_records = await transaction.list_records(
-                RecordQuery(
-                    parent_key=self._state_parent(graph_id),
-                    kind="task_node_state",
-                    states=frozenset({TaskStatus.RUNNING.value, TaskStatus.WAITING.value}),
-                )
-            )
-            for record in active_records:
-                current = await self._decode(record, TaskNodeView)
-                self._validate_state_record(record, graph_id, current.node_id)
-                if (
-                    current.status is TaskStatus.WAITING
-                    and current.occupies_concurrency
-                ):
-                    active += 1
-                    continue
-                if current.status is not TaskStatus.RUNNING:
-                    continue
-                if (
-                    current.owner is None
-                    or current.fence < 1
-                    or current.lease_expires_at is None
-                ):
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "running_node_missing_valid_lease"},
-                    )
-                if current.lease_expires_at > now:
-                    active += 1
-            if active >= limits.max_concurrency:
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            expired = node.lease_expires_at is not None and node.lease_expires_at <= now
-            if (
-                node.status is TaskStatus.RUNNING
-                and node.owner not in {None, owner}
-                and not expired
-            ):
-                raise AIError(ErrorCode.TASK_OWNER_CONFLICT)
-            dependency_status = definition.dependency_status(
-                {
-                    dependency: dependencies[dependency].status
-                    for dependency in definition.dependencies
-                }
-            )
-            if node.status not in {TaskStatus.PENDING, TaskStatus.READY} and not (
-                node.status is TaskStatus.RUNNING and expired
-            ):
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            if (
-                node.status is TaskStatus.READY
-                and node.next_attempt_at is not None
-                and node.next_attempt_at > now
-            ):
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            if (
-                dependency_status is not TaskStatus.READY
-            ):
-                raise AIError(ErrorCode.TASK_NOT_READY)
-            expected_fence = node.fence + 1
-            expires = now + timedelta(seconds=lease_seconds)
-            value = replace(
-                node,
-                status=TaskStatus.RUNNING,
-                owner=owner,
-                fence=expected_fence,
-                lease_expires_at=expires,
-                next_attempt_at=None,
-                occupies_concurrency=False,
-            )
-            await self._update_node_in_transaction(transaction, node, value, node_record, graph_record)
-            return TaskLease(
-                graph_id,
-                node_id,
-                tenant_id,
-                owner,
-                expected_fence,
-                expires,
-                value.execution_id,
-                value.recovery_operation_id,
-                value.recovery_actor,
-            )
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            current = await self._node(graph_id, node_id, tenant_id)
-            if current.status is TaskStatus.RUNNING:
-                if current.owner != owner:
-                    raise AIError(ErrorCode.TASK_OWNER_CONFLICT) from error
-                if expected_fence is None or current.fence != expected_fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE) from error
-                if current.lease_expires_at is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "claimed_node_lease_expiry_missing"},
-                    ) from error
-                return TaskLease(
-                    graph_id,
-                    node_id,
-                    tenant_id,
-                    owner,
-                    current.fence,
-                    current.lease_expires_at,
-                    current.execution_id,
-                    current.recovery_operation_id,
-                    current.recovery_actor,
-                )
-            if current.status in TERMINAL_TASK_STATUSES or current.status is TaskStatus.RECOVERY_REQUIRED:
-                raise AIError(ErrorCode.TASK_NOT_READY) from error
-            if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={
-                        "phase": "task_claim",
-                        "graph_id": graph_id,
-                        "node_id": node_id,
-                    },
-                ) from error
-            raise AIError(ErrorCode.STORAGE_CONFLICT) from error
+        return await self.lease_commands.claim(
+            graph_id, node_id,
+            tenant_id=tenant_id,
+            owner=owner,
+            lease_seconds=lease_seconds,
+        )
 
     async def register_cancel_request(
         self,
         operation: OperationLedgerInput,
     ) -> tuple[OperationLedgerRecord, bool]:
-        if operation.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if (
-            operation.resource_kind is not ResourceKind.TASK_GRAPH
-            or operation.operation_kind is not OperationKind.TASK_CANCEL
-            or operation.status is not OperationStatus.PENDING
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        async def mutate(
-            transaction: StateTransaction,
-        ) -> tuple[OperationLedgerRecord, bool]:
-            graph_key = self._graph_key(operation.resource_id)
-            graph_record = await transaction.get_record(graph_key)
-            if graph_record is None:
-                raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-            self._validate_graph_record(graph_record, operation.resource_id)
-            if (
-                await transaction.guard_record(
-                    graph_key,
-                    expected_storage_revision=graph_record.storage_revision,
-                )
-                is None
-            ):
-                raise _TaskEventAppendConflict()
-            return await _append_operation(transaction, self, operation)
-
-        return await self._mutate_with_event_retry(mutate)
+        return await self.control_commands.register_cancel_request(
+            operation,
+        )
 
     async def _terminal_state_in_transaction(
         self,
@@ -3119,412 +1637,15 @@ class TaskRepositoryImpl(RepositoryBase):
         expanded_nodes: tuple[TaskNode, ...] = (),
         expected_fence: int | None = None,
     ) -> TaskTerminalRecord:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if not _is_sha256(result_digest):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if lease is None:
-            if (
-                not isinstance(graph_id, str)
-                or not graph_id.strip()
-                or not isinstance(node_id, str)
-                or not node_id.strip()
-            ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-            target_graph_id = graph_id
-            target_node_id = node_id
-        else:
-            _validate_task_lease_scope(lease, tenant_id)
-            if graph_id is not None and graph_id != lease.graph_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "completion_graph_differs_from_lease"},
-                )
-            if node_id is not None and node_id != lease.node_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "completion_node_differs_from_lease"},
-                )
-            target_graph_id = lease.graph_id
-            target_node_id = lease.node_id
-        try:
-            expanded = tuple(expanded_nodes)
-        except TypeError as error:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID) from error
-        if any(not isinstance(node, TaskNode) for node in expanded):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-
-        async def mutate(transaction: StateTransaction) -> TaskTerminalRecord:
-            graph_key = self._graph_key(target_graph_id)
-            node_key = self._state_key(target_graph_id, target_node_id)
-            result_key = self._result_key(target_graph_id, target_node_id)
-            records = await transaction.get_records(
-                (
-                    graph_key, node_key, result_key,
-                    self._definition_key(target_graph_id, target_node_id),
-                ),
-            )
-            graph_record = records.get(graph_key)
-            node_record = records.get(node_key)
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_graph_record(graph_record, target_graph_id)
-            self._validate_state_record(node_record, target_graph_id, target_node_id)
-            summary = _TaskSummary.read(graph_record)
-            if expanded:
-                before = await self._event_state_in_transaction(
-                    transaction, target_graph_id,
-                )
-            elif summary is not None:
-                definition_record = records.get(self._definition_key(target_graph_id, target_node_id))
-                if definition_record is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "completion_target_node_definition_missing"},
-                    )
-                self._validate_definition_record(definition_record, target_graph_id, target_node_id)
-                definition = await self._decode(definition_record, TaskNode)
-                header = await self._decode(graph_record, TaskGraphView)
-                _require_canonical_graph_status(header.status)
-                target = replace(await self._decode(node_record, TaskNodeView), dependencies=definition.dependencies)
-                if header.graph_id != target_graph_id or target.graph_id != target_graph_id or target.node_id != target_node_id or definition.node_id != target_node_id:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "completion_graph_or_node_identity_mismatch"},
-                    )
-                before = _TaskEventState(replace(header, nodes=(definition,)), (target,))
-            else:
-                before = await self._terminal_state_in_transaction(
-                    transaction, graph_record, target_graph_id, target_node_id,
-                )
-            if before is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            node = next(
-                (
-                    value
-                    for value in before.node_states
-                    if value.node_id == target_node_id
-                ),
-                None,
-            )
-            if node is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            current_result_record = records.get(result_key)
-            current_result: TaskResultRecord | None = None
-            if current_result_record is not None:
-                self._validate_result_record(
-                    current_result_record,
-                    target_graph_id,
-                    target_node_id,
-                )
-                current_result = await self._decode(
-                    current_result_record,
-                    TaskResultRecord,
-                )
-                if (
-                    current_result.graph_id != target_graph_id
-                    or current_result.node_id != target_node_id
-                    or current_result.result_digest != node.result_digest
-                    or current_result.execution_id != node.execution_id
-                ):
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "existing_terminal_result_differs_from_node"},
-                    )
-            if node.status in TERMINAL_TASK_STATUSES:
-                if lease is not None and node.fence != lease.fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if expected_fence is not None and node.fence != expected_fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if node.status is not TaskStatus.SUCCEEDED:
-                    raise AIError(ErrorCode.TASK_TERMINAL_CONFLICT)
-                if node.result_digest != result_digest or (
-                    execution_id is not None and node.execution_id != execution_id
-                ):
-                    raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-                if current_result is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "task_state_store", "reason": "succeeded_node_result_missing"},
-                    )
-                if current_result.execution_id != node.execution_id:
-                    raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-                if expanded:
-                    source = next(
-                        value
-                        for value in before.graph.nodes
-                        if value.node_id == target_node_id
-                    )
-                    if source.expander is None:
-                        raise _expansion_error(
-                            target_graph_id,
-                            target_node_id,
-                            "source_has_no_expander",
-                        )
-                return TaskTerminalRecord(
-                    target_node_id,
-                    None if lease is None else lease.owner,
-                    node.fence,
-                    TaskStatus.SUCCEEDED,
-                    result_digest,
-                    None,
-                    None,
-                    execution_id=node.execution_id,
-                )
-            now = await transaction.now()
-            if lease is None:
-                if node.status in {TaskStatus.WAITING, TaskStatus.READY}:
-                    if (
-                        node.execution_id is None
-                        or execution_id != node.execution_id
-                        or node.owner is not None
-                        or node.lease_expires_at is not None
-                        or (
-                            node.status is TaskStatus.READY
-                            and expected_fence is None
-                        )
-                        or (
-                            expected_fence is not None
-                            and node.fence != expected_fence
-                        )
-                    ):
-                        raise AIError(ErrorCode.TASK_FENCE_STALE)
-                elif node.status is TaskStatus.RUNNING and expected_fence is not None:
-                    if (
-                        node.execution_id is None
-                        or execution_id != node.execution_id
-                        or node.fence != expected_fence
-                        or node.owner is None
-                        or node.lease_expires_at is None
-                    ):
-                        raise AIError(ErrorCode.TASK_FENCE_STALE)
-                elif node.status is TaskStatus.RECOVERY_REQUIRED:
-                    if (
-                        expected_fence != node.fence
-                        or node.execution_id is None
-                        or execution_id != node.execution_id
-                    ):
-                        raise AIError(ErrorCode.TASK_FENCE_STALE)
-                else:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                resolved_execution_id = node.execution_id
-            else:
-                _require_live_task_lease(node, lease, now)
-                resolved_execution_id = _resolve_task_execution_id(
-                    node.execution_id,
-                    execution_id,
-                )
-            added: tuple[TaskNode, ...] = ()
-            if expanded:
-                limits = await self._graph_limits_in_transaction(
-                    transaction,
-                    target_graph_id,
-                )
-                added = _validate_expansion(
-                    TaskGraph(target_graph_id, before.graph.nodes),
-                    target_node_id,
-                    expanded,
-                    limits,
-                )
-            next_nodes = tuple(
-                sorted((*before.graph.nodes, *added), key=lambda value: value.node_id)
-            )
-            state_by_id = {
-                value.node_id: value for value in before.node_states
-            }
-            source_value = replace(
-                node,
-                status=TaskStatus.SUCCEEDED,
-                owner=None,
-                lease_expires_at=None,
-                result_digest=result_digest,
-                error_code=None,
-                error_digest=None,
-                execution_id=resolved_execution_id,
-                next_attempt_at=None,
-                occupies_concurrency=False,
-            )
-            state_by_id[target_node_id] = source_value
-            added_ids = {value.node_id for value in added}
-            definitions_by_id = {value.node_id: value for value in next_nodes}
-            for added_node_id in (
-                TaskGraph(target_graph_id, next_nodes).topological_order() if added else ()
-            ):
-                if added_node_id not in added_ids:
-                    continue
-                value = definitions_by_id[added_node_id]
-                dependency_status = value.dependency_status(
-                    {
-                        dependency: state_by_id[dependency].status
-                        for dependency in value.dependencies
-                    }
-                )
-                initial_status = (
-                    TaskStatus.PENDING
-                    if value.dependencies
-                    else dependency_status
-                )
-                state_by_id[added_node_id] = TaskNodeView(
-                    target_graph_id,
-                    value.node_id,
-                    value.dependencies,
-                    initial_status,
-                    None,
-                    0,
-                    None,
-                    None,
-                    ErrorCode.TASK_DEPENDENCY_FAILED.value
-                    if initial_status is TaskStatus.BLOCKED
-                    else None,
-                    None,
-                )
-            after_states = tuple(state_by_id.values())
-            summary = (
-                await self._transition_summary_in_transaction(
-                    transaction, graph_record, summary, node, source_value, next_nodes[0],
-                )
-                if summary is not None and not expanded
-                else _TaskSummary.build(after_states, next_nodes)
-            )
-            after_status = summary.status()
-            after = _TaskEventState(
-                TaskGraphView(target_graph_id, after_status, next_nodes),
-                after_states,
-            )
-            event_drafts = _task_completion_event_drafts(
-                before,
-                after,
-                source_node_id=target_node_id,
-                added_node_ids=tuple(value.node_id for value in added),
-            )
-            previous_sequence = _task_event_head(graph_record)
-            graph_projection = summary.attach(projected_record(
-                self, graph_record, replace(before.graph, status=after_status),
-            ))
-            if not await transaction.replace_record(
-                _with_task_event_head(graph_projection, previous_sequence + len(event_drafts)),
-                expected_storage_revision=graph_record.storage_revision,
-            ):
-                raise _TaskEventAppendConflict()
-            if expanded:
-                previous_summary = _TaskSummary.read(graph_record)
-                if previous_summary is not None:
-                    previous_summary.validate(before.node_states, before.graph.nodes)
-            replacements: list[RecordReplacement] = []
-            if current_result is not None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "task_result_exists_before_completion"},
-                )
-            if resolved_execution_id is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "task_execution_id_missing_at_completion"},
-                )
-            result_to_insert = TaskResultRecord(
-                target_graph_id,
-                target_node_id,
-                result_digest,
-                execution_id=resolved_execution_id,
-            )
-            if added:
-                await transaction.insert_records(
-                    tuple(
-                        record
-                        for value in added
-                        for record in (
-                            self._stored(
-                                "task_node_definition",
-                                (target_graph_id, value.node_id),
-                                value,
-                                parent=self._definition_parent(target_graph_id),
-                            ),
-                            self._stored(
-                                "task_node_state",
-                                (target_graph_id, value.node_id),
-                                state_by_id[value.node_id],
-                                parent=self._state_parent(target_graph_id),
-                                state=state_by_id[value.node_id].status.value,
-                            ),
-                        )
-                    )
-                )
-            await transaction.insert_record(
-                self._stored(
-                    "task_result",
-                    (target_graph_id, target_node_id),
-                    result_to_insert,
-                    scope=self._result_scope(target_graph_id),
-                    parent=self._result_parent(target_graph_id),
-                )
-            )
-            replacements.append(await self._node_replacement(node, source_value, node_record))
-            await transaction.replace_records(tuple(replacements))
-            await _append_task_events(
-                transaction,
-                namespace=self._namespace,
-                tenant_id=self._tenant_id,
-                domain=self._domain.value,
-                graph_id=target_graph_id,
-                graph_key=graph_key,
-                drafts=event_drafts,
-                previous_sequence=previous_sequence,
-            )
-            return TaskTerminalRecord(
-                target_node_id,
-                None if lease is None else lease.owner,
-                source_value.fence,
-                TaskStatus.SUCCEEDED,
-                result_digest,
-                None,
-                None,
-                execution_id=resolved_execution_id,
-            )
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            if lease is None:
-                current = await self._node(target_graph_id, target_node_id, tenant_id)
-                if (
-                    current.status is TaskStatus.SUCCEEDED
-                    and current.result_digest == result_digest
-                    and current.execution_id == execution_id
-                ):
-                    return TaskTerminalRecord(
-                        target_node_id,
-                        None,
-                        current.fence,
-                        TaskStatus.SUCCEEDED,
-                        result_digest,
-                        None,
-                        None,
-                        execution_id=current.execution_id,
-                    )
-                if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={
-                            "phase": "task_terminal_commit",
-                            "graph_id": target_graph_id,
-                            "node_id": target_node_id,
-                        },
-                    ) from error
-                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-            return await self._classify_terminal_readback(
-                lease,
-                tenant_id=tenant_id,
-                status=TaskStatus.SUCCEEDED,
-                execution_id=execution_id,
-                result_digest=result_digest,
-                error_code=None,
-                error_digest=None,
-                error_origin=None,
-                safe_error_details={},
-                conflict=error,
-            )
+        return await self.result_commands.complete(
+            lease, tenant_id=tenant_id,
+            execution_id=execution_id,
+            result_digest=result_digest,
+            graph_id=graph_id,
+            node_id=node_id,
+            expanded_nodes=expanded_nodes,
+            expected_fence=expected_fence,
+        )
 
     async def fail(
         self,
@@ -3540,254 +1661,17 @@ class TaskRepositoryImpl(RepositoryBase):
         node_id: str | None = None,
         expected_fence: int | None = None,
     ) -> TaskTerminalRecord:
-        if tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if expected_fence is not None and (
-            isinstance(expected_fence, bool)
-            or not isinstance(expected_fence, int)
-            or expected_fence < 1
-        ):
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if error_origin not in {"node", "execution"}:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        details = {} if safe_error_details is None else dict(safe_error_details)
-        if error_origin == "execution" and details:
-            raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-        if lease is None:
-            if (
-                not isinstance(graph_id, str)
-                or not graph_id.strip()
-                or not isinstance(node_id, str)
-                or not node_id.strip()
-            ):
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-            target_graph_id = graph_id
-            target_node_id = node_id
-        else:
-            _validate_task_lease_scope(lease, tenant_id)
-            if graph_id is not None and graph_id != lease.graph_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "failed_graph_differs_from_lease"},
-                )
-            if node_id is not None and node_id != lease.node_id:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "task_state_store", "reason": "failed_node_differs_from_lease"},
-                )
-            target_graph_id = lease.graph_id
-            target_node_id = lease.node_id
-
-        async def mutate(transaction: StateTransaction) -> TaskTerminalRecord:
-            graph_key = self._graph_key(target_graph_id)
-            node_key = self._state_key(target_graph_id, target_node_id)
-            records = await transaction.get_records(
-                (graph_key, node_key, self._definition_key(target_graph_id, target_node_id)),
-            )
-            graph_record = records.get(graph_key)
-            node_record = records.get(node_key)
-            if graph_record is None or node_record is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            self._validate_graph_record(graph_record, target_graph_id)
-            self._validate_state_record(node_record, target_graph_id, target_node_id)
-            before = await self._terminal_state_in_transaction(
-                transaction, graph_record, target_graph_id, target_node_id,
-            )
-            node = next(
-                (
-                    value
-                    for value in before.node_states
-                    if value.node_id == target_node_id
-                ),
-                None,
-            )
-            if node is None:
-                raise AIError(ErrorCode.TASK_FENCE_STALE)
-            if node.status in TERMINAL_TASK_STATUSES:
-                if lease is not None and node.fence != lease.fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if expected_fence is not None and node.fence != expected_fence:
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                if node.status is not TaskStatus.FAILED:
-                    raise AIError(ErrorCode.TASK_TERMINAL_CONFLICT)
-                if (
-                    node.error_code != error_code
-                    or node.error_digest != error_digest
-                    or node.error_origin != error_origin
-                    or dict(node.safe_error_details) != details
-                    or (execution_id is not None and node.execution_id != execution_id)
-                ):
-                    raise AIError(ErrorCode.TASK_RESULT_CONFLICT)
-                return TaskTerminalRecord(
-                    target_node_id,
-                    None if lease is None else lease.owner,
-                    node.fence,
-                    TaskStatus.FAILED,
-                    None,
-                    error_code,
-                    error_digest,
-                    execution_id=node.execution_id,
-                )
-            now = await transaction.now()
-            if lease is None:
-                if expected_fence is None:
-                    if (
-                        node.status is not TaskStatus.WAITING
-                        or node.execution_id is None
-                        or execution_id != node.execution_id
-                        or node.owner is not None
-                        or node.lease_expires_at is not None
-                    ):
-                        raise AIError(ErrorCode.TASK_FENCE_STALE)
-                elif (
-                    node.status not in {
-                        TaskStatus.WAITING,
-                        TaskStatus.READY,
-                        TaskStatus.RUNNING,
-                        TaskStatus.RECOVERY_REQUIRED,
-                    }
-                    or node.fence != expected_fence
-                    or node.execution_id is None
-                    or execution_id != node.execution_id
-                    or (
-                        node.status is not TaskStatus.RUNNING
-                        and (
-                            node.owner is not None
-                            or node.lease_expires_at is not None
-                        )
-                    )
-                    or (
-                        node.status is TaskStatus.RUNNING
-                        and (
-                            node.owner is None
-                            or node.lease_expires_at is None
-                        )
-                    )
-                ):
-                    raise AIError(ErrorCode.TASK_FENCE_STALE)
-                resolved_execution_id = node.execution_id
-            else:
-                _require_live_task_lease(node, lease, now)
-                resolved_execution_id = _resolve_task_execution_id(
-                    node.execution_id,
-                    execution_id,
-                )
-            value = replace(
-                node,
-                status=TaskStatus.FAILED,
-                owner=None,
-                lease_expires_at=None,
-                result_digest=None,
-                error_code=error_code,
-                error_digest=error_digest,
-                execution_id=resolved_execution_id,
-                error_origin=error_origin,
-                safe_error_details=details,
-                next_attempt_at=None,
-                occupies_concurrency=False,
-            )
-            after_states = tuple(
-                value if state.node_id == target_node_id else state
-                for state in before.node_states
-            )
-            after_status = _aggregate_graph_status(
-                after_states,
-                {definition.node_id: definition.failure_policy for definition in before.graph.nodes},
-            )
-            after = _TaskEventState(
-                TaskGraphView(target_graph_id, after_status, before.graph.nodes),
-                after_states,
-            )
-            summary = _TaskSummary.build(after_states, before.graph.nodes)
-            event_drafts = _task_completion_event_drafts(
-                before, after, source_node_id=target_node_id, added_node_ids=(),
-            )
-            previous_sequence = _task_event_head(graph_record)
-            graph_projection = summary.attach(projected_record(
-                self, graph_record, replace(before.graph, status=after_status),
-            ))
-            if not await transaction.replace_record(
-                _with_task_event_head(graph_projection, previous_sequence + len(event_drafts)),
-                expected_storage_revision=graph_record.storage_revision,
-            ):
-                raise _TaskEventAppendConflict()
-            previous_summary = _TaskSummary.read(graph_record)
-            if previous_summary is not None:
-                previous_summary.validate(before.node_states, before.graph.nodes)
-            node_replacement = await self._node_replacement(node, value, node_record)
-            await transaction.replace_records((node_replacement,))
-            await _append_task_events(
-                transaction,
-                namespace=self._namespace,
-                tenant_id=self._tenant_id,
-                domain=self._domain.value,
-                graph_id=target_graph_id,
-                graph_key=graph_key,
-                drafts=event_drafts,
-                previous_sequence=previous_sequence,
-            )
-            return TaskTerminalRecord(
-                target_node_id,
-                None if lease is None else lease.owner,
-                value.fence,
-                TaskStatus.FAILED,
-                None,
-                error_code,
-                error_digest,
-                execution_id=resolved_execution_id,
-            )
-
-        try:
-            return await self._mutate_with_event_retry(mutate)
-        except AIError as error:
-            if error.code not in _COMMIT_READBACK_CODES:
-                raise
-            if lease is None:
-                current = await self._node(target_graph_id, target_node_id, tenant_id)
-                if (
-                    current.status is TaskStatus.FAILED
-                    and current.execution_id == execution_id
-                    and current.error_code == error_code
-                    and current.error_digest == error_digest
-                    and current.error_origin == error_origin
-                    and dict(current.safe_error_details) == details
-                    and (
-                        expected_fence is None
-                        or current.fence == expected_fence
-                    )
-                ):
-                    return TaskTerminalRecord(
-                        target_node_id,
-                        None,
-                        current.fence,
-                        TaskStatus.FAILED,
-                        None,
-                        error_code,
-                        error_digest,
-                        execution_id=current.execution_id,
-                    )
-                if error.code is ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={
-                            "phase": "task_terminal_commit",
-                            "graph_id": target_graph_id,
-                            "node_id": target_node_id,
-                        },
-                    ) from error
-                raise AIError(ErrorCode.STORAGE_CONFLICT) from error
-            return await self._classify_terminal_readback(
-                lease,
-                tenant_id=tenant_id,
-                status=TaskStatus.FAILED,
-                execution_id=execution_id,
-                result_digest=None,
-                error_code=error_code,
-                error_digest=error_digest,
-                error_origin=error_origin,
-                safe_error_details=details,
-                conflict=error,
-            )
+        return await self.result_commands.fail(
+            lease, tenant_id=tenant_id,
+            error_code=error_code,
+            error_digest=error_digest,
+            error_origin=error_origin,
+            safe_error_details=safe_error_details,
+            execution_id=execution_id,
+            graph_id=graph_id,
+            node_id=node_id,
+            expected_fence=expected_fence,
+        )
 
     async def _classify_terminal_readback(
         self,
@@ -3917,12 +1801,6 @@ class TaskRepositoryImpl(RepositoryBase):
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "task_state_store", "reason": "projection_readback_invalid_data"},
             ) from error
-
-
-
-
-
-
 
 
 __all__ = ["TaskRepositoryImpl"]

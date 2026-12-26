@@ -14,11 +14,8 @@ from linktools.ai.core import SessionStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence
 from linktools.ai.persistence._session_turn_sql import decode_instruction_scopes
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    decode_domain,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, decode_domain
 from linktools.ai.session import SessionRecord
 
 from .test_incremental_projection_boundaries import _storage

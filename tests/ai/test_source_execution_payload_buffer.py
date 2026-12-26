@@ -52,12 +52,12 @@ async def test_source_execution_terminal_uses_buffer(tmp_path: Path, promotion: 
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 if promotion:
-                    await backend.promote_pending_execution(execution.execution_id)
+                    await backend.pending_execution_ops.promote_pending_execution(execution.execution_id)
                 source = await persistence.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
                 assert source is not None
                 assert buffer.captures[-1].audit_events
                 # Source publication must select backend bytes, not this RAM view.
-                backend._pending_audit_events.pop(execution.execution_id, None)
+                backend.publication.pending_events.pop(execution.execution_id, None)
             finally:
                 release.set()
             result = (await execution.wait(timeout_seconds=10)).result
@@ -332,7 +332,7 @@ async def test_pending_candidate_stops_for_cancel_during_context_prepare(
 
             monkeypatch.setattr(backend, "_pending_cancel", observe_cancel)
             terminal_command = backend._runtime_commands.commit_terminal_checkpoint
-            pending_command = backend._runtime_commands.commit_pending_turn
+            pending_command = backend._runtime_commands.pending_commands.commit_pending_turn
 
             def require_cancelled_candidate(commit):
                 assert commit.execution.status is ExecutionStatus.CANCELLED
@@ -352,7 +352,7 @@ async def test_pending_candidate_stops_for_cancel_during_context_prepare(
                 return result
 
             monkeypatch.setattr(backend._runtime_commands, "commit_terminal_checkpoint", observe_terminal)
-            monkeypatch.setattr(backend._runtime_commands, "commit_pending_turn", observe_pending)
+            monkeypatch.setattr(backend._runtime_commands.pending_commands, "commit_pending_turn", observe_pending)
 
             async def gated_prepare(*args, **kwargs):
                 nonlocal preparations
@@ -404,7 +404,6 @@ async def test_pending_candidate_stops_for_cancel_during_context_prepare(
 @pytest.mark.asyncio
 async def test_execution_buffer_does_not_recapture_rejected_trace_checkpoint(tmp_path: Path) -> None:
     from linktools.ai.capability import TraceCapability
-    from pydantic_ai_harness.step_persistence import StepPersistence
     from tests.ai._runtime_test_helpers import native_checkpoint
 
     calls = 0
@@ -644,7 +643,7 @@ async def test_zero_prefix_source_failure_retains_control_until_same_execution_c
             run_id = agent_run_id(namespace=runtime.namespace, tenant_id=runtime.tenant_id,
                 execution_id=execution.execution_id, agent_run_seq=current.agent_run_seq)
             generation = runtime._run_store.execution_producer_generation(run_id, execution_id=execution.execution_id)
-            confirmed = await backend._commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
+            confirmed = await backend.terminal_outcomes.commit_failure(current, AIError(ErrorCode.STORAGE_UNAVAILABLE),
                 agent_run_id=run_id, producer_generation=generation)
             assert confirmed.status is ExecutionStatus.FAILED
             assert confirmed.execution_id == execution.execution_id
@@ -657,7 +656,6 @@ async def test_zero_prefix_source_failure_retains_control_until_same_execution_c
 @pytest.mark.asyncio
 async def test_unknown_tool_effect_retires_only_source_confirmed_execution_audits(tmp_path: Path) -> None:
     from linktools.ai.capability import AgentContext
-    from pydantic_ai_harness.step_persistence import StepPersistence
     from tests.ai._runtime_test_helpers import native_checkpoint
     from linktools.ai.errors import AIError, ErrorCode
     from .test_task_mixed_node_reliability import _TaskTestModels

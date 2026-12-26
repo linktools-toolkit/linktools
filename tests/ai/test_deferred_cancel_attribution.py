@@ -30,7 +30,7 @@ async def test_deferred_readback_does_not_claim_competing_cancel(
             # The requested callback is not called. A different authorized
             # cancellation wins after this request's original frontier was read.
             monkeypatch.setattr(group, "mutate", original)
-            winner = await commands.commit_deferred_cancel_checkpoint(
+            winner = await commands.deferred_commands.commit_deferred_cancel_checkpoint(
                 ExecutionCancelRequestCommit(
                     "execution", before.revision, before.event_seq,
                     "competing-cancel", datetime.now(timezone.utc),
@@ -92,7 +92,7 @@ async def test_deferred_readback_does_not_claim_resumed_terminal(
                     idempotency_key="c" * 64, resolution_kind="succeeded",
                     result_payload=StoredPayload.inline_text("result"), resolution_metadata={}, supplied_at=now,
                 )
-            resumed = await commands.claim_deferred_resume_checkpoint(
+            resumed = await commands.deferred_commands.claim_deferred_resume_checkpoint(
                 execution_id="execution", tenant_id="tenant",
                 expected_execution_revision=before.revision, expected_event_seq=before.event_seq,
                 expected_agent_run_seq=before.agent_run_seq, expected_pending_tools=continuation,

@@ -192,7 +192,7 @@ async def test_pending_source_dispatch_rechecks_ownership_after_context_material
             monkeypatch.setattr(backend._context_archive, "prepare", gated)
             execution = await runtime.agents.get().start("question")
             await asyncio.wait_for(model_entered.wait(), 5)
-            promotion = asyncio.create_task(backend.promote_pending_execution(execution.execution_id)) if phase == "promotion" else None
+            promotion = asyncio.create_task(backend.pending_execution_ops.promote_pending_execution(execution.execution_id)) if phase == "promotion" else None
             await asyncio.wait_for(prepare_entered.wait(), 5)
             pending = backend._pending_turns.get(execution.execution_id, tenant_id=runtime.tenant_id)
             coordination = backend._pending_turns.coordination
@@ -200,7 +200,7 @@ async def test_pending_source_dispatch_rechecks_ownership_after_context_material
                 assert await coordination.cancel(execution.execution_id, tenant_id=runtime.tenant_id)
                 await asyncio.wait_for(cancel_observed.wait(), 5)
             else:
-                owner = backend._turn_owners[execution.execution_id]
+                owner = backend.turn_lifecycle.owners[execution.execution_id]
                 assert await cache.release_turn(pending.coordination.lease)
 
                 async def wait_for_owner_loss():
@@ -226,7 +226,7 @@ async def test_pending_source_dispatch_rechecks_ownership_after_context_material
             prepare_release.set()
             model_release.set()
             await context.__aexit__(None, None, None)
-            assert not backend._turn_owners
+            assert not backend.turn_lifecycle.owners
             if interference == "lease":
                 assert await persistence.execution.executions.get(
                     execution.execution_id, tenant_id=runtime.tenant_id,
@@ -284,7 +284,7 @@ async def test_pending_tools_share_local_owner_without_per_call_renewal(
         persistence=persistence, features=model_features(_Models(_UsageFunctionModel(model)), features),
     ) as runtime:
         backend = runtime._execution_service.runtime_backend()
-        original = backend.require_tool_authority
+        original = backend.turn_lifecycle.require_tool_authority
 
         async def require_tool_authority(execution_id: str, agent_run_id: str) -> None:
             token = tool_boundary.set(True)
@@ -293,7 +293,7 @@ async def test_pending_tools_share_local_owner_without_per_call_renewal(
             finally:
                 tool_boundary.reset(token)
 
-        monkeypatch.setattr(backend, "require_tool_authority", require_tool_authority)
+        monkeypatch.setattr(backend.turn_lifecycle, "require_tool_authority", require_tool_authority)
         execution = await runtime.agents.get().start("question", idempotency_key="once")
         if lost:
             with pytest.raises(AIError) as raised:

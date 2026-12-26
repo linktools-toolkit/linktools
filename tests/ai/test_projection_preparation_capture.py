@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from linktools.ai.persistence import Persistence
-from linktools.ai.persistence._step_archive import CapturedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import CapturedExecutionProjection
 from linktools.ai.persistence._step_contracts import AgentRunRecord
 from linktools.ai.persistence.state import active_state_scope
 

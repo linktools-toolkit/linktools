@@ -16,10 +16,15 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
-from linktools.ai.persistence._sql import (
-    SqlStateStore, _fact_from_row, _fact_values, _operation_from_row,
-    _operation_values, _record_from_row, _record_values,
+from linktools.ai.persistence._sql_state_rows import (
+    _fact_from_row,
+    _fact_values,
+    _operation_from_row,
+    _operation_values,
+    _record_from_row,
+    _record_values,
 )
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import (
     FactQuery, OperationQuery, RecordQuery, StoredFact, StoredOperation, StoredRecord,
 )

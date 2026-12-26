@@ -71,7 +71,7 @@ async def test_turn_owner_survives_handle_return_timeout_and_promotion(tmp_path:
         assert not cache.released.is_set()
         try:
             if mode == "promotion":
-                await backend.promote_pending_execution(execution.execution_id)
+                await backend.pending_execution_ops.promote_pending_execution(execution.execution_id)
                 assert await owner()
                 assert not cache.released.is_set()
             with pytest.raises(TimeoutError):
@@ -350,7 +350,7 @@ async def test_parent_lease_loss_stops_only_old_workers_without_logical_child_ca
             execution = await runtime.agents.get().start("delegate", idempotency_key="parent-request")
             await asyncio.wait_for(entered.wait(), 5)
             backend = runtime._execution_service.runtime_backend()
-            owner = backend._turn_owners[execution.execution_id]
+            owner = backend.turn_lifecycle.owners[execution.execution_id]
             children = await runtime.executions.list_children(
                 execution.execution_id, principal=runtime.default_principal,
             )
@@ -362,7 +362,7 @@ async def test_parent_lease_loss_stops_only_old_workers_without_logical_child_ca
                 record = await persistence.execution.executions.get(execution_id, tenant_id=persistence.tenant_id)
                 assert record.status is (ExecutionStatus.STARTED if checkpoint else ExecutionStatus.FAILED)
                 assert not backend.worker_installed(execution_id)
-                assert execution_id not in backend._turn_owners
+                assert execution_id not in backend.turn_lifecycle.owners
 
 
 @pytest.mark.asyncio
@@ -404,11 +404,11 @@ async def test_child_owner_loss_does_not_force_cancel_logical_child(tmp_path: Pa
             execution = await runtime.agents.get().start("delegate", idempotency_key="parent-request")
             await asyncio.wait_for(entered.wait(), 5)
             backend = runtime._execution_service.runtime_backend()
-            parent_owner = backend._turn_owners[execution.execution_id]
+            parent_owner = backend.turn_lifecycle.owners[execution.execution_id]
             children = await runtime.executions.list_children(execution.execution_id,
                                                              principal=runtime.default_principal)
             child_id = children[0].execution_id
-            child_owner = backend._turn_owners[child_id]
+            child_owner = backend.turn_lifecycle.owners[child_id]
             cache.lost = child_owner.coordination.lease
             await asyncio.wait_for(child_owner.closed.wait(), 5)
             await asyncio.wait_for(parent_owner.closed.wait(), 5)

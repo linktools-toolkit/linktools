@@ -21,7 +21,7 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.storage import InMemoryCacheBackend
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.core import CommitPolicy
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.execution import CancelExecutionRequest
 
 from .test_live_history_readback_integration import _Models
@@ -52,7 +52,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
             model_exited.set()
 
     if cancel_at == "success":
-        original_success = LocalExecutionBackend._commit_success
+        original_success = _RuntimeTerminalOutcome.commit_success
 
         async def pause_success(backend, *args, **kwargs):
             try:
@@ -62,7 +62,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
             finally:
                 success_exited.set()
 
-        monkeypatch.setattr(LocalExecutionBackend, "_commit_success", pause_success)
+        monkeypatch.setattr(_RuntimeTerminalOutcome, "commit_success", pause_success)
 
     owner_storage = PersistenceStorage.sqlite(tmp_path / "runtime.db")
     group = RuntimeFeatures("remote-cancel-release", defaults={"execution": {"retain_history": True}})
@@ -177,7 +177,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
                 assert run_store._staging._payloads == {}
                 assert owner._execution_service._handoff._states == {}
                 assert backend._terminal_events == {}
-                assert backend._pending_audit_locks == {}
+                assert backend.publication.pending_locks == {}
                 assert backend._execution_durable_tasks == {}
                 assert backend._worker_failures == {}
             assert not any(record.levelname == "ERROR" for record in caplog.records)
@@ -421,7 +421,7 @@ async def test_history_projection_cancel_conflict_preserves_explicit_retry_ident
     from linktools.ai.capability import AgentContext
     from linktools.ai.core import OperationStatus
     from linktools.ai.errors import AIError, ErrorCode
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
 
     from ._runtime_test_helpers import _UsageFunctionModel
 
@@ -555,7 +555,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
 
     from linktools.ai.capability import AgentContext
     from linktools.ai.core import RunBudget, ToolOperationStatus
-    from linktools.ai.persistence._runtime_commands import StateCommands
+    from linktools.ai.persistence.commands import ToolStateCommands
 
     from .test_official_runtime_recovery import _runtime as native_runtime
 
@@ -565,7 +565,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
     effects = []
     requests = []
     admission_method = "commit_tool_admission_boundary" if checkpoint else "commit_tool_admission"
-    original_admit = getattr(StateCommands, admission_method)
+    original_admit = getattr(ToolStateCommands, admission_method)
 
     async def hold_after_admission(commands, *args, **kwargs):
         result = await original_admit(commands, *args, **kwargs)
@@ -573,7 +573,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
         await release.wait()
         return result
 
-    monkeypatch.setattr(StateCommands, admission_method, hold_after_admission)
+    monkeypatch.setattr(ToolStateCommands, admission_method, hold_after_admission)
 
     async def work(_context: AgentContext[None]) -> str:
         effects.append("effect")

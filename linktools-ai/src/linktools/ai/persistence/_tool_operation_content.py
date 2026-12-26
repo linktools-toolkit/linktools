@@ -22,9 +22,20 @@ from ._native_tool_result import restore_native_tool_result_payload
 from ._native_tool_arguments import restore_native_tool_arguments_payload
 from ._step_store import SqlStepStore
 from ..steps import native_store_key
-from .codec import (TOOL_PAYLOAD_CODEC, decode_envelope, encode_envelope,
-                    tool_payload_slots, tool_payload_reference, map_tool_payload_slots, native_tool_result_reference, native_tool_arguments_reference, native_tool_error_reference,
-                    decode_domain, encode_domain, _encode_persisted_domain)
+from ._domain_codec import _encode_persisted_domain
+from .codec import (
+    TOOL_PAYLOAD_CODEC,
+    decode_envelope,
+    encode_envelope,
+    tool_payload_slots,
+    tool_payload_reference,
+    map_tool_payload_slots,
+    native_tool_result_reference,
+    native_tool_arguments_reference,
+    native_tool_error_reference,
+    decode_domain,
+    encode_domain,
+)
 from .state import RecordQuery, StateStore, StoredRecord, active_state_scope
 
 class ToolContentReadRequired(AIError):

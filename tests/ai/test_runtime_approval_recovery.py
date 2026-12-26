@@ -168,7 +168,7 @@ async def _enter_waiting(
     continuation = _continuation()
     await state.execution.executions.create_execution(execution)
     commands = _commands(state, namespace)
-    await commands.commit_deferred_checkpoint(
+    await commands.deferred_commands.commit_deferred_checkpoint(
         execution_id=execution.execution_id,
         tenant_id="tenant",
         expected_execution_revision=execution.revision,
@@ -249,7 +249,7 @@ async def test_deferred_resume_retains_source_frontier_and_advances_attempt_once
             decision_digest=canonical_sha256({"decision": "approve"}),
             decided_at=now,
         )
-        resumed = await commands.claim_deferred_resume_checkpoint(
+        resumed = await commands.deferred_commands.claim_deferred_resume_checkpoint(
             execution_id=execution.execution_id,
             tenant_id="tenant",
             expected_execution_revision=execution.revision + 1,
@@ -279,7 +279,7 @@ async def test_deferred_cancel_cancels_pending_approval_and_clears_frontier() ->
             tenant_id="tenant",
         )
         assert current is not None
-        committed = await commands.commit_deferred_cancel_checkpoint(
+        committed = await commands.deferred_commands.commit_deferred_cancel_checkpoint(
                 ExecutionCancelRequestCommit(
                     execution.execution_id,
                     current.revision,

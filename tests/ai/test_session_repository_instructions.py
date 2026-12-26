@@ -559,8 +559,8 @@ async def test_discovery_scope_commit_precedes_execution_pin_across_storage_grou
         if failure == "scope":
             monkeypatch.setattr(sessions, "remember_repository_instruction_scopes_in_transaction", fail_scope)
         port = SimpleNamespace(
-            _tenant_id="tenant", _legacy_sessions=lambda: sessions, _turn_owners={},
-            promote_pending_execution=promote, _store_repository_instructions=store_pin,
+            _tenant_id="tenant", _legacy_sessions=lambda: sessions, turn_lifecycle=SimpleNamespace(owners={}),
+            pending_execution_ops=SimpleNamespace(promote_pending_execution=promote), _store_repository_instructions=store_pin,
         )
         with pytest.raises(AIError) as interrupted:
             await LocalExecutionBackend.commit_repository_instruction_overlay(
@@ -867,9 +867,8 @@ async def test_accepted_context_owns_instruction_pin_before_model_dispatch(
     tmp_path: Path, terminal: bool, imported: bool,
 ) -> None:
     from linktools.ai.execution import ExecutionInputContext, ExecutionRecord
-    from linktools.ai.persistence.codec import (
-        _decode_enveloped_domain, _encode_persisted_domain, encode_envelope,
-    )
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import _decode_enveloped_domain, encode_envelope
 
     (tmp_path / "AGENTS.md").write_text("LIVE-INSTRUCTION", encoding="utf-8")
     expected = "CAPTURED-INSTRUCTION" if imported else "LIVE-INSTRUCTION"

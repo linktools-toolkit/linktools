@@ -18,7 +18,8 @@ from ..storage import WriteBufferBackend, WriteBufferEntry
 from ..errors import AIError, ErrorCode
 from .durability import await_owned_task
 from ._projection_payload import decode_projection_payload
-from ._step_archive import CapturedExecutionProjection, _AgentRunHistoryLock, _ProjectionOffset
+from ._step_projection_contracts import CapturedExecutionProjection, _ProjectionOffset
+from ._step_archive_lock import _AgentRunHistoryLock
 from ._step_contracts import AgentRunRecord, AgentRunStore
 
 _logger = environ.get_logger("ai.runtime.state.trace")

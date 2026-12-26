@@ -12,7 +12,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.contracts import ModelInteractionRecord
 from linktools.ai.persistence._snapshot_validation import canonical_snapshot_indexes, validate_snapshot_domain
-from linktools.ai.persistence._step_archive import _encode_step
+from linktools.ai.persistence.codec import _encode_step_envelope
 from linktools.ai.persistence.state import StoredFact
 
 from .test_step_archive_read_boundaries import _archive
@@ -34,7 +34,7 @@ async def test_interaction_fact_cannot_replace_missing_authoritative_record(
         stream = archive._stream(run.agent_run_id, "interaction")
         fact = StoredFact(
             stream, 1, archive._agent_run_key(run.agent_run_id),
-            "model_interaction", "request-1", old.status, _encode_step(old),
+            "model_interaction", "request-1", old.status, _encode_step_envelope(old),
         )
 
         async def seed(transaction):

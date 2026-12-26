@@ -2,6 +2,11 @@
 # -*- coding: utf-8 -*-
 """Local execution recovery and worker-supervision contracts."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -10,6 +15,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import TypeVar
+from unittest.mock import AsyncMock, call
 
 import pytest
 from linktools.ai.agent import AgentBindingContract
@@ -25,9 +31,11 @@ from linktools.ai.core import (
     UsageMetrics,
 )
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryState, ExecutionRequest
+from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryEffect, ExecutionRecoveryState, ExecutionRequest
 from linktools.ai.runtime._execution import CancelEffectOutcome, ExecutionStartIdentity
-from linktools.ai.runtime._local import LocalExecutionBackend, _is_infrastructure_error
+from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._worker_outcome import _is_infrastructure_error
+from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.commands import StateCommands
@@ -139,11 +147,17 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+    backend.publication = _RuntimeExecutionPublication(backend)
+    backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
-    backend._native_parents = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
+    backend.turn_lifecycle.native_parents = {}
     backend._execution_trace_atomic = True
 
     async def no_resolution_operations(
@@ -170,8 +184,8 @@ def _backend() -> LocalExecutionBackend:
     backend._worker_shutdown_requests = set()
     backend._recovery_reconcile_tasks = {}
     backend._terminal_events = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -205,7 +219,7 @@ async def test_text_output_keeps_terminal_authority_without_object_storage(
 
     monkeypatch.setattr(objects, "put", reject_object_write)
     monkeypatch.setattr(backend, "_check_reconcile_tool_effects", observe_terminal_authority)
-    observed = await backend._commit_success(
+    observed = await backend.terminal_outcomes.commit_success(
         current, _binding(), "answer" * 20000, UsageMetrics(), "agent-run",
     )
     assert observed == current
@@ -439,6 +453,56 @@ async def test_recovery_effect_query_does_not_reconcile_claims() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("empty", (False, True))
+async def test_recovery_effect_queries_return_identical_unknown_facts_in_store_order(empty: bool) -> None:
+    backend = _backend()
+    first = _tool_operation(ToolOperationStatus.EFFECT_UNKNOWN)
+    first.tool_operation_id = "z-operation"
+    first.agent_run_id = "run-z"
+    first.tool_call_id = "call-z"
+    first.tool_name = "tool-z"
+    first.fence = 7
+    second = _tool_operation(ToolOperationStatus.EFFECT_UNKNOWN, replay_safe=True)
+    second.tool_operation_id = "a-operation"
+    second.agent_run_id = "run-a"
+    second.tool_call_id = "call-a"
+    second.tool_name = "tool-a"
+    second.fence = 3
+    second.error_code = None
+    records = () if empty else (
+        _tool_operation(ToolOperationStatus.CLAIMED),
+        first,
+        _tool_operation(ToolOperationStatus.COMPLETED),
+        _tool_operation(ToolOperationStatus.PENDING),
+        second,
+        _tool_operation(ToolOperationStatus.CANCELLED),
+        _tool_operation(ToolOperationStatus.CLAIMED),
+        _tool_operation(ToolOperationStatus.FAILED),
+    )
+    expected = () if empty else (
+        ExecutionRecoveryEffect("z-operation", "execution", "run-z", "call-z", "tool-z", 7,
+                                False, ErrorCode.TOOL_EFFECT_UNKNOWN.value),
+        ExecutionRecoveryEffect("a-operation", "execution", "run-a", "call-a", "tool-a", 3,
+                                True, None),
+    )
+    read = AsyncMock(return_value=records)
+    backend._tool_operations = SimpleNamespace(list_by_execution=read)
+    assert await backend._recovery_failure_effects("execution", tenant_id="tenant") == expected
+    assert await backend._reconcile_tool_effects("execution", tenant_id="tenant") == (expected, 0 if empty else 2)
+    assert read.await_args_list == [call("execution", tenant_id="tenant")] * 2
+
+
+@pytest.mark.asyncio
+async def test_recovery_effect_queries_keep_distinct_missing_dependency_contracts() -> None:
+    backend = _backend()
+    backend._tool_operations = None
+    with pytest.raises(AIError) as unavailable:
+        await backend._recovery_failure_effects("execution", tenant_id="tenant")
+    assert unavailable.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
+    assert await backend._reconcile_tool_effects("execution", tenant_id="tenant") == ((), 0)
+
+
+@pytest.mark.asyncio
 async def test_local_cancel_without_worker_requires_recovery_for_unknown_effect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -498,7 +562,7 @@ async def test_local_failure_uses_tool_ledger_even_for_an_unrelated_exception(
 
     monkeypatch.setattr(backend, "_commit_recovery_required", commit_recovery)
 
-    failed = await backend._commit_failure(current, ValueError("unrelated"))
+    failed = await backend.terminal_outcomes.commit_failure(current, ValueError("unrelated"))
 
     assert failed.status is ExecutionStatus.RECOVERY_REQUIRED
     assert failed.error_code == ErrorCode.TOOL_EFFECT_UNKNOWN.value
@@ -536,7 +600,7 @@ async def _tool_cancel_state(
             state.execution.executions, namespace="tool-cancel", events=state.execution.events,
             tools=state.checkpoint.tools, background_tasks=set(),
         )
-        await commands.commit_tool_admission(ToolOperationAdmission(
+        await commands.tool_commands.commit_tool_admission(ToolOperationAdmission(
             execution_id="execution", tool_operation_id="tool-operation",
             agent_run_id="agent-run", recovery_agent_run_id=None,
             tool_call_id="tool-call",
@@ -586,7 +650,7 @@ async def test_local_cancel_without_worker_preserves_live_claim_even_when_forced
         assert operation.status is ToolOperationStatus.CLAIMED
         assert (operation.owner, operation.fence, operation.producer_generation) == ("owner", 1, 1)
         # A cancel intent, even forced, does not prove that the remote effect stopped.
-        result, _ = await commands.commit_tool_terminal(
+        result, _ = await commands.tool_commands.commit_tool_terminal(
             "tool-operation", tenant_id="tenant", owner="owner", fence=1,
             result_payload=StoredPayload.inline_json("late known result"),
         )
@@ -603,7 +667,7 @@ async def test_tool_cancellation_requires_exact_cancelling_turn(
         if invalid_authority != "started":
             await _request_tool_cancel(state, current)
         with pytest.raises(AIError) as raised:
-            await commands.reconcile_tool_turn_cancellation(
+            await commands.tool_commands.reconcile_tool_turn_cancellation(
                 "tool-operation", execution_id="execution",
                 producer_generation=2 if invalid_authority == "wrong_generation" else 1,
                 producer_claim_id="other" if invalid_authority == "wrong_claim" else "owner",
@@ -636,7 +700,7 @@ async def test_local_failure_does_not_terminalize_when_tool_ledger_read_fails() 
     backend._tool_operations = _FailingToolOperations()
 
     with pytest.raises(AIError) as raised:
-        await backend._commit_failure(current, ValueError("unrelated"))
+        await backend.terminal_outcomes.commit_failure(current, ValueError("unrelated"))
 
     assert raised.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
     assert backend._execution.executions.record is current
@@ -713,7 +777,7 @@ async def test_recovered_started_cancel_commits_cancel_event_before_terminal(
         settled.append((candidate, execution))
 
     monkeypatch.setattr(backend, "commit_cancel_checkpoint", commit_cancel_checkpoint)
-    monkeypatch.setattr(backend, "_commit_terminal", commit_terminal)
+    monkeypatch.setattr(backend.terminal_outcomes, "commit_terminal", commit_terminal)
     monkeypatch.setattr(backend, "_settle_cancel_operation", settle_cancel_operation)
 
     terminal = await backend._complete_recovered_cancel(
@@ -797,7 +861,7 @@ async def test_completion_cleanup_waits_for_control_and_preserves_new_worker(new
     completed = []
     backend._terminal_events["execution"] = asyncio.Event()
     backend._terminal_events["execution"].set()
-    backend._pending_audit_locks["execution"] = asyncio.Lock()
+    backend.publication.pending_locks["execution"] = asyncio.Lock()
 
     async def worker_completed(execution_id: str) -> None:
         completed.append(execution_id)
@@ -825,11 +889,11 @@ async def test_completion_cleanup_waits_for_control_and_preserves_new_worker(new
         if new_worker:
             assert backend._tasks["execution"] is installed
             assert "execution" in backend._terminal_events
-            assert "execution" in backend._pending_audit_locks
+            assert "execution" in backend.publication.pending_locks
             assert completed == []
         else:
             assert backend._terminal_events == {}
-            assert backend._pending_audit_locks == {}
+            assert backend.publication.pending_locks == {}
             assert backend._execution_durable_tasks == {}
             assert completed == ["execution"]
             await asyncio.wait_for(backend.wait_terminal("execution", tenant_id="tenant"), 1)
@@ -869,10 +933,10 @@ async def test_cancel_terminal_does_not_rebuild_without_known_cancel_transition(
         raise failure
 
     monkeypatch.setattr(backend, "_check_reconcile_tool_effects", no_effects)
-    monkeypatch.setattr(backend, "_same_terminal_storage_group", lambda *args, **kwargs: True)
-    monkeypatch.setattr(backend, "_commit_same_group_recovery_terminal", terminal)
+    monkeypatch.setattr(backend.terminal_checkpoints, "same_storage_group", lambda *args, **kwargs: True)
+    monkeypatch.setattr(backend.terminal_checkpoints, "commit_same_group_recovery", terminal)
     with pytest.raises(AIError) as raised:
-        await backend._commit_terminal(current, ExecutionStatus.CANCELLED, None,
+        await backend.terminal_outcomes.commit_terminal(current, ExecutionStatus.CANCELLED, None,
             ErrorCode.EXECUTION_CANCELLED.value, StopReason.CANCELLED,
             expected_revision=current.revision if boundary == "expected_revision" else None)
     assert raised.value is failure

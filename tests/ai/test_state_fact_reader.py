@@ -13,6 +13,7 @@ from sqlalchemy import event
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence import _memory, _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence.state import FactReader, SqlStateFactReader, StateTransaction, StateTransactionNestingError, StoredFact
 
 if TYPE_CHECKING:
@@ -81,7 +82,7 @@ async def test_sql_fact_reads_bound_parameters_and_skip_empty_selections(tmp_pat
             await transaction.insert_facts(facts)
         await store.mutate(seed)
         parameter_counts, materialized = [], []
-        original = _sql._fact_from_row
+        original = _sql_state_rows._fact_from_row
 
         def materialize(row):
             value = original(row)
@@ -93,7 +94,7 @@ async def test_sql_fact_reads_bound_parameters_and_skip_empty_selections(tmp_pat
                 parameter_counts.append(len(parameters))
                 assert len(parameters) <= 999
 
-        monkeypatch.setattr(_sql, "_fact_from_row", materialize)
+        monkeypatch.setattr(_sql_state_rows, "_fact_from_row", materialize)
         engine = store.storage_group.context.engine.sync_engine
         event.listen(engine, "before_cursor_execute", capture)
         try:

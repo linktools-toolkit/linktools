@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Split tool admission retains identity before a native event is published."""
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
 from pathlib import Path
 
@@ -35,6 +40,11 @@ async def test_event_reference_lookup_does_not_scan_effect_ledger(tmp_path: Path
                 tool_name="tool", tool_call_id="call", idempotency_key="started",
                 metadata={TOOL_OPERATION_ID_METADATA_KEY: "conflicting"}))
         backend = object.__new__(LocalExecutionBackend)
+        backend.pending_execution_ops = _RuntimePendingExecution(backend)
+        backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+        backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+        backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+        backend.publication = _RuntimeExecutionPublication(backend)
         backend._tenant_id = "tenant"
         backend._tool_operations = state.checkpoint.tools
         backend._run_stores = {domain: state.run_store.read_store(domain) for domain in

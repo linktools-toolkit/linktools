@@ -22,9 +22,9 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence.contracts import (
     ExecutionTerminalCommit, ExecutionTerminalWriteReceipt, IdempotencyRecord, ResultRecord,
 )
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._runtime_commands import StateCommands
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 
 from .test_checkpoint_write_batches import _snapshot
 from .test_history_projection_conformance import _record

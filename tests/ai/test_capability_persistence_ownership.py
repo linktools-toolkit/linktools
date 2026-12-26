@@ -19,15 +19,12 @@ from linktools.ai.storage import InMemoryCacheBackend
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._checkpoint_persistence import CheckpointPersistence
 from linktools.ai.persistence._conversation_persistence import ConversationPersistence
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence._memory import InMemoryStateStorageGroup, InMemoryStateStore
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
-from linktools.ai.persistence._step_archive import (
-    InMemoryStepArchive,
-    StagingAgentRunStore,
-    StateStepArchive,
-    _AgentRunHistoryLock,
-)
+from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
+from linktools.ai.persistence._step_archive import StateStepArchive
+from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 from linktools.ai.persistence.state import StateTransactionNestingError
 from linktools.ai.persistence.runs import RuntimeAgentRunStore
@@ -184,7 +181,7 @@ async def test_trace_pressure_and_timer_lifetimes_are_isolated_between_owners() 
 
         async def capture(agent_run_id, *, execution_id, producer_generation):
             from linktools.ai.persistence._projection_payload import encode_projection_payload
-            from linktools.ai.persistence._step_archive import CapturedExecutionProjection
+            from linktools.ai.persistence._step_projection_contracts import CapturedExecutionProjection
             from linktools.ai.persistence._transcript_staging import StagedTranscript
 
             nonlocal captures

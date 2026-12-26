@@ -13,7 +13,7 @@ from sqlalchemy.engine import Engine
 
 from linktools.ai.core import Principal, TaskStatus
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence._task_repository import TaskRepositoryImpl
 from linktools.ai.task import (
     LocalTaskGraphLauncher, Task, TaskGraph, TaskGraphAdmission, TaskGraphLimits,
@@ -26,7 +26,7 @@ from linktools.ai.task.engine import TaskEngine
 def _measure(monkeypatch: pytest.MonkeyPatch):
     counts = Counter()
     writers = set()
-    original = _sql._record_from_row
+    original = _sql_state_rows._record_from_row
     original_scheduler = TaskRepositoryImpl.scheduler_state
 
     async def scheduler(repository, *args, **kwargs):
@@ -67,7 +67,7 @@ def _measure(monkeypatch: pytest.MonkeyPatch):
 
     listeners = {"before_cursor_execute": sql, "begin": begin, "commit": commit, "rollback": rollback}
     with monkeypatch.context() as patch:
-        patch.setattr(_sql, "_record_from_row", record_from_row)
+        patch.setattr(_sql_state_rows, "_record_from_row", record_from_row)
         patch.setattr(TaskRepositoryImpl, "scheduler_state", scheduler)
         for name, callback in listeners.items():
             event.listen(Engine, name, callback)

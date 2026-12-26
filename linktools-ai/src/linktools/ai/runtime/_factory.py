@@ -2,10 +2,7 @@
 # -*- coding: utf-8 -*-
 """Runtime composition and local service graph construction."""
 
-import asyncio
-import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
@@ -13,18 +10,14 @@ from typing import TypeVar
 from linktools.core import environ
 from pydantic_ai_harness.step_persistence import StepPersistence
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.workspaces import WorkspaceBackend
 
 from ..asset import AssetStoreReader
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
+from ..agent import AgentBinding, AgentCatalog, AgentCompiler
 from ..steps import NativeStepSource
 from ..capability import (
-    AgentResultCapability,
-    AgentResultContext,
     AgentContext,
-    AssetCapability,
     AssetSkillSource,
     CapabilityContribution,
     SkillSourceRegistry,
@@ -33,41 +26,33 @@ from ._step_capability import _StepPersistenceCapability
 from ._lifecycle import _RuntimeCloseCoordinator
 from ._native_session import _NativeTurnRead
 from ._feature_policy import _RuntimeFeaturePolicy, _runtime_feature_policy
+from ._live_runtime_features import (
+    _LiveRuntimeFeatures, _resolution_asset_readers, _runtime_candidates, _validate_candidate_uniqueness,
+)
 from ._features import (
     RuntimeFeatures,
     RuntimeFeaturesSource,
-    RuntimeFeaturesResolution,
 )
 from ..core import (
     CommitPolicy,
-    ExecutionStatus,
-    ExecutionLineageKind,
-    canonical_json_bytes,
     AuthorizationAction,
     AuthorizationPolicy,
     HmacCursorSigner,
     PromptLimits,
-    Principal,
-    ResourceKind,
-    ResourceRef,
-    agent_conversation_id,
     TenantAuthorizationPolicy,
 )
 from ..errors import AIError, ErrorCode
 from ..session import SessionPendingExecutionLookup
 from ..observe import MetricRecorderProvider, MetricsControl
 from ..spec import (
-    AgentSpec,
     RuleInstructionResolver,
     RepositoryInstructionResolver,
     RepositoryInstructions,
 )
-from ..storage import ObjectStore
 from ..workspace import (
     WorkspaceInstructionResolver,
     LocalWorkspaceBackend,
     SupportsClose,
-    Workspace,
     WorkspaceAccess,
 )
 from ._agent_executor import AgentExecutor
@@ -98,15 +83,15 @@ from ..observe.service import MetricsService
 from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
+from ._canonical_turn_storage import _CanonicalTurnStorage
+from ._attached_graph_turn_bridge import _AttachedGraphTurnBridge
+from ._canonical_turn_subagents import _CanonicalTurnSubagents
 from ._session import RuntimeSessionService
-from ._subagent import SubagentDispatcher, _delegation_tool_names
+from ._subagent import SubagentDispatcher, _SubagentResultReader
 from ..history import TransientExecutionHistoryStore
-from ..capability import ToolResponseFixture
-from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
-from ..persistence.commands import graph_deferred_wait, graph_task_repository
-from ..persistence.repositories import BudgetRepositoryImpl, ExecutionRepositoryImpl, ToolRepositoryImpl
+from ..persistence.repositories import ExecutionRepositoryImpl
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.runs import StagingAgentRunStore, StateStepArchive
 
@@ -197,16 +182,6 @@ class _AgentLifecycle:
         await self._coordinator.handoff()
 
 
-def _resolution_asset_readers(resolution: RuntimeFeaturesResolution | None) -> dict[str, AssetStoreReader]:
-    if resolution is None:
-        return {}
-    return {
-        resolution.group_id: leaf.reader
-        for contribution in resolution.contributions if contribution.kind == "capability"
-        for leaf in runtime_feature_leaves(contribution.value) if isinstance(leaf, AssetCapability)
-    }
-
-
 async def compose_runtime_components(
     *,
     persistence: Persistence,
@@ -245,12 +220,6 @@ async def compose_runtime_components(
             "capability", declaration.id, declaration, scope="runtime",
         )
 
-    def runtime_candidates(
-        resolution: RuntimeFeaturesResolution[AppT] | None,
-    ) -> tuple[CapabilityContribution[AppT], ...]:
-        candidates = () if resolution is None else resolution.contributions
-        return candidates if step_contribution is None else (*candidates, step_contribution)
-
     session_defaults = {} if captured is None else captured.defaults.get("session", {})
     assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
     turn_phase_logging = session_defaults.get("phase_logging", DEFAULTS["session"]["phase_logging"])
@@ -276,7 +245,7 @@ async def compose_runtime_components(
     owns_lifecycle = lifecycle is None
     lifecycle = _AgentLifecycle() if lifecycle is None else lifecycle
     try:
-        candidates = runtime_candidates(captured)
+        candidates = _runtime_candidates(captured, step_contribution)
         asset_sources: dict[str, AssetStoreReader] = {}
         if captured is not None:
             asset_sources.update(_resolution_asset_readers(captured))
@@ -284,113 +253,33 @@ async def compose_runtime_components(
         policy = _runtime_feature_policy(candidates)
         runtime_capabilities = policy.capabilities
         execution_commit = CommitPolicy.sync() if captured is None else captured.execution_commit
-        session_capability = policy.session
-        memory_scope, tool_responses = policy.memory_scope, policy.tool_responses
         capability_revisions = policy.capability_revisions
         skill_sources = SkillSourceRegistry(tuple(
             AssetSkillSource(group_id, reader) for group_id, reader in asset_sources.items()
         ))
 
-        def build_compiler(resolution) -> AgentCompiler:
-            current = runtime_candidates(resolution)
-            _validate_candidate_uniqueness(current)
-            agents = {item.id: item.value for item in current if item.kind == "agent"}
-            models = {} if resolution is None else resolution.models
-            if "default" not in agents and "default" in models:
-                agents["default"] = AgentSpec("default")
-            return AgentCompiler(
-                candidates=tuple(item for item in current if item.kind != "agent"),
-                defaults=None if resolution is None else resolution.defaults,
-                models=models, agents=agents,
-                repository_instructions=RepositoryInstructions(()) if resolution is None else resolution.instructions,
-                capability_filter=None if resolution is None else resolution.filter,
-            )
+        live_features = _LiveRuntimeFeatures(
+            source, step_contribution=step_contribution, persistence=persistence, lifecycle=lifecycle,
+            workspace=workspace, workspace_factory=workspace_factory, asset_sources=asset_sources,
+            execution_commit=execution_commit,
+        )
 
-        compiler = build_compiler(captured)
+        compiler = live_features.build_compiler(captured)
         root_agents = {agent_id: compiler.compile_registered(agent_id) for agent_id in compiler.agent_ids}
         catalog = AgentCatalog(root_agents)
 
-        async def current_resolution():
-            current = None if source is None else await source.resolve()
-            if current is not None:
-                selected_workspace = current.workspace
-                selected_assets = _resolution_asset_readers(current)
-                if ((selected_workspace is None) != (workspace is None)
-                        or (selected_workspace is not None and workspace is not None
-                            and (selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy))
-                        or current.workspace_factory is not workspace_factory
-                        or asset_sources.keys() != selected_assets.keys()
-                        or any(asset_sources[key] is not reader for key, reader in selected_assets.items())
-                        or current.execution_commit.buffer is not execution_commit.buffer
-                        or current.execution_commit.mode != execution_commit.mode):
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                                  safe_details={"reason": "runtime_resource_replacement"})
-            return current
-
-        async def current_binding_source() -> tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]:
-            current = await current_resolution()
-            await prepare_runtime_policy(_runtime_feature_policy(runtime_candidates(current)))
-            return build_compiler(current), {} if current is None else current.record_rules
-
-        async def current_policy():
-            current = await current_resolution()
-            selected_policy = _runtime_feature_policy(runtime_candidates(current))
-            await prepare_runtime_policy(selected_policy)
-            return selected_policy
-
-        async def current_agent(compiled: CompiledAgent) -> CompiledAgent:
-            current = build_compiler(await current_resolution())
-            return current.compile_current(compiled.spec, model=compiled.model)
-
         selected_state = persistence
-        default_step_store = None
-        resource_lock = asyncio.Lock()
-
-        async def open_default_steps():
-            nonlocal default_step_store
-            if default_step_store is None:
-                default_step_store = await persistence.create_step_store()
-                lifecycle.step_store_cleanup = default_step_store.close
-            return default_step_store
-
-        async def prepare_session_step():
-            async with resource_lock:
-                return _StepPersistenceCapability().for_store(await open_default_steps())
-
-        async def prepare_runtime_policy(selected_policy: _RuntimeFeaturePolicy):
-            values = selected_policy.capabilities
-            async with resource_lock:
-                for identity in selected_policy.capability_ids:
-                    store = await persistence.capability_store(identity)
-                    if run_store is not None and run_store.capability_writes is not None:
-                        run_store.capability_writes.register_store(
-                            identity, store, durable=identity in persistence.durable_capability_ids,
-                        )
-                if any(isinstance(value, _StepPersistenceCapability) for value in values):
-                    store = await open_default_steps()
-                    values = tuple(
-                        value.for_store(store) if isinstance(value, _StepPersistenceCapability) else value
-                        for value in values
-                    )
-                if run_store is not None:
-                    for feature in values:
-                        for leaf in runtime_feature_leaves(feature):
-                            if isinstance(leaf, StepPersistence):
-                                run_store.bind_step_store(leaf.store)
-            return values
-
-        async def prepare_runtime_capabilities(compiled: CompiledAgent):
-            return await prepare_runtime_policy(_runtime_feature_policy(compiled.runtime_contributions))
 
         # Source inspection does not initialize resources. Runtime owns the
         # default adapters, including one first requested by a later admission.
         if root_agents:
-            runtime_capabilities = await prepare_runtime_capabilities(next(iter(root_agents.values())))
+            runtime_capabilities = await live_features.prepare_runtime_capabilities(next(iter(root_agents.values())))
         step_features = [leaf for feature in runtime_capabilities for leaf in runtime_feature_leaves(feature)
                          if isinstance(leaf, StepPersistence)]
         run_store = await persistence.create_agent_run_store(
             step_store=step_features[0].store if step_features else None,
         )
+        live_features.run_store = run_store
         lifecycle.run_store = run_store
         run_store.capability_writes = RuntimeCapabilityWrites(
             selected_state.capability_stores, namespace=resolved_namespace, tenant_id=effective_tenant_id,
@@ -412,7 +301,7 @@ async def compose_runtime_components(
                 self, path: str | Path = ".", *, exclude_sources: frozenset[str] = frozenset(),
                 within: RepositoryInstructions | None = None,
             ) -> RepositoryInstructions:
-                current = await current_resolution()
+                current = await live_features.current_resolution()
                 current_rules = RepositoryInstructions(()) if current is None else current.instructions
                 return await resolver_for(current_rules).resolve(path, exclude_sources=exclude_sources, within=within)
 
@@ -438,17 +327,6 @@ async def compose_runtime_components(
             object_key_factory=object_key_factory,
         )
         lifecycle.input_materializer = input_materializer
-        runtime_token_seed = token_seed(resolved_namespace)
-        history_reader = _execution_history_reader(
-            resolved_namespace,
-            selected_state,
-            runtime_token_seed,
-            run_store,
-        )
-        memory_store_factory = _memory_store_factory(
-            resolved_namespace,
-            selected_state,
-        )
         selected_authorization = (
             TenantAuthorizationPolicy(effective_tenant_id)
             if authorization is None else authorization
@@ -459,42 +337,26 @@ async def compose_runtime_components(
             lifecycle=lifecycle,
             run_store=run_store,
             metrics=metrics,
-            commit=execution_commit,
             catalog=catalog,
             compiler=compiler,
             authorization=selected_authorization,
             enable_turn_sessions=authorization is not None and type(authorization) is not TenantAuthorizationPolicy,
-            tenant_id=effective_tenant_id,
-            namespace=resolved_namespace,
-            workspace=workspace,
-            workspace_factory=workspace_factory,
             limits=selected_limits,
             execution_cwd=execution_cwd,
             app=app,
-            history_reader=history_reader,
-            memory_store_factory=memory_store_factory,
             skill_sources=skill_sources,
-            current_agent=current_agent,
-            current_binding_source=current_binding_source,
-            feature_source=source,
-            prepare_runtime_capabilities=prepare_runtime_capabilities,
-            prepare_session_step=prepare_session_step,
-            current_policy=current_policy,
+            live_features=live_features,
+            initial_policy=policy,
             runtime_capabilities=runtime_capabilities,
-            asset_sources=asset_sources,
-            runtime_token_seed=runtime_token_seed,
             instruction_resolver=instruction_resolver,
             instruction_resolver_for=resolver_for,
             object_key_factory=object_key_factory,
             input_materializer=input_materializer,
-            memory_scope=memory_scope,
-            session_execution_ready=session_capability.enabled,
             auto_recover=auto_recover,
             turn_phase_logging=turn_phase_logging,
             model_output_retry=model_output_retry,
             live_buffer_max_bytes=live_buffer_max_bytes,
             output_preview_field=output_preview_field,
-            tool_responses=tool_responses,
             wake_graph=wake_graph,
             metric_dimensions=metric_dimensions,
         )
@@ -550,14 +412,6 @@ def _log_secondary_cleanup(phase: str, error: BaseException) -> None:
     )
 
 
-def _validate_candidate_uniqueness(
-    candidates: Sequence[CapabilityContribution[object]],
-) -> None:
-    identities = tuple((candidate.kind, candidate.id) for candidate in candidates)
-    if len(identities) != len(set(identities)):
-        raise AIError(ErrorCode.CAPABILITY_CONFLICT)
-
-
 def _execution_history_reader(
     namespace: str,
     state: Persistence,
@@ -591,45 +445,11 @@ def _execution_history_reader(
     )
 
 
-def _memory_store_factory(
-    namespace: str,
-    state: Persistence,
-) -> "Callable[[str, str, str, ObjectStore, bool], MemoryStore]":
-    def build(
-        tenant_id: str,
-        execution_id: str,
-        memory_scope: str,
-        object_store: ObjectStore,
-        transient: bool,
-    ) -> MemoryStore:
-        return PersistentMemoryStore(
-            state.memory,
-            object_store=object_store,
-            namespace=namespace,
-            tenant_id=tenant_id,
-            execution_id=execution_id,
-            memory_scope=memory_scope,
-            transient=transient,
-        )
-
-    return build
-
-
 def _capture_host_cwd() -> "str | None":
     try:
         return str(Path.cwd().resolve())
     except (OSError, RuntimeError):
         return None
-
-
-def _require_storage_identity(
-    state: Persistence,
-    *,
-    namespace: str,
-    tenant_id: str,
-) -> None:
-    if state.namespace != namespace or state.tenant_id != tenant_id:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
 
 async def _build_local_components(
@@ -638,46 +458,29 @@ async def _build_local_components(
     lifecycle: "_AgentLifecycle",
     run_store: RuntimeAgentRunStore,
     metrics: MetricRecorderProvider | None,
-    commit: CommitPolicy,
     catalog: AgentCatalog,
     compiler: AgentCompiler,
     authorization: AuthorizationPolicy,
     enable_turn_sessions: bool,
-    tenant_id: str,
-    namespace: str,
-    workspace: "Workspace | None",
-    workspace_factory: "Callable[..., WorkspaceBackend] | None",
     limits: PromptLimits,
     execution_cwd: "str | None",
     app: AppT,
-    history_reader: ExecutionHistoryReader,
-    memory_store_factory: "Callable[[str, str, str, ObjectStore, bool], MemoryStore] | None",
     skill_sources: SkillSourceRegistry,
-    current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]],
-    current_binding_source: Callable[[], Awaitable[tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]]],
-    feature_source: RuntimeFeaturesSource[AppT] | None,
-    prepare_runtime_capabilities: Callable[[CompiledAgent], Awaitable[Sequence[AbstractCapability[AgentContext[AppT]]]]],
-    prepare_session_step: Callable[[], Awaitable[StepPersistence]],
-    current_policy: Callable[[], Awaitable[_RuntimeFeaturePolicy]],
+    live_features: _LiveRuntimeFeatures[AppT],
+    initial_policy: _RuntimeFeaturePolicy,
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[AppT]]],
-    asset_sources: Mapping[str, AssetStoreReader],
-    runtime_token_seed: bytes,
     instruction_resolver: "RepositoryInstructionResolver | None",
     instruction_resolver_for: Callable[[RepositoryInstructions], RepositoryInstructionResolver],
     object_key_factory: ObjectKeyFactory,
     input_materializer: ExecutionInputMaterializer,
-    memory_scope: str | None,
-    session_execution_ready: bool,
     auto_recover: bool,
     turn_phase_logging: bool,
     model_output_retry: ModelOutputRetryPolicy,
     live_buffer_max_bytes: JsonValue,
     output_preview_field: str | None,
-    tool_responses: ToolResponseFixture | None,
     wake_graph: Callable[[str, str], Awaitable[None]] | None,
     metric_dimensions: Mapping[str, str] | None,
 ) -> _RuntimeComponents:
-    metric_buffer: MetricsService | None = None
     backend: LocalExecutionBackend | None = None
 
     async def release_execution_handoff(
@@ -704,8 +507,6 @@ async def _build_local_components(
         execution_id: str,
         memory_scope: str,
     ) -> MemoryStore:
-        if memory_store_factory is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         route = state.plan.route(PersistenceDomain.MEMORY)
         transient = route.retention is StorageRetentionMode.TRANSIENT
         store = (
@@ -716,863 +517,370 @@ async def _build_local_components(
             if transient
             else state.object_store(PersistenceDomain.MEMORY)
         )
-        return memory_store_factory(
-            memory_tenant,
-            execution_id,
-            memory_scope,
-            store,
-            transient,
+        return PersistentMemoryStore(
+            state.memory, object_store=store,
+            namespace=namespace, tenant_id=memory_tenant,
+            execution_id=execution_id, memory_scope=memory_scope,
+            transient=transient,
         )
 
-    try:
-        if not state.ready:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-        _require_storage_identity(state, namespace=namespace, tenant_id=tenant_id)
-        runtime_bridge = _ExecutionRuntimeBridge()
-        if isinstance(history_reader, StepExecutionHistoryReader):
-            history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
-        metric_buffer = None if metrics is None else MetricsService(metrics)
-        lifecycle.metric_buffer = metric_buffer
-        if metric_buffer is not None:
-            metric_buffer.configure_runtime_dimensions(metric_dimensions or {})
-        runtime_bridge.pending_turns.bind_coordination(state.pending_turn_coordination)
-        stream_cache = (state.turn_stream
-                        if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
-                        else None)
-        live_broker = LiveExecutionEventBroker(max_bytes=live_buffer_max_bytes, shared=(
-            None if stream_cache is None else SharedStreamPublisher(
-                stream_cache, namespace, tenant_id,
-            )
-        ))
-        pending_observer = runtime_bridge.pending_turns.coordination
-        history_service = DefaultExecutionHistoryService(
-            state.execution.executions,
-            authorization,
-            history_reader,
-            HmacCursorSigner("execution", runtime_token_seed),
-            pending_execution=None if pending_observer is None else pending_observer.read_execution,
+    if not state.ready:
+        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+    namespace, tenant_id = state.namespace, state.tenant_id
+    runtime_token_seed = token_seed(namespace)
+    history_reader = _execution_history_reader(namespace, state, runtime_token_seed, run_store)
+    runtime_bridge = _ExecutionRuntimeBridge()
+    history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
+    metric_buffer = None if metrics is None else MetricsService(metrics)
+    lifecycle.metric_buffer = metric_buffer
+    if metric_buffer is not None:
+        metric_buffer.configure_runtime_dimensions(metric_dimensions or {})
+    runtime_bridge.pending_turns.bind_coordination(state.pending_turn_coordination)
+    stream_cache = (state.turn_stream
+                    if state.plan.route(PersistenceDomain.EXECUTION).retention is StorageRetentionMode.DURABLE
+                    else None)
+    live_broker = LiveExecutionEventBroker(max_bytes=live_buffer_max_bytes, shared=(
+        None if stream_cache is None else SharedStreamPublisher(
+            stream_cache, namespace, tenant_id,
         )
-        binding_resolver = _AgentBindingResolver(
-            catalog,
-            compiler,
-            current_source=current_binding_source,
-        )
-        async def native_step_source(binding: AgentBinding) -> NativeStepSource | None:
-            await prepare_runtime_capabilities(binding.compiled_agent)
-            return run_store.native_step_source
+    ))
+    pending_observer = runtime_bridge.pending_turns.coordination
+    history_service = DefaultExecutionHistoryService(
+        state.execution.executions,
+        authorization,
+        history_reader,
+        HmacCursorSigner("execution", runtime_token_seed),
+        pending_execution=None if pending_observer is None else pending_observer.read_execution,
+    )
+    binding_resolver = _AgentBindingResolver(
+        catalog,
+        compiler,
+        current_source=live_features.current_binding_source,
+    )
+    async def native_step_source(binding: AgentBinding) -> NativeStepSource | None:
+        await live_features.prepare_runtime_capabilities(binding.compiled_agent)
+        return run_store.native_step_source
 
-        trace_archive = run_store.trace_persistence.archive
-        execution_trace_atomic = (
-            not isinstance(trace_archive, StateStepArchive)
-            or trace_archive.state_store.storage_group is state.execution.executions.state_store.storage_group
-        )
-        execution = DefaultExecutionService(
-            state.execution,
-            state.object_store(PersistenceDomain.EXECUTION),
-            authorization,
-            execution_trace_atomic=execution_trace_atomic,
-            commit=commit,
-            sessions=state.conversation.sessions,
-            resolve_task_admissions=lambda: state.task.admissions,
-            catalog=catalog,
-            compiler=compiler,
-            restore_binding=binding_resolver.restore,
-            native_step_source=native_step_source,
-            runtime_bridge=runtime_bridge,
-            live_broker=live_broker,
-            history_reader=history_reader,
-            history_service=history_service,
-            release_terminal=release_execution_handoff,
-            schedule_metric_delivery=None if metric_buffer is None else metric_buffer.schedule_delivery,
-            retained_turn_confirmed=state.retention.terminal_publication_confirmed,
-            retained_publication=state.retention.terminal_publication,
-            instruction_resolver=instruction_resolver,
-            instruction_resolver_for=instruction_resolver_for,
-            object_key_factory=object_key_factory,
-            input_materializer=input_materializer,
-            object_reader=state.read_object,
-            context_archive=ExecutionContextArchive(
-                state.execution.executions.state_store,
-                state.archive_object_store(PersistenceDomain.EXECUTION),
-                namespace=namespace, tenant_id=tenant_id,
-                asset_sources=asset_sources,
-                object_reader=lambda reference: state.read_archive_object(PersistenceDomain.EXECUTION, reference),
-            ),
-        )
-        lifecycle.execution = execution
-        execution_tree_broker = ExecutionTreeBroker()
-        async def read_recorded_data(
-            *, principal: Principal, parent_execution_id: str, invocation_id: str,
-            execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
-            binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
-        ) -> dict[str, JsonValue] | None:
-            if binding is None:
-                return None
-            fields = [name for name, rule in binding.agent_spec.record.items()
-                      if execution_status.value.lower() in rule.return_on]
-            projectors = (
-                feature_source.agent_result_capabilities(binding.selected)
-                if feature_source is not None and binding.selected else ()
-            )
-            if not fields and projectors == ():
-                return None
-            try:
-                child = child_record
-                if child is None:
-                    child = await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
-                if (
-                    child.execution_id != execution_id or child.status is not execution_status
-                    or child.lineage_kind is not ExecutionLineageKind.SUBAGENT
-                    or child.parent_execution_id != parent_execution_id or child.parent_invocation_id != invocation_id
-                    or child.root_execution_id != root_execution_id
-                    or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
-                    or child.binding_digest != binding.binding_digest
-                ):
-                    return {"data": None}
-                data = None
-                if fields:
-                    values = child.recorded_data
-                    if values is None:
-                        restored = await binding_resolver.restore(binding)
-                        if restored.recording is not None:
-                            values = restored.recording.initial()
-                    if values is not None:
-                        data = {name: values[name] for name in fields}
-            except AIError:
-                return {"data": None}
-            try:
-                if projectors is None:
-                    raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
-                if projectors:
-                    data = await AgentResultCapability.project(
-                        projectors, AgentResultContext(execution_id, principal.tenant_id, execution_status, data),
-                    )
-                return {"data": data if data is not None and len(canonical_json_bytes(data)) <= 16_384 else None}
-            except AIError as error:
-                _logger.warning("Agent result data unavailable: execution=%s code=%s", execution_id, error.code.value)
-                return {"data": None}
-
-        dispatcher = SubagentDispatcher(
-            catalog,
-            compiler,
-            execution,
-            child_observer=execution_tree_broker,
-            restore_binding=binding_resolver.restore,
-            read_recorded_data=read_recorded_data,
-        )
-        turn_state = state.conversation.histories.state_store
-        conversation_group = turn_state.storage_group
-        canonical_memory_store = (
-            build_memory_store
-            if state.session_turns is not None
-            and memory_store_factory is not None
-            and state.plan.route(PersistenceDomain.MEMORY).retention is StorageRetentionMode.DURABLE
-            and state.memory.records.state_store.storage_group is conversation_group
-            and state.memory.operations.state_store.storage_group is conversation_group
-            else None
-        )
-        executor = AgentExecutor(
-            skill_sources,
-            current_agent=current_agent,
-            prepare_runtime_capabilities=prepare_runtime_capabilities,
-            runtime_capabilities=runtime_capabilities,
-            asset_sources=asset_sources,
-            metrics=metric_buffer,
-            workspace_factory=workspace_factory,
-            tool_responses=tool_responses,
-            canonical_memory_store=canonical_memory_store,
-            output_preview_field=output_preview_field,
-            model_output_retry=model_output_retry,
-        )
-    except BaseException:
-        raise
+    trace_archive = run_store.trace_persistence.archive
+    execution_trace_atomic = (
+        not isinstance(trace_archive, StateStepArchive)
+        or trace_archive.state_store.storage_group is state.execution.executions.state_store.storage_group
+    )
+    execution = DefaultExecutionService(
+        state.execution,
+        state.object_store(PersistenceDomain.EXECUTION),
+        authorization,
+        execution_trace_atomic=execution_trace_atomic,
+        commit=live_features.execution_commit,
+        sessions=state.conversation.sessions,
+        resolve_task_admissions=lambda: state.task.admissions,
+        catalog=catalog,
+        compiler=compiler,
+        restore_binding=binding_resolver.restore,
+        native_step_source=native_step_source,
+        runtime_bridge=runtime_bridge,
+        live_broker=live_broker,
+        history_reader=history_reader,
+        history_service=history_service,
+        release_terminal=release_execution_handoff,
+        schedule_metric_delivery=None if metric_buffer is None else metric_buffer.schedule_delivery,
+        retained_turn_confirmed=state.retention.terminal_publication_confirmed,
+        retained_publication=state.retention.terminal_publication,
+        instruction_resolver=instruction_resolver,
+        instruction_resolver_for=instruction_resolver_for,
+        object_key_factory=object_key_factory,
+        input_materializer=input_materializer,
+        object_reader=state.read_object,
+        context_archive=ExecutionContextArchive(
+            state.execution.executions.state_store,
+            state.archive_object_store(PersistenceDomain.EXECUTION),
+            namespace=namespace, tenant_id=tenant_id,
+            asset_sources=live_features.asset_sources,
+            object_reader=lambda reference: state.read_archive_object(PersistenceDomain.EXECUTION, reference),
+        ),
+    )
+    lifecycle.execution = execution
+    execution_tree_broker = ExecutionTreeBroker()
+    dispatcher = SubagentDispatcher(
+        catalog,
+        compiler,
+        execution,
+        child_observer=execution_tree_broker,
+        restore_binding=binding_resolver.restore,
+        read_recorded_data=_SubagentResultReader(execution, binding_resolver, live_features),
+    )
+    turn_state = state.conversation.histories.state_store
+    conversation_group = turn_state.storage_group
+    canonical_memory_store = (
+        build_memory_store
+        if state.session_turns is not None
+        and state.plan.route(PersistenceDomain.MEMORY).retention is StorageRetentionMode.DURABLE
+        and state.memory.records.state_store.storage_group is conversation_group
+        and state.memory.operations.state_store.storage_group is conversation_group
+        else None
+    )
+    executor = AgentExecutor(
+        skill_sources,
+        current_agent=live_features.current_agent,
+        prepare_runtime_capabilities=live_features.prepare_runtime_capabilities,
+        runtime_capabilities=runtime_capabilities,
+        asset_sources=live_features.asset_sources,
+        metrics=metric_buffer,
+        workspace_factory=live_features.workspace_factory,
+        tool_responses=initial_policy.tool_responses,
+        canonical_memory_store=canonical_memory_store,
+        output_preview_field=output_preview_field,
+        model_output_retry=model_output_retry,
+    )
 
     session: RuntimeSessionService | None = None
-    close_actions: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] | None = None
 
     async def worker_completed(execution_id: str) -> None:
         await execution.resume_terminal_handoff(execution_id, tenant_id=tenant_id)
 
     exclusive_execution_writer = state.exclusive_execution_writer
-    try:
-        backend = LocalExecutionBackend(
+    backend = LocalExecutionBackend(
+        state,
+        namespace,
+        run_store,
+        executor,
+        catalog,
+        asset_sources=live_features.asset_sources,
+        restore_binding=binding_resolver.restore,
+        native_step_source=native_step_source,
+        execution_trace_atomic=execution_trace_atomic,
+        tenant_id=tenant_id,
+        workspace=live_features.workspace,
+        limits=limits,
+        execution_cwd=execution_cwd,
+        instruction_resolver=instruction_resolver,
+        app=app,
+        memory_store_factory=build_memory_store,
+        input_materializer=input_materializer,
+        subagent_dispatcher=dispatcher,
+        live_broker=live_broker,
+        metric_recorder=metric_buffer,
+        worker_completed=worker_completed,
+        exclusive_execution_writer=exclusive_execution_writer,
+        commit=live_features.execution_commit,
+        pending_turns=runtime_bridge.pending_turns,
+        pending_cancel=lambda execution_id, principal: execution.cancel(
+            execution_id, CancelExecutionRequest(principal, f"pending-cancel:{execution_id}"),
+        ),
+    )
+    runtime_bridge.attach_runtime(backend)
+    if live_broker.shared is not None and type(state.execution.executions) is ExecutionRepositoryImpl:
+        runtime_bridge.child_topology = live_broker.shared.child
+    runtime_bridge.prepare_reserved_start = backend.prepare_reserved_start
+    runtime_bridge.pending_start = backend.pending_execution_ops.start_pending
+    runtime_bridge.run_turn = backend.turn_lifecycle.run_turn
+    runtime_bridge.can_group_start = backend.can_group_start
+    runtime_bridge.run_existing_turn = backend.turn_lifecycle.run_existing_turn
+    runtime_bridge.resume_subagent = backend.turn_lifecycle.resume_subagent
+    runtime_bridge.pending_promote = backend.pending_execution_ops.promote_pending_execution
+    lifecycle.backend = backend
+    runtime_bridge.pending_cancel_promote = lambda execution_id: backend.pending_execution_ops.promote_pending_execution(
+        execution_id, allow_cancelled=True,
+    )
+    run_store.bind_pending_producer_guard(backend.pending_execution_ops.require_pending_producer)
+    canonical_storage = _CanonicalTurnStorage(
+        state, backend, prepare_session_step=live_features.prepare_session_step,
+        enable_turn_sessions=enable_turn_sessions, turn_state=turn_state,
+        conversation_group=conversation_group, namespace=namespace, tenant_id=tenant_id,
+    )
+
+    canonical_subagents = _CanonicalTurnSubagents(
+        state, backend, dispatcher, execution, turn_state=turn_state,
+    )
+
+    turn_runner = (
+        None if state.session_turns is None or not enable_turn_sessions else _RegenerableTurnRunner(
+            state.session_turns, executor, workspace=live_features.workspace, phase_logging=turn_phase_logging,
+            # Borrow the existing workspace access; its original materializer owns teardown.
+            input_materializer=ExecutionInputMaterializer(
+                input_materializer.access,
+                replace(limits, max_binary_input_bytes=min(limits.max_binary_input_bytes, limits.max_turn_attachment_bytes)),
+                object_store=state.object_store(PersistenceDomain.EXECUTION),
+                object_key_factory=object_key_factory,
+            ),
+            instruction_resolver=instruction_resolver, instruction_resolver_for=instruction_resolver_for,
+            prepare_step=canonical_storage.prepare_canonical_step, prepare_plan=canonical_storage.prepare_canonical_plan,
+            abandon_child_repository=(state.execution.executions if canonical_subagents.available else None),
+            cancel_subagents=canonical_subagents.cancel_native_subagents,
+            begin_child_stop=backend.turn_lifecycle.begin_native_child_stop if canonical_subagents.available else None,
+            prepare_subagents=canonical_subagents.prepare_native_subagents if canonical_subagents.available else None,
+            recover_subagent=canonical_subagents.recover_native_subagent,
+            prepare_budget=canonical_storage.budget_preparer,
+        )
+    )
+    lifecycle.turn_runner = turn_runner
+    graph_turns = _AttachedGraphTurnBridge(
+        state, backend, execution, turn_runner=turn_runner, authorization=authorization,
+        enable_turn_sessions=enable_turn_sessions, namespace=namespace, tenant_id=tenant_id,
+        run_store=run_store, wake_graph=wake_graph, input_captures=lambda: input_captures,
+    )
+    if turn_runner is not None:
+        if canonical_storage.split_source is not None:
+            turn_runner._split_recovery_source = canonical_storage.open_split_recovery_source
+            turn_runner._prepare_split_wait_resume = canonical_storage.prepare_split_wait_resume
+        from ..persistence.runs import ModelInteractionStateStepArchive
+        from ._canonical_deferred_publication import bind_deferred_publication
+
+        if (isinstance(trace_archive, ModelInteractionStateStepArchive)
+                and state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.DURABLE):
+            turn_runner._trace_archive = trace_archive
+
+        bind_deferred_publication(turn_runner, state.session_turns, state.checkpoint)
+
+        graph_turns.bind_runner()
+    if state.session_turns is not None:
+        graph_turns.bind_sessions()
+    async def require_session_available() -> None:
+        session_policy = (await live_features.current_policy()).session
+        if not session_policy.enabled:
+            raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled")
+        if session_policy.checkpoints and turn_runner is None:
+            raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Session checkpoints require native SQL sessions")
+
+    if (repository := state.conversation.sessions) is not None:
+        session = RuntimeSessionService(
             state.conversation,
-            state.execution,
-            state.checkpoint,
-            state.object_store(PersistenceDomain.EXECUTION),
-            state.object_store(PersistenceDomain.CHECKPOINT),
-            namespace,
-            run_store,
-            executor,
-            catalog,
-            archive_objects=state.archive_object_store(PersistenceDomain.EXECUTION),
-            archive_object_reader=lambda reference: state.read_archive_object(PersistenceDomain.EXECUTION, reference),
-            asset_sources=asset_sources,
-            restore_binding=binding_resolver.restore,
-            native_step_source=native_step_source,
-            execution_trace_atomic=execution_trace_atomic,
-            tenant_id=tenant_id,
-            workspace=workspace,
-            limits=limits,
-            execution_cwd=execution_cwd,
-            instruction_resolver=instruction_resolver,
-            app=app,
-            run_stores={
-                domain: run_store.read_store(domain)
-                for domain in (
-                    PersistenceDomain.CONVERSATION,
-                    PersistenceDomain.TRACE,
-                    PersistenceDomain.CHECKPOINT,
-                )
-            },
-            agent_run_lifecycle=run_store,
-            memory_store_factory=build_memory_store,
-            conversation_durable=(
-                state.plan.route(PersistenceDomain.CONVERSATION).retention
-                is StorageRetentionMode.DURABLE
-            ),
-            input_materializer=input_materializer,
-            subagent_dispatcher=dispatcher,
-            live_broker=live_broker,
-            execution_objects_durable=(
-                state.plan.route(PersistenceDomain.EXECUTION).retention
-                is StorageRetentionMode.DURABLE
-            ),
-            tool_operations=state.checkpoint.tools,
-            metric_recorder=metric_buffer,
-            worker_completed=worker_completed,
-            terminal_publication=state.retention.confirm_terminal_publication,
-            retained_publication=state.retention.terminal_publication,
-            exclusive_execution_writer=exclusive_execution_writer,
-            commit=commit,
-            pending_turns=runtime_bridge.pending_turns,
-            pending_cancel=lambda execution_id, principal: execution.cancel(
-                execution_id, CancelExecutionRequest(principal, f"pending-cancel:{execution_id}"),
-            ),
-        )
-        runtime_bridge.attach_runtime(backend)
-        if live_broker.shared is not None and type(state.execution.executions) is ExecutionRepositoryImpl:
-            runtime_bridge.child_topology = live_broker.shared.child
-        runtime_bridge.prepare_reserved_start = backend.prepare_reserved_start
-        runtime_bridge.pending_start = backend.start_pending
-        runtime_bridge.run_turn = backend.run_turn
-        runtime_bridge.can_group_start = backend.can_group_start
-        runtime_bridge.run_existing_turn = backend.run_existing_turn
-        runtime_bridge.resume_subagent = backend.resume_subagent
-        runtime_bridge.pending_promote = backend.promote_pending_execution
-        lifecycle.backend = backend
-        runtime_bridge.pending_cancel_promote = lambda execution_id: backend.promote_pending_execution(
-            execution_id, allow_cancelled=True,
-        )
-        run_store.bind_pending_producer_guard(backend.require_pending_producer)
-        split_sql_source = state._configured_split_step_source() if enable_turn_sessions else None
-
-        async def read_split_effects(turn_id):
-            return await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant_id)
-
-        async def open_split_recovery_source():
-            from ._canonical_split_step import _CanonicalSplitStep
-
-            source, native, _, _ = await state._open_split_step_archive()
-            return _CanonicalSplitStep(
-                state.session_turns, source, native, read_effects=read_split_effects,
-                stop_effects=(state.checkpoint.tools, tenant_id),
-            )
-
-        async def prepare_split_wait_resume(source, key, generation, binding_payload, resolver, *, ready):
-            from ._tool import RuntimeToolOperationBridge
-
-            if binding_payload is None:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"phase": "tool_receipt_readback", "reason": "execution_binding_missing"},
-                )
-            # This unbound bridge only decodes the persisted native leaf. It
-            # has no canonical write boundary or ability to dispatch.
-            receipt_reader = RuntimeToolOperationBridge(
-                state.checkpoint.tools, state.object_store(PersistenceDomain.CHECKPOINT),
-                namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
-                binding_digest=AgentBindingContract.from_payload(binding_payload).binding_digest,
-                owner=secrets.token_hex(16), background_tasks=set(), fresh_execution=False,
-            )
-            return await source.prepare_waiting_recovery(
-                key, generation=generation, checkpoint=state.checkpoint, tenant_id=tenant_id,
-                binding_payload=binding_payload, resolver=resolver, read_payload=backend.read_deferred_payload,
-                tools=receipt_reader, ready=ready,
-            )
-
-        async def prepare_canonical_step(binding, key, generation, *, settled_split=False):
-            from ..capability.steps import AtomicStepPersistence
-            from ..persistence import SqlStepStore
-            from ._step_store import RuntimeStepStore
-            from ._tool import RuntimeToolOperationBridge
-
-            policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
-            if not policy.session.checkpoints:
-                return None
-            coowned = all(member.storage_group is conversation_group for member in (
-                state.execution.executions.state_store, state.checkpoint.tools.state_store,
-            ))
-            if not coowned and split_sql_source is None:
-                raise AIError(
-                    ErrorCode.STORAGE_CAPABILITY_MISSING,
-                    "Session checkpoints require coowned SQL storage or a supported split SQL topology",
-                )
-            native = await prepare_session_step()
-            if (type(native) is not AtomicStepPersistence or type(native.store) is not SqlStepStore
-                    or native.store.store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id)):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Canonical Step requires native SQL persistence")
-            turn_store = state.session_turns
-            selected_store = turn_state
-            split_source = None
-            split_approval_ref = None
-            if native.store.storage_context.engine is not selected_store.storage_group.context.engine:
-                if split_sql_source is None:
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING,
-                                  "Cross-store Step requires provisioned separate Conversation and Execution/Checkpoint databases")
-
-                from ._canonical_split_step import _CanonicalSplitStep
-
-                split_approval_ref = _CanonicalSplitStep.approval_tool(
-                    binding, policy, capture_frontier=native.capture_frontier,
-                    generation=generation, settled=settled_split,
-                )
-                selected_store = split_sql_source
-                if (native.store.storage_context is not selected_store.context
-                        or not native.store.backup_supported):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                split_source = _CanonicalSplitStep(
-                    turn_store, selected_store, native.store, read_effects=read_split_effects,
-                )
-            tools = RuntimeToolOperationBridge(
-                state.checkpoint.tools, state.object_store(PersistenceDomain.CHECKPOINT),
-                namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
-                binding_digest=binding.binding_digest, owner=secrets.token_hex(16),
-                background_tasks=set(), fresh_execution=generation == 1,
-                split_approval_ref=split_approval_ref,
-            )
-            store = RuntimeStepStore.for_canonical_turn(
-                native.store, tools, turn_store=turn_store, state_store=selected_store,
-                key=key, generation=generation, run_id=key.turn_id, split_source=split_source,
-            )
-            return replace(native, store=store, run_id=key.turn_id), tools
-
-        def prepare_canonical_plan(key, generation):
-            from ..capability.planning import PlanningStore
-            from ..persistence.planning import PlanStateStore
-
-            async def guard(transaction):
-                await state.session_turns.guard_step_in_transaction(transaction, key, generation=generation)
-
-            return PlanningStore(PlanStateStore(
-                turn_state,
-                namespace=namespace, tenant_id=tenant_id,
-                owner_kind="session", owner_id=key.session_id, _before_edit=guard,
-            ))
-
-        budget_repository = state.execution.budgets
-
-        def prepare_canonical_budget(key, generation):
-            from ._budget import RunBudgetContext
-            scope = "turn:" + key.turn_id
-
-            async def guard(transaction):
-                await state.session_turns.guard_step_in_transaction(transaction, key, generation=generation)
-
-            authority = turn_state, guard
-            return RunBudgetContext(
-                budget_repository, scope, key.turn_id, key.turn_id, _turn_generation=generation,
-                _guarded_admit_model=lambda request_id: budget_repository.admit_model(
-                    scope, request_id, turn_authority=authority,
-                ),
-                _guarded_admit_tool=lambda call_id: budget_repository.admit_tool(
-                    scope, call_id, turn_authority=authority,
-                ),
-            )
-
-        async def cancel_native_subagents(key, admitted: Principal, actor: Principal) -> frozenset[str]:
-            repository = state.execution.executions
-            if type(repository) is not ExecutionRepositoryImpl:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"phase": "native_subagent_cancel", "reason": "canonical_execution_repository_required"},
-                )
-            return await dispatcher.cancel_native_children(repository, key, admitted, actor)
-
-        native_subagent_topology = (
-            type(state.checkpoint.tools) is ToolRepositoryImpl
-            and type(state.execution.executions) is ExecutionRepositoryImpl
-            and state.checkpoint.tools.state_store.storage_group is turn_state.storage_group
-            and state.execution.executions.state_store.storage_group is turn_state.storage_group
-        )
-
-        @asynccontextmanager
-        async def prepare_native_subagents(
-            turn, binding: AgentBinding, principal: Principal,
-            instructions: Callable[[], RepositoryInstructions | None],
-        ):
-            turns = state.session_turns
-            tools = state.checkpoint.tools
-            executions = state.execution.executions
-            if (turns is None or turn.native_step is None or turn.split_source is not None
-                    or type(tools) is not ToolRepositoryImpl or turn.native_step[1]._repository is not tools
-                    or type(executions) is not ExecutionRepositoryImpl
-                    or tools.state_store.storage_group is not turn_state.storage_group
-                    or executions.state_store.storage_group is not turn_state.storage_group):
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            async def stop_children() -> frozenset[str] | None:
-                row = await turns.get_turn(turn.key)
-                if row is None or row["generation"] != turn.generation or row["state"] != "cancelling":
-                    return None
-                # Handoff also cancels the coroutine, but only a committed
-                # Stop authorizes durable child cancellation.
-                children = await dispatcher.cancel_native_children(executions, turn.key, principal, principal)
-                # The child drain verifies native lineage and durable terminal
-                # status. Match it to the original claimed parent receipt.
-                turn.native_stopped_delegates.update(
-                    (proof.decision.operation_id, proof.decision.owner, proof.decision.fence, proof.invocation_id)
-                    for proof in parent.child_approvals.values()
-                    if proof.invocation_id in children
-                )
-                return children
-
-            async with backend.canonical_subagent_parent(
-                turn.key, turn.generation, principal, stop_children=stop_children,
-            ) as parent:
-                yield lambda capability: dispatcher.claimed_native_leaf(
-                    turns=turns, key=turn.key, generation=turn.generation, tools=tools, principal=principal,
-                    binding=binding, capability=capability, mode=turn.mode,
-                    instructions=instructions,
-                )
-
-        async def recover_native_subagent(key, generation, principal, binding, mode, tools, original, args, start_reserved):
-            if original.tool_name not in _delegation_tool_names(binding.binding_contract):
-                raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-            reserved = None
-            if start_reserved:
-                from ._native_subagent import NativeSubagentAdmission
-                from ._tool import ToolOperationDecision
-
-                if original.owner is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"recovery_stage": "subagent", "reason": "native_child_original_claim_unowned"},
-                    )
-                reserved = NativeSubagentAdmission(
-                    state.session_turns, key, generation, state.checkpoint.tools,
-                    ToolOperationDecision(original.tool_operation_id, original.owner, original.fence, False),
-                    original.tool_call_id, principal, tool_name=original.tool_name, original=original,
-                )
-            child, result = await dispatcher.recover_native_result(
-                key=key, original=original, args=args, principal=principal,
-                binding=binding.binding_contract, mode=mode, timeout_seconds=0.0, reserved=reserved,
-            )
-            result_payload, error_code, error_payload = await tools.native_delegate_payload(original, child, result)
-            try:
-                receipt = await backend._runtime_commands.settle_native_subagent_result(
-                    state.session_turns, key, generation=generation, principal=principal, original=original,
-                    child=child, result_payload=result_payload, error_code=error_code, error_payload=error_payload,
-                    tool_name=original.tool_name,
-                )
-            except AIError as error:
-                if error.code is not ErrorCode.STORAGE_COMMIT_UNKNOWN:
-                    raise
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"recovery_stage": "subagent", "reason": "native_child_result_commit_unconfirmed"},
-                ) from error
-            await execution.request_terminal_handoff(
-                child.execution_id, tenant_id=principal.tenant_id, terminal_commit=child.conversation,
-            )
-            return receipt
-
-        turn_runner = (
-            None if state.session_turns is None or not enable_turn_sessions else _RegenerableTurnRunner(
-                state.session_turns, executor, workspace=workspace, phase_logging=turn_phase_logging,
-                # Borrow the existing workspace access; its original materializer owns teardown.
-                input_materializer=ExecutionInputMaterializer(
-                    input_materializer.access,
-                    replace(limits, max_binary_input_bytes=min(limits.max_binary_input_bytes, limits.max_turn_attachment_bytes)),
-                    object_store=state.object_store(PersistenceDomain.EXECUTION),
-                    object_key_factory=object_key_factory,
-                ),
-                instruction_resolver=instruction_resolver, instruction_resolver_for=instruction_resolver_for,
-                prepare_step=prepare_canonical_step, prepare_plan=prepare_canonical_plan,
-                abandon_child_repository=(state.execution.executions if native_subagent_topology else None),
-                cancel_subagents=cancel_native_subagents,
-                begin_child_stop=backend.begin_native_child_stop if native_subagent_topology else None,
-                prepare_subagents=prepare_native_subagents if native_subagent_topology else None,
-                recover_subagent=recover_native_subagent,
-                prepare_budget=(prepare_canonical_budget
-                                if type(budget_repository) is BudgetRepositoryImpl
-                                and budget_repository.state_store.storage_group is turn_state.storage_group else None),
-            )
-        )
-        lifecycle.turn_runner = turn_runner
-        if turn_runner is not None:
-            if split_sql_source is not None:
-                turn_runner._split_recovery_source = open_split_recovery_source
-                turn_runner._prepare_split_wait_resume = prepare_split_wait_resume
-            from ..persistence.runs import ModelInteractionStateStepArchive
-            from ._canonical_deferred_publication import bind_deferred_publication
-
-            if (isinstance(trace_archive, ModelInteractionStateStepArchive)
-                    and state.plan.route(PersistenceDomain.TRACE).retention is StorageRetentionMode.DURABLE):
-                turn_runner._trace_archive = trace_archive
-
-            bind_deferred_publication(turn_runner, state.session_turns, state.checkpoint)
-
-            async def start_attached_graph(
-                request, reservation, session_id, session_row, task_admission, task_invocation, dependency_hold_id,
-            ):
-
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                return await backend._start_attached_graph(
-                    request, reservation, session_id=session_id, session_row=session_row, runner=turn_runner,
-                    authorization=authorization, task_repository=task_repository,
-                    task_admission=task_admission, task_invocation=task_invocation,
-                    dependency_hold_id=dependency_hold_id, record_task_invocation=input_captures.record_invocation,
-                )
-
-            execution._start_attached_graph = start_attached_graph
-
-            async def cancel_graph_turn(key, principal: Principal) -> bool:
-                result = await execution.cancel(
-                    key.turn_id, CancelExecutionRequest(principal, secrets.token_hex(16)),
-                )
-                return result.cancelled
-
-            turn_runner._cancel_graph_turn = cancel_graph_turn
-        if state.session_turns is not None:
-            async def canonical_graph_session(session_id: str, principal: Principal):
-                if not enable_turn_sessions:
-                    raise AIError(
-                        ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                        safe_details={"reason": "turn_session_authorization_not_configured"},
-                    )
-                await authorization.authorize(
-                    principal, AuthorizationAction.SESSION_READ,
-                    ResourceRef(ResourceKind.SESSION, session_id, tenant_id),
-                )
-                return await state.session_turns.get_session(session_id)
-
-            execution._canonical_graph_session = canonical_graph_session
-
-            async def resolve_graph_cancel_link(record: ExecutionRecord, principal: Principal | None):
-                if not record.requires_task_invocation_capture or record.session_id is not None:
-                    return None
-                linked = await state.session_turns.linked_graph_turn(record.execution_id)
-                if linked is None:
-                    return None
-                key, generation = linked
-                if principal is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
-                await authorization.authorize(
-                    principal, AuthorizationAction.SESSION_READ,
-                    ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
-                )
-                return state.session_turns, key, generation
-
-            backend._resolve_graph_cancel_link = resolve_graph_cancel_link
-
-            async def has_graph_execution_link(execution_id: str) -> bool:
-                return await state.session_turns.linked_graph_turn(execution_id) is not None
-
-            backend._has_graph_execution_link = has_graph_execution_link
-
-            async def is_linked_graph_turn(record: ExecutionRecord, principal: Principal) -> bool:
-                return await resolve_graph_cancel_link(record, principal) is not None
-
-            execution._is_linked_graph_turn = is_linked_graph_turn
-
-            async def settle_cold_graph_cancel(record, node_id, operation, principal) -> bool:
-
-                linked = await resolve_graph_cancel_link(record, principal)
-                if linked is None:
-                    return False
-                turns, key, generation = linked
-                if record.status is ExecutionStatus.CANCELLED:
-                    return True
-                if record.status is not ExecutionStatus.CANCELLING or backend.worker_installed(record.execution_id):
-                    return False
-                turn = await turns.get_turn(key)
-                if turn is None or turn["generation"] != generation or turn["state"] != "cancelling":
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                finished = await backend._settle_cold_graph_cancel(
-                    record, turns=turns, key=key, generation=generation, turn_no=turn["turn_no"],
-                    task_repository=task_repository, node_id=node_id, operation=operation,
-                )
-                if finished.status is not ExecutionStatus.CANCELLED:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_cancel", "reason": "terminal_cancellation_unconfirmed"},
-                    )
-                if turn_runner is not None:
-                    turn_runner._gap(key)
-                    session_row = await turns.get_session(key.session_id)
-                    if session_row is not None:
-                        turn_runner._notice_lifecycle(key, "terminal", session_row["revision"])
-                return True
-
-            execution._settle_cold_graph_cancel = settle_cold_graph_cancel
-
-            async def recover_undispatched_graph_turn(record, invocation, operation, principal) -> bool:
-
-                linked = await resolve_graph_cancel_link(record, principal)
-                if linked is None:
-                    return False
-                if turn_runner is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
-                        "phase": "graph_turn_task_cancel", "reason": "session_turn_runner_missing",
-                    })
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                handle = await backend._recover_undispatched_attached_graph(
-                    record, runner=turn_runner, authorization=authorization, task_repository=task_repository,
-                    task_invocation=invocation, recovery_operation=operation,
-                    record_task_invocation=input_captures.record_invocation,
-                )
-                if handle is None or handle.execution_id != record.execution_id:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_recovery", "reason": "resumed_execution_not_confirmed"},
-                    )
-                return True
-
-            execution._recover_undispatched_graph_turn = recover_undispatched_graph_turn
-        async def require_session_available() -> None:
-            session_policy = (await current_policy()).session
-            if not session_policy.enabled:
-                raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled")
-            if session_policy.checkpoints and turn_runner is None:
-                raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING, "Session checkpoints require native SQL sessions")
-
-        if (repository := state.conversation.sessions) is not None:
-            session = RuntimeSessionService(
-                state.conversation,
-                state.execution.executions,
-                authorization,
-                execution,
-                HmacCursorSigner("session", runtime_token_seed),
-                history_reader=StepSessionHistoryReader(
-                    store=run_store.read_store(PersistenceDomain.CONVERSATION),
-                    cursor_signer=HmacCursorSigner("session-history", runtime_token_seed),
-                    sessions=repository,
-                ),
-                enabled=session_execution_ready,
-                current_policy=current_policy,
-                cache=(state.plan.route(PersistenceDomain.CONVERSATION).cache if all(
-                    state.plan.route(domain).retention is StorageRetentionMode.DURABLE
-                    for domain in (PersistenceDomain.CONVERSATION, PersistenceDomain.EXECUTION)
-                ) else None),
-                transcript_store=run_store.conversation_persistence,
-                release_terminal=state.retention.release_session,
-                pending_session_execution=runtime_bridge.pending_turns.read_session_execution,
-                observe_local_session=runtime_bridge.pending_turns.observe_session,
-                read_session_owner=(None if runtime_bridge.pending_turns.coordination is None else
-                                    runtime_bridge.pending_turns.coordination.read_session_owner),
-                local_waiter=backend,
-                workspace_access=input_materializer.access,
-                capture_terminal_publication=state.retention.capture_terminal_publication,
-            )
-            session.bind_turn_observer(backend.observe_turns)
-            lifecycle.session = session
-            runtime_bridge.pending_turns.session_changed = repository.notify_session_change
-
-        async def prepare_pending_capture(execution_id: str, principal) -> None:
-            await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_CAPTURE_INPUT)
-            await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
-            await backend.promote_pending_execution(execution_id)
-
-        input_captures = InputCaptures.from_persistence(
-            state, authorization=authorization, execution=execution,
-            materializer=input_materializer, asset_sources=asset_sources,
-            prepare_pending_capture=prepare_pending_capture,
-        )
-        backend.bind_recovery_relaunch_guard(TaskRecoveryGuard(state, input_captures))
-        if state.session_turns is not None:
-            def graph_wait_proof(record, turns, key, generation, turn, lease):
-                from ._regenerable_turn import _TURN_BYTES
-
-                return graph_deferred_wait(
-                    turns, key, generation,
-                    step_store=run_store.step_store, task_repository=state.task.tasks, task_lease=lease,
-                    step_conversation_id=agent_conversation_id(
-                        namespace=namespace, tenant_id=tenant_id, execution_id=record.execution_id,
-                    ),
-                    checkpoint_id=turn["result_json"]["checkpoint_id"], max_bytes=_TURN_BYTES,
-                )
-
-            async def queue_deferred_graph(record: ExecutionRecord) -> bool:
-                if not record.requires_task_invocation_capture or record.session_id is not None:
-                    return False
-                turns = state.session_turns
-                link = await turns.linked_graph_turn(record.execution_id)
-                if link is None:
-                    return False
-                key, generation = link
-                turn = await turns.get_turn(key)
-                if turn is None or turn["generation"] != generation:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                if turn["state"] not in {"waiting", "ready"}:
-                    return True
-                principal = Principal(record.principal_id, tenant_id, record.principal_kind)
-                captured = await input_captures.read_invocation_node(record.execution_id, principal=principal)
-                if captured is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_recovery", "reason": "task_invocation_capture_missing"},
-                    )
-                graph_id, node = captured
-                if turn["state"] == "ready":
-                    if wake_graph is not None:
-                        await wake_graph(graph_id, tenant_id)
-                    return True
-                proof = graph_wait_proof(record, turns, key, generation, turn, None)
-                queued = await backend.queue_parked_graph_turn(record, graph=proof, graph_id=graph_id, node_id=node.node_id)
-                if queued and wake_graph is not None:
-                    await wake_graph(graph_id, tenant_id)
-                return True
-
-            backend._queue_deferred_graph = execution._queue_deferred_graph = queue_deferred_graph
-            if turn_runner is not None:
-                async def resume_bound_graph_turn(record, invocation):
-                    if record.status is not ExecutionStatus.WAITING_DEFERRED:
-                        return None
-                    linked = await resolve_graph_cancel_link(record, invocation.principal)
-                    if linked is None:
-                        return None
-                    turns, key, generation = linked
-                    turn = await turns.get_turn(key)
-                    if turn is None or turn["generation"] != generation:
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "turn_generation_missing_or_mismatched"},
-                        )
-                    if turn["state"] == "waiting":
-                        return "waiting"
-                    if turn["state"] != "ready":
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "turn_not_ready_to_resume"},
-                        )
-                    if invocation.task_lease is None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                    proof = graph_wait_proof(record, turns, key, generation, turn, invocation.task_lease)
-                    handle = await backend._resume_ready_attached_graph(
-                        record, runner=turn_runner, authorization=authorization, graph=proof,
-                        task_invocation=invocation, recovery_operation=None,
-                    )
-                    if handle is None or handle.execution_id != record.execution_id:
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "resumed_execution_not_confirmed"},
-                        )
-                    return "resumed"
-
-                execution._resume_bound_graph_turn = resume_bound_graph_turn
-        session_deferred = None
-        if turn_runner is not None:
-            from ._canonical_deferred_resume import canonical_deferred_commands
-
-            async def ignore_turn_emission(_event) -> None:
-                pass
-
-            async def resume_deferred(frontier, continuation, results) -> None:
-                await turn_runner.resume_deferred(
-                    frontier, continuation, results, namespace=namespace, tenant_id=tenant_id,
-                    app=app, authorization=authorization, resolver=binding_resolver, limits=limits,
-                    event_sink=ignore_turn_emission,
-                )
-
-            session_deferred = canonical_deferred_commands(
-                state.session_turns, state.checkpoint, authorization, namespace=namespace, tenant_id=tenant_id,
-                objects=state.object_store(PersistenceDomain.CHECKPOINT), read_payload=backend.read_deferred_payload,
-                resume=resume_deferred, turn_store=turn_state,
-                split_source=None if split_sql_source is None else open_split_recovery_source,
-            )
-
-        approval = DefaultApprovalService(
-            state.checkpoint.approvals,
             state.execution.executions,
             authorization,
-            objects=state.object_store(PersistenceDomain.CHECKPOINT),
-            continuation=backend,
-            session_deferred=session_deferred,
-        )
-        external = DefaultExternalService(
-            state.checkpoint.external_calls,
-            state.execution.executions,
-            authorization,
-            objects=state.object_store(PersistenceDomain.CHECKPOINT),
-            object_key_factory=object_key_factory,
-            continuation=backend,
-            session_deferred=session_deferred,
-        )
-        event = DefaultEventService(
-            state.execution.executions,
-            state.execution.events,
-            authorization,
-            backend.worker_failure,
-            live_broker,
-            pending_execution=backend.pending_execution,
-            pending_stream=runtime_bridge.pending_turns.read_stream,
-            local_admission=backend.local_admission,
-        )
-        artifact = DefaultArtifactService(
-            state.artifact,
-            authorization,
-            token_seed=runtime_token_seed,
-            cursor_signer=HmacCursorSigner("artifact", runtime_token_seed),
-        )
-        native_turn_read: _NativeTurnRead | None = None
-
-        def bind_native_turn_read(read: _NativeTurnRead) -> None:
-            nonlocal native_turn_read
-            native_turn_read = read
-
-        history = _borrowed_runtime_history(
-            history_service, tenant_id=tenant_id, state=state, run_store=run_store,
-            authorization=authorization, artifact=artifact,
-            enable_turn_sessions=enable_turn_sessions,
-            bind_native_turn_read=bind_native_turn_read,
-            pending_session_execution=(
-                None if pending_observer is None else pending_observer.read_session_execution
-            ),
-            pending_execution=None if pending_observer is None else pending_observer.read_execution,
-        )
-        local_coordinator = ExecutionStreamCoordinator(execution, event)
-        tree_streamer = ExecutionTreeStreamer(
             execution,
-            local_coordinator,
-            execution_tree_broker,
+            HmacCursorSigner("session", runtime_token_seed),
+            history_reader=StepSessionHistoryReader(
+                store=run_store.read_store(PersistenceDomain.CONVERSATION),
+                cursor_signer=HmacCursorSigner("session-history", runtime_token_seed),
+                sessions=repository,
+            ),
+            enabled=initial_policy.session.enabled,
+            current_policy=live_features.current_policy,
+            cache=(state.plan.route(PersistenceDomain.CONVERSATION).cache if all(
+                state.plan.route(domain).retention is StorageRetentionMode.DURABLE
+                for domain in (PersistenceDomain.CONVERSATION, PersistenceDomain.EXECUTION)
+            ) else None),
+            transcript_store=run_store.conversation_persistence,
+            release_terminal=state.retention.release_session,
+            pending_session_execution=runtime_bridge.pending_turns.read_session_execution,
+            observe_local_session=runtime_bridge.pending_turns.observe_session,
+            read_session_owner=(None if runtime_bridge.pending_turns.coordination is None else
+                                runtime_bridge.pending_turns.coordination.read_session_owner),
+            local_waiter=backend,
+            workspace_access=input_materializer.access,
+            capture_terminal_publication=state.retention.capture_terminal_publication,
         )
-        close_actions = _runtime_close_actions(
-            execution=execution,
-            backend=backend,
-            input_materializer=input_materializer,
-            metric_buffer=metric_buffer,
-            run_store=run_store,
-            session=session, turn_runner=turn_runner,
-        )
-        handoff_actions = _runtime_close_actions(
-            execution=execution, backend=backend, input_materializer=input_materializer,
-            metric_buffer=metric_buffer, run_store=run_store, session=session, turn_runner=turn_runner, handoff=True,
-        )
-        lifecycle.configure(close_actions, handoff_actions)
-        await run_store.prepare_archives(defer_trace=turn_runner is not None and not execution_trace_atomic)
-        if auto_recover and PersistenceDomain.EXECUTION in state.plan.durable_domains:
-            await backend.reconcile(
-                allow_active_recovery=exclusive_execution_writer,
+        session.bind_turn_observer(backend.turn_lifecycle.observe_turns)
+        lifecycle.session = session
+        runtime_bridge.pending_turns.session_changed = repository.notify_session_change
+
+    async def prepare_pending_capture(execution_id: str, principal) -> None:
+        await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_CAPTURE_INPUT)
+        await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
+        await backend.pending_execution_ops.promote_pending_execution(execution_id)
+
+    input_captures = InputCaptures.from_persistence(
+        state, authorization=authorization, execution=execution,
+        materializer=input_materializer, asset_sources=live_features.asset_sources,
+        prepare_pending_capture=prepare_pending_capture,
+    )
+    backend.bind_recovery_relaunch_guard(TaskRecoveryGuard(state, input_captures))
+    if state.session_turns is not None:
+        graph_turns.bind_deferred()
+    session_deferred = None
+    if turn_runner is not None:
+        from ._canonical_deferred_resume import canonical_deferred_commands
+
+        async def ignore_turn_emission(_event) -> None:
+            pass
+
+        async def resume_deferred(frontier, continuation, results) -> None:
+            await turn_runner.resume_deferred(
+                frontier, continuation, results, namespace=namespace, tenant_id=tenant_id,
+                app=app, authorization=authorization, resolver=binding_resolver, limits=limits,
+                event_sink=ignore_turn_emission,
             )
-    except BaseException:
-        raise
+
+        session_deferred = canonical_deferred_commands(
+            state.session_turns, state.checkpoint, authorization, namespace=namespace, tenant_id=tenant_id,
+            objects=state.object_store(PersistenceDomain.CHECKPOINT), read_payload=backend.read_deferred_payload,
+            resume=resume_deferred, turn_store=turn_state,
+            split_source=None if canonical_storage.split_source is None else canonical_storage.open_split_recovery_source,
+        )
+
+    approval = DefaultApprovalService(
+        state.checkpoint.approvals,
+        state.execution.executions,
+        authorization,
+        objects=state.object_store(PersistenceDomain.CHECKPOINT),
+        continuation=backend,
+        session_deferred=session_deferred,
+    )
+    external = DefaultExternalService(
+        state.checkpoint.external_calls,
+        state.execution.executions,
+        authorization,
+        objects=state.object_store(PersistenceDomain.CHECKPOINT),
+        object_key_factory=object_key_factory,
+        continuation=backend,
+        session_deferred=session_deferred,
+    )
+    event = DefaultEventService(
+        state.execution.executions,
+        state.execution.events,
+        authorization,
+        backend.worker_failure,
+        live_broker,
+        pending_execution=backend.pending_execution_ops.pending_execution,
+        pending_stream=runtime_bridge.pending_turns.read_stream,
+        local_admission=backend.turn_lifecycle.local_admission,
+    )
+    artifact = DefaultArtifactService(
+        state.artifact,
+        authorization,
+        token_seed=runtime_token_seed,
+        cursor_signer=HmacCursorSigner("artifact", runtime_token_seed),
+    )
+    native_turn_read: _NativeTurnRead | None = None
+
+    def bind_native_turn_read(read: _NativeTurnRead) -> None:
+        nonlocal native_turn_read
+        native_turn_read = read
+
+    history = _borrowed_runtime_history(
+        history_service, tenant_id=tenant_id, state=state, run_store=run_store,
+        authorization=authorization, artifact=artifact,
+        enable_turn_sessions=enable_turn_sessions,
+        bind_native_turn_read=bind_native_turn_read,
+        pending_session_execution=(
+            None if pending_observer is None else pending_observer.read_session_execution
+        ),
+        pending_execution=None if pending_observer is None else pending_observer.read_execution,
+    )
+    local_coordinator = ExecutionStreamCoordinator(execution, event)
+    tree_streamer = ExecutionTreeStreamer(
+        execution,
+        local_coordinator,
+        execution_tree_broker,
+    )
+    close_actions = _runtime_close_actions(
+        execution=execution,
+        backend=backend,
+        input_materializer=input_materializer,
+        metric_buffer=metric_buffer,
+        run_store=run_store,
+        session=session, turn_runner=turn_runner,
+    )
+    handoff_actions = _runtime_close_actions(
+        execution=execution, backend=backend, input_materializer=input_materializer,
+        metric_buffer=metric_buffer, run_store=run_store, session=session, turn_runner=turn_runner, handoff=True,
+    )
+    lifecycle.configure(close_actions, handoff_actions)
+    await run_store.prepare_archives(defer_trace=turn_runner is not None and not execution_trace_atomic)
+    if auto_recover and PersistenceDomain.EXECUTION in state.plan.durable_domains:
+        await backend.reconcile(
+            allow_active_recovery=exclusive_execution_writer,
+        )
     return _RuntimeComponents(
         state=state,
         run_store=run_store,
@@ -1597,8 +905,8 @@ async def _build_local_components(
         history=history,
         native_turn_read=native_turn_read,
         input_captures=input_captures,
-        memory_scope=memory_scope,
-        asset_sources=dict(asset_sources),
+        memory_scope=initial_policy.memory_scope,
+        asset_sources=dict(live_features.asset_sources),
     )
 
 
@@ -1645,8 +953,6 @@ def _borrowed_runtime_history(
             token_seed(state.namespace),
         ),
     )
-
-
 
 
 __all__ = []

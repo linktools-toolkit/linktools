@@ -27,7 +27,7 @@ from linktools.ai.execution import ExecutionInputContext
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._step_archive import _decode_step, _encode_step
+from linktools.ai.persistence.codec import _decode_step_envelope, _encode_step_envelope
 from linktools.ai.workspace import Workspace
 from linktools.ai.storage import InMemoryCacheBackend
 from linktools.ai.core import CommitPolicy
@@ -153,13 +153,13 @@ async def _damage_fork_context(store, damage: str) -> None:
             fact = next(fact for fact in facts if fact.kind == "step_checkpoint")
             data = {"invalid": True}
             if damage != "corrupt":
-                checkpoint = _decode_step(fact.data)
+                checkpoint = _decode_step_envelope(fact.data)
                 values = {"agent_run_id": "wrong-run", "projection": replace(checkpoint.projection, items=(
                     replace(checkpoint.projection.items[0], raw_digest="0" * 64),
                 )),
                           "transcript_message_count": 1}
                 field = "projection" if damage == "projection_digest" else damage
-                data = _encode_step(replace(checkpoint, **{field: values[field]}))
+                data = _encode_step_envelope(replace(checkpoint, **{field: values[field]}))
             owner = await transaction.get_record(fact.owner_key)
             await transaction.guard_record(owner.key, expected_storage_revision=owner.storage_revision)
             await transaction.delete_fact_streams(fact.owner_key)
@@ -174,14 +174,14 @@ async def test_pending_confirmation_rejects_missing_or_corrupt_fork_context(tmp_
     async with _sessionless_state("sqlite", tmp_path) as state:
         turn = _standalone(state)
         await _commit(state, turn)
-        original = await state.commands.read_pending_turn(turn.reservation, expected_session=None)
+        original = await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None)
         await _damage_fork_context(state.storage.run_store.read_store(PersistenceDomain.CONVERSATION).state_store, damage)
         if damage == "projection_digest":
             assert original is not None
-            assert await state.commands.read_pending_turn(turn.reservation, expected_session=None) == original
+            assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None) == original
             return
         with pytest.raises(AIError) as raised:
-            await state.commands.read_pending_turn(turn.reservation, expected_session=None)
+            await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None)
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
@@ -227,7 +227,7 @@ async def test_reopened_standalone_fork_rejects_mismatched_checkpoint_binding(
             assert all(task.done() for task in backend._tasks.values())
             assert all(task.done() for task in backend._checkpoint_tasks)
             assert all(task.done() for tasks in backend._execution_task_map().values() for task in tasks)
-            assert not backend._turn_monitors
+            assert not backend.turn_lifecycle.monitors
             assert not backend._recovery_reconcile_tasks
             assert not backend._subagent_dispatcher.pending_background_tasks
             run_store = runtime._run_store

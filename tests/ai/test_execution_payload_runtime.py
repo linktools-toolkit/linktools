@@ -266,7 +266,7 @@ async def test_execution_payload_runtime_prepared_handoff_reuses_body_after_cold
     async with Persistence.open("execution-payload-handoff", storage=storage) as state:
         async with Runtime.open(persistence=state, features=model_features(models, features), metrics=None) as owner:
             backend = owner._execution_service.runtime_backend()
-            reconcile = backend._reconcile_handoff
+            reconcile = backend.terminal_handoff.reconcile
 
             async def pause_handoff(checkpoint: ExecutionRecord) -> ExecutionRecord:
                 assert checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.PREPARED
@@ -274,7 +274,7 @@ async def test_execution_payload_runtime_prepared_handoff_reuses_body_after_cold
                 await release.wait()
                 return await reconcile(checkpoint)
 
-            monkeypatch.setattr(backend, "_reconcile_handoff", pause_handoff)
+            monkeypatch.setattr(backend.terminal_handoff, "reconcile", pause_handoff)
             with _execution_sql_bindings(state) as bindings:
                 execution = await owner.agents.get().start(_INPUT, idempotency_key="handoff")
                 try:

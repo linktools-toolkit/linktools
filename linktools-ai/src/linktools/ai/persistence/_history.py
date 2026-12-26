@@ -19,12 +19,8 @@ from ..model.messages import combine_model_message_payloads, decode_model_messag
 from ._archive import ArchiveRoot, ContentArchive, PreparedArchive
 from ._transcript_staging import MessageArchive
 from ._message_root import NativeMessageRoot
-from .codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    decode_envelope,
-    encode_envelope,
-)
+from ._domain_codec import _encode_persisted_domain
+from .codec import _decode_enveloped_domain, decode_envelope, encode_envelope
 from .contracts import (
     ContextProjection,
     ConversationHistoryRecord,

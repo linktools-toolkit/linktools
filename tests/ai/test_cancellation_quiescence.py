@@ -2,6 +2,11 @@
 # -*- coding: utf-8 -*-
 """Runtime-owned cancellation quiescence behavior."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
@@ -51,19 +56,24 @@ class _Executor:
 
 def _local_backend(current: object) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._execution = SimpleNamespace(executions=_ExecutionRecords(current))
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
     backend._tasks = {}
     backend._worker_failures = {}
     backend._captured_usage = {}
     backend._terminal_events = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -162,7 +172,7 @@ async def test_failed_pending_cleanup_finishes_before_close_reports_worker_failu
     monkeypatch.setattr(backend._pending_turns, "get", lambda *_args, **_kwargs: turn)
     monkeypatch.setattr(backend._pending_turns, "fail", lambda *_args: None)
     monkeypatch.setattr(backend._pending_turns, "settle_all", settle_all)
-    monkeypatch.setattr(backend, "_cleanup_failed_pending_turn", cleanup)
+    monkeypatch.setattr(backend.pending_execution_ops, "cleanup_failed_pending_turn", cleanup)
     monkeypatch.setattr(backend._live_broker, "close_shared", close_shared)
     task = asyncio.create_task(worker())
     backend._tasks["execution"] = task

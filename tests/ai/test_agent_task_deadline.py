@@ -147,7 +147,10 @@ async def test_agent_node_deadline_uses_tighter_limit_without_replacing_shared_b
 
     # First establish a real shared-budget reservation, then expire only the
     # tighter limit. Startup speed must not decide whether a request exists.
-    for module in ("task.engine._agent", "execution._service", "runtime._execution", "runtime._local", "persistence._budget"):
+    for module in (
+        "task.engine._agent", "execution._service", "runtime._execution", "runtime._local",
+        "runtime._terminal_checkpoint_publisher", "runtime._attached_graph_execution", "persistence._budget",
+    ):
         monkeypatch.setattr(f"linktools.ai.{module}.datetime", Clock)
     monkeypatch.setattr(AgentTaskRunner, "_wait_execution", wait_after_model_started)
 
@@ -423,7 +426,7 @@ async def test_agent_node_recovery_keeps_first_start_deadline(
             assert all(task.done() for task in backend._tasks.values())
             assert all(task.done() for task in backend._checkpoint_tasks)
             assert all(task.done() for tasks in backend._execution_task_map().values() for task in tasks)
-            assert not backend._turn_monitors
+            assert not backend.turn_lifecycle.monitors
             assert not backend._recovery_reconcile_tasks
             assert not backend._subagent_dispatcher.pending_background_tasks
             run_store = runtime._run_store

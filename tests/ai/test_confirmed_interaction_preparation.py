@@ -36,7 +36,7 @@ async def test_retained_preparation_does_not_overwrite_independent_archive_write
             raise AssertionError('hot preparation must not query interactions')
         monkeypatch.setattr(archive, 'list_model_interactions', forbid_read)
         bundle = PreparedArchive()
-        prepared, = await archive._prepare_interactions(run, (successor,), lambda _: b'{}',
+        prepared, = await archive.preparation._prepare_interactions(run, (successor,), lambda _: b'{}',
             local_message_count=1, local_messages=messages, prepared=bundle,
             replay=True, confirmed_interactions=(known,))
         with pytest.raises(AIError):
@@ -64,7 +64,7 @@ async def test_cold_or_other_owner_retained_context_uses_authoritative_replay(tm
             return [known]
         monkeypatch.setattr(archive, 'list_model_interactions', read)
         for retained in ((), (replace(known, agent_run_id='other'),)):
-            await archive._prepare_interactions(run, (staged,), lambda _: b'{}',
+            await archive.preparation._prepare_interactions(run, (staged,), lambda _: b'{}',
                 prepared=PreparedArchive(), replay=True, confirmed_interactions=retained)
         assert len(calls) == 2
     finally:
@@ -129,7 +129,7 @@ async def test_retained_context_still_verifies_stored_bytes(tmp_path, retained):
                     storage_revision=record.storage_revision + 1), expected_storage_revision=record.storage_revision)
             assert await contents.store.mutate(corrupt)
         with pytest.raises(AIError):
-            await archive._prepare_interactions(run, (staged,), lambda _: b'{}',
+            await archive.preparation._prepare_interactions(run, (staged,), lambda _: b'{}',
                 local_message_count=1, local_messages=messages, prepared=PreparedArchive(), replay=True,
                 confirmed_interactions=(known,) if retained else ())
     finally:
@@ -139,11 +139,11 @@ async def test_retained_context_still_verifies_stored_bytes(tmp_path, retained):
 @pytest.mark.parametrize('same_producer', [True, False])
 async def test_runtime_reuses_interactions_only_for_confirmed_producer(tmp_path, monkeypatch, same_producer):
     from linktools.ai.persistence.runs import RuntimeAgentRunStore
-    from linktools.ai.persistence._step_archive import StateStepArchive
+    from linktools.ai.persistence._step_archive_preparation import _StepArchivePreparation
     from linktools.ai.workspace import Workspace
     from linktools.commands.ai._common import _open_local_runtime
     from ._runtime_test_helpers import _Models, _UsageFunctionModel
-    prepare = StateStepArchive._prepare_interactions
+    prepare = _StepArchivePreparation._prepare_interactions
     finalize = RuntimeAgentRunStore.finalize_execution_projection
     hints = []
     async def observed(self, *args, **kwargs):
@@ -155,7 +155,7 @@ async def test_runtime_reuses_interactions_only_for_confirmed_producer(tmp_path,
         if not same_producer:
             self.trace_persistence.offsets[flight.agent_run_id].confirmed_interaction_producer = ('other-execution', 1)
         return result
-    monkeypatch.setattr(StateStepArchive, '_prepare_interactions', observed)
+    monkeypatch.setattr(_StepArchivePreparation, '_prepare_interactions', observed)
     monkeypatch.setattr(RuntimeAgentRunStore, 'finalize_execution_projection', finalized)
     def respond(_messages, _info):
         return ModelResponse(parts=[TextPart('complete')])

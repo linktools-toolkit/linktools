@@ -19,7 +19,8 @@ from linktools.ai.persistence._archive_closure import (
     iter_archive_roots,
     rekey_archive_roots,
 )
-from linktools.ai.persistence.codec import _encode_persisted_domain, decode_domain, encode_domain
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_domain, encode_domain
 from linktools.ai.persistence.contracts import ArchivedContextBlock, RuntimePayloadRef
 from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence._object_cleanup import _capture_closure, purge_unreferenced_objects

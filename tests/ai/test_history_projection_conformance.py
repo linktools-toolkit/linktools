@@ -2,6 +2,11 @@
 # -*- coding: utf-8 -*-
 """Execution history projection for claimed and materialized attempts."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
 import asyncio
 import hashlib
@@ -33,7 +38,8 @@ from linktools.ai.history._projection import StepExecutionHistoryReader
 from linktools.ai.history._service import DefaultExecutionHistoryService
 from linktools.ai.runtime._local import LocalExecutionBackend
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import _encode_persisted_domain, encode_envelope
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import encode_envelope
 from linktools.ai.persistence.contracts import ConversationHistoryRecord, ExecutionHistorySealRecord, ExecutionRecord, ExecutionRunSealHead, RuntimePayloadRef, TranscriptChunk, TranscriptMessageRef
 from linktools.ai.persistence.runs import ExecutionTerminalSealPlan, StateStepArchive
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
@@ -42,7 +48,8 @@ from linktools.ai.persistence.state import (
     StoredFact,
     StateTransactionNestingError,
 )
-from linktools.ai.persistence.runs import LockOrderError, _AgentRunHistoryLock
+from linktools.ai.persistence.runs import LockOrderError
+from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
 from linktools.ai.spec import AgentSpec
 from linktools.ai.storage import FilesystemObjectStore, ObjectRef, StoredPayload
 from ._runtime_test_helpers import execution_owner_fields
@@ -423,6 +430,11 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
 
     lifecycle = Lifecycle()
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_stores = {
         PersistenceDomain.TRACE: object.__new__(ModelInteractionStateStepArchive),
@@ -432,8 +444,8 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
     backend._run_store = object()
     backend._agent_run_lifecycle = lifecycle
     backend._checkpoint_tasks = set()
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._execution_durable_tasks = {}
     backend._metric_recorder = None
     backend._terminal_publication = None
@@ -446,11 +458,11 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
         await asyncio.sleep(0.01)
         return SimpleNamespace(execution=SimpleNamespace(event_seq=0))
 
-    backend._commit_execution_terminal_checkpoint_locked_body = commit
+    backend.terminal_checkpoints.commit_locked = commit
     current = _record(ExecutionStatus.SUCCEEDED, 0)
     plan = ExecutionTerminalSealPlan("execution", "a" * 64, (), ())
     task = asyncio.create_task(
-        backend._commit_execution_terminal_checkpoint(
+        backend.terminal_checkpoints.commit(
             current,
             object(),
             agent_run_id=None,

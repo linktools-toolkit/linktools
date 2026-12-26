@@ -8,7 +8,6 @@ from bisect import bisect_left, bisect_right
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -32,31 +31,46 @@ from ..core import (
 from ..errors import AIError, ErrorCode
 from ..steps import native_store_locator, NativeStepSource, rekey_native_step_sources, encode_native_store_key
 from ._step_backup import NativeStepBackup
+from ._snapshot_run_registration import (
+    decode_checkpoint_registration_refs,
+    decode_run_registrations,
+    encode_checkpoint_registration_refs,
+    encode_run_registration,
+    expand_run_reference,
+    retain_run_registration,
+    run_registration_from_native_row,
+    snapshot_run_reference,
+    trace_run_id,
+)
 from ._native_backup_projection import NativeBackupProjections
 from ..storage import ObjectRef, ObjectStore, read_object
 from ..task import TaskGraphAdmission, TaskGraphSubmission
 from ._runtime_identity import task_graph_binding_capture_key
-from ._run_registration import RunRegistrationStore, RunRegistrationReference, RunRegistrationCleanupResult
-from pydantic import TypeAdapter
-from pydantic_ai.messages import ModelRequest, UserPromptPart
+from ._run_registration import RunRegistrationStore, RunRegistrationCleanupResult
 from pydantic_ai_harness.step_persistence import RunRecord
 from ._native_event_reference import NativeEventReferences
-from ._native_run_reference import is_native_run_reference
-from ._step_contracts import AgentRunRecord
 from ._sql import SqlStateStore
 from ._turn_snapshot import (
-    GENERIC_TURN_SNAPSHOT_KINDS, TURN_SNAPSHOT_KINDS, decode_turn_snapshot, execution_receipt_snapshot_record,
+    execution_receipt_snapshot_record,
+    require_turn_snapshot_partition,
 )
-from ._turn_sql_schema import RUNTIME_TURN_SCOPE, unoccupied_turn_route
+from ._turn_sql_schema import RUNTIME_TURN_SCOPE
 from ._ordinary_snapshot import (
-    capture_ordinary_snapshot, decode_ordinary_snapshot, has_waiting_turns, ordinary_input_object_refs,
-    ordinary_message_roots, rekey_ordinary_messages, require_waiting_checkpoints, restore_ordinary_snapshot,
+    capture_ordinary_snapshot,
+    decode_ordinary_snapshot,
+    has_waiting_turns,
+    ordinary_input_object_refs,
+    ordinary_message_roots,
+    rekey_ordinary_messages,
+    require_waiting_checkpoints,
+    validate_ordinary_turn_bindings,
+    validate_ordinary_turn_messages,
 )
 from ._archive import archive_content_scope, ContentRecord
 from ._message_root import NativeMessageRoot, NativeUserInputReference
 from ._split_step_snapshot import (PairedSplitTerminalRestore, capture_split_source_pins,
                                    require_no_unpaired_split_pins)
-from ..model.messages import canonical_structured_output, decode_model_message_payloads
+from ..model.messages import decode_model_message_payloads
 from ..model.attachments import attachment_payload_objects
 from ._archive_closure import (
     ArchiveClosure,
@@ -88,7 +102,6 @@ from .state import (
     state_store_key,
     SqlStateRowReader,
     SqlStateFactReader,
-    SqlStateTransaction,
     StoredFact,
     StoredOperation,
     StoredRecord,
@@ -96,10 +109,15 @@ from .state import (
 from ._snapshot import (
     SnapshotLimits,
     SnapshotExclusiveGuard,
-    validate_snapshot_native_rows,
-    encode_native_message_row, decode_native_message_row, encode_native_sequence_row, decode_native_sequence_row,
+    validate_snapshot_native_rows, validate_native_partition,
+    encode_native_message_row, decode_native_message_row, encode_native_sequence_row,
     snapshot_object_ref_payload as _object_ref_payload,
     snapshot_object_ref_from_payload as _object_ref_from_payload,
+)
+from ._snapshot_restore_target import PreparedSnapshotRestore, apply_prepared_snapshot
+from ._snapshot_manifest_closures import (
+    decode_archive_closures, decode_native_message_closures, decode_native_checkpoint_closures,
+    decode_snapshot_object_catalog,
 )
 from ._object_cleanup import (
     ObjectCleanupResult, CaptureCleanupResult,
@@ -113,7 +131,6 @@ from ._snapshot_validation import (
 )
 from .codec import (
     _decode_enveloped_domain,
-    _decode_step_envelope,
     iter_runtime_object_dependencies,
     decode_fact,
     decode_operation,
@@ -121,7 +138,6 @@ from .codec import (
     encode_fact,
     encode_operation,
     encode_record,
-    _encode_step_envelope,
     iter_runtime_object_refs,
 )
 
@@ -129,11 +145,6 @@ from .codec import (
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from ._step_store import SqlStepStore
-
-
-def _require_turn_snapshot_partition(store: SqlStateStore, *, namespace: str, tenant_id: str) -> None:
-    if store.store_key != state_store_key(namespace, tenant_id, "execution"):
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
 
 class _SnapshotReader(Protocol):
@@ -178,7 +189,7 @@ class _StateSnapshotReader:
             return
         namespace, tenant_id = self._trace_scope
         streams = tuple(stream_key(namespace, tenant_id, "trace", "event", (
-            _trace_run_id(record),
+            trace_run_id(record),
         )) for record in records if record.kind == "agent_run")
         counts = {}
         for fact in facts:
@@ -225,7 +236,7 @@ class _StateSnapshotReader:
         store, scope = self._store, self._turn_scope
         if scope is None or not isinstance(store, SqlStateStore):
             return ()
-        _require_turn_snapshot_partition(store, namespace=scope[0], tenant_id=scope[1])
+        require_turn_snapshot_partition(store, namespace=scope[0], tenant_id=scope[1])
         return await self._capture_execution_receipts(store, scope=scope, budget=budget, page_size=page_size)
 
     async def _capture_execution_receipts(
@@ -738,7 +749,7 @@ class RuntimeSnapshotOperations:
                         roots.extend(paired.roots)
                         roots.extend(backup.message_roots(scope))
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                     elif target_rows is not None and any(
                         row.get("split_source_receipt") is not None for row in target_rows["turns"]
                     ):
@@ -840,7 +851,7 @@ class RuntimeSnapshotOperations:
                             backup = await execution_store.read(capture_native)
                             native_checkpoints[source.group_id] = backup
                             for row in backup.runs:
-                                _retain_run_registration(run_registrations, _run_from_native_row(row))
+                                retain_run_registration(run_registrations, run_registration_from_native_row(row))
                             roots.extend(backup.message_roots(source.group_id))
                 if waiting_owner is not None:
                     from ._step_store import SqlStepStore
@@ -870,14 +881,14 @@ class RuntimeSnapshotOperations:
                         backup = await waiting_owner.read(capture_waiting)
                         native_checkpoints[scope] = backup
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                         roots.extend(backup.message_roots(scope))
                     require_waiting_checkpoints(ordinary_sessions, {scope: native_checkpoints[scope]})
                 if event_references:
                     if opened is None or any(ref.group_id != opened[0] for ref in event_references):
                         raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                     for reference in event_references:
-                        _validate_native_partition(reference.store_key, self._resources.namespace, self._resources.tenant_id)
+                        validate_native_partition(reference.store_key, self._resources.namespace, self._resources.tenant_id)
                     source = event_references[0]
                     if source.group_id not in native_checkpoints:
                         resolver = self._resources.checkpoint_backup_source
@@ -897,7 +908,7 @@ class RuntimeSnapshotOperations:
                         backup = await owner_store.read(capture_events)
                         native_checkpoints[source.group_id] = backup
                         for row in backup.runs:
-                            _retain_run_registration(run_registrations, _run_from_native_row(row))
+                            retain_run_registration(run_registrations, run_registration_from_native_row(row))
                         roots.extend(backup.message_roots(source.group_id))
                 if (opened is not None and opened[0] in native_checkpoints
                         and PersistenceDomain.TRACE in {domain for domain, _ in members}):
@@ -968,7 +979,7 @@ class RuntimeSnapshotOperations:
                                 },
                             )
                         for root in roots:
-                            _validate_native_partition(root.store_key, self._resources.namespace, self._resources.tenant_id)
+                            validate_native_partition(root.store_key, self._resources.namespace, self._resources.tenant_id)
                         sequences, messages = await _read_native_messages(store, roots, budget=capture_budget)
                         native_domain = (PersistenceDomain.EXECUTION if scope in native_checkpoints
                                          and PersistenceDomain.EXECUTION in {item[0] for item in members} else domain)
@@ -989,7 +1000,7 @@ class RuntimeSnapshotOperations:
         # Registrations are immutable and published before their references.
         # Read the detached closure after group snapshots to avoid nested owner sessions.
         references = [reference for domain, captured in readers.items() for record in captured.records
-                      if (reference := _snapshot_run_reference(record, domain)) is not None]
+                      if (reference := snapshot_run_reference(record, domain)) is not None]
         missing = tuple(dict.fromkeys(reference.run_id for reference in references
                                       if reference.run_id not in run_registrations))
         if missing:
@@ -1008,8 +1019,8 @@ class RuntimeSnapshotOperations:
                                 "reason": "referenced_run_registration_missing",
                             },
                         )
-                    _retain_run_registration(run_registrations, registration)
-                    capture_budget.accept(_run_json(registration))
+                    retain_run_registration(run_registrations, registration)
+                    capture_budget.accept(encode_run_registration(registration))
         for reference in references:
             reference.project(run_registrations[reference.run_id])
 
@@ -1154,7 +1165,7 @@ async def _export_snapshot(
         if archive_owner:
             _mark_archive_value(archive_closures, encoded)
             for root in iter_native_message_roots(encoded):
-                _validate_native_partition(root.store_key, source.namespace, source.tenant_id)
+                validate_native_partition(root.store_key, source.namespace, source.tenant_id)
                 native_roots.setdefault(root.group_id, []).append(root)
         for source_domain, reference in iter_runtime_object_refs(
             encoded,
@@ -1190,7 +1201,7 @@ async def _export_snapshot(
                     {group: (rows[1], rows[2]) for group, rows in (source.native_rows or {}).items()},
                     source.native_payloads or {}, namespace=source.namespace, tenant_id=source.tenant_id,
                     event_backups=source.native_checkpoints or {})
-                semantic_value = _expand_run_reference(semantic_value, source.run_registrations or {}, domain)
+                semantic_value = expand_run_reference(semantic_value, source.run_registrations or {}, domain)
                 semantic_value = expand_snapshot_execution_content(semantic_value, binding_contents,
                     namespace=source.namespace, tenant_id=source.tenant_id, reserve=binding_budget.reserve_bytes,
                     operations=pending_operation_values(value, pending_owners, namespace=source.namespace, tenant_id=source.tenant_id))
@@ -1307,14 +1318,14 @@ async def _export_snapshot(
     native_checkpoints = []
     for group_id, backup in (source.native_checkpoints or {}).items():
         native_roots.setdefault(group_id, []).extend(backup.message_roots(group_id))
-        raw = _encode_checkpoint_registration_refs(backup, source.run_registrations or {})
+        raw = encode_checkpoint_registration_refs(backup, source.run_registrations or {})
         for name in ("run_refs", "events", "snapshots"):
             for row in raw[name]:
                 accept(row)
         native_checkpoints.append({"group_id": group_id, **raw})
     if source.ordinary_sessions is not None:
         for root in ordinary_message_roots(source.ordinary_sessions):
-            _validate_native_partition(root.store_key, source.namespace, source.tenant_id)
+            validate_native_partition(root.store_key, source.namespace, source.tenant_id)
             native_roots.setdefault(root.group_id, []).append(root)
     native_messages = []
     for group_id, roots in native_roots.items():
@@ -1363,7 +1374,7 @@ async def _export_snapshot(
         "namespace": source.namespace,
         "tenant_id": source.tenant_id,
         "domains": domains,
-        "run_registrations": [accept(_run_json(run)) for run in sorted(
+        "run_registrations": [accept(encode_run_registration(run)) for run in sorted(
             (source.run_registrations or {}).values(), key=lambda item: item.run_id)],
         "archives": archives,
         "native_messages": native_messages,
@@ -1495,7 +1506,7 @@ async def restore_snapshot(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "ordinary_binding_archive_without_sessions"},
         )
-    run_registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    run_registrations = decode_run_registrations(manifest.get("run_registrations", []))
     raw_domains = manifest["domains"]
     raw_objects = manifest.get("objects", [])
     if not isinstance(raw_objects, list):
@@ -1504,79 +1515,18 @@ async def restore_snapshot(
             safe_details={"phase": "storage_snapshot", "reason": "storage_snapshot_objects_not_list"},
         )
 
-    raw_archives = manifest.get("archives", [])
-    if not isinstance(raw_archives, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "archive_closures_not_list"},
-        )
-    archive_closures: dict[str, ArchiveClosure] = {}
-    archive_domains: dict[str, PersistenceDomain] = {}
-    entry_count = len(raw_objects) + len(run_registrations)
-    for item in raw_archives:
-        if not isinstance(item, dict) or set(item) != {"scope_id", "domain", "records"}:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_fields_invalid"},
-            )
-        scope, records = item["scope_id"], item["records"]
-        if not isinstance(scope, str) or not scope or scope in archive_closures or not isinstance(records, list):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "archive_closure_scope_duplicate_or_fields_invalid",
-                },
-            )
-        try:
-            archive_domains[scope] = PersistenceDomain(item["domain"])
-        except (ValueError, TypeError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "archive_closure_domain_invalid"},
-            ) from error
-        archive_closures[scope] = ArchiveClosure(scope, tuple(decode_record(record) for record in records))
-        entry_count += len(records)
-    if entry_count > limits.max_entries:
-        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+    archive_closures, archive_domains, entry_count = decode_archive_closures(
+        manifest.get("archives", []), entry_count=len(raw_objects) + len(run_registrations), limits=limits,
+    )
     ordinary_bindings = (
         _mark_ordinary_bindings(
             archive_closures, ordinary_binding_archive, ordinary_sessions,
             namespace=namespace, tenant_id=tenant_id,
         ) if ordinary_sessions is not None else set()
     )
-    raw_native = manifest.get("native_messages", [])
-    if not isinstance(raw_native, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_not_list"},
-        )
-    native_closures = {}
-    native_entries = {}
-    for entry in raw_native:
-        if (not isinstance(entry, dict) or set(entry) != {"group_id", "domain", "sequences", "messages"}
-                or not isinstance(entry["group_id"], str) or not entry["group_id"]
-                or entry["group_id"] in native_entries
-                or not isinstance(entry["sequences"], list) or not isinstance(entry["messages"], list)):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_fields_invalid"},
-            )
-        try:
-            PersistenceDomain(entry["domain"])
-        except (ValueError, TypeError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_message_group_domain_invalid"},
-            ) from error
-        entry_count += len(entry["sequences"]) + len(entry["messages"])
-        if entry_count > limits.max_entries:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        validate_snapshot_native_rows(entry["sequences"], entry["messages"])
-        entry = {**entry, "sequences": [decode_native_sequence_row(row) for row in entry["sequences"]],
-                 "messages": [decode_native_message_row(row) for row in entry["messages"]]}
-        native_closures[entry["group_id"]] = NativeMessageClosure(entry["sequences"])
-        native_entries[entry["group_id"]] = entry
+    native_closures, native_entries, entry_count = decode_native_message_closures(
+        manifest.get("native_messages", []), entry_count=entry_count, limits=limits,
+    )
     ordinary_roots = tuple(ordinary_message_roots(ordinary_sessions)) if ordinary_sessions is not None else ()
     ordinary_group_ids = {root.group_id for root in ordinary_roots}
     structured_turns: dict[str, list[tuple[NativeMessageRoot, list[int]]]] = {}
@@ -1593,7 +1543,7 @@ async def restore_snapshot(
                 transcript_root = decode_session_transcript_root(result)
                 structured_turns.setdefault(transcript_root.group_id, []).append((transcript_root, result["output_ref"]))
     for transcript_root in ordinary_roots:
-        _validate_native_partition(transcript_root.store_key, namespace, tenant_id)
+        validate_native_partition(transcript_root.store_key, namespace, tenant_id)
         closure = native_closures.get(transcript_root.group_id)
         if closure is None:
             raise AIError(
@@ -1601,44 +1551,11 @@ async def restore_snapshot(
                 safe_details={"phase": "storage_snapshot", "reason": "native_message_groups_missing_archive_closure"},
             )
         closure.mark(transcript_root.store_key, transcript_root.slices)
-    raw_checkpoints = manifest.get("native_checkpoints", [])
-    if not isinstance(raw_checkpoints, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_groups_not_list"},
-        )
-    native_checkpoints = {}
-    for entry in raw_checkpoints:
-        if not isinstance(entry, dict) or not isinstance(entry.get("group_id"), str):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_group_fields_invalid"},
-            )
-        group_id = entry["group_id"]
-        if group_id in native_checkpoints or group_id not in native_entries:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "native_checkpoint_group_duplicate_or_without_message_group",
-                },
-            )
-        from ._step_store import SqlStepStore
-        try:
-            backup = _decode_checkpoint_registration_refs(entry, run_registrations)
-            SqlStepStore.validate_backup(backup)
-        except (TypeError, ValueError, KeyError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_bundle_decode_failed"},
-            ) from error
-        _validate_native_partition(backup.store_key, namespace, tenant_id)
-        native_checkpoints[group_id] = backup
-        entry_count += len(backup.runs) + len(backup.events) + len(backup.snapshots)
-        if entry_count > limits.max_entries:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        for message_root in backup.message_roots(group_id):
-            native_closures[group_id].mark(message_root.store_key, message_root.slices)
+    native_checkpoints, entry_count = decode_native_checkpoint_closures(
+        manifest.get("native_checkpoints", []), native_entries=native_entries,
+        native_closures=native_closures, run_registrations=run_registrations,
+        namespace=namespace, tenant_id=tenant_id, entry_count=entry_count, limits=limits,
+    )
     paired_split = PairedSplitTerminalRestore.decode(
         raw_split_pairs, ordinary_sessions, native_checkpoints, native_entries,
         conversation_group=ordinary_binding_archive,
@@ -1670,7 +1587,6 @@ async def restore_snapshot(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "waiting_checkpoint_has_no_checkpoint_domain"},
         )
-    object_bytes = 0
     expected_objects: set[tuple[str, str, str, int]] = set()
     if ordinary_sessions is not None:
         expected_objects.update(
@@ -1693,48 +1609,9 @@ async def restore_snapshot(
         ],
     ] = {}
 
-    actual_objects: set[tuple[str, str, str, int]] = set()
-    decoded_objects: list[tuple[PersistenceDomain, ObjectRef, ObjectRef]] = []
-    decoded_by_identity: dict[
-        tuple[str, str, str, int],
-        tuple[PersistenceDomain, ObjectRef, ObjectRef],
-    ] = {}
-    for raw_object in raw_objects:
-        if not isinstance(raw_object, Mapping):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_entry_not_object"},
-            )
-        try:
-            domain = PersistenceDomain(raw_object["domain"])
-            source = _object_ref_from_payload(raw_object["source"])
-            content_ref = _object_ref_from_payload(raw_object["content"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_reference_fields_invalid"},
-            ) from error
-        if source.digest != content_ref.digest or source.size != content_ref.size:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
-                },
-            )
-        identity = (domain.value, source.key, source.digest, source.size)
-        if identity in actual_objects:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "duplicate_snapshot_object_source_identity"},
-            )
-        actual_objects.add(identity)
-        decoded = (domain, source, content_ref)
-        decoded_objects.append(decoded)
-        decoded_by_identity[identity] = decoded
-        object_bytes += content_ref.size
-        if len(payload) + object_bytes > limits.max_bytes:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+    decoded_by_identity = decode_snapshot_object_catalog(
+        raw_objects, manifest_bytes=len(payload), limits=limits,
+    )
 
     native_encoded_payloads = {}
     for group_id, entry in native_entries.items():
@@ -1769,38 +1646,9 @@ async def restore_snapshot(
                 checkpoint_payloads[(row["store_key"], row["sha256"])] = raw
         if group_id in native_checkpoints:
             _validate_native_checkpoint_payloads(native_checkpoints[group_id], closure, checkpoint_payloads)
-        for reference in native_inputs.get(group_id, ()):
-            input_root = reference.root
-            try:
-                (identity,) = closure.message_identities(input_root.store_key, input_root.slices)
-                _, (message,) = decode_model_message_payloads((checkpoint_payloads[(input_root.store_key, identity)],))
-                if (not isinstance(message, ModelRequest) or len(message.parts) != 1
-                        or not isinstance(message.parts[0], UserPromptPart)
-                        or not isinstance(message.parts[0].content, str)):
-                    raise ValueError("Graph input does not reference a singleton scalar prompt")
-            except (KeyError, TypeError, ValueError) as error:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "native_graph_input_is_not_singleton_scalar_prompt",
-                    },
-                ) from error
-        for transcript_root, output_ref in structured_turns.get(group_id, ()):
-            try:
-                _, messages = decode_model_message_payloads(tuple(
-                    checkpoint_payloads[(transcript_root.store_key, identity)]
-                    for identity in closure.message_identities(transcript_root.store_key, transcript_root.slices)
-                ))
-                canonical_structured_output(messages, output_ref)
-            except (KeyError, TypeError, ValueError) as error:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "structured_turn_output_does_not_match_transcript",
-                    },
-                ) from error
+        validate_ordinary_turn_messages(
+            closure, checkpoint_payloads, native_inputs.get(group_id, ()), structured_turns.get(group_id, ()),
+        )
 
     semantic_domains = {}
     binding_contents = {key: content for closure in archive_closures.values()
@@ -1860,7 +1708,7 @@ async def restore_snapshot(
 
         records = tuple(decode_record(value) for value in raw_records)
         semantic_records = tuple(expand_snapshot_capture(expand_snapshot_execution_content(
-            _expand_run_reference(_expand_snapshot_native_content(record,
+            expand_run_reference(_expand_snapshot_native_content(record,
                 {group: (entry["sequences"], entry["messages"]) for group, entry in native_entries.items()},
                 native_encoded_payloads, namespace=namespace, tenant_id=tenant_id,
                 event_backups=native_checkpoints), run_registrations, domain), binding_contents,
@@ -1889,7 +1737,7 @@ async def restore_snapshot(
                          and value.kind in CAPTURE_RECORD_KINDS else dict(value.data))
             _mark_archive_value(archive_closures, projected)
             for reference in iter_native_event_references(projected):
-                _validate_native_partition(reference.store_key, namespace, tenant_id)
+                validate_native_partition(reference.store_key, namespace, tenant_id)
                 if reference.group_id not in native_checkpoints:
                     raise AIError(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -1900,7 +1748,7 @@ async def restore_snapshot(
                     )
                 required_checkpoint_groups.add(reference.group_id)
             for native_root in iter_native_message_roots(projected):
-                _validate_native_partition(native_root.store_key, namespace, tenant_id)
+                validate_native_partition(native_root.store_key, namespace, tenant_id)
                 closure = native_closures.get(native_root.group_id)
                 if closure is None:
                     raise AIError(
@@ -1972,7 +1820,7 @@ async def restore_snapshot(
         )
     referenced_runs = {reference.run_id
                        for domain, (records, _, _, _) in decoded_domains.items() for record in records
-                       if (reference := _snapshot_run_reference(record, domain)) is not None}
+                       if (reference := snapshot_run_reference(record, domain)) is not None}
     referenced_runs.update(row["run_id"] for backup in native_checkpoints.values() for row in backup.runs)
     if referenced_runs != set(run_registrations):
         raise AIError(
@@ -2093,29 +1941,7 @@ async def restore_snapshot(
                 ordinary_binding_payloads[content.identity] = decode_agent_binding_content(raw).to_payload()
 
     if ordinary_sessions is not None:
-        from ._archive import archive_content_identity
-
-        for row in ordinary_sessions["turns"]:
-            identity = archive_content_identity("execution-binding", row["binding_key"].hex())
-            binding = ordinary_binding_payloads.get(identity)
-            if binding is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "storage_snapshot", "reason": "ordinary_session_turn_binding_missing"},
-                )
-            request = {**row["request_json"], "binding": binding}
-            frontier = request.pop("instruction_frontier", None)
-            if len(canonical_json_bytes(request)) + max(
-                len(canonical_json_bytes(row["result_json"])),
-                0 if frontier is None else len(canonical_json_bytes(frontier)),
-            ) > 64 * 1024:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={
-                        "phase": "storage_snapshot",
-                        "reason": "ordinary_session_turn_exceeds_row_payload_limits",
-                    },
-                )
+        validate_ordinary_turn_bindings(ordinary_sessions, ordinary_binding_payloads)
 
     for group_id, entry in native_entries.items():
         closure = native_closures[group_id]
@@ -2149,7 +1975,7 @@ async def restore_snapshot(
         if record.kind == "input_capture":
             await restore_capture_value(record, read_object=read_capture_attachment)
 
-    if actual_objects != expected_objects:
+    if decoded_by_identity.keys() != expected_objects:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={
@@ -2161,421 +1987,26 @@ async def restore_snapshot(
     target = Path(root).expanduser().resolve(strict=False)
     if target.exists() and any(target.iterdir()):
         raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
-    async with open_target(target, namespace, tenant_id) as resources:
-        if ordinary_sessions is not None and (
-            resources.namespace != namespace or resources.tenant_id != tenant_id or resources.read_only
-            or not isinstance(resources.stores.get(PersistenceDomain.CONVERSATION), SqlStateStore)
-        ):
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        execution_store = resources.stores.get(PersistenceDomain.EXECUTION)
-        conversation_store = resources.stores.get(PersistenceDomain.CONVERSATION)
-        if waiting_checkpoint_group is not None:
-            checkpoint_store = resources.stores.get(PersistenceDomain.CHECKPOINT)
-            if (not isinstance(checkpoint_store, SqlStateStore)
-                    or checkpoint_store.storage_group is not conversation_store.storage_group):
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        if paired_split is not None:
-            if not resources._paired_split_snapshot_ready:
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Paired split Step restore is not active")
-            checkpoint_store = resources.stores.get(PersistenceDomain.CHECKPOINT)
-            if (not isinstance(execution_store, SqlStateStore) or not isinstance(checkpoint_store, SqlStateStore)
-                    or execution_store.storage_group is not checkpoint_store.storage_group
-                    or execution_store.storage_group is conversation_store.storage_group
-                    or not {PersistenceDomain.EXECUTION, PersistenceDomain.CHECKPOINT,
-                            PersistenceDomain.CONVERSATION}.issubset(decoded_domains)):
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step source and Conversation must retain their mapped stores")
-            # Native refs seen in Trace/custom owners cannot remap this split
-            # source into a third physical archive.
-            source_group = execution_store.storage_group
-            for domain, values in decoded_domains.items():
-                if resources.stores[domain].storage_group is source_group:
-                    continue
-                records, facts, operations, _sequences = values
-                for row in (*records, *facts, *operations):
-                    if any(ref.group_id == paired_split.source_group
-                           for ref in (*iter_native_message_roots(row.data), *iter_native_event_references(row.data))):
-                        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split Step source cannot be copied to another archive")
-        participants = (*resources.stores.values(), *(resources.capability_stores or {}).values())
-        coowned = type(execution_store) is SqlStateStore and all(
-            type(store) is SqlStateStore and store.storage_group is execution_store.storage_group
-            for store in participants
-        )
-        split_sessions = any(
-            record.kind == "turn_admission" and record.data.get("split_session") is True
-            for record in decoded_domains.get(PersistenceDomain.EXECUTION, ((), (), (), ()))[0]
-        )
-        if split_sessions and (type(execution_store) is not SqlStateStore or coowned):
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Split session occupancy requires independent storage participants")
-        pending_references = any(pending_operation_reference(payload) is not None
-            for record in decoded_domains.get(PersistenceDomain.EXECUTION, ((), (), (), ()))[0]
-            if record.kind == "execution"
-            for _, payload in execution_payload_slots(decode_envelope(record.data).value["payload"]))
-        if pending_references:
-            from .state import StateContentDependencies
-            execution_store = resources.stores.get(PersistenceDomain.EXECUTION)
-            checkpoint_store = resources.stores.get(PersistenceDomain.CHECKPOINT)
-            if (execution_store is None or checkpoint_store is None
-                    or execution_store.storage_group is not checkpoint_store.storage_group):
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED,
-                              "Execution and checkpoint must retain their shared transaction group")
-            if execution_store is not checkpoint_store:
-                if not isinstance(execution_store, StateContentDependencies):
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED,
-                                  "Split content owners require explicit dependency support")
-                execution_store.bind_content_dependency(checkpoint_store)
-        if run_registrations:
-            if resources.run_registrations is None:
-                raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-            for registration in run_registrations.values():
-                await resources.run_registrations.publish(registration)
-        if any(domain not in resources.object_stores and not source.key.startswith("v1/archive/")
-               for domain, source, _ in decoded_objects):
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        for domain, source, content_ref in decoded_objects:
-            if source.key.startswith("v1/archive/"):
-                continue
-            destination = resources.object_stores[domain]
-            current = await destination.stat(source.key)
-            if current is not None:
-                if current.digest != source.digest or current.size != source.size:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-            else:
-                await destination.put(
-                    source.key,
-                    object_store.open(content_ref.key),
-                    expected_size=source.size,
-                    expected_digest=source.digest,
-                )
-
-        restored_native_backups = {}
-        domain_items = tuple(decoded_domains.items())
-        split_source_restored = None
-        if paired_split is not None:
-            order = {PersistenceDomain.EXECUTION: 0, PersistenceDomain.CHECKPOINT: 1}
-            domain_items = tuple(sorted(domain_items, key=lambda item: order.get(item[0], 2)))
-        for domain, values in domain_items:
-            records, facts, operations, sequences = values
-            referenced_scopes = set()
-            reference_values = tuple(capture_retention_value(value) if value.kind in CAPTURE_RECORD_KINDS else value.data
-                                     for value in records) + tuple(value.data for value in (*facts, *operations))
-            for value in reference_values:
-                referenced_scopes.update(root.scope_id for root in iter_archive_roots(value))
-                referenced_scopes.update(scope for scope, _, _ in iter_archive_content_refs(value))
-            domain_native_roots = tuple(root for value in reference_values
-                                        for root in iter_native_message_roots(value))
-            if domain is PersistenceDomain.CONVERSATION:
-                domain_native_roots += local_ordinary_roots
-                if ordinary_binding_archive is not None:
-                    referenced_scopes.add(ordinary_binding_archive)
-            elif domain is PersistenceDomain.EXECUTION and paired_split is not None:
-                domain_native_roots += paired_split.roots
-            event_groups = {ref.group_id for value in reference_values for ref in iter_native_event_references(value)}
-            domain_checkpoints = {
-                key: backup for key, backup in native_checkpoints.items()
-                if native_entries[key]["domain"] == domain.value or key in event_groups
-                or (domain is PersistenceDomain.CONVERSATION and key == waiting_checkpoint_group)
-            }
-            domain_native_roots += tuple(root for group_id, backup in domain_checkpoints.items()
-                                         for root in backup.message_roots(group_id))
-            native_groups = {root.group_id for root in domain_native_roots} | set(domain_checkpoints)
-            scope_mapping = {}
-            archive_records: dict[bytes, StoredRecord] = {}
-            archive_store = None
-            if referenced_scopes or native_groups:
-                group = resources.stores[domain].storage_group
-                if not isinstance(group, StateStorageGroup):
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-                target_scope, archive_store = await group.open_archive(create=True)
-                native_mapping = {source_group: target_scope for source_group in native_groups}
-                for source_scope in referenced_scopes:
-                    scope_mapping[source_scope] = target_scope
-                    for record in archive_closures[source_scope].retained_records:
-                        imported = record
-                        if record.kind == "archive_content":
-                            content = ContentRecord.from_record(record)
-                            rewritten = {}
-                            for reference in content.object_refs():
-                                prefix = f"v1/archive/{source_scope}/"
-                                if not reference.key.startswith(prefix):
-                                    raise AIError(
-                                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                        safe_details={
-                                            "phase": "storage_snapshot",
-                                            "reason": "archive_content_has_wrong_key_prefix",
-                                        },
-                                    )
-                                key = f"v1/archive/{target_scope}/" + reference.key[len(prefix):]
-                                source_domain = archive_domains[source_scope]
-                                content_ref = decoded_by_identity[(source_domain.value, reference.key, reference.digest, reference.size)][2]
-                                destination = resources.archive_object_store(domain)
-                                current = await destination.stat(key)
-                                if current is None:
-                                    await destination.put(key, object_store.open(content_ref.key),
-                                                          expected_size=reference.size, expected_digest=reference.digest)
-                                elif current.digest != reference.digest or current.size != reference.size:
-                                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                                rewritten[reference] = ObjectRef(reference.store_id, key, reference.digest, reference.size)
-                            if rewritten:
-                                content = replace(content, payload=content.payload.map_object_refs(rewritten.__getitem__))
-                                imported = replace(record, data=content.to_json())
-                        previous = archive_records.get(imported.key)
-                        if previous is not None and previous != imported:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={
-                                    "phase": "storage_snapshot",
-                                    "reason": "duplicate_imported_archive_owner_data_mismatch",
-                                },
-                            )
-                        archive_records[imported.key] = imported
-            native_rows = []
-            for source_group in native_groups:
-                entry = native_entries[source_group]
-                domain_closure = NativeMessageClosure(entry["sequences"])
-                for native_root in domain_native_roots:
-                    if native_root.group_id == source_group:
-                        domain_closure.mark(native_root.store_key, native_root.slices)
-                message_rows = []
-                for row in entry["messages"]:
-                    if (row["store_key"], row["sha256"]) not in domain_closure.retained_messages:
-                        continue
-                    content = validate_native_message_content(row, group_id=source_group)
-                    rewritten = {}
-                    for reference in content.object_refs():
-                        prefix = f"v1/archive/{source_group}/"
-                        if not reference.key.startswith(prefix):
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={
-                                    "phase": "storage_snapshot",
-                                    "reason": "runtime_object_has_unexpected_key_prefix",
-                                },
-                            )
-                        key = f"v1/archive/{target_scope}/" + reference.key[len(prefix):]
-                        content_ref = decoded_by_identity[(entry["domain"], reference.key, reference.digest, reference.size)][2]
-                        destination = resources.archive_object_store(domain)
-                        await destination.put(key, object_store.open(content_ref.key),
-                                              expected_size=reference.size, expected_digest=reference.digest)
-                        rewritten[reference] = ObjectRef(reference.store_id, key, reference.digest, reference.size)
-                    if rewritten:
-                        content = replace(content, payload=content.payload.map_object_refs(rewritten.__getitem__))
-                    message_rows.append({**row, **content.to_native_values()})
-                sequence_rows = [row for row in entry["sequences"]
-                                 if (row["store_key"], row["sha256"]) in domain_closure.retained_sequences]
-                native_rows.append((sequence_rows, message_rows))
-            # Native receipt projections keep their original file-owner
-            # descriptors independently of the Step message's attachments.
-            for raw_value in reference_values:
-                for source_domain, reference in iter_runtime_object_refs(raw_value, default_domain=domain):
-                    if not reference.key.startswith("v1/archive/"):
-                        continue
-                    parts = reference.key[len("v1/archive/"):].split("/", 1)
-                    mapping = {**scope_mapping, **(native_mapping if native_groups else {})}
-                    if len(parts) != 2 or parts[0] not in mapping:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={
-                                "phase": "storage_snapshot",
-                                "reason": "snapshot_archive_reference_has_no_destination_group",
-                            },
-                        )
-                    key = f"v1/archive/{mapping[parts[0]]}/{parts[1]}"
-                    content_ref = decoded_by_identity[(source_domain.value, reference.key, reference.digest, reference.size)][2]
-                    destination = resources.archive_object_store(source_domain)
-                    current = await destination.stat(key)
-                    if current is None:
-                        await destination.put(key, object_store.open(content_ref.key),
-                                              expected_size=reference.size, expected_digest=reference.digest)
-                    elif (current.digest, current.size) != (reference.digest, reference.size):
-                        raise AIError(ErrorCode.STORAGE_CONFLICT)
-
-            def rekey(value: JsonValue) -> JsonValue:
-                return rekey_native_step_sources(
-                    rekey_native_event_references(
-                        rekey_native_message_roots(rekey_archive_roots(dict(value) if isinstance(value, Mapping) else value, scope_mapping),
-                                                  {**scope_mapping, **(native_mapping if native_groups else {})}),
-                        native_mapping if native_groups else {}),
-                    native_mapping if native_groups else {})
-            semantic_events = {(value.stream_key, value.sequence): value for value in facts if value.kind == "step_event"}
-            if domain is PersistenceDomain.TRACE:
-                records = tuple(native_record_projections.get(value.key, value) for value in records)
-                facts = tuple(native_fact_projections.get((value.stream_key, value.sequence), value) for value in facts)
-            records = tuple(map_capture_references(value, rekey) if value.kind in CAPTURE_RECORD_KINDS
-                            else replace(value, data=rekey(value.data)) for value in records)
-            facts = tuple(replace(value, data=rekey(value.data)) for value in facts)
-            operations = tuple(replace(value, data=rekey(value.data)) for value in operations)
-
-            native_restore = None
-            if domain_checkpoints:
-                resolver = resources.checkpoint_backup_source
-                if resolver is None:
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-                backup = next(iter(domain_checkpoints.values()))
-                native_restore = await resolver(NativeStepSource(target_scope, backup.store_key))
-
-            async def publish(transaction: StateTransaction) -> None:
-                if archive_store is not None:
-                    async def retain(archive_tx: StateTransaction) -> None:
-                        existing = await archive_tx.get_records(tuple(archive_records))
-                        missing = []
-                        for key, record in archive_records.items():
-                            if key not in existing:
-                                missing.append(record)
-                            elif existing[key].data != record.data or existing[key].kind != record.kind:
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={
-                                        "phase": "storage_snapshot",
-                                        "reason": "retained_record_already_exists_with_different_data_or_kind",
-                                    },
-                                )
-                        if missing:
-                            await archive_tx.insert_records(missing)
-                    await archive_store.mutate(retain)
-                if native_rows:
-                    store = resources.stores[domain]
-                    if not isinstance(store, SqlStateStore) or not isinstance(transaction, SqlStateTransaction):
-                        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-                    await _insert_native_messages(transaction, store, native_rows)
-                if domain_checkpoints:
-                    from ._step_store import SqlStepStore
-                    store = resources.stores[domain]
-                    if not isinstance(store, SqlStateStore) or not isinstance(transaction, SqlStateTransaction):
-                        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-                    for backup in domain_checkpoints.values():
-                        previous_backup = restored_native_backups.get((target_scope, backup.store_key))
-                        if previous_backup is not None and previous_backup != backup:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={
-                                    "phase": "storage_snapshot",
-                                    "reason": "checkpoint_destination_receives_conflicting_backups",
-                                },
-                            )
-                        if previous_backup is None:
-                            await transaction.run_sql(store.context, lambda session: native_restore.restore_backup(session, backup))
-                    if paired_split is not None and domain is PersistenceDomain.EXECUTION:
-                        await transaction.run_sql(store.context, lambda session: paired_split.install_source(
-                            session, store.storage_group.metadata.tables["ai_step_runs"], target_group=target_scope,
-                        ))
-                state_facts = facts
-                store = resources.stores[domain]
-                if domain is PersistenceDomain.TRACE and isinstance(store, SqlStateStore):
-                    from ._trace_event_store import SqlTraceEventStore
-                    from ._step_contracts import StepEvent
-                    trace_events = SqlTraceEventStore(store, namespace=resources.namespace, tenant_id=resources.tenant_id)
-                    rows = tuple(trace_events.row_values(value, _decode_enveloped_domain(
-                        semantic_events[(value.stream_key, value.sequence)].data, StepEvent))
-                        for value in facts if value.kind == "step_event")
-                    await trace_events.restore(transaction, rows)
-                    state_facts = tuple(value for value in facts if value.kind != "step_event")
-                state_records = records
-                if (domain is PersistenceDomain.EXECUTION and isinstance(store, SqlStateStore)
-                        and any(row.kind in GENERIC_TURN_SNAPSHOT_KINDS
-                                and row.data.get("scope") == RUNTIME_TURN_SCOPE for row in records)):
-                    raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED, "Pre-release turn coordination snapshot layout")
-                if domain is PersistenceDomain.EXECUTION and any(row.kind in TURN_SNAPSHOT_KINDS for row in records):
-                    if not isinstance(store, SqlStateStore) or not isinstance(transaction, SqlStateTransaction):
-                        raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-                    _require_turn_snapshot_partition(store, namespace=resources.namespace, tenant_id=resources.tenant_id)
-                    receipts = decode_turn_snapshot(
-                        records, namespace=resources.namespace, tenant_id=resources.tenant_id,
-                    )
-                    # Snapshot transfers ownership evidence, never a live producer.
-                    expired_at = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-                    async def restore_turn_rows(session) -> None:
-                        from hashlib import sha256
-                        from sqlalchemy import select, update
-                        from ..storage import TurnScopeIdentity
-                        from ._execution_authority import ExecutionAuthority
-                        from ._turn_sql import turn_session_identity
-
-                        metadata = store.storage_group.metadata
-                        control = metadata.tables["ai_execution_records"]
-                        scope = TurnScopeIdentity(resources.namespace, resources.tenant_id, RUNTIME_TURN_SCOPE)
-                        for admission in receipts:
-                            execution_id = admission["execution_id"].decode("utf-8")
-                            address = turn_session_identity(admission["session_kind"], admission["session_key"])
-                            token = admission["turn_token"]
-                            expiry = admission["turn_expiry"]
-                            if token is not None:
-                                expiry = min(expiry, expired_at)
-                            # The helper builds the same owner shell address;
-                            # a parked/archived row is written with no token.
-                            token_for_shell = admission["turn_receipt"]["receipt_id"] if token is None else token.decode("ascii")
-                            authority = ExecutionAuthority(scope, execution_id, address, token_for_shell, admission["turn_fence"])
-                            identity = (control.c.store_key == store.store_key, control.c.key == authority.key)
-                            owner = (await session.execute(select(control.c.kind, control.c.turn_token, control.c.turn_receipt)
-                                                           .where(*identity))).one_or_none()
-                            unoccupied = unoccupied_turn_route(sha256(authority.key).hexdigest())
-                            values = dict(
-                                turn_slot_kind=admission["session_kind"], turn_slot_key=admission["session_key"],
-                                turn_token=token, turn_fence=admission["turn_fence"], turn_expiry=expiry,
-                                turn_revision=admission["turn_revision"],
-                                turn_request_route=admission["turn_request_route"] or unoccupied,
-                                turn_receipt=admission["turn_receipt"],
-                                turn_occupied_route=admission["turn_occupied_route"] or unoccupied,
-                            )
-                            if owner is None and admission["owner_kind"] == "execution_shell":
-                                await session.execute(control.insert().values(
-                                    {**authority.shell_values(store_key=store.store_key, expiry=expiry), **values},
-                                ))
-                            elif (owner is not None and owner.kind == admission["owner_kind"]
-                                  and owner.turn_token is None and owner.turn_receipt is None):
-                                await session.execute(update(control).where(*identity).values(**values))
-                            else:
-                                raise AIError(
-                                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                    safe_details={
-                                        "phase": "storage_snapshot",
-                                        "reason": "restore_turn_slot_owner_missing_conflicting_or_claimed",
-                                    },
-                                )
-                    state_records = tuple(row for row in records if row.kind not in TURN_SNAPSHOT_KINDS)
-                else:
-                    restore_turn_rows = None
-                await _insert_snapshot_values(transaction, state_records, state_facts, operations, sequences)
-                if restore_turn_rows is not None:
-                    await transaction.run_sql(store.context, restore_turn_rows)
-                if domain is PersistenceDomain.CONVERSATION and ordinary_sessions is not None:
-                    ordinary_destinations = dict(native_mapping) if native_groups else {}
-                    if paired_split is not None:
-                        if split_source_restored is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                                safe_details={"phase": "snapshot_restore", "reason": "split_source_not_restored"},
-                            )
-                        ordinary_destinations[paired_split.source_group] = split_source_restored
-                    await restore_ordinary_snapshot(
-                        store, transaction, namespace=resources.namespace, tenant_id=resources.tenant_id,
-                        rows=rekey_ordinary_messages(ordinary_sessions, ordinary_destinations),
-                    )
-                if domain is PersistenceDomain.TRACE and not isinstance(store, SqlStateStore):
-                    from ._model_interaction_store import ModelInteractionStateStepArchive
-                    from ._step_contracts import AgentRunRecord, StepEvent
-                    trace = ModelInteractionStateStepArchive(
-                        store, object_store=resources.object_stores[domain],
-                        namespace=resources.namespace, tenant_id=resources.tenant_id,
-                        runtime_domain=PersistenceDomain.TRACE,
-                    )
-                    by_run = {}
-                    for fact in facts:
-                        if fact.kind == "step_event":
-                            event = _decode_enveloped_domain(fact.data, StepEvent)
-                            by_run.setdefault(event.agent_run_id, []).append((fact.sequence, event))
-                    for run_id, events in by_run.items():
-                        await trace.index_history_events_in_transaction(transaction, AgentRunRecord(run_id), events)
-
-            try:
-                await resources.stores[domain].mutate(publish)
-                restored_native_backups.update({(target_scope, backup.store_key): backup for backup in domain_checkpoints.values()})
-                if paired_split is not None and domain is PersistenceDomain.EXECUTION:
-                    split_source_restored = target_scope
-            finally:
-                if native_rows and isinstance(resources.stores[domain], SqlStateStore):
-                    from ._step_store import SqlStepStore
-                    SqlStepStore.invalidate_context(resources.stores[domain].context)
+    await apply_prepared_snapshot(
+        PreparedSnapshotRestore(
+            namespace=namespace,
+            tenant_id=tenant_id,
+            archive_closures=archive_closures,
+            archive_domains=archive_domains,
+            decoded_by_identity=decoded_by_identity,
+            decoded_domains=decoded_domains,
+            native_entries=native_entries,
+            native_checkpoints=native_checkpoints,
+            native_record_projections=native_record_projections,
+            native_fact_projections=native_fact_projections,
+            local_ordinary_roots=local_ordinary_roots,
+            ordinary_binding_archive=ordinary_binding_archive,
+            ordinary_sessions=ordinary_sessions,
+            paired_split=paired_split,
+            run_registrations=run_registrations,
+            waiting_checkpoint_group=waiting_checkpoint_group,
+        ), target=target, object_store=object_store, open_target=open_target,
+    )
 
 
 def snapshot_manifest_usage(
@@ -2593,7 +2024,7 @@ def snapshot_manifest_usage(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "snapshot_catalog_domains_or_objects_invalid"},
         )
-    registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    registrations = decode_run_registrations(manifest.get("run_registrations", []))
     entries = len(objects) + len(registrations)
     object_bytes = 0
     for raw_domain in domains.values():
@@ -2851,7 +2282,7 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
         "records": [encode_record(map_capture_references(decode_record(row), normalize))
                     if row.get("kind") in CAPTURE_RECORD_KINDS else normalize(row) for row in values["records"]]}
         for name, values in domains.items()}
-    run_registrations = _decode_run_registrations(manifest.get("run_registrations", []))
+    run_registrations = decode_run_registrations(manifest.get("run_registrations", []))
     checkpoint_values = []
     for entry in manifest.get("native_checkpoints", []):
         if not isinstance(entry, Mapping) or entry.get("group_id") not in groups:
@@ -2862,13 +2293,13 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
                     "reason": "snapshot_identity_checkpoint_group_not_declared",
                 },
             )
-        backup = _decode_checkpoint_registration_refs(entry, run_registrations)
+        backup = decode_checkpoint_registration_refs(entry, run_registrations)
         checkpoint_values.append(backup.to_json())
     return canonical_sha256({
         "kind": manifest.get("kind"), "format_version": manifest.get("format_version"),
         "namespace": manifest.get("namespace"), "tenant_id": manifest.get("tenant_id"),
         "domains": normalized_domains,
-        "run_registrations": ordered_unique([_run_json(run) for run in run_registrations.values()]),
+        "run_registrations": ordered_unique([encode_run_registration(run) for run in run_registrations.values()]),
         "archives": ordered_unique(archive_records),
         "native_checkpoints": ordered_unique(checkpoint_values),
         "native_projections": ordered_unique([
@@ -2881,155 +2312,6 @@ def snapshot_manifest_identity(manifest: Mapping[str, object]) -> str:
                                   for section, rows in rekey_ordinary_messages(manifest["ordinary_sessions"], groups).items()}}
            if "ordinary_sessions" in manifest else {}),
     })
-
-
-_RUN_REGISTRATION_ADAPTER = TypeAdapter(RunRecord)
-
-
-def _run_json(run: RunRecord) -> dict[str, object]:
-    return json.loads(_RUN_REGISTRATION_ADAPTER.dump_json(run))
-
-
-def _retain_run_registration(values: dict[str, RunRecord], run: RunRecord) -> None:
-    previous = values.get(run.run_id)
-    if previous is not None and previous != run:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "duplicate_run_registration_has_different_data"},
-        )
-    values[run.run_id] = run
-
-
-def _decode_run_registrations(raw: object) -> dict[str, RunRecord]:
-    if not isinstance(raw, list):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "run_registrations_not_list"},
-        )
-    result = {}
-    try:
-        for value in raw:
-            run = _RUN_REGISTRATION_ADAPTER.validate_python(value)
-            if run.run_id in result or _run_json(run) != value:
-                raise ValueError("duplicate or noncanonical run registration")
-            result[run.run_id] = run
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "run_registration_decode_failed"},
-        ) from error
-    return result
-
-
-def _run_from_native_row(row: Mapping[str, object]) -> RunRecord:
-    try:
-        return _RUN_REGISTRATION_ADAPTER.validate_python(dict(row, metadata=json.loads(row["metadata"])))
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_run_row_decode_failed"},
-        ) from error
-
-
-def _trace_owned_run(record: StoredRecord) -> AgentRunRecord:
-    run = _decode_step_envelope(record.data)
-    if not isinstance(run, AgentRunRecord):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "registration_target_is_not_agent_run"},
-        )
-    return run
-
-
-def _snapshot_run_reference(record: StoredRecord, domain: PersistenceDomain) -> RunRegistrationReference | None:
-    if record.kind != "agent_run":
-        return None
-    if domain is PersistenceDomain.TRACE and not is_native_run_reference(record.data):
-        _trace_owned_run(record)
-        return None
-    return RunRegistrationReference.from_data(record.data)
-
-
-def _trace_run_id(record: StoredRecord) -> str:
-    if is_native_run_reference(record.data):
-        return RunRegistrationReference.from_data(record.data).run_id
-    return _trace_owned_run(record).agent_run_id
-
-
-def _expand_run_reference(
-    record: StoredRecord, runs: Mapping[str, RunRecord], domain: PersistenceDomain,
-) -> StoredRecord:
-    reference = _snapshot_run_reference(record, domain)
-    if reference is None:
-        return record
-    source = runs.get(reference.run_id)
-    if source is None:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "referenced_run_registration_missing"},
-        )
-    return replace(record, data=_encode_step_envelope(reference.project(source)))
-
-
-def _encode_checkpoint_registration_refs(backup: NativeStepBackup, runs: Mapping[str, RunRecord]) -> dict[str, object]:
-    result = backup.to_json()
-    for row in backup.runs:
-        if runs.get(row["run_id"]) != _run_from_native_row(row):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "checkpoint_run_differs_from_canonical_registration",
-                },
-            )
-    result["run_refs"] = [{"run_id": row["run_id"], "managed_start_key": row["managed_start_key"]}
-                          for row in result["runs"]]
-    del result["runs"]
-    return result
-
-
-def _decode_checkpoint_registration_refs(entry: Mapping[str, object], runs: Mapping[str, RunRecord]) -> NativeStepBackup:
-    from ..steps import decode_native_store_key
-    value = {key: item for key, item in entry.items() if key != "group_id"}
-    identifiers = value.pop("run_refs", None)
-    if ("runs" in value or not isinstance(identifiers, list)
-            or any(not isinstance(item, Mapping) or set(item) != {"run_id", "managed_start_key"}
-                   or not isinstance(item["run_id"], str) for item in identifiers)
-            or len({item["run_id"] for item in identifiers}) != len(identifiers)):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "checkpoint_run_registration_refs_invalid"},
-        )
-    try:
-        store_key = decode_native_store_key(value["store_key"])
-        rows = []
-        for reference in identifiers:
-            identity = reference["run_id"]
-            row = _run_json(runs[identity])
-            row["managed_start_key"] = reference["managed_start_key"]
-            row.update(store_key=value["store_key"], store_locator=native_store_locator(store_key),
-                       started_at=runs[identity].started_at.isoformat(), metadata=json.dumps(row["metadata"]))
-            rows.append(row)
-        value["runs"] = rows
-        return NativeStepBackup.from_json(value)
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={
-                "phase": "storage_snapshot",
-                "reason": "checkpoint_run_registration_reference_restore_failed",
-            },
-        ) from error
-
-
-def _validate_native_partition(store_key: bytes, namespace: str, tenant_id: str) -> None:
-    from ._step_store import SqlStepStore
-
-    if store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id):
-        raise AIError(
-            ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_store_key_does_not_match_scope"},
-        )
 
 
 def _validate_native_checkpoint_payloads(
@@ -3064,7 +2346,7 @@ def _expand_snapshot_native_content(
         if event_reference is not None:
             from ._step_store import SqlStepStore
             from ..steps import decode_native_replay_key
-            _validate_native_partition(event_reference.store_key, namespace, tenant_id)
+            validate_native_partition(event_reference.store_key, namespace, tenant_id)
             backup = (event_backups or {}).get(event_reference.group_id)
             if backup is None or backup.store_key != event_reference.store_key:
                 raise AIError(
@@ -3109,7 +2391,7 @@ def _expand_snapshot_native_content(
             binding = binding_reference(value["fields"].get("binding"))
             if binding is None or binding[0] != root.group_id:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        _validate_native_partition(root.store_key, namespace, tenant_id)
+        validate_native_partition(root.store_key, namespace, tenant_id)
         owner = rows.get(root.group_id)
         if owner is None:
             raise AIError(
@@ -3248,36 +2530,6 @@ async def _read_native_messages(
     return await store.read(read)
 
 
-async def _insert_native_messages(
-    transaction: SqlStateTransaction, store: SqlStateStore,
-    entries: list[tuple[list[dict[str, object]], list[dict[str, object]]]],
-) -> None:
-    from ._step_schema import native_message_sql_tables
-
-    tables = native_message_sql_tables()
-
-    async def insert(session: "AsyncSession") -> None:
-        for sequences, messages in entries:
-            for name, rows in (("ai_messages", messages), ("ai_message_sequences", sequences)):
-                table = tables[name]
-                if not rows:
-                    continue
-                # Include the derived locator in the per-row portable bind budget.
-                batch_size = min(128, 999 // (len(rows[0]) + 1))
-                for start in range(0, len(rows), batch_size):
-                    await store.context.run_statement(store.context.dialect.insert_immutable_many(
-                        session, table=table,
-                        rows=[dict(row, store_locator=native_store_locator(row["store_key"]))
-                              for row in rows[start:start + batch_size]],
-                        index_elements=("store_locator", "sha256"), conflict_column="id"))
-            from ._native_content_index import index_nodes
-            partitions = sorted({row["store_key"] for row in sequences})
-            for partition in partitions:
-                await index_nodes(store.context, session, partition,
-                                  tuple(row for row in sequences if row["store_key"] == partition), partial_restore=True)
-    await transaction.run_sql(store.context, insert)
-
-
 def _mark_ordinary_bindings(
     closures: Mapping[str, ArchiveClosure], scope: object, rows: Mapping[str, list[dict[str, object]]],
     *, namespace: str, tenant_id: str,
@@ -3395,26 +2647,6 @@ def _decode_snapshot_sequences(value: object) -> Mapping[bytes, int]:
             )
         sequences[key] = sequence
     return sequences
-
-
-async def _insert_snapshot_values(
-    transaction: StateTransaction,
-    records: tuple[StoredRecord, ...],
-    facts: tuple[StoredFact, ...],
-    operations: tuple[StoredOperation, ...],
-    sequences: Mapping[bytes, int],
-) -> None:
-    await transaction.insert_records(records)
-    await transaction.insert_facts(facts)
-    for operation in operations:
-        await transaction.insert_operation(operation)
-    if sequences:
-        restored = await transaction.reserve_sequences(sequences)
-        if dict(restored) != dict(sequences):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "restored_sequence_high_water_mismatch"},
-            )
 
 
 async def _snapshot_chunk(value: bytes) -> AsyncIterator[bytes]:

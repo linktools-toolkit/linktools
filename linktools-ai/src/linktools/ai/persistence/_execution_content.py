@@ -22,10 +22,29 @@ from ._payload import decode_payload_bytes
 from ._message_root import NativeTextReference, NativeUserInputReference, NativeMessageRoot
 from ..steps import native_store_key
 from ._step_store import SqlStepStore
-from ..model.messages import decode_model_messages
-from pydantic_ai.messages import ModelRequest, UserPromptPart, ModelResponse, TextPart, ToolCallPart
-from .codec import (decode_execution_terminal_details,  binding_reference, decode_envelope, encode_envelope, _encode_persisted_domain,
-    pending_operation_reference, encode_execution_content, decode_execution_content, decode_execution_payload, execution_payload_reference, decode_domain, execution_payload_slots, payload_reference, native_user_input_reference, validate_native_user_input, restore_native_user_input, native_text_reference, validate_native_text_payload, map_execution_payload_slots)
+from ..model.messages import decode_model_messages, encode_model_messages
+from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
+from ._domain_codec import _encode_persisted_domain
+from .codec import (
+    decode_execution_terminal_details,
+    binding_reference,
+    decode_envelope,
+    encode_envelope,
+    pending_operation_reference,
+    encode_execution_content,
+    decode_execution_content,
+    decode_execution_payload,
+    execution_payload_reference,
+    decode_domain,
+    execution_payload_slots,
+    payload_reference,
+    native_user_input_reference,
+    validate_native_user_input,
+    restore_native_user_input,
+    native_text_reference,
+    validate_native_text_payload,
+    map_execution_payload_slots,
+)
 from .state import GroupRecordReader, StateStorageGroup, StateStore, StateTransaction, StoredRecord, active_state_scope
 
 from ._execution_policy_content import (POLICY_CODEC, policy_reference, policy_values, encode_policy, decode_policy, expand_policy, expand_policy_records)
@@ -230,6 +249,47 @@ def restore_native_text_payload(reference: NativeTextReference, raw: bytes) -> S
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "execution_content", "reason": "native_text_payload_restore_failed"},
         ) from error
+
+
+def select_native_text_reference(
+    output: StoredPayload, root: NativeMessageRoot, messages: Sequence[ModelMessage],
+) -> NativeTextReference | None:
+    """Find a unique exact final-response projection after the caller validates the archive owner."""
+    response_index = next((index for index in range(len(messages) - 1, -1, -1)
+                           if isinstance(messages[index], ModelResponse)), None)
+    if response_index is None:
+        return None
+    message = messages[response_index]
+    trailing = messages[response_index + 1:]
+    root = root.slice(response_index, response_index + 1)
+    raw = encode_model_messages((message,))
+    expected = canonical_json_bytes(output.to_json())
+    matches = []
+    for index, part in enumerate(message.parts):
+        if isinstance(part, TextPart):
+            if trailing:
+                continue
+            projections = tuple(NativeTextReference(root, projection, index)
+                                for projection in ("text", "assistant-text-output"))
+        elif isinstance(part, ToolCallPart):
+            # Output-tool completion may append its acknowledgement. Never
+            # walk back across a retry, a new response or unrelated effects.
+            if any(not isinstance(item, ModelRequest) or not item.parts
+                   or any(not isinstance(reply, ToolReturnPart)
+                          or reply.tool_call_id != part.tool_call_id or reply.tool_name != part.tool_name
+                          for reply in item.parts) for item in trailing):
+                continue
+            projections = (NativeTextReference(root, "tool-call-output", index, part.tool_name, part.tool_call_id),)
+        else:
+            continue
+        for reference in projections:
+            try:
+                value = restore_native_text_payload(reference, raw)
+            except AIError:
+                continue
+            if canonical_json_bytes(value.to_json()) == expected:
+                matches.append(reference)
+    return matches[0] if len(matches) == 1 else None
 
 
 def expand_native_execution_content(
@@ -1158,5 +1218,5 @@ class ExecutionContent:
         return tuple(_map_payloads(record, expand) for record in records)
 
 
-__all__ = ["restore_native_text_payload", "expand_native_execution_content", "ExecutionContent", "expand_snapshot_execution_content", "expand_retained_execution_content", "snapshot_execution_content_size",
+__all__ = ["restore_native_text_payload", "select_native_text_reference", "expand_native_execution_content", "ExecutionContent", "expand_snapshot_execution_content", "expand_retained_execution_content", "snapshot_execution_content_size",
            ]

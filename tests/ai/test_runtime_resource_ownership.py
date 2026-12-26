@@ -435,7 +435,7 @@ async def test_asset_replacement_during_initialize_cannot_change_claimed_owner(r
 
 
 async def test_asset_replacement_during_load_keeps_the_resolved_reader() -> None:
-    from linktools.ai.runtime._factory import _resolution_asset_readers
+    from linktools.ai.runtime._live_runtime_features import _resolution_asset_readers
 
     original, replacement = _assets(), _assets()
     await replacement.initialize()

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence._archive import ContentRecord, archive_scope_key
 from linktools.ai.persistence.state import StoredRecord, record_key, active_state_scope
 
@@ -31,14 +31,14 @@ async def test_content_read_overlap_preserves_current_owner_and_missing_partitio
         _, content = await first.storage_group.open_archive(create=True)
         missing = _key("missing")
         decoded = []
-        original = _sql._record_from_row
+        original = _sql_state_rows._record_from_row
 
         def capture(row):
             value = original(row)
             decoded.append((row["store_key"], value.key))
             return value
 
-        monkeypatch.setattr(_sql, "_record_from_row", capture)
+        monkeypatch.setattr(_sql_state_rows, "_record_from_row", capture)
 
         async def read(group):
             values = await active_state_scope().record_reader.read_content_references(

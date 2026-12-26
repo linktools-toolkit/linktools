@@ -11,7 +11,7 @@ from linktools.ai.evaluation import (
     EvidenceAttachmentRef, EvidenceBundle, EvidenceRef,
     ExecutionSubjectRef, ExecutionTargetEvidence, TargetTrialRef,
 )
-from linktools.ai.persistence.codec import _CURRENT_CODEC, _decode_domain, _encode_domain
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_domain
 from linktools.ai.persistence.contracts import ArtifactRecord
 from linktools.ai.storage import ObjectRef
 

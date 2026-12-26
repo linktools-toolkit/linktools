@@ -114,7 +114,7 @@ async def _worker(pipe, db, *, owner):
                 principal = runtime.default_principal
                 backend = runtime._execution_service.runtime_backend()
                 if owner:
-                    commit = backend._commit_success
+                    commit = backend.terminal_outcomes.commit_success
                     schedule = MetricsService.schedule
 
                     async def observe_commit(*args, **kwargs):
@@ -132,7 +132,7 @@ async def _worker(pipe, db, *, owner):
                             pipe.send(("metric_after_commit", execution_committed.is_set()))
                         return schedule(service, observation)
 
-                    patches.setattr(backend, "_commit_success", observe_commit)
+                    patches.setattr(backend.terminal_outcomes, "commit_success", observe_commit)
                     patches.setattr(MetricsService, "schedule", observe_schedule)
                     patches.setattr(state.task.tasks, "complete", pause_task_result)
 

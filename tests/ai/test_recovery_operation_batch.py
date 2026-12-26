@@ -8,7 +8,8 @@ import pytest
 from sqlalchemy import event
 
 from linktools.ai.errors import AIError
-from linktools.ai.persistence import Persistence, PersistenceStorage, _sql
+from linktools.ai.persistence import Persistence, PersistenceStorage
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence.state import OperationQuery, OperationReader, StateTransaction, StoredOperation
 from linktools.ai.task import TaskGraphAdmission
 
@@ -40,7 +41,7 @@ async def test_operation_batch_preserves_missing_duplicate_and_staged_reads(
 
 
 async def test_operation_batch_rejects_locator_collision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_sql, "_key_locator", lambda value: "a" * 64)
+    monkeypatch.setattr(_sql_state_rows, "_key_locator", lambda value: "a" * 64)
     async with _open_store("sql", tmp_path) as store:
         await store.mutate(lambda tx: tx.insert_operation(
             StoredOperation(b"original", b"stream", 1, "pending", False, {}),
