@@ -59,7 +59,7 @@ from ..persistence.durability import CommitObservation, DurableCommitState
 from ..persistence.runs import NativeCheckpoint
 from ..persistence.planning import PlanStateStore
 from ..model.attachments import read_attachment_value, store_attachment_payload
-from ._execution_buffer import _ExecutionPayloadBuffer, _ExecutionPayloadCapture
+from ._execution_buffer import _ExecutionPayloadBuffer
 from ._pending_turn import _PendingExecutionTurns
 from ..core import (
     deterministic_id,
@@ -3633,42 +3633,10 @@ class LocalExecutionBackend:
                         safe_details={"phase": "execution_run", "reason": "prepared_admission_context_missing"},
                     )
                 try:
-                    pending = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
-                    if pending is None:
-                        if context_write is None:
-                            prepared = await self._context_archive.prepare(accepted_context, history_root=loaded_context.archive_root, history_digest=loaded_context.archive_digest)
-                            prepared_context = prepared.reference
-                            context_write = (prepared.archive, prepared.records)
-                        activated = await self._runtime_commands.start_commands.commit_prepared_agent_attempt_checkpoint(
-                            prepared_admission, prepared_context, context_write=context_write,
-                            observed=None if owner is None else owner.observed,
-                            turn_fence=self._source_turn_fence(owner),
-                        )
-                    else:
-                        async with pending.boundary:
-                            if self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is pending:
-                                current = pending.activate(
-                                    agent_run_id, prepared_context, now=datetime.now(timezone.utc),
-                                )
-                                pending.history_root = loaded_context.archive_root
-                                pending.history_digest = loaded_context.archive_digest
-                                if self._execution_buffer is not None:
-                                    await self._execution_buffer.append(_ExecutionPayloadCapture(
-                                        current, pending.reservation,
-                                        audit_events=tuple(self.publication.pending_events.get(execution_id, ())),
-                                    ))
-                                assert self._pending_turns.coordination is not None and pending.coordination is not None
-                                await self._pending_turns.coordination.publish(current, pending.coordination)
-                            else:
-                                if context_write is None:
-                                    prepared = await self._context_archive.prepare(accepted_context, history_root=loaded_context.archive_root, history_digest=loaded_context.archive_digest)
-                                    prepared_context = prepared.reference
-                                    context_write = (prepared.archive, prepared.records)
-                                activated = await self._runtime_commands.start_commands.commit_prepared_agent_attempt_checkpoint(
-                                    prepared_admission, prepared_context, context_write=context_write,
-                                    observed=None if owner is None else owner.observed,
-                                    turn_fence=self._source_turn_fence(owner),
-                                )
+                    current, activated = await self.pending_execution_ops.activate_prepared_attempt(
+                        prepared_admission, agent_run_id, accepted_context, loaded_context,
+                        prepared_context, context_write, owner=owner,
+                    )
                 except AIError as error:
                     if error.code is not ErrorCode.STORAGE_CONFLICT:
                         raise

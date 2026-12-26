@@ -34,6 +34,11 @@ from ._turn_owner import _InitialAttemptCapture
 
 if TYPE_CHECKING:
     from ._local import LocalExecutionBackend
+    from ._turn_owner import _OwnedExecutionTurn
+    from ..persistence.contracts import AgentAttemptClaim, LoadedModelContext, RuntimePayloadRef
+    from ..persistence.runs import ContentArchive, PreparedArchive
+    from ..persistence.state import Observed
+    from ..execution import ExecutionInputContext
 
 
 class _RuntimePendingExecution:
@@ -41,6 +46,52 @@ class _RuntimePendingExecution:
 
     def __init__(self, backend: "LocalExecutionBackend") -> None:
         self._backend = backend
+
+    async def activate_prepared_attempt(
+        self,
+        claim: "AgentAttemptClaim",
+        agent_run_id: str,
+        accepted_context: "ExecutionInputContext",
+        loaded_context: "LoadedModelContext",
+        prepared_context: "RuntimePayloadRef",
+        context_write: "tuple[ContentArchive, PreparedArchive] | None",
+        *,
+        owner: "_OwnedExecutionTurn | None",
+    ) -> "tuple[ExecutionRecord, Observed[ExecutionRecord] | None]":
+        execution_id = claim.execution_id
+
+        async def commit_durable() -> "tuple[ExecutionRecord, Observed[ExecutionRecord]]":
+            reference, write = prepared_context, context_write
+            if write is None:
+                prepared = await self._backend._context_archive.prepare(
+                    accepted_context, history_root=loaded_context.archive_root,
+                    history_digest=loaded_context.archive_digest,
+                )
+                reference, write = prepared.reference, (prepared.archive, prepared.records)
+            activated = await self._backend._runtime_commands.start_commands.commit_prepared_agent_attempt_checkpoint(
+                claim, reference, context_write=write,
+                observed=None if owner is None else owner.observed,
+                turn_fence=self._backend._source_turn_fence(owner),
+            )
+            return activated.value, activated
+
+        pending = self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id)
+        if pending is None:
+            return await commit_durable()
+        async with pending.boundary:
+            if self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id) is not pending:
+                return await commit_durable()
+            current = pending.activate(agent_run_id, prepared_context, now=datetime.now(timezone.utc))
+            pending.history_root = loaded_context.archive_root
+            pending.history_digest = loaded_context.archive_digest
+            if self._backend._execution_buffer is not None:
+                await self._backend._execution_buffer.append(_ExecutionPayloadCapture(
+                    current, pending.reservation,
+                    audit_events=tuple(self._backend.publication.pending_events.get(execution_id, ())),
+                ))
+            assert self._backend._pending_turns.coordination is not None and pending.coordination is not None
+            await self._backend._pending_turns.coordination.publish(current, pending.coordination)
+            return current, None
 
     async def pending_execution(self, execution_id: str, *, tenant_id: str) -> ExecutionRecord | None:
         local = await self._backend._pending_turns.read_execution(execution_id, tenant_id=tenant_id)
