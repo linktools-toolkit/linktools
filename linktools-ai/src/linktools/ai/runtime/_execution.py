@@ -1637,52 +1637,8 @@ class DefaultExecutionService(TaskExecutionService):
                     ErrorCode.EXECUTION_START_UNKNOWN,
                     safe_details={"phase": "execution_admission", "reason": "idempotency_start_unknown"},
                 )
-            if existing.status is IdempotencyStatus.RESERVED:
-                pending = await self.load_execution(
-                    existing.resource_id, tenant_id=request.principal.tenant_id
-                )
-                if pending is not None:
-                    await self._validate_start_replay(
-                        pending, binding, request,
-                        requires_task_invocation_capture=requires_task_invocation_capture,
-                        budget_scope_id=budget_scope_id,
-                    )
-                if pending is not None and pending.status is ExecutionStatus.STARTED:
-                    request = await self._request_for_execution(request, pending)
-                    await self._launch_started(
-                        request,
-                        pending,
-                        scope=scope,
-                        idempotency_key=idempotency_key,
-                        prepare_local_stream=prepare_local_stream,
-                        dependency_hold_id=dependency_hold_id,
-                        parent_producer_generation=parent_producer_generation,
-                    )
-                    return ExecutionHandle(existing.resource_id)
-                if (
-                    pending is None
-                    or pending.status is not ExecutionStatus.PENDING_START
-                ):
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "execution_start_replay", "reason": "reserved_execution_missing_or_not_pending"},
-                    )
-                request = await self._request_for_execution(request, pending)
-                await self._prepare_and_launch(
-                    request,
-                    pending,
-                    scope=scope,
-                    idempotency_key=idempotency_key,
-                    request_digest=request_digest,
-                    prepare_local_stream=prepare_local_stream,
-                    dependency_hold_id=dependency_hold_id,
-                    capture_metric=capture_metric,
-                    parent_producer_generation=parent_producer_generation,
-                    expected_session=session,
-                )
-                return ExecutionHandle(existing.resource_id)
             started = await self.load_execution(
-                existing.resource_id, tenant_id=request.principal.tenant_id
+                existing.resource_id, tenant_id=request.principal.tenant_id,
             )
             if started is not None:
                 await self._validate_start_replay(
@@ -1690,33 +1646,57 @@ class DefaultExecutionService(TaskExecutionService):
                     requires_task_invocation_capture=requires_task_invocation_capture,
                     budget_scope_id=budget_scope_id,
                 )
-            replay = await self._replay_terminal_start(
-                existing, started, scope=scope, tenant_id=request.principal.tenant_id,
-                dependency_hold_id=dependency_hold_id,
-            )
-            if replay is not None:
-                return replay
-            if started is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "execution_start_replay", "reason": "execution_missing"},
+            if existing.status is IdempotencyStatus.RESERVED:
+                if started is None or started.status not in {
+                    ExecutionStatus.PENDING_START, ExecutionStatus.STARTED,
+                }:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "reserved_execution_missing_or_not_pending"},
+                    )
+                if started.status is ExecutionStatus.PENDING_START:
+                    request = await self._request_for_execution(request, started)
+                    await self._prepare_and_launch(
+                        request,
+                        started,
+                        scope=scope,
+                        idempotency_key=idempotency_key,
+                        request_digest=request_digest,
+                        prepare_local_stream=prepare_local_stream,
+                        dependency_hold_id=dependency_hold_id,
+                        capture_metric=capture_metric,
+                        parent_producer_generation=parent_producer_generation,
+                        expected_session=session,
+                    )
+                    return ExecutionHandle(existing.resource_id)
+            else:
+                replay = await self._replay_terminal_start(
+                    existing, started, scope=scope, tenant_id=request.principal.tenant_id,
+                    dependency_hold_id=dependency_hold_id,
                 )
-            if existing.status is IdempotencyStatus.STARTED and started.status in {
-                ExecutionStatus.WAITING_DEFERRED,
-                ExecutionStatus.FINALIZING,
-                ExecutionStatus.RECOVERY_REQUIRED,
-                ExecutionStatus.CANCELLING,
-            }:
-                await self._acquire_start_dependency_hold(
-                    started,
-                    dependency_hold_id,
-                )
-                return ExecutionHandle(existing.resource_id)
-            if started.status is not ExecutionStatus.STARTED:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "execution_start_replay", "reason": "execution_not_started"},
-                )
+                if replay is not None:
+                    return replay
+                if started is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "execution_missing"},
+                    )
+                if existing.status is IdempotencyStatus.STARTED and started.status in {
+                    ExecutionStatus.WAITING_DEFERRED,
+                    ExecutionStatus.FINALIZING,
+                    ExecutionStatus.RECOVERY_REQUIRED,
+                    ExecutionStatus.CANCELLING,
+                }:
+                    await self._acquire_start_dependency_hold(
+                        started,
+                        dependency_hold_id,
+                    )
+                    return ExecutionHandle(existing.resource_id)
+                if started.status is not ExecutionStatus.STARTED:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_start_replay", "reason": "execution_not_started"},
+                    )
             request = await self._request_for_execution(request, started)
             await self._launch_started(
                 request,
