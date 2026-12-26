@@ -6,9 +6,13 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ..errors import AIError, ErrorCode
+from ..storage import ObjectRef
 from ._archive_closure import ArchiveClosure, NativeMessageClosure
 from ._plan import PersistenceDomain
-from ._snapshot import SnapshotLimits, decode_native_message_row, decode_native_sequence_row, validate_native_partition, validate_snapshot_native_rows
+from ._snapshot import (
+    SnapshotLimits, decode_native_message_row, decode_native_sequence_row, snapshot_object_ref_from_payload,
+    validate_native_partition, validate_snapshot_native_rows,
+)
 from ._snapshot_run_registration import decode_checkpoint_registration_refs
 from .codec import decode_record
 
@@ -138,4 +142,50 @@ def decode_native_checkpoint_closures(
     return native_checkpoints, entry_count
 
 
-__all__ = ["decode_archive_closures", "decode_native_message_closures", "decode_native_checkpoint_closures"]
+def decode_snapshot_object_catalog(
+    raw_objects: list[object], *, manifest_bytes: int, limits: SnapshotLimits,
+) -> dict[tuple[str, str, str, int], tuple[PersistenceDomain, ObjectRef, ObjectRef]]:
+    object_bytes = 0
+    decoded_by_identity: dict[
+        tuple[str, str, str, int],
+        tuple[PersistenceDomain, ObjectRef, ObjectRef],
+    ] = {}
+    for raw_object in raw_objects:
+        if not isinstance(raw_object, Mapping):
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_entry_not_object"},
+            )
+        try:
+            domain = PersistenceDomain(raw_object["domain"])
+            source = snapshot_object_ref_from_payload(raw_object["source"])
+            content_ref = snapshot_object_ref_from_payload(raw_object["content"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_reference_fields_invalid"},
+            ) from error
+        if source.digest != content_ref.digest or source.size != content_ref.size:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={
+                    "phase": "storage_snapshot",
+                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
+                },
+            )
+        identity = (domain.value, source.key, source.digest, source.size)
+        if identity in decoded_by_identity:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "storage_snapshot", "reason": "duplicate_snapshot_object_source_identity"},
+            )
+        decoded = (domain, source, content_ref)
+        decoded_by_identity[identity] = decoded
+        object_bytes += content_ref.size
+        if manifest_bytes + object_bytes > limits.max_bytes:
+            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+    return decoded_by_identity
+
+
+__all__ = ["decode_archive_closures", "decode_native_message_closures", "decode_native_checkpoint_closures",
+           "decode_snapshot_object_catalog"]

@@ -111,6 +111,7 @@ from ._snapshot import (
 )
 from ._snapshot_manifest_closures import (
     decode_archive_closures, decode_native_message_closures, decode_native_checkpoint_closures,
+    decode_snapshot_object_catalog,
 )
 from ._object_cleanup import (
     ObjectCleanupResult, CaptureCleanupResult,
@@ -1585,7 +1586,6 @@ async def restore_snapshot(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "waiting_checkpoint_has_no_checkpoint_domain"},
         )
-    object_bytes = 0
     expected_objects: set[tuple[str, str, str, int]] = set()
     if ordinary_sessions is not None:
         expected_objects.update(
@@ -1608,48 +1608,9 @@ async def restore_snapshot(
         ],
     ] = {}
 
-    actual_objects: set[tuple[str, str, str, int]] = set()
-    decoded_objects: list[tuple[PersistenceDomain, ObjectRef, ObjectRef]] = []
-    decoded_by_identity: dict[
-        tuple[str, str, str, int],
-        tuple[PersistenceDomain, ObjectRef, ObjectRef],
-    ] = {}
-    for raw_object in raw_objects:
-        if not isinstance(raw_object, Mapping):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_entry_not_object"},
-            )
-        try:
-            domain = PersistenceDomain(raw_object["domain"])
-            source = _object_ref_from_payload(raw_object["source"])
-            content_ref = _object_ref_from_payload(raw_object["content"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "snapshot_object_reference_fields_invalid"},
-            ) from error
-        if source.digest != content_ref.digest or source.size != content_ref.size:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={
-                    "phase": "storage_snapshot",
-                    "reason": "snapshot_object_source_and_target_size_or_digest_differ",
-                },
-            )
-        identity = (domain.value, source.key, source.digest, source.size)
-        if identity in actual_objects:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "storage_snapshot", "reason": "duplicate_snapshot_object_source_identity"},
-            )
-        actual_objects.add(identity)
-        decoded = (domain, source, content_ref)
-        decoded_objects.append(decoded)
-        decoded_by_identity[identity] = decoded
-        object_bytes += content_ref.size
-        if len(payload) + object_bytes > limits.max_bytes:
-            raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
+    decoded_by_identity = decode_snapshot_object_catalog(
+        raw_objects, manifest_bytes=len(payload), limits=limits,
+    )
 
     native_encoded_payloads = {}
     for group_id, entry in native_entries.items():
@@ -2013,7 +1974,7 @@ async def restore_snapshot(
         if record.kind == "input_capture":
             await restore_capture_value(record, read_object=read_capture_attachment)
 
-    if actual_objects != expected_objects:
+    if decoded_by_identity.keys() != expected_objects:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={
@@ -2093,9 +2054,9 @@ async def restore_snapshot(
             for registration in run_registrations.values():
                 await resources.run_registrations.publish(registration)
         if any(domain not in resources.object_stores and not source.key.startswith("v1/archive/")
-               for domain, source, _ in decoded_objects):
+               for domain, source, _ in decoded_by_identity.values()):
             raise AIError(ErrorCode.SNAPSHOT_UNSUPPORTED)
-        for domain, source, content_ref in decoded_objects:
+        for domain, source, content_ref in decoded_by_identity.values():
             if source.key.startswith("v1/archive/"):
                 continue
             destination = resources.object_stores[domain]
