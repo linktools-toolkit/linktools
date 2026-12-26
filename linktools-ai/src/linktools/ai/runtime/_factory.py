@@ -49,7 +49,6 @@ from ..spec import (
     RepositoryInstructionResolver,
     RepositoryInstructions,
 )
-from ..storage import ObjectStore
 from ..workspace import (
     WorkspaceInstructionResolver,
     LocalWorkspaceBackend,
@@ -90,7 +89,6 @@ from ._canonical_turn_subagents import _CanonicalTurnSubagents
 from ._session import RuntimeSessionService
 from ._subagent import SubagentDispatcher, _SubagentResultReader
 from ..history import TransientExecutionHistoryStore
-from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
 from ..persistence.repositories import ExecutionRepositoryImpl
@@ -329,17 +327,6 @@ async def compose_runtime_components(
             object_key_factory=object_key_factory,
         )
         lifecycle.input_materializer = input_materializer
-        runtime_token_seed = token_seed(resolved_namespace)
-        history_reader = _execution_history_reader(
-            resolved_namespace,
-            selected_state,
-            runtime_token_seed,
-            run_store,
-        )
-        memory_store_factory = _memory_store_factory(
-            resolved_namespace,
-            selected_state,
-        )
         selected_authorization = (
             TenantAuthorizationPolicy(effective_tenant_id)
             if authorization is None else authorization
@@ -354,18 +341,13 @@ async def compose_runtime_components(
             compiler=compiler,
             authorization=selected_authorization,
             enable_turn_sessions=authorization is not None and type(authorization) is not TenantAuthorizationPolicy,
-            tenant_id=effective_tenant_id,
-            namespace=resolved_namespace,
             limits=selected_limits,
             execution_cwd=execution_cwd,
             app=app,
-            history_reader=history_reader,
-            memory_store_factory=memory_store_factory,
             skill_sources=skill_sources,
             live_features=live_features,
             initial_policy=policy,
             runtime_capabilities=runtime_capabilities,
-            runtime_token_seed=runtime_token_seed,
             instruction_resolver=instruction_resolver,
             instruction_resolver_for=resolver_for,
             object_key_factory=object_key_factory,
@@ -463,45 +445,11 @@ def _execution_history_reader(
     )
 
 
-def _memory_store_factory(
-    namespace: str,
-    state: Persistence,
-) -> "Callable[[str, str, str, ObjectStore, bool], MemoryStore]":
-    def build(
-        tenant_id: str,
-        execution_id: str,
-        memory_scope: str,
-        object_store: ObjectStore,
-        transient: bool,
-    ) -> MemoryStore:
-        return PersistentMemoryStore(
-            state.memory,
-            object_store=object_store,
-            namespace=namespace,
-            tenant_id=tenant_id,
-            execution_id=execution_id,
-            memory_scope=memory_scope,
-            transient=transient,
-        )
-
-    return build
-
-
 def _capture_host_cwd() -> "str | None":
     try:
         return str(Path.cwd().resolve())
     except (OSError, RuntimeError):
         return None
-
-
-def _require_storage_identity(
-    state: Persistence,
-    *,
-    namespace: str,
-    tenant_id: str,
-) -> None:
-    if state.namespace != namespace or state.tenant_id != tenant_id:
-        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
 
 
 async def _build_local_components(
@@ -514,18 +462,13 @@ async def _build_local_components(
     compiler: AgentCompiler,
     authorization: AuthorizationPolicy,
     enable_turn_sessions: bool,
-    tenant_id: str,
-    namespace: str,
     limits: PromptLimits,
     execution_cwd: "str | None",
     app: AppT,
-    history_reader: ExecutionHistoryReader,
-    memory_store_factory: "Callable[[str, str, str, ObjectStore, bool], MemoryStore] | None",
     skill_sources: SkillSourceRegistry,
     live_features: _LiveRuntimeFeatures[AppT],
     initial_policy: _RuntimeFeaturePolicy,
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[AppT]]],
-    runtime_token_seed: bytes,
     instruction_resolver: "RepositoryInstructionResolver | None",
     instruction_resolver_for: Callable[[RepositoryInstructions], RepositoryInstructionResolver],
     object_key_factory: ObjectKeyFactory,
@@ -564,8 +507,6 @@ async def _build_local_components(
         execution_id: str,
         memory_scope: str,
     ) -> MemoryStore:
-        if memory_store_factory is None:
-            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
         route = state.plan.route(PersistenceDomain.MEMORY)
         transient = route.retention is StorageRetentionMode.TRANSIENT
         store = (
@@ -576,20 +517,20 @@ async def _build_local_components(
             if transient
             else state.object_store(PersistenceDomain.MEMORY)
         )
-        return memory_store_factory(
-            memory_tenant,
-            execution_id,
-            memory_scope,
-            store,
-            transient,
+        return PersistentMemoryStore(
+            state.memory, object_store=store,
+            namespace=namespace, tenant_id=memory_tenant,
+            execution_id=execution_id, memory_scope=memory_scope,
+            transient=transient,
         )
 
     if not state.ready:
         raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-    _require_storage_identity(state, namespace=namespace, tenant_id=tenant_id)
+    namespace, tenant_id = state.namespace, state.tenant_id
+    runtime_token_seed = token_seed(namespace)
+    history_reader = _execution_history_reader(namespace, state, runtime_token_seed, run_store)
     runtime_bridge = _ExecutionRuntimeBridge()
-    if isinstance(history_reader, StepExecutionHistoryReader):
-        history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
+    history_reader.bind_pending_execution_reader(runtime_bridge.pending_turns.read_execution)
     metric_buffer = None if metrics is None else MetricsService(metrics)
     lifecycle.metric_buffer = metric_buffer
     if metric_buffer is not None:
@@ -673,7 +614,6 @@ async def _build_local_components(
     canonical_memory_store = (
         build_memory_store
         if state.session_turns is not None
-        and memory_store_factory is not None
         and state.plan.route(PersistenceDomain.MEMORY).retention is StorageRetentionMode.DURABLE
         and state.memory.records.state_store.storage_group is conversation_group
         and state.memory.operations.state_store.storage_group is conversation_group
@@ -1013,8 +953,6 @@ def _borrowed_runtime_history(
             token_seed(state.namespace),
         ),
     )
-
-
 
 
 __all__ = []
