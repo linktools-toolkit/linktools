@@ -27,7 +27,7 @@ from linktools.ai.migrate import provision_runtime_database
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.storage._database import SqlStorageContext
 from linktools.ai.storage import InMemoryCacheBackend, StorageRoute
 from .test_explicit_runtime_features import _FeatureModels, _FeatureFunctionModel

@@ -11,7 +11,7 @@ from sqlalchemy import event
 from linktools.ai.core import TaskStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.task import TaskExpanderRef, TaskGraph, TaskNode
 from linktools.ai.storage import SQLiteDialect
 

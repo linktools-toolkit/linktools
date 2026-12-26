@@ -10,7 +10,7 @@ from sqlalchemy import String, create_engine, insert, text
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from linktools.ai.persistence._record_owner import record_scan_kind
-from linktools.ai.persistence._sql import _record_query_statement
+from linktools.ai.persistence._sql_state_rows import _record_query_statement
 from linktools.ai.persistence.schema import PersistenceDomain, build_runtime_sql_metadata
 from linktools.ai.persistence.state import RecordQuery, record_key
 

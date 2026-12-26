@@ -8,7 +8,8 @@ from pydantic_ai.messages import ModelResponse, TextPart
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import runs
-from linktools.ai.persistence._sql import SqlStateStorageGroup, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStorageGroup
 from linktools.ai.persistence.durability import DurableCommitState
 from linktools.ai.workspace import Workspace
 from linktools.commands.ai._common import _open_local_runtime

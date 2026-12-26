@@ -23,6 +23,7 @@ from linktools.ai.migrate import provision_database
 from linktools.ai.core import CommitPolicy, ExecutionStatus, RunBudget
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence.runs import RuntimeAgentRunStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime import _local as local_module
@@ -95,13 +96,13 @@ async def test_two_turn_storage_measurement(
         for name in names:
             monkeypatch.setattr(cls, name, traced(getattr(cls, name), prefix, name))
 
-    original_record = _sql._record_from_row
+    original_record = _sql_state_rows._record_from_row
     def record_from_row(row):
         result = original_record(row)
         count("state.source_records")
         count("state.source_record_json_bytes", len(json.dumps(dict(result.data), ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
         return result
-    monkeypatch.setattr(_sql, "_record_from_row", record_from_row)
+    monkeypatch.setattr(_sql_state_rows, "_record_from_row", record_from_row)
 
     original_put, original_open = SqlObjectStore.put, SqlObjectStore.open
     async def put(self, key, chunks, **kwargs):

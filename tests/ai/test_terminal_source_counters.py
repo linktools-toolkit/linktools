@@ -98,7 +98,7 @@ async def test_owner_capture_rejects_corrupt_native_counter(tmp_path, requested)
 @pytest.mark.parametrize('backend', ('sqlite', 'mysql', 'postgresql'))
 async def test_terminal_source_time_keeps_dialect_audit_semantics(tmp_path, monkeypatch, backend):
     from sqlalchemy.dialects import mysql, postgresql, sqlite
-    from linktools.ai.persistence import _sql
+    from linktools.ai.persistence import _sql_transaction
     from linktools.ai.storage import SQLiteDialect, MySQLDialect, PostgreSQLDialect
     from .test_state_group_record_batch import _database, _record
 
@@ -120,7 +120,7 @@ async def test_terminal_source_time_keeps_dialect_audit_semantics(tmp_path, monk
             with monkeypatch.context() as patch:
                 patch.setattr(owner.context, 'dialect', {'sqlite': SQLiteDialect, 'mysql': MySQLDialect,
                     'postgresql': PostgreSQLDialect}[backend]())
-                patch.setattr(_sql._SqlTransaction, '_execute', inspect_statement)
+                patch.setattr(_sql_transaction._SqlTransaction, '_execute', inspect_statement)
                 with pytest.raises(Captured):
                     await active_state_scope().record_reader.read_content_references(
                         owner_store=owner, owner_keys=(record.key,), content_store=content,

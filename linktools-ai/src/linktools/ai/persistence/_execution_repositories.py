@@ -1349,7 +1349,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
         if authority is None:
             await transaction.insert_records((execution, receipt))
         else:
-            from ._sql import _SqlTransaction
+            from ._sql_transaction import _SqlTransaction
             if not isinstance(transaction, _SqlTransaction):
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             from ._execution_authority import InitialExecutionAuthority
@@ -2805,7 +2805,7 @@ class ExecutionRepositoryImpl(_ResourceRepository[ExecutionRecord]):
             return True, current
         proof = None
         if exact_projection:
-            from ._sql import _SqlTransaction
+            from ._sql_transaction import _SqlTransaction
 
             if type(transaction) is _SqlTransaction:
                 proof = await transaction.capture_observed_retention_roots(stored)

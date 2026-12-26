@@ -17,7 +17,7 @@ from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.evaluation import CaseContract, CaseRef, DatasetContract, DatasetRef, TaskCaseInput, TrialPlan
 from linktools.ai.persistence import Persistence
-from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence._evaluation_records import (
     EvaluationCaseRecord, EvaluationContentTombstone, EvaluationDatasetRecord,
 )
@@ -119,7 +119,7 @@ async def test_retention_case_selects_are_bounded(tmp_path: Path, monkeypatch: p
     async with _retention_repository(tmp_path, "sqlite", ("live",) * case_count) as (repository, _record, _cases):
         counts = Counter()
         engine = repository.state_store.context.engine.sync_engine
-        original = _sql._record_from_row
+        original = _sql_state_rows._record_from_row
 
         def materialize(row):
             result = original(row)
@@ -136,7 +136,7 @@ async def test_retention_case_selects_are_bounded(tmp_path: Path, monkeypatch: p
         def commit(_connection):
             counts["commits"] += 1
 
-        monkeypatch.setattr(_sql, "_record_from_row", materialize)
+        monkeypatch.setattr(_sql_state_rows, "_record_from_row", materialize)
         event.listen(engine, "before_cursor_execute", statement)
         event.listen(engine, "begin", begin)
         event.listen(engine, "commit", commit)
@@ -158,7 +158,7 @@ async def test_retention_case_batch_failure_propagates_without_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
     async with _retention_repository(tmp_path, "sqlite", ("live",) * 65) as (repository, _record, cases):
-        original = _sql._record_from_row
+        original = _sql_state_rows._record_from_row
         keys = {repository._key("evaluation_case", (case.ref.dataset_id, case.ref.case_id, str(case.ref.revision))) for case in cases}
         calls = 0
 
@@ -173,7 +173,7 @@ async def test_retention_case_batch_failure_propagates_without_retry(
             return value
 
         with monkeypatch.context() as patch:
-            patch.setattr(_sql, "_record_from_row", read)
+            patch.setattr(_sql_state_rows, "_record_from_row", read)
             with pytest.raises(asyncio.CancelledError if failure == "cancel" else AIError) as raised:
                 await repository.list_expired(now=NOW, limit=10)
             if failure == "read_error":
@@ -191,7 +191,7 @@ async def test_retention_fails_closed_on_corrupt_row_in_selected_case_batch(
         case = cases[-1]
         identity = (case.ref.dataset_id, case.ref.case_id, str(case.ref.revision))
         key = repository._key(kind, identity if kind == "evaluation_case" else ("evaluation_case", *identity))
-        original = _sql._record_from_row
+        original = _sql_state_rows._record_from_row
 
         def read(row):
             value = original(row)
@@ -200,7 +200,7 @@ async def test_retention_fails_closed_on_corrupt_row_in_selected_case_batch(
             return value
 
         with monkeypatch.context() as patch:
-            patch.setattr(_sql, "_record_from_row", read)
+            patch.setattr(_sql_state_rows, "_record_from_row", read)
             with pytest.raises(AIError) as raised:
                 await repository.list_expired(now=NOW, limit=10)
             assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR

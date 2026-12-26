@@ -43,7 +43,8 @@ from linktools.ai.persistence.state import (
     StoredRecord,
 )
 from linktools.ai.persistence._memory import InMemoryStateStorageGroup
-from linktools.ai.persistence._sql import SqlStateStorageGroup, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStorageGroup
 from linktools.ai.storage import InMemoryCacheBackend, StorageRoute
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel

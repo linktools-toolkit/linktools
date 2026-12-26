@@ -11,7 +11,8 @@ from .test_state_turn_authority import _backend, _claim, _open_store
 from linktools.ai.storage import TurnScopeIdentity
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence.turns import validate_turn_records
-from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence._turn_sql import SqlTurnProof
 from linktools.ai.persistence._record_owner import EXECUTION_SHELL_KIND
 

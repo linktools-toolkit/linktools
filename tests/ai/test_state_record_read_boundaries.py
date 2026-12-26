@@ -15,7 +15,7 @@ from linktools.ai.persistence import PersistenceDomain, _model_interaction_store
 from linktools.ai.persistence.codec import decode_record, encode_record
 from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
-from linktools.ai.persistence._sql import _record_from_row, _record_values
+from linktools.ai.persistence._sql_state_rows import _record_from_row, _record_values
 from linktools.ai.persistence.state import StoredRecord, validate_record_identity
 
 from .test_model_interaction_records import _prepared, _running, _terminal

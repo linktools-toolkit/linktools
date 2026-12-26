@@ -20,7 +20,8 @@ from linktools.ai.persistence.runs import ArchiveFrontierReader, ArchiveNodeRead
 from linktools.ai.persistence._archive import decode_archive_scope, ArchiveRoot, ContentArchive, PreparedArchive
 from linktools.ai.persistence._plan import PersistenceDomain
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
-from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction, _ARCHIVE_READ_FIXED_BINDS
+from linktools.ai.persistence._sql_transaction import _SqlTransaction, _ARCHIVE_READ_FIXED_BINDS
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import StateTransaction, StoredRecord, _ReadOnlyStateTransaction
 from linktools.ai.storage import create_sql_storage_context, dialect_for_name
 

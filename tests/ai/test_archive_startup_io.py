@@ -9,7 +9,7 @@ from sqlalchemy import event, insert, select
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._sql import _record_values
+from linktools.ai.persistence._sql_state_rows import _record_values
 from linktools.ai.persistence._archive import ContentRecord, archive_scope_key
 from linktools.ai.persistence._step_payload_owner import payload_record_values
 from linktools.ai.persistence.state import STATE_GROUP_ARCHIVE_KEY, StoredRecord, record_key

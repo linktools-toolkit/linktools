@@ -392,7 +392,7 @@ async def test_prepared_attempt_member_conflict_rolls_back_authority_and_context
     )
     from linktools.ai.persistence._record_owner import record_owner_table
     from linktools.ai.persistence._runtime_commands import StateCommands
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
     from linktools.ai.storage import StoredPayload
     from sqlalchemy import update
 

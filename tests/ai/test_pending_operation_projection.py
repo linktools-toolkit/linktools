@@ -125,7 +125,7 @@ async def test_pending_source_wrapper_errors_keep_storage_codes(
         # A normal writer rejects malformed wrappers before publication.
         # Inject damaged persisted bytes directly to exercise the cold reader.
         from sqlalchemy import update
-        from linktools.ai.persistence._sql import _record_values
+        from linktools.ai.persistence._sql_state_rows import _record_values
         table = store.storage_group.metadata.tables["ai_step_tool_operations"]
         async with store.context.engine.begin() as connection:
             await connection.execute(update(table).where(table.c.store_key == store.store_key, table.c.key == key)

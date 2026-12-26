@@ -421,7 +421,7 @@ async def test_history_projection_cancel_conflict_preserves_explicit_retry_ident
     from linktools.ai.capability import AgentContext
     from linktools.ai.core import OperationStatus
     from linktools.ai.errors import AIError, ErrorCode
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
 
     from ._runtime_test_helpers import _UsageFunctionModel
 

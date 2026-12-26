@@ -24,7 +24,7 @@ from linktools.ai.persistence._execution_repositories import ExecutionRepository
 from linktools.ai.persistence._history import TranscriptRepository
 from linktools.ai.persistence._archive_closure import rekey_archive_roots, rekey_native_message_roots
 from linktools.ai.persistence._runtime_commands import StateCommands
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 from linktools.ai.persistence.state import StateTransaction, StoredRecord
 

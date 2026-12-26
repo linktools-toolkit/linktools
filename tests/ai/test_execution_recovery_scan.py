@@ -163,7 +163,7 @@ def test_mysql_bounded_recovery_merge_keeps_order_limits_and_raw_key() -> None:
     from sqlalchemy.dialects import mysql, postgresql, sqlite
     from linktools.ai.persistence._plan import PersistenceDomain
     from linktools.ai.persistence._schema import build_runtime_sql_metadata
-    from linktools.ai.persistence._sql import _record_query_statement
+    from linktools.ai.persistence._sql_state_rows import _record_query_statement
 
     metadata = build_runtime_sql_metadata(frozenset(PersistenceDomain))
     query = ExecutionRecoveryCandidateQuery(
@@ -219,7 +219,7 @@ async def test_recovery_candidates_do_not_decode_unrelated_cold_payloads(tmp_pat
 
 def test_scan_projection_is_not_domain_state_or_a_typed_owner_column():
     from linktools.ai.persistence._record_owner import record_owner_values
-    from linktools.ai.persistence._sql import _record_values
+    from linktools.ai.persistence._sql_state_rows import _record_values
 
     record = replace(_record(0), kind="execution", state="FAILED")
     values = _record_values(record)
