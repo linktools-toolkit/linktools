@@ -399,7 +399,7 @@ class StartStateCommands:
         if await replay_exists():
             return False
         try:
-            await task_repository._require_unbound_task_lease(task_lease)
+            await task_repository.lease_commands.require_unbound_task_lease(task_lease)
         except AIError as error:
             # Another contender may have committed and moved the lease after the
             # identity read. Reuse its receipt, never evaluate a second projection.

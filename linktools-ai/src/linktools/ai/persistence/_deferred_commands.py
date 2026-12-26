@@ -892,7 +892,7 @@ class DeferredStateCommands:
                 )
             else:
                 graph_id, node_id, fence = _queued_task
-                await graph.task_repository._mark_bound_graph_deferred_ready_in_transaction(
+                await graph.task_repository.lease_commands.mark_bound_graph_deferred_ready_in_transaction(
                     task_tx, graph_id=graph_id, node_id=node_id, expected_fence=fence, execution_id=execution.execution_id,
                 )
             return True

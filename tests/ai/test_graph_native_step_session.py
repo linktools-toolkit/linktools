@@ -199,7 +199,6 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
     from linktools.ai.capability import AgentCallCapability
     from linktools.ai.errors import AIError, ErrorCode
     from linktools.ai.inputs import InputCaptures
-    from linktools.ai.persistence._task_repository import TaskRepositoryImpl
 
     namespace = "graph-agent-call"
     with_file = outcome == "prepared-with-file"
@@ -228,13 +227,14 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         sent.extend(part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart))
         return ModelResponse(parts=[TextPart("done")])
 
-    check_lease = TaskRepositoryImpl._require_unbound_task_lease
+    from linktools.ai.persistence._task_graph_lease import _TaskGraphLeaseCommands
+    check_lease = _TaskGraphLeaseCommands.require_unbound_task_lease
 
     async def count_preflight(repository, lease):
         preflights.append(lease.node_id)
         return await check_lease(repository, lease)
 
-    monkeypatch.setattr(TaskRepositoryImpl, "_require_unbound_task_lease", count_preflight)
+    monkeypatch.setattr(_TaskGraphLeaseCommands, "require_unbound_task_lease", count_preflight)
     async def remember_start(backend, request, reservation, **kwargs):
         nonlocal original_start
         original_start = (backend, request, reservation, kwargs)
