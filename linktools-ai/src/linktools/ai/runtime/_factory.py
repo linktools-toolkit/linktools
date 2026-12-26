@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Runtime composition and local service graph construction."""
 
-import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -47,9 +46,6 @@ from ..core import (
     HmacCursorSigner,
     PromptLimits,
     Principal,
-    ResourceKind,
-    ResourceRef,
-    agent_conversation_id,
     TenantAuthorizationPolicy,
 )
 from ..errors import AIError, ErrorCode
@@ -97,6 +93,7 @@ from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
 from ._canonical_turn_storage import _CanonicalTurnStorage
+from ._attached_graph_turn_bridge import _AttachedGraphTurnBridge
 from ._canonical_turn_subagents import _CanonicalTurnSubagents
 from ._session import RuntimeSessionService
 from ._subagent import SubagentDispatcher
@@ -105,7 +102,6 @@ from ..capability import ToolResponseFixture
 from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
-from ..persistence.commands import graph_deferred_wait, graph_task_repository
 from ..persistence.repositories import ExecutionRepositoryImpl
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.runs import StagingAgentRunStore, StateStepArchive
@@ -884,6 +880,11 @@ async def _build_local_components(
             )
         )
         lifecycle.turn_runner = turn_runner
+        graph_turns = _AttachedGraphTurnBridge(
+            state, backend, execution, turn_runner=turn_runner, authorization=authorization,
+            enable_turn_sessions=enable_turn_sessions, namespace=namespace, tenant_id=tenant_id,
+            run_store=run_store, wake_graph=wake_graph, input_captures=lambda: input_captures,
+        )
         if turn_runner is not None:
             if canonical_storage.split_source is not None:
                 turn_runner._split_recovery_source = canonical_storage.open_split_recovery_source
@@ -897,130 +898,9 @@ async def _build_local_components(
 
             bind_deferred_publication(turn_runner, state.session_turns, state.checkpoint)
 
-            async def start_attached_graph(
-                request, reservation, session_id, session_row, task_admission, task_invocation, dependency_hold_id,
-            ):
-
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                return await backend._start_attached_graph(
-                    request, reservation, session_id=session_id, session_row=session_row, runner=turn_runner,
-                    authorization=authorization, task_repository=task_repository,
-                    task_admission=task_admission, task_invocation=task_invocation,
-                    dependency_hold_id=dependency_hold_id, record_task_invocation=input_captures.record_invocation,
-                )
-
-            execution._start_attached_graph = start_attached_graph
-
-            async def cancel_graph_turn(key, principal: Principal) -> bool:
-                result = await execution.cancel(
-                    key.turn_id, CancelExecutionRequest(principal, secrets.token_hex(16)),
-                )
-                return result.cancelled
-
-            turn_runner._cancel_graph_turn = cancel_graph_turn
+            graph_turns.bind_runner()
         if state.session_turns is not None:
-            async def canonical_graph_session(session_id: str, principal: Principal):
-                if not enable_turn_sessions:
-                    raise AIError(
-                        ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                        safe_details={"reason": "turn_session_authorization_not_configured"},
-                    )
-                await authorization.authorize(
-                    principal, AuthorizationAction.SESSION_READ,
-                    ResourceRef(ResourceKind.SESSION, session_id, tenant_id),
-                )
-                return await state.session_turns.get_session(session_id)
-
-            execution._canonical_graph_session = canonical_graph_session
-
-            async def resolve_graph_cancel_link(record: ExecutionRecord, principal: Principal | None):
-                if not record.requires_task_invocation_capture or record.session_id is not None:
-                    return None
-                linked = await state.session_turns.linked_graph_turn(record.execution_id)
-                if linked is None:
-                    return None
-                key, generation = linked
-                if principal is None:
-                    raise AIError(ErrorCode.AUTHORIZATION_DENIED)
-                await authorization.authorize(
-                    principal, AuthorizationAction.SESSION_READ,
-                    ResourceRef(ResourceKind.SESSION, key.session_id, tenant_id),
-                )
-                return state.session_turns, key, generation
-
-            backend._resolve_graph_cancel_link = resolve_graph_cancel_link
-
-            async def has_graph_execution_link(execution_id: str) -> bool:
-                return await state.session_turns.linked_graph_turn(execution_id) is not None
-
-            backend._has_graph_execution_link = has_graph_execution_link
-
-            async def is_linked_graph_turn(record: ExecutionRecord, principal: Principal) -> bool:
-                return await resolve_graph_cancel_link(record, principal) is not None
-
-            execution._is_linked_graph_turn = is_linked_graph_turn
-
-            async def settle_cold_graph_cancel(record, node_id, operation, principal) -> bool:
-
-                linked = await resolve_graph_cancel_link(record, principal)
-                if linked is None:
-                    return False
-                turns, key, generation = linked
-                if record.status is ExecutionStatus.CANCELLED:
-                    return True
-                if record.status is not ExecutionStatus.CANCELLING or backend.worker_installed(record.execution_id):
-                    return False
-                turn = await turns.get_turn(key)
-                if turn is None or turn["generation"] != generation or turn["state"] != "cancelling":
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                finished = await backend._settle_cold_graph_cancel(
-                    record, turns=turns, key=key, generation=generation, turn_no=turn["turn_no"],
-                    task_repository=task_repository, node_id=node_id, operation=operation,
-                )
-                if finished.status is not ExecutionStatus.CANCELLED:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_cancel", "reason": "terminal_cancellation_unconfirmed"},
-                    )
-                if turn_runner is not None:
-                    turn_runner._gap(key)
-                    session_row = await turns.get_session(key.session_id)
-                    if session_row is not None:
-                        turn_runner._notice_lifecycle(key, "terminal", session_row["revision"])
-                return True
-
-            execution._settle_cold_graph_cancel = settle_cold_graph_cancel
-
-            async def recover_undispatched_graph_turn(record, invocation, operation, principal) -> bool:
-
-                linked = await resolve_graph_cancel_link(record, principal)
-                if linked is None:
-                    return False
-                if turn_runner is None:
-                    raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
-                        "phase": "graph_turn_task_cancel", "reason": "session_turn_runner_missing",
-                    })
-                task_repository = graph_task_repository(state.task.tasks)
-                if task_repository is None:
-                    raise AIError(ErrorCode.STORAGE_ATOMIC_BATCH_UNSUPPORTED)
-                handle = await backend._recover_undispatched_attached_graph(
-                    record, runner=turn_runner, authorization=authorization, task_repository=task_repository,
-                    task_invocation=invocation, recovery_operation=operation,
-                    record_task_invocation=input_captures.record_invocation,
-                )
-                if handle is None or handle.execution_id != record.execution_id:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_recovery", "reason": "resumed_execution_not_confirmed"},
-                    )
-                return True
-
-            execution._recover_undispatched_graph_turn = recover_undispatched_graph_turn
+            graph_turns.bind_sessions()
         async def require_session_available() -> None:
             session_policy = (await live_features.current_policy()).session
             if not session_policy.enabled:
@@ -1072,86 +952,7 @@ async def _build_local_components(
         )
         backend.bind_recovery_relaunch_guard(TaskRecoveryGuard(state, input_captures))
         if state.session_turns is not None:
-            def graph_wait_proof(record, turns, key, generation, turn, lease):
-                from ._regenerable_turn import _TURN_BYTES
-
-                return graph_deferred_wait(
-                    turns, key, generation,
-                    step_store=run_store.step_store, task_repository=state.task.tasks, task_lease=lease,
-                    step_conversation_id=agent_conversation_id(
-                        namespace=namespace, tenant_id=tenant_id, execution_id=record.execution_id,
-                    ),
-                    checkpoint_id=turn["result_json"]["checkpoint_id"], max_bytes=_TURN_BYTES,
-                )
-
-            async def queue_deferred_graph(record: ExecutionRecord) -> bool:
-                if not record.requires_task_invocation_capture or record.session_id is not None:
-                    return False
-                turns = state.session_turns
-                link = await turns.linked_graph_turn(record.execution_id)
-                if link is None:
-                    return False
-                key, generation = link
-                turn = await turns.get_turn(key)
-                if turn is None or turn["generation"] != generation:
-                    raise AIError(ErrorCode.STORAGE_CONFLICT)
-                if turn["state"] not in {"waiting", "ready"}:
-                    return True
-                principal = Principal(record.principal_id, tenant_id, record.principal_kind)
-                captured = await input_captures.read_invocation_node(record.execution_id, principal=principal)
-                if captured is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                        safe_details={"phase": "graph_turn_recovery", "reason": "task_invocation_capture_missing"},
-                    )
-                graph_id, node = captured
-                if turn["state"] == "ready":
-                    if wake_graph is not None:
-                        await wake_graph(graph_id, tenant_id)
-                    return True
-                proof = graph_wait_proof(record, turns, key, generation, turn, None)
-                queued = await backend.queue_parked_graph_turn(record, graph=proof, graph_id=graph_id, node_id=node.node_id)
-                if queued and wake_graph is not None:
-                    await wake_graph(graph_id, tenant_id)
-                return True
-
-            backend._queue_deferred_graph = execution._queue_deferred_graph = queue_deferred_graph
-            if turn_runner is not None:
-                async def resume_bound_graph_turn(record, invocation):
-                    if record.status is not ExecutionStatus.WAITING_DEFERRED:
-                        return None
-                    linked = await resolve_graph_cancel_link(record, invocation.principal)
-                    if linked is None:
-                        return None
-                    turns, key, generation = linked
-                    turn = await turns.get_turn(key)
-                    if turn is None or turn["generation"] != generation:
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "turn_generation_missing_or_mismatched"},
-                        )
-                    if turn["state"] == "waiting":
-                        return "waiting"
-                    if turn["state"] != "ready":
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "turn_not_ready_to_resume"},
-                        )
-                    if invocation.task_lease is None:
-                        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                    proof = graph_wait_proof(record, turns, key, generation, turn, invocation.task_lease)
-                    handle = await backend._resume_ready_attached_graph(
-                        record, runner=turn_runner, authorization=authorization, graph=proof,
-                        task_invocation=invocation, recovery_operation=None,
-                    )
-                    if handle is None or handle.execution_id != record.execution_id:
-                        raise AIError(
-                            ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                            safe_details={"phase": "graph_turn_resume", "reason": "resumed_execution_not_confirmed"},
-                        )
-                    return "resumed"
-
-                execution._resume_bound_graph_turn = resume_bound_graph_turn
+            graph_turns.bind_deferred()
         session_deferred = None
         if turn_runner is not None:
             from ._canonical_deferred_resume import canonical_deferred_commands
