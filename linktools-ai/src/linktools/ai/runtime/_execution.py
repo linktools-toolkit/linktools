@@ -549,6 +549,131 @@ class DefaultExecutionService(TaskExecutionService):
             PersistenceDomain.EXECUTION,
         )
 
+    async def _capture_start_instruction_context(
+        self,
+        request: ExecutionRequest,
+        binding: AgentBinding,
+        input_instruction_paths: tuple[str, ...],
+        *,
+        session_id: str | None,
+        session: "SessionRecord | None",
+        lineage_kind: ExecutionLineageKind,
+        parent: ExecutionRecord | None,
+        native_parent: "NativeSubagentAdmission | None",
+        attached_graph: bool,
+    ) -> "tuple[RuntimePayloadRef | None, RuntimePayloadRef | None, SessionRecord | None]":
+        """Capture imported context or repository instructions before reserving a start."""
+        instruction_resolver = self._instruction_resolver
+        if binding.repository_instructions is not None and self._instruction_resolver_for is not None:
+            instruction_resolver = self._instruction_resolver_for(binding.repository_instructions)
+        input_context = None
+        repository_instructions = None
+        if request.input_context is not None:
+            if session_id is not None:
+                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
+            if self._context_archive is None:
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            port = self._runtime_bridge.port
+            if port is None:
+                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+            await port.validate_preload_skill_inputs(binding, request.input_context.preload_skills)
+            input_context = RuntimePayloadRef(
+                StoredPayload.inline_json(request.input_context.to_payload()), PersistenceDomain.EXECUTION,
+            )
+            if request.input_context.repository_instructions is not None:
+                RepositoryInstructions.from_payload(request.input_context.repository_instructions)
+        elif native_parent is not None:
+            # The canonical parent has an instruction frontier, not a legacy
+            # ExecutionRecord. Inherit the committed frontier before resolving
+            # only the child's explicitly selected attachment paths.
+            inherited = native_parent.instructions
+            documents = {} if inherited is None else {doc.source: doc for doc in inherited.documents}
+            if instruction_resolver is not None:
+                for path in dict.fromkeys(input_instruction_paths):
+                    resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
+                    for document in resolved.documents:
+                        documents.setdefault(document.source, document)
+            if documents:
+                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                if instruction_resolver is not None:
+                    instruction_resolver.validate(resolved_instructions)
+                repository_instructions = await self._capture_repository_instructions(resolved_instructions)
+        elif instruction_resolver is not None and not attached_graph:
+            if lineage_kind is ExecutionLineageKind.SUBAGENT:
+                if parent is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "subagent_instructions", "reason": "parent_execution_missing"},
+                    )
+                repository_instructions = parent.repository_instructions
+                if parent.input_context is not None:
+                    port = self._runtime_bridge.port
+                    if port is None:
+                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                    inherited = await port.load_input_repository_instructions(parent.input_context)
+                    repository_instructions = (
+                        None if inherited is None else await self._capture_repository_instructions(inherited)
+                    )
+                if repository_instructions is None or input_instruction_paths:
+                    documents = {}
+                    if repository_instructions is not None:
+                        port = self._runtime_bridge.port
+                        if port is None:
+                            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
+                        inherited = await port.load_repository_instructions(repository_instructions)
+                        if inherited is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "subagent_instructions", "reason": "inherited_instructions_missing"},
+                            )
+                        documents.update((document.source, document) for document in inherited.documents)
+                    for path in dict.fromkeys((
+                        *((".",) if repository_instructions is None else ()),
+                        *input_instruction_paths,
+                    )):
+                        resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
+                        for document in resolved.documents:
+                            documents.setdefault(document.source, document)
+                    resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                    instruction_resolver.validate(resolved_instructions)
+                    if resolved_instructions.documents:
+                        repository_instructions = await self._capture_repository_instructions(
+                            resolved_instructions,
+                        )
+            else:
+                instruction_path: str = "."
+                if session_id is not None:
+                    if session is None:
+                        session = await self._load_session(
+                            session_id,
+                            tenant_id=request.principal.tenant_id,
+                        )
+                        if session is None:
+                            raise AIError(
+                                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                                safe_details={"phase": "execution_instructions", "reason": "session_readback_missing"},
+                            )
+                    instruction_path = "." if session.cwd is None else session.cwd
+                instruction_paths = dict.fromkeys((
+                    instruction_path,
+                    *(() if session is None else session.repository_instruction_scopes),
+                    *input_instruction_paths,
+                ))
+                documents = {}
+                for path in instruction_paths:
+                    resolved = await instruction_resolver.resolve(
+                        path, exclude_sources=frozenset(documents),
+                    )
+                    for document in resolved.documents:
+                        documents.setdefault(document.source, document)
+                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
+                instruction_resolver.validate(resolved_instructions)
+                if resolved_instructions.documents:
+                    repository_instructions = await self._capture_repository_instructions(
+                        resolved_instructions,
+                    )
+        return input_context, repository_instructions, session
+
     def _validate_tool_response_mode(
         self, reference: AssetVersionRef | None, *, session_id: str | None, fixture: ToolResponseFixture | None,
     ) -> None:
@@ -1415,7 +1540,6 @@ class DefaultExecutionService(TaskExecutionService):
             request = replace(request, correlation=parent.correlation, tool_response_ref=parent.tool_response_ref,
                               tool_effects=parent.tool_effects)
             context = replace(context, request=request)
-        conversation_agent_run_id = conversation_agent_run_id
         if session_id is not None and previous_execution_id is None:
             settled = await self._runtime_bridge.pending_turns.settle_session(
                 session_id, tenant_id=request.principal.tenant_id,
@@ -1646,115 +1770,11 @@ class DefaultExecutionService(TaskExecutionService):
         context = await self._freeze_input(context, binding)
         request = context.request
 
-        instruction_resolver = self._instruction_resolver
-        if binding.repository_instructions is not None and self._instruction_resolver_for is not None:
-            instruction_resolver = self._instruction_resolver_for(binding.repository_instructions)
-        input_context = None
-        repository_instructions = None
-        if request.input_context is not None:
-            if session_id is not None:
-                raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
-            if self._context_archive is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            port = self._runtime_bridge.port
-            if port is None:
-                raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-            await port.validate_preload_skill_inputs(binding, request.input_context.preload_skills)
-            input_context = RuntimePayloadRef(
-                StoredPayload.inline_json(request.input_context.to_payload()), PersistenceDomain.EXECUTION,
-            )
-            if request.input_context.repository_instructions is not None:
-                RepositoryInstructions.from_payload(request.input_context.repository_instructions)
-        elif _native_parent is not None:
-            # The canonical parent has an instruction frontier, not a legacy
-            # ExecutionRecord. Inherit the committed frontier before resolving
-            # only the child's explicitly selected attachment paths.
-            inherited = _native_parent.instructions
-            documents = {} if inherited is None else {doc.source: doc for doc in inherited.documents}
-            if instruction_resolver is not None:
-                for path in dict.fromkeys(input_instruction_paths):
-                    resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
-                    for document in resolved.documents:
-                        documents.setdefault(document.source, document)
-            if documents:
-                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                if instruction_resolver is not None:
-                    instruction_resolver.validate(resolved_instructions)
-                repository_instructions = await self._capture_repository_instructions(resolved_instructions)
-        elif instruction_resolver is not None and graph_task is None:
-            if lineage_kind is ExecutionLineageKind.SUBAGENT:
-                if parent is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "subagent_instructions", "reason": "parent_execution_missing"},
-                    )
-                repository_instructions = parent.repository_instructions
-                if parent.input_context is not None:
-                    port = self._runtime_bridge.port
-                    if port is None:
-                        raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-                    inherited = await port.load_input_repository_instructions(parent.input_context)
-                    repository_instructions = (
-                        None if inherited is None else await self._capture_repository_instructions(inherited)
-                    )
-                if repository_instructions is None or input_instruction_paths:
-                    documents = {}
-                    if repository_instructions is not None:
-                        port = self._runtime_bridge.port
-                        if port is None:
-                            raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-                        inherited = await port.load_repository_instructions(repository_instructions)
-                        if inherited is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "subagent_instructions", "reason": "inherited_instructions_missing"},
-                            )
-                        documents.update((document.source, document) for document in inherited.documents)
-                    for path in dict.fromkeys((
-                        *((".",) if repository_instructions is None else ()),
-                        *input_instruction_paths,
-                    )):
-                        resolved = await instruction_resolver.resolve(path, exclude_sources=frozenset(documents))
-                        for document in resolved.documents:
-                            documents.setdefault(document.source, document)
-                    resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                    instruction_resolver.validate(resolved_instructions)
-                    if resolved_instructions.documents:
-                        repository_instructions = await self._capture_repository_instructions(
-                            resolved_instructions,
-                        )
-            else:
-                instruction_path: str = "."
-                if session_id is not None:
-                    if session is None:
-                        session = await self._load_session(
-                            session_id,
-                            tenant_id=request.principal.tenant_id,
-                        )
-                        if session is None:
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={"phase": "execution_instructions", "reason": "session_readback_missing"},
-                            )
-                    instruction_path = "." if session.cwd is None else session.cwd
-                instruction_paths = dict.fromkeys((
-                    instruction_path,
-                    *(() if session is None else session.repository_instruction_scopes),
-                    *input_instruction_paths,
-                ))
-                documents = {}
-                for path in instruction_paths:
-                    resolved = await instruction_resolver.resolve(
-                        path, exclude_sources=frozenset(documents),
-                    )
-                    for document in resolved.documents:
-                        documents.setdefault(document.source, document)
-                resolved_instructions = RepositoryInstructions(tuple(documents.values()))
-                instruction_resolver.validate(resolved_instructions)
-                if resolved_instructions.documents:
-                    repository_instructions = await self._capture_repository_instructions(
-                        resolved_instructions,
-                    )
+        input_context, repository_instructions, session = await self._capture_start_instruction_context(
+            request, binding, input_instruction_paths,
+            session_id=session_id, session=session, lineage_kind=lineage_kind,
+            parent=parent, native_parent=_native_parent, attached_graph=graph_task is not None,
+        )
 
         native_source = None
         if (policy.restart_checkpoints or parent is not None and parent.restart_checkpoints) and self._native_step_source is not None:
