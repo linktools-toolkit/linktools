@@ -3265,6 +3265,57 @@ class LocalExecutionBackend:
         return committed
 
     @sql_observation_phase("runtime.execution.worker", inherit=False)
+    async def _load_attempt_history(
+        self,
+        current: ExecutionRecord,
+        session: SessionRecord | None,
+        history_id: str | None,
+        graph_turn: "_AttachedGraphTurn | None",
+        source_replay_history: list[ModelMessage] | None,
+        recovery_source: _RecoverySource,
+        accepted_context: ExecutionInputContext | None,
+        output_retries_used: int,
+    ) -> tuple[list[ModelMessage], LoadedModelContext, int]:
+        loaded_context = LoadedModelContext(())
+        session_history_source = (
+            current.lineage_kind is ExecutionLineageKind.SESSION_RESUME
+            and history_id is not None
+        )
+        with runtime_object_source_reads():
+            if graph_turn is not None:
+                history = list(graph_turn.history) if source_replay_history is None else source_replay_history
+                loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in history))
+            elif source_replay_history is not None:
+                history = source_replay_history
+            elif recovery_source.agent_run_id is not None:
+                output_retries_used = recovery_source.checkpoint.output_retries_used
+                if output_retries_used is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_recovery", "reason": "output_retry_count_missing"},
+                    )
+                context_messages = recovery_source.checkpoint.context_messages
+                if context_messages is None:
+                    raise AIError(
+                        ErrorCode.STORAGE_INTEGRITY_ERROR,
+                        safe_details={"phase": "execution_recovery", "reason": "checkpoint_context_messages_missing"},
+                    )
+                loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in context_messages))
+                history = list(loaded_context.model_messages())
+            elif accepted_context is not None:
+                history = list(accepted_context.model_messages())
+                loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in history))
+            elif session_history_source:
+                loaded_context = await ConversationService.load_session_context(
+                    execution=current, session=session, history_id=history_id,
+                    tenant_id=self._tenant_id, run_store=self._run_store,
+                    conversation_archive=self._run_stores[PersistenceDomain.CONVERSATION],
+                )
+                history = list(loaded_context.model_messages())
+            else:
+                history = cast("list[ModelMessage]", await self._history(current))
+        return history, loaded_context, output_retries_used
+
     async def _run(
         self,
         request: ExecutionRequest,
@@ -3458,44 +3509,10 @@ class LocalExecutionBackend:
                 metric_status = recovery_source.status.value
                 metric_error_code = recovery_source.error_code
                 return
-            loaded_context = LoadedModelContext(())
-            session_history_source = (
-                current.lineage_kind is ExecutionLineageKind.SESSION_RESUME
-                and history_id is not None
+            history, loaded_context, output_retries_used = await self._load_attempt_history(
+                current, session, history_id, graph_turn, source_replay_history,
+                recovery_source, accepted_context, output_retries_used,
             )
-            with runtime_object_source_reads():
-                if graph_turn is not None:
-                    history = list(graph_turn.history) if source_replay_history is None else source_replay_history
-                    loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in history))
-                elif source_replay_history is not None:
-                    history = source_replay_history
-                elif recovery_source.agent_run_id is not None:
-                    output_retries_used = recovery_source.checkpoint.output_retries_used
-                    if output_retries_used is None:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "execution_recovery", "reason": "output_retry_count_missing"},
-                        )
-                    context_messages = recovery_source.checkpoint.context_messages
-                    if context_messages is None:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "execution_recovery", "reason": "checkpoint_context_messages_missing"},
-                        )
-                    loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in context_messages))
-                    history = list(loaded_context.model_messages())
-                elif accepted_context is not None:
-                    history = list(accepted_context.model_messages())
-                    loaded_context = LoadedModelContext(tuple(LoadedContextMessage(message, None) for message in history))
-                elif session_history_source:
-                    loaded_context = await ConversationService.load_session_context(
-                        execution=current, session=session, history_id=history_id,
-                        tenant_id=self._tenant_id, run_store=self._run_store,
-                        conversation_archive=self._run_stores[PersistenceDomain.CONVERSATION],
-                    )
-                    history = list(loaded_context.model_messages())
-                else:
-                    history = cast("list[ModelMessage]", await self._history(current))
             if resume is None and checkpoint.recovery.pending_tools is not None:
                 resume = await self._recovery_coordinator.restore_resumed_deferred(
                     current, history=tuple(history),
