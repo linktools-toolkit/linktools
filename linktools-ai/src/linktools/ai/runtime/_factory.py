@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Runtime composition and local service graph construction."""
 
-import asyncio
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -17,13 +16,12 @@ from pydantic_ai.workspaces import WorkspaceBackend
 from ..asset import AssetStoreReader
 from ..core import JsonValue
 from ..core.defaults import DEFAULTS
-from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler, AgentRecordRule, CompiledAgent
+from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
 from ..steps import NativeStepSource
 from ..capability import (
     AgentResultCapability,
     AgentResultContext,
     AgentContext,
-    AssetCapability,
     AssetSkillSource,
     CapabilityContribution,
     SkillSourceRegistry,
@@ -31,11 +29,13 @@ from ..capability import (
 from ._step_capability import _StepPersistenceCapability
 from ._lifecycle import _RuntimeCloseCoordinator
 from ._native_session import _NativeTurnRead
-from ._feature_policy import _RuntimeFeaturePolicy, _runtime_feature_policy
+from ._feature_policy import _runtime_feature_policy
+from ._live_runtime_features import (
+    _LiveRuntimeFeatures, _resolution_asset_readers, _runtime_candidates, _validate_candidate_uniqueness,
+)
 from ._features import (
     RuntimeFeatures,
     RuntimeFeaturesSource,
-    RuntimeFeaturesResolution,
 )
 from ..core import (
     CommitPolicy,
@@ -56,7 +56,6 @@ from ..errors import AIError, ErrorCode
 from ..session import SessionPendingExecutionLookup
 from ..observe import MetricRecorderProvider, MetricsControl
 from ..spec import (
-    AgentSpec,
     RuleInstructionResolver,
     RepositoryInstructionResolver,
     RepositoryInstructions,
@@ -198,16 +197,6 @@ class _AgentLifecycle:
         await self._coordinator.handoff()
 
 
-def _resolution_asset_readers(resolution: RuntimeFeaturesResolution | None) -> dict[str, AssetStoreReader]:
-    if resolution is None:
-        return {}
-    return {
-        resolution.group_id: leaf.reader
-        for contribution in resolution.contributions if contribution.kind == "capability"
-        for leaf in runtime_feature_leaves(contribution.value) if isinstance(leaf, AssetCapability)
-    }
-
-
 async def compose_runtime_components(
     *,
     persistence: Persistence,
@@ -246,12 +235,6 @@ async def compose_runtime_components(
             "capability", declaration.id, declaration, scope="runtime",
         )
 
-    def runtime_candidates(
-        resolution: RuntimeFeaturesResolution[AppT] | None,
-    ) -> tuple[CapabilityContribution[AppT], ...]:
-        candidates = () if resolution is None else resolution.contributions
-        return candidates if step_contribution is None else (*candidates, step_contribution)
-
     session_defaults = {} if captured is None else captured.defaults.get("session", {})
     assert isinstance(session_defaults, dict)  # Resolution validates defaults namespaces.
     turn_phase_logging = session_defaults.get("phase_logging", DEFAULTS["session"]["phase_logging"])
@@ -277,7 +260,7 @@ async def compose_runtime_components(
     owns_lifecycle = lifecycle is None
     lifecycle = _AgentLifecycle() if lifecycle is None else lifecycle
     try:
-        candidates = runtime_candidates(captured)
+        candidates = _runtime_candidates(captured, step_contribution)
         asset_sources: dict[str, AssetStoreReader] = {}
         if captured is not None:
             asset_sources.update(_resolution_asset_readers(captured))
@@ -292,106 +275,28 @@ async def compose_runtime_components(
             AssetSkillSource(group_id, reader) for group_id, reader in asset_sources.items()
         ))
 
-        def build_compiler(resolution) -> AgentCompiler:
-            current = runtime_candidates(resolution)
-            _validate_candidate_uniqueness(current)
-            agents = {item.id: item.value for item in current if item.kind == "agent"}
-            models = {} if resolution is None else resolution.models
-            if "default" not in agents and "default" in models:
-                agents["default"] = AgentSpec("default")
-            return AgentCompiler(
-                candidates=tuple(item for item in current if item.kind != "agent"),
-                defaults=None if resolution is None else resolution.defaults,
-                models=models, agents=agents,
-                repository_instructions=RepositoryInstructions(()) if resolution is None else resolution.instructions,
-                capability_filter=None if resolution is None else resolution.filter,
-            )
+        live_features = _LiveRuntimeFeatures(
+            source, step_contribution=step_contribution, persistence=persistence, lifecycle=lifecycle,
+            workspace=workspace, workspace_factory=workspace_factory, asset_sources=asset_sources,
+            execution_commit=execution_commit,
+        )
 
-        compiler = build_compiler(captured)
+        compiler = live_features.build_compiler(captured)
         root_agents = {agent_id: compiler.compile_registered(agent_id) for agent_id in compiler.agent_ids}
         catalog = AgentCatalog(root_agents)
 
-        async def current_resolution():
-            current = None if source is None else await source.resolve()
-            if current is not None:
-                selected_workspace = current.workspace
-                selected_assets = _resolution_asset_readers(current)
-                if ((selected_workspace is None) != (workspace is None)
-                        or (selected_workspace is not None and workspace is not None
-                            and (selected_workspace.root != workspace.root or selected_workspace.policy != workspace.policy))
-                        or current.workspace_factory is not workspace_factory
-                        or asset_sources.keys() != selected_assets.keys()
-                        or any(asset_sources[key] is not reader for key, reader in selected_assets.items())
-                        or current.execution_commit.buffer is not execution_commit.buffer
-                        or current.execution_commit.mode != execution_commit.mode):
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
-                                  safe_details={"reason": "runtime_resource_replacement"})
-            return current
-
-        async def current_binding_source() -> tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]:
-            current = await current_resolution()
-            await prepare_runtime_policy(_runtime_feature_policy(runtime_candidates(current)))
-            return build_compiler(current), {} if current is None else current.record_rules
-
-        async def current_policy():
-            current = await current_resolution()
-            selected_policy = _runtime_feature_policy(runtime_candidates(current))
-            await prepare_runtime_policy(selected_policy)
-            return selected_policy
-
-        async def current_agent(compiled: CompiledAgent) -> CompiledAgent:
-            current = build_compiler(await current_resolution())
-            return current.compile_current(compiled.spec, model=compiled.model)
-
         selected_state = persistence
-        default_step_store = None
-        resource_lock = asyncio.Lock()
-
-        async def open_default_steps():
-            nonlocal default_step_store
-            if default_step_store is None:
-                default_step_store = await persistence.create_step_store()
-                lifecycle.step_store_cleanup = default_step_store.close
-            return default_step_store
-
-        async def prepare_session_step():
-            async with resource_lock:
-                return _StepPersistenceCapability().for_store(await open_default_steps())
-
-        async def prepare_runtime_policy(selected_policy: _RuntimeFeaturePolicy):
-            values = selected_policy.capabilities
-            async with resource_lock:
-                for identity in selected_policy.capability_ids:
-                    store = await persistence.capability_store(identity)
-                    if run_store is not None and run_store.capability_writes is not None:
-                        run_store.capability_writes.register_store(
-                            identity, store, durable=identity in persistence.durable_capability_ids,
-                        )
-                if any(isinstance(value, _StepPersistenceCapability) for value in values):
-                    store = await open_default_steps()
-                    values = tuple(
-                        value.for_store(store) if isinstance(value, _StepPersistenceCapability) else value
-                        for value in values
-                    )
-                if run_store is not None:
-                    for feature in values:
-                        for leaf in runtime_feature_leaves(feature):
-                            if isinstance(leaf, StepPersistence):
-                                run_store.bind_step_store(leaf.store)
-            return values
-
-        async def prepare_runtime_capabilities(compiled: CompiledAgent):
-            return await prepare_runtime_policy(_runtime_feature_policy(compiled.runtime_contributions))
 
         # Source inspection does not initialize resources. Runtime owns the
         # default adapters, including one first requested by a later admission.
         if root_agents:
-            runtime_capabilities = await prepare_runtime_capabilities(next(iter(root_agents.values())))
+            runtime_capabilities = await live_features.prepare_runtime_capabilities(next(iter(root_agents.values())))
         step_features = [leaf for feature in runtime_capabilities for leaf in runtime_feature_leaves(feature)
                          if isinstance(leaf, StepPersistence)]
         run_store = await persistence.create_agent_run_store(
             step_store=step_features[0].store if step_features else None,
         )
+        live_features.run_store = run_store
         lifecycle.run_store = run_store
         run_store.capability_writes = RuntimeCapabilityWrites(
             selected_state.capability_stores, namespace=resolved_namespace, tenant_id=effective_tenant_id,
@@ -413,7 +318,7 @@ async def compose_runtime_components(
                 self, path: str | Path = ".", *, exclude_sources: frozenset[str] = frozenset(),
                 within: RepositoryInstructions | None = None,
             ) -> RepositoryInstructions:
-                current = await current_resolution()
+                current = await live_features.current_resolution()
                 current_rules = RepositoryInstructions(()) if current is None else current.instructions
                 return await resolver_for(current_rules).resolve(path, exclude_sources=exclude_sources, within=within)
 
@@ -475,12 +380,7 @@ async def compose_runtime_components(
             history_reader=history_reader,
             memory_store_factory=memory_store_factory,
             skill_sources=skill_sources,
-            current_agent=current_agent,
-            current_binding_source=current_binding_source,
-            feature_source=source,
-            prepare_runtime_capabilities=prepare_runtime_capabilities,
-            prepare_session_step=prepare_session_step,
-            current_policy=current_policy,
+            live_features=live_features,
             runtime_capabilities=runtime_capabilities,
             asset_sources=asset_sources,
             runtime_token_seed=runtime_token_seed,
@@ -549,14 +449,6 @@ def _log_secondary_cleanup(phase: str, error: BaseException) -> None:
         code,
         type(error).__name__,
     )
-
-
-def _validate_candidate_uniqueness(
-    candidates: Sequence[CapabilityContribution[object]],
-) -> None:
-    identities = tuple((candidate.kind, candidate.id) for candidate in candidates)
-    if len(identities) != len(set(identities)):
-        raise AIError(ErrorCode.CAPABILITY_CONFLICT)
 
 
 def _execution_history_reader(
@@ -654,12 +546,7 @@ async def _build_local_components(
     history_reader: ExecutionHistoryReader,
     memory_store_factory: "Callable[[str, str, str, ObjectStore, bool], MemoryStore] | None",
     skill_sources: SkillSourceRegistry,
-    current_agent: Callable[[CompiledAgent], Awaitable[CompiledAgent]],
-    current_binding_source: Callable[[], Awaitable[tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]]],
-    feature_source: RuntimeFeaturesSource[AppT] | None,
-    prepare_runtime_capabilities: Callable[[CompiledAgent], Awaitable[Sequence[AbstractCapability[AgentContext[AppT]]]]],
-    prepare_session_step: Callable[[], Awaitable[StepPersistence]],
-    current_policy: Callable[[], Awaitable[_RuntimeFeaturePolicy]],
+    live_features: _LiveRuntimeFeatures[AppT],
     runtime_capabilities: Sequence[AbstractCapability[AgentContext[AppT]]],
     asset_sources: Mapping[str, AssetStoreReader],
     runtime_token_seed: bytes,
@@ -756,10 +643,10 @@ async def _build_local_components(
         binding_resolver = _AgentBindingResolver(
             catalog,
             compiler,
-            current_source=current_binding_source,
+            current_source=live_features.current_binding_source,
         )
         async def native_step_source(binding: AgentBinding) -> NativeStepSource | None:
-            await prepare_runtime_capabilities(binding.compiled_agent)
+            await live_features.prepare_runtime_capabilities(binding.compiled_agent)
             return run_store.native_step_source
 
         trace_archive = run_store.trace_persistence.archive
@@ -812,8 +699,8 @@ async def _build_local_components(
             fields = [name for name, rule in binding.agent_spec.record.items()
                       if execution_status.value.lower() in rule.return_on]
             projectors = (
-                feature_source.agent_result_capabilities(binding.selected)
-                if feature_source is not None and binding.selected else ()
+                live_features.source.agent_result_capabilities(binding.selected)
+                if live_features.source is not None and binding.selected else ()
             )
             if not fields and projectors == ():
                 return None
@@ -874,8 +761,8 @@ async def _build_local_components(
         )
         executor = AgentExecutor(
             skill_sources,
-            current_agent=current_agent,
-            prepare_runtime_capabilities=prepare_runtime_capabilities,
+            current_agent=live_features.current_agent,
+            prepare_runtime_capabilities=live_features.prepare_runtime_capabilities,
             runtime_capabilities=runtime_capabilities,
             asset_sources=asset_sources,
             metrics=metric_buffer,
@@ -967,7 +854,7 @@ async def _build_local_components(
         )
         run_store.bind_pending_producer_guard(backend.require_pending_producer)
         canonical_storage = _CanonicalTurnStorage(
-            state, backend, prepare_session_step=prepare_session_step,
+            state, backend, prepare_session_step=live_features.prepare_session_step,
             enable_turn_sessions=enable_turn_sessions, turn_state=turn_state,
             conversation_group=conversation_group, namespace=namespace, tenant_id=tenant_id,
         )
@@ -1135,7 +1022,7 @@ async def _build_local_components(
 
             execution._recover_undispatched_graph_turn = recover_undispatched_graph_turn
         async def require_session_available() -> None:
-            session_policy = (await current_policy()).session
+            session_policy = (await live_features.current_policy()).session
             if not session_policy.enabled:
                 raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING, "Session management is disabled")
             if session_policy.checkpoints and turn_runner is None:
@@ -1154,7 +1041,7 @@ async def _build_local_components(
                     sessions=repository,
                 ),
                 enabled=session_execution_ready,
-                current_policy=current_policy,
+                current_policy=live_features.current_policy,
                 cache=(state.plan.route(PersistenceDomain.CONVERSATION).cache if all(
                     state.plan.route(domain).retention is StorageRetentionMode.DURABLE
                     for domain in (PersistenceDomain.CONVERSATION, PersistenceDomain.EXECUTION)
