@@ -18,6 +18,7 @@ from linktools.ai.core import (
     UsageMetrics,
 )
 from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage
 from linktools.ai.persistence.contracts import (
     ConversationCursor,
@@ -107,6 +108,7 @@ async def test_recovery_handoff_commits_timeline_with_session_continuation() -> 
         await archive.materialize_checkpoint(run, agent_run_checkpoint)
 
         backend = object.__new__(LocalExecutionBackend)
+        backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
         backend._tenant_id = "tenant"
         backend._conversation = state.conversation
         backend._conversation_durable = True
@@ -169,7 +171,7 @@ async def test_recovery_handoff_commits_timeline_with_session_continuation() -> 
             agent_run_id="run", handoff_phase=RecoveryHandoffPhase.PREPARED, terminal_handoff=handoff,
         ))
 
-        await backend._resolve_handoff_conversation(recovery_checkpoint, handoff)
+        await backend.terminal_handoff._resolve_handoff_conversation(recovery_checkpoint, handoff)
 
         resolved = await state.conversation.sessions.get("session", tenant_id="tenant")
         assert resolved is not None
@@ -188,7 +190,7 @@ async def test_recovery_handoff_commits_timeline_with_session_continuation() -> 
         assert resolved.active_execution_id == "execution"
 
         observed = terminal
-        await backend._resolve_handoff_conversation(recovery_checkpoint, handoff)
+        await backend.terminal_handoff._resolve_handoff_conversation(recovery_checkpoint, handoff)
         commits = await state.conversation.sessions.list_timeline_commits(
             "session",
             tenant_id="tenant",

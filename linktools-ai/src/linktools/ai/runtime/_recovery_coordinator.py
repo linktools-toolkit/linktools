@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from linktools.core import environ
 from pydantic_ai.messages import ModelMessage, ToolCallPart
@@ -70,6 +70,9 @@ from ..persistence.contracts import (
 from ..session import ConversationCursor
 from ..execution import ExecutionRecord, ExecutionRecoveryState, IdempotencyRecord, RuntimePayloadRef
 from ..persistence.runs import AgentRunCheckpoint, AgentRunRecord
+
+if TYPE_CHECKING:
+    from ._terminal_handoff import _TerminalHandoffCoordinator
 
 _logger = environ.get_logger("ai.runtime.local")
 _T = TypeVar("_T")
@@ -282,10 +285,7 @@ class _RecoveryCoordinatorPort(Protocol):
         recovery_operation: OperationLedgerInput | None = None,
     ) -> bool: ...
 
-    async def _reconcile_handoff(
-        self,
-        execution: ExecutionRecord,
-    ) -> ExecutionRecord: ...
+    terminal_handoff: "_TerminalHandoffCoordinator"
 
     async def _release_session_execution(
         self,
@@ -887,7 +887,7 @@ class _RecoveryCoordinator:
                 return False
         if execution.recovery.handoff_phase is not RecoveryHandoffPhase.NONE:
             # Terminal publication uses durable facts, not an executable Agent directory.
-            await self._port._reconcile_handoff(execution)
+            await self._port.terminal_handoff.reconcile(execution)
             return False
         if execution.status in {
             ExecutionStatus.SUCCEEDED,
@@ -1107,7 +1107,7 @@ class _RecoveryCoordinator:
                 )
             if recovery_operation is not None:
                 await self._port._admit_recovery_without_producer(current, recovery_operation)
-            return await self._port._reconcile_handoff(current), False
+            return await self._port.terminal_handoff.reconcile(current), False
         if current.status is ExecutionStatus.CANCELLING:
             await self._port._reconcile_cancelled_tool_claims(current)
         unresolved, _ = await self._port._reconcile_tool_effects(

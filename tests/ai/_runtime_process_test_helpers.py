@@ -116,7 +116,7 @@ def _runtime_process(
 
             if recovery_barrier is not None:
                 backend = runtime._execution_service.runtime_backend()
-                original_reconcile = backend._reconcile_handoff
+                original_reconcile = backend.terminal_handoff.reconcile
                 rendezvous = True
 
                 async def synchronized_reconcile(checkpoint):
@@ -126,12 +126,12 @@ def _runtime_process(
                         await asyncio.to_thread(recovery_barrier.wait, 15)
                     return await original_reconcile(checkpoint)
 
-                backend._reconcile_handoff = synchronized_reconcile
+                backend.terminal_handoff.reconcile = synchronized_reconcile
             if publication_order is not None:
                 role, prepared, terminal_ready, publication_finished = publication_order
                 backend = runtime._execution_service.runtime_backend()
-                original_terminal = backend._commit_reconciled_terminal
-                original_conversation = backend._resolve_handoff_conversation
+                original_terminal = backend.terminal_handoff._commit_reconciled_terminal
+                original_conversation = backend.terminal_handoff._resolve_handoff_conversation
                 waiting = True
 
                 async def ordered_conversation(checkpoint, handoff):
@@ -158,8 +158,8 @@ def _runtime_process(
 
                 # Race two readers after the retained source is sealed but before
                 # their terminal/result commits.
-                backend._resolve_handoff_conversation = ordered_conversation
-                backend._commit_reconciled_terminal = ordered_terminal
+                backend.terminal_handoff._resolve_handoff_conversation = ordered_conversation
+                backend.terminal_handoff._commit_reconciled_terminal = ordered_terminal
             if execution_id is None:
                 backend = runtime._execution_service.runtime_backend()
                 if phase == "reserved":
@@ -206,7 +206,7 @@ def _runtime_process(
                     else:
                         runtime._state.execution.executions.claim_start = pause_claim
                 elif phase == "finalizing":
-                    original_finalizing = backend._claim_session_or_recovery_finalizing
+                    original_finalizing = backend.terminal_handoff._claim_session_or_recovery_finalizing
 
                     async def pause_finalizing(execution):
                         nonlocal execution_id
@@ -216,9 +216,9 @@ def _runtime_process(
                         await release_admission.wait()
                         return current
 
-                    backend._claim_session_or_recovery_finalizing = pause_finalizing
+                    backend.terminal_handoff._claim_session_or_recovery_finalizing = pause_finalizing
                 elif phase == "handoff":
-                    original_handoff = backend._reconcile_handoff
+                    original_handoff = backend.terminal_handoff.reconcile
 
                     async def pause_handoff(checkpoint):
                         nonlocal execution_id
@@ -227,7 +227,7 @@ def _runtime_process(
                         await release_admission.wait()
                         return await original_handoff(checkpoint)
 
-                    backend._reconcile_handoff = pause_handoff
+                    backend.terminal_handoff.reconcile = pause_handoff
 
                 async def start():
                     agent = runtime.agents.get("default")

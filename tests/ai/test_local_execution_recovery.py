@@ -29,6 +29,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ExecutionRecoveryDetail, ExecutionRecoveryEffect, ExecutionRecoveryState, ExecutionRequest
 from linktools.ai.runtime._execution import CancelEffectOutcome, ExecutionStartIdentity
 from linktools.ai.runtime._local import LocalExecutionBackend, _is_infrastructure_error
+from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.commands import StateCommands
@@ -140,6 +141,7 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
     backend._turn_monitors = {}
