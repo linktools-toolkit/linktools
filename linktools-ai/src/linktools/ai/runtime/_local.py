@@ -986,7 +986,7 @@ class LocalExecutionBackend:
                             or checkpoint is None or checkpoint.recovery_state is not ExecutionRecoveryState.WAITING
                             or checkpoint.recovery.pending_tools is None):
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
-                    committed = await self._runtime_commands.commit_deferred_cancel_checkpoint(
+                    committed = await self._runtime_commands.deferred_commands.commit_deferred_cancel_checkpoint(
                         replace(commit, expected_revision=current.revision, expected_event_seq=current.event_seq),
                         expected_pending_tools=checkpoint.recovery.pending_tools,
                         background_tasks=self._execution_task_set(commit.execution_id),
@@ -1067,7 +1067,7 @@ class LocalExecutionBackend:
                 proof = None if parent is None or not parent.stopping else parent.child_approvals.get(commit.execution_id)
                 if proof is not None:
                     proof.require_deferred_child(current)
-                committed = await self._runtime_commands.commit_deferred_cancel_checkpoint(
+                committed = await self._runtime_commands.deferred_commands.commit_deferred_cancel_checkpoint(
                     effective_commit,
                     expected_pending_tools=checkpoint.recovery.pending_tools,
                     background_tasks=self._execution_task_set(commit.execution_id),
@@ -2380,7 +2380,7 @@ class LocalExecutionBackend:
         self, record: ExecutionRecord, *, graph: GraphDeferredWait, graph_id: str, node_id: str,
     ) -> bool:
         """Settle the parked frontier and queue its Task node in one transaction."""
-        return await self._runtime_commands.mark_parked_graph_deferred_ready(
+        return await self._runtime_commands.deferred_commands.mark_parked_graph_deferred_ready(
             record, graph=graph, graph_id=graph_id, node_id=node_id,
         )
 
@@ -2532,7 +2532,7 @@ class LocalExecutionBackend:
             session_context=execution.session_context, resolved_binding=binding,
         )
         await self._validate_start(request, execution)
-        resumed = await self._runtime_commands.claim_deferred_resume_checkpoint(
+        resumed = await self._runtime_commands.deferred_commands.claim_deferred_resume_checkpoint(
             execution_id=execution.execution_id, tenant_id=self._tenant_id,
             expected_execution_revision=execution.revision, expected_event_seq=execution.event_seq,
             expected_agent_run_seq=execution.agent_run_seq, expected_pending_tools=continuation,
@@ -3512,7 +3512,7 @@ class LocalExecutionBackend:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
             pending_audit = await self._source_audit_prefix(execution.execution_id)
             committed = (
-                await self._runtime_commands.commit_deferred_checkpoint(
+                await self._runtime_commands.deferred_commands.commit_deferred_checkpoint(
                     execution_id=execution.execution_id,
                     tenant_id=self._tenant_id,
                     expected_execution_revision=execution.revision,
@@ -3631,7 +3631,7 @@ class LocalExecutionBackend:
         if native is not None:
             self._require_turn_dispatch(owner)
             self._parent_turn(owner.reservation, native)
-        resumed = await self._runtime_commands.claim_deferred_resume_checkpoint(
+        resumed = await self._runtime_commands.deferred_commands.claim_deferred_resume_checkpoint(
             execution_id=execution.execution_id,
             tenant_id=self._tenant_id,
             expected_execution_revision=execution.revision,

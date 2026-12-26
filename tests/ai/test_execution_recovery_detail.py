@@ -88,7 +88,7 @@ async def test_deferred_wait_and_cancel_update_the_same_execution(tmp_path: Path
             deferred_resource_id("approval-v1", "tenant", "execution", "run", "call"),
             "execution", ApprovalStatus.PENDING, None, None, None, None, now, None,
         )
-        waiting = await _commands(state).commit_deferred_checkpoint(
+        waiting = await _commands(state).deferred_commands.commit_deferred_checkpoint(
             execution_id="execution", tenant_id="tenant", expected_execution_revision=0,
             expected_event_seq=0, expected_agent_run_seq=1, continuation=continuation,
             approval_records=(approval,), occurred_at=now, producer_generation=1,
@@ -96,7 +96,7 @@ async def test_deferred_wait_and_cancel_update_the_same_execution(tmp_path: Path
         assert waiting.status is ExecutionStatus.WAITING_DEFERRED
         assert waiting.recovery.pending_tools == continuation
         assert waiting.recovery_state is ExecutionRecoveryState.WAITING
-        cancelled = await _commands(state).commit_deferred_cancel_checkpoint(
+        cancelled = await _commands(state).deferred_commands.commit_deferred_cancel_checkpoint(
             ExecutionCancelRequestCommit("execution", waiting.revision, waiting.event_seq, "cancel", now),
             expected_pending_tools=continuation,
         )

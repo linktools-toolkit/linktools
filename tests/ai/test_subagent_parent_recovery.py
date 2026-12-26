@@ -36,7 +36,7 @@ async def _child_recovery(state: Persistence, kind: str):
 
     async def resume(*, operation=None):
         if deferred:
-            current = await _commands(state, "child-recovery").claim_deferred_resume_checkpoint(
+            current = await _commands(state, "child-recovery").deferred_commands.claim_deferred_resume_checkpoint(
                 execution_id="child", tenant_id="tenant", expected_execution_revision=child.revision,
                 expected_event_seq=child.event_seq,
                 expected_agent_run_seq=child.agent_run_seq, expected_pending_tools=pending,
