@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Cancellation and capability error-boundary behavior."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
@@ -633,14 +634,15 @@ async def test_subagent_child_cleanup_failure_does_not_replace_cancellation() ->
     assert failure.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
 
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._live_broker = LiveExecutionEventBroker()
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
     backend._accepting = True
     backend._tasks = {}
     backend._executor = SimpleNamespace(pending_background_tasks=())

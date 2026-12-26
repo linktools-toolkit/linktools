@@ -559,7 +559,7 @@ async def test_discovery_scope_commit_precedes_execution_pin_across_storage_grou
         if failure == "scope":
             monkeypatch.setattr(sessions, "remember_repository_instruction_scopes_in_transaction", fail_scope)
         port = SimpleNamespace(
-            _tenant_id="tenant", _legacy_sessions=lambda: sessions, _turn_owners={},
+            _tenant_id="tenant", _legacy_sessions=lambda: sessions, turn_lifecycle=SimpleNamespace(owners={}),
             promote_pending_execution=promote, _store_repository_instructions=store_pin,
         )
         with pytest.raises(AIError) as interrupted:

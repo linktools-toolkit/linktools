@@ -201,7 +201,7 @@ async def test_two_turn_storage_measurement(
                 worker = backend._tasks.get(execution.execution_id)
                 if worker is not None:
                     await asyncio.wait_for(asyncio.shield(worker), 10)
-                owner = getattr(backend, "_turn_owners", {}).get(execution.execution_id)
+                owner = backend.turn_lifecycle.owners.get(execution.execution_id)
                 if owner is not None:
                     await asyncio.wait_for(owner.closed.wait(), 10)
                 active = False

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Runtime-owned cancellation quiescence behavior."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
@@ -53,6 +54,7 @@ class _Executor:
 
 def _local_backend(current: object) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
@@ -60,8 +62,8 @@ def _local_backend(current: object) -> LocalExecutionBackend:
     backend._execution = SimpleNamespace(executions=_ExecutionRecords(current))
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
     backend._tasks = {}
     backend._worker_failures = {}
     backend._captured_usage = {}

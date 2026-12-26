@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Rule overlays retain Asset history without changing accepted overlay semantics."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -48,7 +49,8 @@ class _OverlayPort:
         self._execution = state.execution
         self._conversation = state.conversation
         self._tenant_id = state.tenant_id
-        self._turn_owners = {}
+        self.turn_lifecycle = _RuntimeTurnLifecycle(self)
+        self.turn_lifecycle.owners = {}
 
     async def promote_pending_execution(self, execution_id: str) -> None:
         assert execution_id == "execution"

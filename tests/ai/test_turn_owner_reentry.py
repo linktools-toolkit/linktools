@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Existing-turn actions remain subordinate to their captured parent owner."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -23,11 +24,12 @@ from .test_subagent_parent_admission import _reservation
 class _Backend(LocalExecutionBackend):
     def __init__(self):
         self._tenant_id = "tenant"
-        self._turn_owners = {}
-        self._native_parents = {}
+        self.turn_lifecycle = _RuntimeTurnLifecycle(self)
+        self.turn_lifecycle.owners = {}
+        self.turn_lifecycle.native_parents = {}
         self._tasks = {}
         self._handoff_scopes = {}
-        self._turn_monitors = {}
+        self.turn_lifecycle.monitors = {}
         self._recovery_reconcile_tasks = {}
         self._pending_turns = _PendingExecutionTurns()
         self.lifetimes = []
@@ -71,19 +73,19 @@ async def _child_owner(generation=1):
     ), parent_producer_generation=None)
     parent = _OwnedExecutionTurn(parent_reservation, None, principal, admitting=False,
                                  producer_generation=generation)
-    backend._turn_owners["parent"] = parent
+    backend.turn_lifecycle.owners["parent"] = parent
     backend.reservations["child"] = reservation
 
     async def admit(coordination):
         backend._tasks["child"] = asyncio.create_task(asyncio.Event().wait())
         return ExecutionHandle("child")
 
-    await backend.run_turn(reservation, principal, admit)
-    owner = backend._turn_owners["child"]
+    await backend.turn_lifecycle.run_turn(reservation, principal, admit)
+    owner = backend.turn_lifecycle.owners["child"]
     try:
         yield backend, parent, owner
     finally:
-        backend._stop_owned_turn(parent)
+        backend.turn_lifecycle.stop_owned_turn(parent)
         await asyncio.gather(*backend.lifetimes)
         assert backend.failures == []
 
@@ -97,25 +99,25 @@ async def test_parent_stop_keeps_owner_until_existing_action_rejects_dispatch() 
         async def install():
             entered.set()
             await release.wait()
-            backend._require_turn_dispatch(owner)
+            backend.turn_lifecycle.require_dispatch(owner)
             installed.append("child")
 
-        action = asyncio.create_task(backend.run_existing_turn(owner.reservation.execution, 1, install))
+        action = asyncio.create_task(backend.turn_lifecycle.run_existing_turn(owner.reservation.execution, 1, install))
         try:
             await asyncio.wait_for(entered.wait(), 2)
-            backend._stop_owned_turn(parent)
+            backend.turn_lifecycle.stop_owned_turn(parent)
             await asyncio.wait_for(backend.worker_stopped.wait(), 2)
             # Give the lifetime its chance to drain. The admitted action, not
             # the already-quiescent worker, must keep this owner alive.
             await asyncio.sleep(0)
             assert not owner.closed.is_set()
-            assert backend._turn_owners.get("child") is owner
+            assert backend.turn_lifecycle.owners.get("child") is owner
             release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(action, 2)
             await asyncio.wait_for(owner.closed.wait(), 2)
             assert installed == []
-            assert "child" not in backend._turn_owners
+            assert "child" not in backend.turn_lifecycle.owners
             assert "child" not in backend._tasks
         finally:
             release.set()
@@ -126,12 +128,12 @@ async def test_parent_stop_keeps_owner_until_existing_action_rejects_dispatch() 
 async def test_stale_parent_replay_cannot_stop_current_child_owner() -> None:
     async with _child_owner(generation=2) as (backend, parent, owner):
         with pytest.raises(AIError) as raised:
-            await asyncio.wait_for(backend.resume_subagent(owner.reservation.execution, 1), 2)
+            await asyncio.wait_for(backend.turn_lifecycle.resume_subagent(owner.reservation.execution, 1), 2)
         assert raised.value.code is ErrorCode.STORAGE_CONFLICT
         assert not parent.stopping
         assert not owner.stopping
         assert not owner.closed.is_set()
-        assert backend._turn_owners.get("child") is owner
+        assert backend.turn_lifecycle.owners.get("child") is owner
         assert not backend._tasks["child"].done()
 
 
@@ -156,13 +158,13 @@ async def test_failed_admission_unblocks_existing_action_before_owner_drain() ->
     async def install():
         installed.append("child")
 
-    starting = asyncio.create_task(backend.run_turn(reservation, principal, admit))
+    starting = asyncio.create_task(backend.turn_lifecycle.run_turn(reservation, principal, admit))
     following = None
     settling = None
     try:
         await asyncio.wait_for(entered.wait(), 2)
-        owner = backend._turn_owners["child"]
-        following = asyncio.create_task(backend.run_existing_turn(reservation.execution, None, install))
+        owner = backend.turn_lifecycle.owners["child"]
+        following = asyncio.create_task(backend.turn_lifecycle.run_existing_turn(reservation.execution, None, install))
         async with asyncio.timeout(2):
             while not owner.admissions:
                 await asyncio.sleep(0)
@@ -172,7 +174,7 @@ async def test_failed_admission_unblocks_existing_action_before_owner_drain() ->
         assert results == [failure, failure]
         await asyncio.wait_for(owner.closed.wait(), 2)
         assert installed == []
-        assert "child" not in backend._turn_owners
+        assert "child" not in backend.turn_lifecycle.owners
         assert backend.failures == []
     finally:
         release.set()
@@ -207,7 +209,7 @@ async def test_cancel_signal_waits_for_admission_publication(monkeypatch, pendin
         reservation, None, Principal("owner", "tenant"), scope=Scope(),
         admission=asyncio.get_running_loop().create_future(),
     )
-    backend._turn_owners["child"] = owner
+    backend.turn_lifecycle.owners["child"] = owner
 
     async def watch_promotion(owner):
         await asyncio.Event().wait()
@@ -217,9 +219,9 @@ async def test_cancel_signal_waits_for_admission_publication(monkeypatch, pendin
         assert published, "cancellation reached a turn before its admission was published"
         assert execution_id == "child"
 
-    monkeypatch.setattr(backend, "_watch_pending_promotion", watch_promotion)
+    monkeypatch.setattr(backend.turn_lifecycle, "watch_pending_promotion", watch_promotion)
     backend._pending_cancel = cancel
-    monitor = asyncio.create_task(backend._watch_turn(owner))
+    monitor = asyncio.create_task(backend.turn_lifecycle.watch_turn(owner))
     try:
         await asyncio.wait_for(signalled.wait(), 2)
         with pytest.raises(TimeoutError):

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Execution history projection for claimed and materialized attempts."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
@@ -426,6 +427,7 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
 
     lifecycle = Lifecycle()
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None

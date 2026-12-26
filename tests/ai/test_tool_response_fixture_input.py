@@ -349,6 +349,10 @@ async def test_recovery_reads_fixture_only_before_actual_resume_and_preserves_or
     class Port:
         tenant_id = "default"
 
+        @property
+        def turn_lifecycle(self):
+            return self
+
         async def run_recovery_turn(
             self, execution_id: str, action: Callable[[], Awaitable[object]],
         ) -> object:

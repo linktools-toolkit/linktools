@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Guard-only receipts never stand in for a changed execution value."""
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
@@ -31,16 +32,17 @@ async def test_projection_receipt_updates_only_its_exact_live_owner(case: str) -
         after = replace(before, storage_revision=before.storage_revision + 1)
         owner = SimpleNamespace(observed=observed)
         backend = LocalExecutionBackend.__new__(LocalExecutionBackend)
+        backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
         backend.publication = _RuntimeExecutionPublication(backend)
         backend._execution = SimpleNamespace(executions=repository)
-        backend._turn_owners = {initial.execution_id: owner}
+        backend.turn_lifecycle.owners = {initial.execution_id: owner}
         store = repository.state_store
         claim = "claim"
         if case == "other-store":
             store = object()
         elif case == "retired":
-            backend._turn_owners.clear()
+            backend.turn_lifecycle.owners.clear()
         elif case == "stale":
             owner.observed = replace(observed, storage_revision=observed.storage_revision + 5)
         elif case == "wrong-key":

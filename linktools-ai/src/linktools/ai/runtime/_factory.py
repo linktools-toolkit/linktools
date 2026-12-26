@@ -673,10 +673,10 @@ async def _build_local_components(
         runtime_bridge.child_topology = live_broker.shared.child
     runtime_bridge.prepare_reserved_start = backend.prepare_reserved_start
     runtime_bridge.pending_start = backend.start_pending
-    runtime_bridge.run_turn = backend.run_turn
+    runtime_bridge.run_turn = backend.turn_lifecycle.run_turn
     runtime_bridge.can_group_start = backend.can_group_start
-    runtime_bridge.run_existing_turn = backend.run_existing_turn
-    runtime_bridge.resume_subagent = backend.resume_subagent
+    runtime_bridge.run_existing_turn = backend.turn_lifecycle.run_existing_turn
+    runtime_bridge.resume_subagent = backend.turn_lifecycle.resume_subagent
     runtime_bridge.pending_promote = backend.promote_pending_execution
     lifecycle.backend = backend
     runtime_bridge.pending_cancel_promote = lambda execution_id: backend.promote_pending_execution(
@@ -707,7 +707,7 @@ async def _build_local_components(
             prepare_step=canonical_storage.prepare_canonical_step, prepare_plan=canonical_storage.prepare_canonical_plan,
             abandon_child_repository=(state.execution.executions if canonical_subagents.available else None),
             cancel_subagents=canonical_subagents.cancel_native_subagents,
-            begin_child_stop=backend.begin_native_child_stop if canonical_subagents.available else None,
+            begin_child_stop=backend.turn_lifecycle.begin_native_child_stop if canonical_subagents.available else None,
             prepare_subagents=canonical_subagents.prepare_native_subagents if canonical_subagents.available else None,
             recover_subagent=canonical_subagents.recover_native_subagent,
             prepare_budget=canonical_storage.budget_preparer,
@@ -770,7 +770,7 @@ async def _build_local_components(
             workspace_access=input_materializer.access,
             capture_terminal_publication=state.retention.capture_terminal_publication,
         )
-        session.bind_turn_observer(backend.observe_turns)
+        session.bind_turn_observer(backend.turn_lifecycle.observe_turns)
         lifecycle.session = session
         runtime_bridge.pending_turns.session_changed = repository.notify_session_change
 
@@ -833,7 +833,7 @@ async def _build_local_components(
         live_broker,
         pending_execution=backend.pending_execution,
         pending_stream=runtime_bridge.pending_turns.read_stream,
-        local_admission=backend.local_admission,
+        local_admission=backend.turn_lifecycle.local_admission,
     )
     artifact = DefaultArtifactService(
         state.artifact,

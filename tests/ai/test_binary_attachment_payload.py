@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Typed binary storage preserves source identity and leaves application JSON opaque."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import hashlib
@@ -196,6 +197,7 @@ async def test_json_attachment_consumers_restore_detached_verified_source() -> N
     recovered.clear()
     assert (await _decode_json_payload(objects, payload)) == source
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._checkpoint_objects = objects

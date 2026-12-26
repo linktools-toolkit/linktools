@@ -16,8 +16,7 @@ from ._terminal_handoff import (
 )
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from time import monotonic_ns
@@ -100,7 +99,6 @@ from ..observe import MetricRecorder, Observation
 from ..storage import (
     StoredPayload,
     TurnCoordination,
-    TurnScope,
 )
 from ..execution import tool_operation_id, tool_operation_references
 
@@ -109,7 +107,10 @@ from ..execution.model_progress import encode_model_progress
 from ..history import project_committed_model_progress
 from ._execution import (
     _require_atomic_execution_trace,
-    CancelEffectOutcome, ExecutionStartIdentity, _GroupedTurnStart, _TerminalMetricDelivery, _execution_cancel_actor,
+    CancelEffectOutcome,
+    ExecutionStartIdentity,
+    _TerminalMetricDelivery,
+    _execution_cancel_actor,
 )
 from ..observe.service import (
     record_metric_observation,
@@ -125,7 +126,6 @@ from ._tool import (
     RecordUpdate,
     RuntimeToolOperationBridge,
 )
-from ._tool_boundary import _NativeDelegateInterruption
 from ..execution import ExecutionRecoveryEffect, ResolveToolEffectRequest, ToolEffectResolutionResult
 from ._budget import RunBudgetContext
 from ..execution import ExecutionRequest
@@ -161,7 +161,6 @@ from ..session import ConversationCursor, SessionTurnNotice, SessionRecord, proj
 from ..execution import (
     ExecutionCancelRequestCommit,
     ExecutionRecord,
-    ExecutionHandle,
     ExecutionStartClaim,
     ExecutionStartReservation,
     ExecutionStartReservationResult,
@@ -215,10 +214,11 @@ class _SubagentDispatcher(Protocol):
 
 
 from ._attached_graph_execution import _AttachedGraphExecution
+from ._turn_lifecycle import _RuntimeTurnLifecycle
 from ._execution_publication import _RuntimeExecutionPublication
 from ._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from ._worker_outcome import settle_provider_error, settle_worker_cancel
-from ._turn_owner import _InitialAttemptCapture, _ChildWorkerScope, _OwnedNativeParent, _OwnedExecutionTurn
+from ._turn_owner import _InitialAttemptCapture, _OwnedExecutionTurn
 from ._agent_run import (
     _WorkerFailure,
 )
@@ -234,8 +234,6 @@ if TYPE_CHECKING:
     from ..persistence import Persistence
     from ..persistence.turns import SessionTurnKey, SqlSessionTurns
     from ..persistence import NativeMessageRoot
-    from ..persistence.contracts import TaskRepository
-    from ..task import TaskLease
     from ._regenerable_turn import _AttachedGraphTurn
     from ._native_subagent import NativeSubagentAdmission
 
@@ -252,9 +250,6 @@ class _RecoverySource:
     checkpoint: AgentRunCheckpoint | None
     operation_ids: dict[str, str]
     pending_approvals: frozenset[str]
-
-
-_TurnActionT = TypeVar("_TurnActionT")
 
 
 class LocalExecutionBackend:
@@ -312,19 +307,16 @@ class LocalExecutionBackend:
         self._execution_trace_atomic = execution_trace_atomic
         if not isinstance(commit, CommitPolicy) or commit.mode not in {"sync", "terminal"}:
             raise ValueError("Execution requires sync or terminal commit")
-        self._turn_observers: set[Callable[[SessionTurnNotice], None]] = set()
         self._commit = commit
         self._execution_buffer = None if commit.buffer is None else _ExecutionPayloadBuffer(commit.buffer)
         self._pending_turns = pending_turns or _PendingExecutionTurns()
         self._pending_cancel = pending_cancel
-        self._turn_monitors: dict[str, asyncio.Task[None]] = {}
         self._has_graph_execution_link: Callable[[str], Awaitable[bool]] | None = None
         self._queue_deferred_graph: Callable[[ExecutionRecord], Awaitable[bool]] | None = None
         self._resolve_graph_cancel_link: Callable[
             [ExecutionRecord, Principal | None], Awaitable[tuple["SqlSessionTurns", "SessionTurnKey", int] | None]
         ] | None = None
-        self._turn_owners: dict[str, _OwnedExecutionTurn] = {}
-        self._native_parents: dict[str, _OwnedNativeParent] = {}
+        self.turn_lifecycle = _RuntimeTurnLifecycle(self)
         self._conversation = conversation
         self._execution = execution_state
         self._checkpoint = checkpoint
@@ -596,7 +588,7 @@ class LocalExecutionBackend:
                 )
             if receipt.result_ref != recovery_operation.result_ref:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         if owner is not None:
             owner.observed = result
         return result.value
@@ -961,7 +953,7 @@ class LocalExecutionBackend:
                         expected_revision=current.revision,
                         expected_event_seq=current.event_seq,
                     )
-                parent = self._native_parents.get(current.parent_execution_id)
+                parent = self.turn_lifecycle.native_parents.get(current.parent_execution_id)
                 proof = None if parent is None or not parent.stopping else parent.child_approvals.get(commit.execution_id)
                 if proof is not None:
                     proof.require_deferred_child(current)
@@ -1064,7 +1056,7 @@ class LocalExecutionBackend:
         local = await self._pending_turns.read_execution(execution_id, tenant_id=tenant_id)
         if local is not None:
             return local
-        owner = self._turn_owners.get(execution_id) if tenant_id == self._tenant_id else None
+        owner = self.turn_lifecycle.owners.get(execution_id) if tenant_id == self._tenant_id else None
         if owner is not None and owner.observed is not None and not owner.stopping:
             # This owner has already committed the execution identity to the
             # source; the event reader still authorizes the current source header.
@@ -1074,14 +1066,14 @@ class LocalExecutionBackend:
     def require_pending_producer(
         self, execution_id: str, generation: int, allow_cancelling: bool,
     ) -> bool:
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         if owner is not None and not allow_cancelling:
-            self._require_turn_dispatch(owner)
+            self.turn_lifecycle.require_dispatch(owner)
         turn = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
         if turn is None or turn.committed is not None:
             return False
         turn.require_active(generation, allow_cancelling=allow_cancelling)
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         if owner is None or owner.scope is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         owner.scope.require_active()
@@ -1114,10 +1106,10 @@ class LocalExecutionBackend:
         if (execution.planning or execution.fork_base_execution_id is not None
                 or execution.previous_execution_id is not None):
             return None
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         if owner is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        self._require_turn_dispatch(owner)
+        self.turn_lifecycle.require_dispatch(owner)
         await self._validate_start(request, execution)
         if not self._accepting:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
@@ -1179,7 +1171,7 @@ class LocalExecutionBackend:
             self._live_broker.publish_event(
                 execution.execution_id, ExecutionEventType.EXECUTION_STARTED, {}, durable_seq=None,
             )
-            self._require_turn_dispatch(owner)
+            self.turn_lifecycle.require_dispatch(owner)
             self._terminal_events[execution.execution_id] = asyncio.Event()
             task = asyncio.create_task(
                 self._run(request, turn.execution, initial_attempt=_InitialAttemptCapture(
@@ -1216,7 +1208,7 @@ class LocalExecutionBackend:
             raise
 
     async def _check_pending_lease(self, turn: _PendingExecutionTurn, *, allow_cancelled: bool) -> None:
-        owner = self._turn_owners.get(turn.execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(turn.execution.execution_id)
         if owner is None or owner.scope is None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         owner.scope.require_active()
@@ -1224,518 +1216,6 @@ class LocalExecutionBackend:
                                     or turn.execution.status is ExecutionStatus.CANCELLING):
             raise asyncio.CancelledError
 
-    def begin_native_child_stop(self, key: "SessionTurnKey", generation: int) -> None:
-        """Start draining children independently of the parent provider's cancellation."""
-        parent = self._native_parents.get(key.turn_id)
-        if parent is None or parent.key != key or parent.generation != generation:
-            return
-        parent.stopping = True
-        if parent.child_stop is None:
-            parent.child_stop = asyncio.create_task(
-                parent.stop_children(), name=f"ai-native-child-stop-{key.turn_id}",
-            )
-
-    @asynccontextmanager
-    async def canonical_subagent_parent(
-        self, key: "SessionTurnKey", generation: int, principal: Principal,
-        *, stop_children: Callable[[], Awaitable[frozenset[str] | None]],
-    ) -> AsyncIterator[_OwnedNativeParent]:
-        """Stop durable children before abandoning their local owners on explicit cancellation."""
-        identity = key.turn_id
-        if principal.tenant_id != self._tenant_id:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        if identity in self._native_parents or identity in self._turn_owners:
-            raise AIError(ErrorCode.STORAGE_CONFLICT)
-        parent = _OwnedNativeParent(key, generation, principal, stop_children)
-        self._native_parents[identity] = parent
-        waiting_for_stop = False
-        try:
-            yield parent
-        except (_NativeDelegateInterruption, asyncio.CancelledError) as error:
-            self.begin_native_child_stop(key, generation)
-            assert parent.child_stop is not None
-            waiting_for_stop = True
-            children, _ = await self._await_checkpoint_task(parent.child_stop, label="native child stop")
-            if (isinstance(error, _NativeDelegateInterruption)
-                    and children is not None and error.call_id in children):
-                raise asyncio.CancelledError from error
-            raise
-        finally:
-            parent.stopping = True
-            try:
-                if parent.child_stop is not None and not waiting_for_stop:
-                    await self._await_checkpoint_task(parent.child_stop, label="native child stop")
-            finally:
-                self._stop_child_workers(parent)
-                drain = asyncio.create_task(self._drain_child_workers(parent), name=f"ai-native-child-drain-{identity}")
-                try:
-                    _, interrupted = await self._await_checkpoint_task(drain, label="native child drain")
-                finally:
-                    self._native_parents.pop(identity)
-            if interrupted is not None:
-                raise interrupted
-
-    def _parent_turn(
-        self, reservation: ExecutionStartReservation, native: "NativeSubagentAdmission | None" = None,
-    ) -> "_OwnedExecutionTurn | _OwnedNativeParent | None":
-        if native is None:
-            return self._parent_execution_turn(reservation.execution, reservation.parent_producer_generation)
-        native.require_child(reservation.execution, native.principal, reservation.parent_producer_generation)
-        parent = self._native_parents.get(native.key.turn_id)
-        if (parent is None or parent.stopping or
-                (parent.key, parent.generation, parent.principal) != (native.key, native.generation, native.principal)):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "subagent_parent_unavailable"})
-        return parent
-
-    def _parent_execution_turn(
-        self, execution: ExecutionRecord, parent_generation: int | None,
-    ) -> _OwnedExecutionTurn | None:
-        parent_id = execution.parent_execution_id
-        if parent_id is None:
-            return None
-        parent = self._turn_owners.get(parent_id)
-        if (parent is None or parent.stopping or parent.producer_generation is None
-                or parent.producer_generation != parent_generation):
-            raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "subagent_parent_unavailable"})
-        self._require_turn_dispatch(parent)
-        return parent
-
-    def _require_turn_dispatch(self, owner: "_OwnedExecutionTurn | _OwnedNativeParent") -> None:
-        if isinstance(owner, _OwnedNativeParent):
-            if owner.stopping or self._native_parents.get(owner.key.turn_id) is not owner:
-                raise asyncio.CancelledError
-            return
-        if (owner.stopping
-                or self._turn_owners.get(owner.reservation.execution.execution_id) is not owner):
-            raise asyncio.CancelledError
-        if owner.scope is not None:
-            try:
-                owner.scope.require_active()
-            except AIError as error:
-                self._stop_owned_turn(owner)
-                raise asyncio.CancelledError from error
-
-    async def run_turn(
-        self, reservation: ExecutionStartReservation, principal: Principal,
-        admit: Callable[[TurnCoordination | None], Awaitable[ExecutionHandle]],
-        grouped: _GroupedTurnStart | None = None, *, _existing_owner: bool = False,
-        _native_parent: "NativeSubagentAdmission | None" = None,
-        _graph_claim: "tuple[_AttachedGraphTurn, SqlSessionTurns, Observed[ExecutionRecord], Callable[..., None], Callable[[_AttachedGraphTurn], None], TaskRepository, TaskLease] | None" = None,
-    ) -> ExecutionHandle:
-        if _native_parent is not None:
-            _native_parent.require_child(reservation.execution, principal, reservation.parent_producer_generation)
-        parent = self._parent_turn(reservation, _native_parent)
-        admission = asyncio.get_running_loop().create_future()
-        entered = asyncio.get_running_loop().create_future() if parent is not None else None
-        if parent is not None:
-            parent.admissions.add(entered)
-        task = asyncio.create_task(
-            self._turn_lifetime(reservation, principal, admit, admission, parent, entered, grouped, existing_owner=_existing_owner, graph_claim=_graph_claim, native_parent=_native_parent),
-            name=f"ai-turn-owner-{reservation.execution.execution_id}",
-        )
-        self._track_checkpoint_task(task, "turn_lifetime")
-        return await asyncio.shield(admission)
-
-    async def _run_owned_action(
-        self, execution: ExecutionRecord, parent_generation: int | None,
-        action: Callable[[], Awaitable[_TurnActionT]], *, native_parent: "NativeSubagentAdmission | None" = None,
-    ) -> _TurnActionT:
-        identity = await self._recovery_idempotency(execution)
-        result: list[_TurnActionT] = []
-
-        async def admit(coordination: TurnCoordination | None) -> ExecutionHandle:
-            if coordination is not None and coordination.lease is None:
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "turn_recovery_busy"})
-            result.append(await action())
-            return ExecutionHandle(execution.execution_id)
-
-        await self.run_turn(ExecutionStartReservation(
-            execution, identity, parent_producer_generation=parent_generation,
-        ), Principal(execution.principal_id, self._tenant_id, execution.principal_kind), admit,
-            _existing_owner=True, _native_parent=native_parent)
-        return result[0]
-
-    async def run_existing_turn(
-        self, execution: ExecutionRecord, parent_producer_generation: int | None,
-        action: Callable[[], Awaitable[None]],
-    ) -> None:
-        owner = self._turn_owners.get(execution.execution_id)
-        if owner is not None:
-            if owner.lifetime is asyncio.current_task():
-                self._parent_turn(owner.reservation, owner.native_parent)
-                self._require_turn_dispatch(owner)
-                await action()
-                return
-            if (owner.stopping
-                    or owner.reservation.parent_producer_generation != parent_producer_generation):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "turn_recovery_busy"})
-            self._parent_turn(owner.reservation, owner.native_parent)
-            self._require_turn_dispatch(owner)
-            entered = asyncio.get_running_loop().create_future()
-            owner.admissions.add(entered)
-            try:
-                if owner.admitting:
-                    assert owner.admission is not None
-                    await asyncio.shield(owner.admission)
-                self._require_turn_dispatch(owner)
-                await action()
-            finally:
-                entered.set_result(None)
-                owner.admissions.discard(entered)
-            return
-        await self._run_owned_action(execution, parent_producer_generation, action)
-
-    async def run_recovery_turn(
-        self, execution_id: str, action: Callable[[], Awaitable[_TurnActionT]],
-    ) -> _TurnActionT:
-        owner = self._turn_owners.get(execution_id)
-        if owner is not None:
-            if (owner.lifetime is asyncio.current_task()
-                    or self._tasks.get(execution_id) is asyncio.current_task()):
-                self._require_turn_dispatch(owner)
-                return await action()
-            if owner.admitting or self.worker_installed(execution_id):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "turn_recovery_busy"})
-            await owner.closed.wait()
-        execution = await self.load_execution(execution_id, tenant_id=self._tenant_id)
-        if execution is None:
-            raise AIError(ErrorCode.STORAGE_NOT_FOUND)
-        parent_generation = None
-        if execution.parent_execution_id is not None:
-            parent = self._turn_owners.get(execution.parent_execution_id)
-            # Approval may continue a delegation held by this exact live parent.
-            # A cold scan or replacement parent must first explicitly replay it.
-            if (parent is None or execution_id not in parent.delegated_children
-                    or parent.producer_generation is None):
-                raise AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "subagent_parent_unavailable"})
-            self._require_turn_dispatch(parent)
-            parent_generation = parent.producer_generation
-        return await self._run_owned_action(execution, parent_generation, action)
-
-    async def resume_subagent(self, execution: ExecutionRecord, parent_generation: int) -> None:
-        # Validate the caller's exact parent before touching any child owner.
-        parent = self._parent_execution_turn(execution, parent_generation)
-        if parent is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        entered = asyncio.get_running_loop().create_future()
-        parent.admissions.add(entered)
-        try:
-            current = await self.load_execution(execution.execution_id, tenant_id=self._tenant_id)
-            self._require_turn_dispatch(parent)
-            if current is None:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "subagent_resume", "reason": "child_execution_missing"},
-                )
-            if current.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED,
-                                  ExecutionStatus.CANCELLED, ExecutionStatus.CANCELLING,
-                                  ExecutionStatus.FINALIZING}:
-                return
-            owner = self._turn_owners.get(current.execution_id)
-            if owner is not None:
-                if not owner.stopping and owner.reservation.parent_producer_generation == parent_generation:
-                    self._require_turn_dispatch(owner)
-                    return
-                self._stop_owned_turn(owner)
-                await owner.closed.wait()
-                self._require_turn_dispatch(parent)
-
-            async def resume() -> None:
-                latest = await self.load_execution(current.execution_id, tenant_id=self._tenant_id)
-                self._require_turn_dispatch(parent)
-                if latest is None:
-                    raise AIError(
-                        ErrorCode.STORAGE_INTEGRITY_ERROR,
-                        safe_details={"phase": "execution_resume", "reason": "latest_execution_missing"},
-                    )
-                if latest.status is ExecutionStatus.WAITING_DEFERRED:
-                    await self._reconcile_deferred_owned(latest.execution_id, tenant_id=self._tenant_id)
-                elif latest.status in {ExecutionStatus.STARTED, ExecutionStatus.RECOVERY_REQUIRED}:
-                    await self._recovery_coordinator.recover_execution(
-                        latest.execution_id, tenant_id=self._tenant_id, expected_revision=latest.revision,
-                    )
-
-            await self._run_owned_action(current, parent_generation, resume)
-        finally:
-            entered.set_result(None)
-            parent.admissions.discard(entered)
-
-    async def _turn_lifetime(
-        self, reservation: ExecutionStartReservation, principal: Principal,
-        admit: Callable[[TurnCoordination | None], Awaitable[ExecutionHandle]],
-        admission: asyncio.Future[ExecutionHandle], parent: "_OwnedExecutionTurn | _OwnedNativeParent | None",
-        entered: asyncio.Future[None] | None, grouped: _GroupedTurnStart | None,
-        *, existing_owner: bool = False,
-        native_parent: "NativeSubagentAdmission | None" = None,
-        graph_claim: "tuple[_AttachedGraphTurn, SqlSessionTurns, Observed[ExecutionRecord], Callable[..., None], Callable[[_AttachedGraphTurn], None], TaskRepository, TaskLease] | None" = None,
-    ) -> None:
-        execution = reservation.execution
-        identity = reservation.idempotency
-        coordinator = None if graph_claim is not None else self._pending_turns.coordination
-        owner: _OwnedExecutionTurn | None = None
-
-        def finish_admission() -> None:
-            if entered is not None and not entered.done():
-                entered.set_result(None)
-                assert parent is not None
-                parent.admissions.discard(entered)
-
-        async def execute(coordination: TurnCoordination | None, scope: TurnScope | None) -> None:
-            nonlocal owner
-            if grouped is not None and grouped.receipt is not None and not grouped.receipt.created:
-                result = await admit(coordination)
-                if not admission.done():
-                    admission.set_result(result)
-                return
-            if coordinator is not None and coordination is None:
-                raise AIError(ErrorCode.SESSION_BUSY)
-            if parent is not None:
-                self._require_turn_dispatch(parent)
-            if coordination is not None and coordination.lease is None:
-                result = await admit(coordination)
-                if not admission.done():
-                    admission.set_result(result)
-                return
-            if scope is not None:
-                scope.require_active()
-            if execution.execution_id in self._turn_owners or execution.execution_id in self._native_parents:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
-            owner = _OwnedExecutionTurn(reservation, coordination, principal, scope=scope,
-                                        lifetime=asyncio.current_task(), admission=admission, native_parent=native_parent)
-            if graph_claim is not None:
-                (owner.graph_turn, owner.graph_turns, owner.observed, owner.graph_terminal_notice,
-                 owner.graph_producer_stopped, graph_task_repository, graph_task_lease) = graph_claim
-                owner.graph_wait_owner = (graph_task_repository, graph_task_lease)
-                owner.producer_generation = execution.producer_generation
-            self._turn_owners[execution.execution_id] = owner
-            if grouped is not None:
-                self._capture_reserved_start(owner, grouped.receipt)
-            if parent is not None:
-                parent.children[execution.execution_id] = owner
-                parent.delegated_children.add(execution.execution_id)
-                if isinstance(parent, _OwnedNativeParent) and native_parent is not None:
-                    parent.child_approvals[execution.execution_id] = native_parent
-            if scope is not None or graph_claim is not None:
-                watch = self._watch_turn(owner) if graph_claim is None else self.graph_execution.watch(owner)
-                monitor = asyncio.create_task(watch, name=f"ai-turn-control-{execution.execution_id}")
-                self._turn_monitors[execution.execution_id] = monitor
-            try:
-                result = await admit(coordination)
-                if not admission.done():
-                    admission.set_result(result)
-            except BaseException as error:
-                # Joined starts must observe admission failure before drain
-                # waits for their registered actions to leave this owner.
-                if not admission.done():
-                    admission.set_exception(error)
-                raise
-            finally:
-                owner.admitting = False
-                finish_admission()
-                await self._drain_owned_turn(owner)
-
-        try:
-            if coordinator is None:
-                await execute(None, None)
-            else:
-                # One compact composite fits Turn's request/session limits and preserves
-                # boundaries when either raw identity contains a colon.
-                request_key = canonical_sha256([identity.scope, identity.idempotency_key])
-                session_key = (f"session:{execution.session_id}" if execution.session_id is not None
-                               else f"request:{request_key}")
-                owner_id = uuid.uuid4().hex
-                if grouped is None:
-                    enter = coordinator._enter_existing_owner if existing_owner else coordinator.enter
-                    scope = enter(
-                        session_key=session_key, request_key=request_key, request_digest=identity.request_digest,
-                        execution_id=execution.execution_id, owner_id=owner_id,
-                    )
-                else:
-                    def capture(receipt: ExecutionStartReservationResult) -> None:
-                        grouped.receipt = receipt
-                    scope = coordinator.enter_grouped_start(
-                        self._runtime_commands, reservation, grouped.session, session_key=session_key,
-                        request_key=request_key, owner_id=owner_id, capture=capture,
-                    )
-                # A context may own ContextVars or a TaskGroup. Its task never changes.
-                async with scope as coordination:
-                    await execute(coordination, scope)
-        except BaseException as error:
-            if not admission.done():
-                admission.set_exception(error)
-            elif (not admission.cancelled() and admission.exception() is None
-                  and not isinstance(error, asyncio.CancelledError)):
-                self._record_worker_failure(execution.execution_id, error)
-        finally:
-            finish_admission()
-            if owner is not None:
-                if self._turn_owners.get(execution.execution_id) is owner:
-                    self._turn_owners.pop(execution.execution_id)
-                owner.closed.set()
-                if parent is not None and parent.children.get(execution.execution_id) is owner:
-                    parent.children.pop(execution.execution_id)
-                changed = self._pending_turns.session_changed
-                if owner.coordination is not None and execution.session_id is not None and changed is not None:
-                    # Notify after the enclosing TurnScope releases its admission lease.
-                    try:
-                        changed(execution.session_id, tenant_id=principal.tenant_id)
-                    except Exception as error:
-                        _logger.warning("Session owner release notification failed: %s", type(error).__name__)
-
-    def _stop_child_workers(self, owner: _ChildWorkerScope) -> None:
-        for child in tuple(owner.children.values()):
-            self._stop_owned_turn(child)
-
-    async def _drain_child_workers(self, owner: _ChildWorkerScope) -> None:
-        while owner.admissions:
-            await asyncio.wait(tuple(owner.admissions))
-        children = tuple(owner.children.values())
-        if children:
-            await asyncio.gather(*(child.closed.wait() for child in children))
-
-    def _stop_owned_turn(self, owner: _OwnedExecutionTurn) -> None:
-        if owner.stopping:
-            return
-        owner.stopping = True
-        execution_id = owner.reservation.execution.execution_id
-        if self._turn_owners.get(execution_id) is not owner:
-            return
-        scope = self._handoff_scopes.get(execution_id)
-        if scope is not None:
-            scope.stop()
-        self._stop_child_workers(owner)
-        worker = self._tasks.get(execution_id)
-        if worker is not None and worker is not asyncio.current_task():
-            self._request_worker_shutdown(execution_id, worker)
-
-    async def _drain_owned_turn(self, owner: _OwnedExecutionTurn) -> None:
-        execution_id = owner.reservation.execution.execution_id
-        worker = self._tasks.get(execution_id)
-        if worker is not None:
-            await self._drain_worker_task(execution_id, worker)
-        self._stop_owned_turn(owner)
-        await self._drain_child_workers(owner)
-        while True:
-            recovery = self._recovery_reconcile_tasks.get(execution_id)
-            pending = tuple(task for task in (*self._execution_task_map().get(execution_id, ()), recovery)
-                            if task is not None and task is not asyncio.current_task() and not task.done())
-            if not pending:
-                break
-            await asyncio.wait(pending)
-        monitor = self._turn_monitors.pop(execution_id, None)
-        if monitor is not None:
-            monitor.cancel()
-            await asyncio.gather(monitor, return_exceptions=True)
-        # Monitor cancellation can leave an admitted durable operation settling.
-        while True:
-            pending = tuple(task for task in self._execution_task_map().get(execution_id, ()) if not task.done())
-            if not pending:
-                break
-            await asyncio.wait(pending)
-
-    async def _watch_turn(self, owner: _OwnedExecutionTurn) -> None:
-        assert owner.scope is not None
-        execution_id = owner.reservation.execution.execution_id
-        promotion: asyncio.Task[None] | None = None
-        try:
-            while self._turn_owners.get(execution_id) is owner:
-                # Promotion is an upstream cache control hint, not lease policy.
-                if (promotion is None and owner.reservation.execution.conversation
-                        and self._pending_turns.coordination.supports_pending_views):
-                    promotion = asyncio.create_task(self._watch_pending_promotion(owner))
-                signal = await owner.scope.wait_signal()
-                if signal == "owner_lost":
-                    error = AIError(ErrorCode.STORAGE_CONFLICT, safe_details={"phase": "turn_owner_lost"})
-                    turn = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
-                    if turn is not None:
-                        self._pending_turns.fail(turn, error)
-                    self._record_worker_failure(execution_id, error)
-                    self._stop_owned_turn(owner)
-                    return
-                # Pending publication must see cancellation before its control
-                # operation can wait for promotion on the same source boundary.
-                owner.cancel_requested = True
-                if self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is not None:
-                    # Promotion may release the pending view before the source
-                    # cancellation is written. Stop its worker while this owner
-                    # still holds the accepted cancellation intent.
-                    handoff = self._handoff_scopes.get(execution_id)
-                    if handoff is not None:
-                        handoff.cancel_tools()
-                    worker = self._tasks.get(execution_id)
-                    if worker is not None:
-                        self._request_worker_cancel(execution_id, worker)
-                if self._pending_cancel is None:
-                    raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY)
-                cancellation = asyncio.create_task(self._cancel_admitted_turn(owner))
-                # Cancellation waits for the worker; it is not one of the
-                # worker's durability tasks. Runtime shutdown still joins it.
-                self._track_checkpoint_task(cancellation, "turn_cancel")
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            self._record_worker_failure(execution_id, error, phase="turn_owner_lost")
-            self._stop_owned_turn(owner)
-        finally:
-            if promotion is not None:
-                promotion.cancel()
-                await asyncio.gather(promotion, return_exceptions=True)
-
-    async def _cancel_admitted_turn(self, owner: _OwnedExecutionTurn) -> None:
-        assert owner.admission is not None and self._pending_cancel is not None
-        try:
-            await asyncio.shield(owner.admission)
-        except asyncio.CancelledError:
-            if owner.admission.done():
-                return
-            raise
-        except Exception:
-            return
-        execution_id = owner.reservation.execution.execution_id
-        if not owner.stopping and self._turn_owners.get(execution_id) is owner:
-            await self._pending_cancel(execution_id, owner.principal)
-            # A remote force cancel can settle the source before its signal
-            # arrives. The idempotent API then returns without draining us.
-            if self._turn_owners.get(execution_id) is owner and self.worker_installed(execution_id):
-                await self.cancel(owner.reservation.execution)
-
-    async def _watch_pending_promotion(self, owner: _OwnedExecutionTurn) -> None:
-        coordinator = self._pending_turns.coordination
-        assert coordinator is not None
-        execution_id = owner.reservation.execution.execution_id
-        try:
-            while not owner.stopping:
-                await asyncio.sleep(3)
-                if owner.admitting:
-                    continue
-                turn = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
-                if turn is None:
-                    return
-                if not turn.committing and not turn.uncertain and owner.coordination is not None:
-                    if await coordinator.promotion_requested(owner.coordination):
-                        await self.promote_pending_execution(execution_id)
-        except asyncio.CancelledError:
-            raise
-        except Exception as error:
-            self._record_worker_failure(execution_id, error)
-            self._stop_owned_turn(owner)
-
-    async def require_tool_authority(self, execution_id: str, agent_run_id: str, *, authoritative: bool = False) -> None:
-        """Check the current producer without promoting a replay-safe pending turn."""
-        try:
-            turn = self._pending_turns.get(execution_id, tenant_id=self._tenant_id)
-            if turn is not None:
-                async with turn.boundary:
-                    if self._pending_turns.get(execution_id, tenant_id=self._tenant_id) is turn:
-                        if type(self._run_store) is not RuntimeAgentRunStore:
-                            await self._check_pending_lease(turn, allow_cancelled=False)
-                        await self._run_store.require_active_producer(agent_run_id, authoritative=authoritative)
-                        return
-            await self._run_store.require_active_producer(agent_run_id, authoritative=authoritative)
-        except AIError as error:
-            if error.code is ErrorCode.EXECUTION_CANCELLED:
-                raise asyncio.CancelledError from error
-            raise
 
     async def promote_pending_execution(self, execution_id: str, *, allow_cancelled: bool = False) -> None:
         """Establish source authority before effects or dependent work can begin."""
@@ -1931,26 +1411,6 @@ class LocalExecutionBackend:
         await self._validate_start(request, reservation.execution)
         return await self._expected_session_cursor(reservation.execution, session=session) == session.continuation
 
-    def local_admission(self, execution_id: str) -> asyncio.Future[ExecutionHandle] | None:
-        owner = self._turn_owners.get(execution_id)
-        if owner is None or not owner.admitting or owner.stopping:
-            return None
-        return owner.admission
-
-    def observe_turns(self, on_notice: Callable[[SessionTurnNotice], None]) -> Callable[[], None]:
-        # A wrapper gives each subscription independent unsubscribe semantics.
-        def callback(notice: SessionTurnNotice) -> None:
-            on_notice(notice)
-
-        self._turn_observers.add(callback)
-        return lambda: self._turn_observers.discard(callback)
-
-    def _notify_turn(self, notice: SessionTurnNotice) -> None:
-        for callback in tuple(self._turn_observers):
-            try:
-                callback(notice)
-            except (Exception, asyncio.CancelledError) as error:
-                _logger.warning("Turn observer failed: %s", type(error).__name__)
 
     def _capture_reserved_start(
         self, owner: _OwnedExecutionTurn, result: ExecutionStartReservationResult | None,
@@ -1961,7 +1421,7 @@ class LocalExecutionBackend:
                 owner.observed = result.observed
                 owner.reservation = replace(owner.reservation, idempotency=result.idempotency)
                 owner.session_turn = result.turn
-                if (self._turn_observers and result.turn is not None
+                if (self.turn_lifecycle.observers and result.turn is not None
                         and result.session is not None
                         and result.session.active_execution_id == result.execution.execution_id):
                     if owner.scope is not None:
@@ -1970,7 +1430,7 @@ class LocalExecutionBackend:
                         except AIError:
                             return
                     owner.notice_admitted = True
-                    self._notify_turn(SessionTurnNotice(
+                    self.turn_lifecycle.notify_turn(SessionTurnNotice(
                         "admitted", result.turn.session_id, result.execution.execution_id,
                     ))
 
@@ -1983,7 +1443,7 @@ class LocalExecutionBackend:
             await self._expected_session_cursor(reservation.execution, session=session)
             if reservation.execution.session_id is not None else None
         )
-        owner = self._turn_owners.get(reservation.execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(reservation.execution.execution_id)
         result = await self._runtime_commands.start_commands.reserve_start_checkpoint(
             reservation, expected_cursor=expected, expected_session=session, authority=authority,
         )
@@ -2004,7 +1464,7 @@ class LocalExecutionBackend:
             )
 
         async def start() -> None:
-            owner = self._turn_owners.get(execution.execution_id)
+            owner = self.turn_lifecycle.owners.get(execution.execution_id)
             if owner is None or owner.native_parent is not proof:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             identity = owner.reservation.idempotency
@@ -2025,7 +1485,7 @@ class LocalExecutionBackend:
             )
             await self.launch(request, started)
 
-        await self._run_owned_action(execution, proof.generation, start, native_parent=proof)
+        await self.turn_lifecycle.run_owned_action(execution, proof.generation, start, native_parent=proof)
 
     async def prepare_start(
         self,
@@ -2044,15 +1504,15 @@ class LocalExecutionBackend:
             execution.execution_id, execution.revision, execution.event_seq,
             identity.scope, identity.idempotency_key, identity.request_digest, datetime.now(timezone.utc),
         )
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         if owner is not None and owner.native_parent is not None:
-            self._require_turn_dispatch(owner)
+            self.turn_lifecycle.require_dispatch(owner)
             native = owner.native_parent
             native.require_child(execution, request.principal, owner.reservation.parent_producer_generation)
-            self._parent_turn(owner.reservation, native)
+            self.turn_lifecycle.parent_turn(owner.reservation, native)
             started = await native.commit_start(self._runtime_commands, claim)
-            self._require_turn_dispatch(owner)
-            self._parent_turn(owner.reservation, native)
+            self.turn_lifecycle.require_dispatch(owner)
+            self.turn_lifecycle.parent_turn(owner.reservation, native)
         else:
             started = await self._runtime_commands.start_commands.commit_start_attempt_checkpoint(
                 claim, session_id=execution.session_id,
@@ -2179,11 +1639,11 @@ class LocalExecutionBackend:
         producer_generation: int | None = None,
         recovery_operation: OperationLedgerInput | None = None,
     ) -> None:
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         if owner is None and self._pending_turns.coordination is not None:
             raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
         if owner is not None:
-            self._require_turn_dispatch(owner)
+            self.turn_lifecycle.require_dispatch(owner)
         if recovery_operation is not None and not self._accepting:
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                 safe_details={"phase": "recovery_launch_rejected"})
@@ -2319,8 +1779,8 @@ class LocalExecutionBackend:
             # claims these revisions through the normal attempt CAS.
             initial_attempt = _InitialAttemptCapture(current, session)
         if owner is not None:
-            self._require_turn_dispatch(owner)
-            if recovery_operation is not None and session is not None and self._turn_observers:
+            self.turn_lifecycle.require_dispatch(owner)
+            if recovery_operation is not None and session is not None and self.turn_lifecycle.observers:
                 # The claimed recovery still owns the existing Session turn; it is not a new admission.
                 owner.notice_recovery_terminal = True
         self._terminal_events[execution.execution_id] = asyncio.Event()
@@ -2400,7 +1860,7 @@ class LocalExecutionBackend:
         event = self._terminal_events.get(execution_id)
         if event is not None:
             event.set()
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         if (owner is not None and owner.graph_turn is not None
                 and not (owner.graph_terminal_confirmed or owner.graph_wait_confirmed)):
             # No joint receipt means neither stream nor task can claim a terminal
@@ -2531,7 +1991,7 @@ class LocalExecutionBackend:
     def owns_native_child(
         self, execution_id: str, *, key: "SessionTurnKey", principal: Principal, original: ToolOperationRecord,
     ) -> bool:
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         native = None if owner is None else owner.native_parent
         return (
             native is not None and native.key == key and native.principal == principal
@@ -2574,7 +2034,7 @@ class LocalExecutionBackend:
             return None
         resolve = self._resolve_graph_cancel_link
         if resolve is None:
-            owner = self._turn_owners.get(execution.execution_id)
+            owner = self.turn_lifecycle.owners.get(execution.execution_id)
             if owner is not None and owner.graph_turn is not None:
                 raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, safe_details={
                     "phase": "execution_runtime", "reason": "graph_turn_attempt_repository_missing",
@@ -2602,7 +2062,7 @@ class LocalExecutionBackend:
         def has_parked_stop(record: ExecutionRecord | None) -> bool:
             if record is None or record.status is not ExecutionStatus.CANCELLING:
                 return False
-            parent = self._native_parents.get(record.parent_execution_id)
+            parent = self.turn_lifecycle.native_parents.get(record.parent_execution_id)
             return (parent is not None and parent.stopping
                     and parent.parked_cancels.get(record.execution_id) == (record.revision, record.producer_generation))
 
@@ -2717,7 +2177,7 @@ class LocalExecutionBackend:
             return
         if self._queue_deferred_graph is not None and await self._queue_deferred_graph(execution):
             return
-        native = self._native_parents.get(execution.parent_execution_id)
+        native = self.turn_lifecycle.native_parents.get(execution.parent_execution_id)
         if native is not None:
             proof = native.child_approvals.get(execution_id)
             pending = None if execution.recovery is None else execution.recovery.pending_tools
@@ -2727,19 +2187,19 @@ class LocalExecutionBackend:
                     safe_details={"phase": "subagent_approval_resume", "reason": "parent_proof_or_pending_approvals_missing"},
                 )
             def parent_stopped() -> bool:
-                return native.stopping or self._native_parents.get(native.key.turn_id) is not native
+                return native.stopping or self.turn_lifecycle.native_parents.get(native.key.turn_id) is not native
 
             if parent_stopped():
                 return
             proof.require_deferred_child(execution)
-            old_owner = self._turn_owners.get(execution_id)
+            old_owner = self.turn_lifecycle.owners.get(execution_id)
             if old_owner is not None:
                 # The paused worker can still be unwinding its durable park.
                 await old_owner.closed.wait()
             if parent_stopped():
                 return
             try:
-                await self._run_owned_action(
+                await self.turn_lifecycle.run_owned_action(
                     execution, native.generation,
                     lambda: self._reconcile_deferred_owned(execution_id, tenant_id=tenant_id), native_parent=proof,
                 )
@@ -2755,7 +2215,7 @@ class LocalExecutionBackend:
                         and error.safe_details.get("phase") == "subagent_parent_unavailable"):
                     raise
             return
-        await self.run_recovery_turn(
+        await self.turn_lifecycle.run_recovery_turn(
             execution_id, lambda: self._reconcile_deferred_owned(execution_id, tenant_id=tenant_id),
         )
 
@@ -2786,10 +2246,10 @@ class LocalExecutionBackend:
             session_context=current.session_context,
             resolved_binding=decision.binding,
         )
-        owner = self._turn_owners.get(current.execution_id)
+        owner = self.turn_lifecycle.owners.get(current.execution_id)
         if owner is not None and owner.native_parent is not None:
-            self._require_turn_dispatch(owner)
-            self._parent_turn(owner.reservation, owner.native_parent)
+            self.turn_lifecycle.require_dispatch(owner)
+            self.turn_lifecycle.parent_turn(owner.reservation, owner.native_parent)
         if not self._prepare_recovery_relaunch(current.execution_id):
             return
         await self.launch(request, current, resume=decision)
@@ -2884,7 +2344,7 @@ class LocalExecutionBackend:
         *,
         producer_generation: int | None = None,
     ) -> ExecutionRecord:
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         graph_wait = None
         if owner is not None and owner.graph_turn is not None:
             if owner.graph_turns is None or owner.graph_wait_owner is None or owner.graph_interrupted_step is None:
@@ -3031,11 +2491,11 @@ class LocalExecutionBackend:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "deferred_tool_recovery", "reason": "pending_tools_missing"},
             )
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         native = None if owner is None else owner.native_parent
         if native is not None:
-            self._require_turn_dispatch(owner)
-            self._parent_turn(owner.reservation, native)
+            self.turn_lifecycle.require_dispatch(owner)
+            self.turn_lifecycle.parent_turn(owner.reservation, native)
         resumed = await self._runtime_commands.deferred_commands.claim_deferred_resume_checkpoint(
             execution_id=execution.execution_id,
             tenant_id=self._tenant_id,
@@ -3047,8 +2507,8 @@ class LocalExecutionBackend:
             recovery_operation=recovery_operation, _native_child=native,
         )
         if native is not None:
-            self._require_turn_dispatch(owner)
-            self._parent_turn(owner.reservation, native)
+            self.turn_lifecycle.require_dispatch(owner)
+            self.turn_lifecycle.parent_turn(owner.reservation, native)
         if recovery_operation is not None:
             receipt = await self._recovery_receipt(recovery_operation)
             if receipt is None:
@@ -3438,7 +2898,7 @@ class LocalExecutionBackend:
 
     def preflight_handoff(self) -> None:
         if any(owner.admitting or any(not task.done() for task in owner.admissions)
-               for owner in self._turn_owners.values()):
+               for owner in self.turn_lifecycle.owners.values()):
             raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY, retryable=True,
                 safe_details={"phase": "runtime_handoff", "reason": "admission_in_progress"})
         if self._pending_turns.has_pending:
@@ -3447,7 +2907,7 @@ class LocalExecutionBackend:
         for execution_id, task in self._tasks.items():
             if task.done():
                 continue
-            owner = self._turn_owners.get(execution_id)
+            owner = self.turn_lifecycle.owners.get(execution_id)
             if owner is None or not owner.reservation.execution.restart_checkpoints:
                 raise AIError(ErrorCode.CAPABILITY_REQUIRED_MISSING,
                     safe_details={"phase": "runtime_handoff", "execution_id": execution_id,
@@ -3460,8 +2920,8 @@ class LocalExecutionBackend:
     async def handoff(self) -> None:
         self._accepting = False
         self._handoff_requested = True
-        for owner in tuple(self._turn_owners.values()):
-            self._stop_owned_turn(owner)
+        for owner in tuple(self.turn_lifecycle.owners.values()):
+            self.turn_lifecycle.stop_owned_turn(owner)
         for scope in self._handoff_scopes.values():
             scope.stop()
         await self.close()
@@ -3641,7 +3101,7 @@ class LocalExecutionBackend:
 
         def quiescent() -> bool:
             recovery = self._recovery_reconcile_tasks.get(execution_id)
-            monitor = self._turn_monitors.get(execution_id)
+            monitor = self.turn_lifecycle.monitors.get(execution_id)
             return (eligible() and (recovery is None or recovery.done())
                     and (monitor is None or monitor.done())
                     and not any(task is not asyncio.current_task() and not task.done()
@@ -3649,16 +3109,16 @@ class LocalExecutionBackend:
 
         if not failed_turn():
             return
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         if owner is not None and owner.lifetime is not asyncio.current_task():
             await owner.closed.wait()
         else:
-            monitor = self._turn_monitors.get(execution_id)
+            monitor = self.turn_lifecycle.monitors.get(execution_id)
             if monitor is not None and monitor is not asyncio.current_task():
                 monitor.cancel()
                 await asyncio.gather(asyncio.shield(monitor), return_exceptions=True)
-                if self._turn_monitors.get(execution_id) is monitor:
-                    self._turn_monitors.pop(execution_id)
+                if self.turn_lifecycle.monitors.get(execution_id) is monitor:
+                    self.turn_lifecycle.monitors.pop(execution_id)
         if not failed_turn():
             return
         if not eligible() or not isinstance(self._run_store, RuntimeAgentRunStore):
@@ -3704,9 +3164,9 @@ class LocalExecutionBackend:
             return
 
         def quiescent(execution_id: str) -> bool:
-            owner = self._turn_owners.get(execution_id)
+            owner = self.turn_lifecycle.owners.get(execution_id)
             recovery = self._recovery_reconcile_tasks.get(execution_id)
-            monitor = self._turn_monitors.get(execution_id)
+            monitor = self.turn_lifecycle.monitors.get(execution_id)
             return (not self.worker_installed(execution_id)
                     and (owner is None or owner.closed.is_set())
                     and (recovery is None or recovery.done())
@@ -3918,7 +3378,7 @@ class LocalExecutionBackend:
                                             revision=current.revision + 1, updated_at=datetime.now(timezone.utc)))
                 committed = await self._execution.executions.state_store.mutate(publish_context)
                 if isinstance(committed, Observed):
-                    if self._turn_owners.get(current.execution_id) is owner:
+                    if self.turn_lifecycle.owners.get(current.execution_id) is owner:
                         owner.observed = committed
                     return committed.value, context
                 return committed, context
@@ -4245,7 +3705,7 @@ class LocalExecutionBackend:
     ) -> None:
         execution_id = original.execution_id
         handoff_scope = ExecutionHandoffScope()
-        owner = self._turn_owners.get(execution_id)
+        owner = self.turn_lifecycle.owners.get(execution_id)
         graph_turn = None if owner is None else owner.graph_turn
         graph_turns = None if owner is None else owner.graph_turns
         if self._handoff_requested or owner is not None and owner.stopping:
@@ -4502,8 +3962,8 @@ class LocalExecutionBackend:
                                  and current.parent_execution_id is None else None)
                 await self.publication.append(current, emission.event_type, emission.payload,
                     producer_generation=producer_generation, live_error_message=error_message)
-                if self._turn_observers and current.session_id is not None and current.parent_execution_id is None:
-                    owner = self._turn_owners.get(current.execution_id)
+                if self.turn_lifecycle.observers and current.session_id is not None and current.parent_execution_id is None:
+                    owner = self.turn_lifecycle.owners.get(current.execution_id)
                     if (owner is not None and owner.notice_admitted and not owner.stopping
                             and owner.producer_generation == producer_generation):
                         if owner.scope is not None:
@@ -4515,7 +3975,7 @@ class LocalExecutionBackend:
                         if process is not None and error_message is not None:
                             process = replace(process, error_message=error_message)
                         if process is not None:
-                            self._notify_turn(SessionTurnNotice(
+                            self.turn_lifecycle.notify_turn(SessionTurnNotice(
                                 "tool", current.session_id, current.execution_id, process,
                             ))
 
@@ -4640,7 +4100,7 @@ class LocalExecutionBackend:
                     execution_id,
                     current.agent_run_seq,
                 )
-            owner = self._turn_owners.get(execution_id)
+            owner = self.turn_lifecycle.owners.get(execution_id)
             if owner is not None:
                 owner.producer_generation = producer_generation
                 owner.attempt = _InitialAttemptCapture(current, session)
@@ -4704,8 +4164,8 @@ class LocalExecutionBackend:
                     budget_scope_id=current.budget_scope_id,
                     pending_tools=pending_tools,
                     before_effect=lambda: self.promote_pending_execution(execution_id),
-                    require_active=lambda: self.require_tool_authority(execution_id, agent_run_id),
-                    require_fresh_control=lambda: self.require_tool_authority(execution_id, agent_run_id, authoritative=True),
+                    require_active=lambda: self.turn_lifecycle.require_tool_authority(execution_id, agent_run_id),
+                    require_fresh_control=lambda: self.turn_lifecycle.require_tool_authority(execution_id, agent_run_id, authoritative=True),
                     recording=binding.recording,
                     read_execution=None if binding.recording is None else read_recording_execution,
                 )
@@ -5165,7 +4625,7 @@ class LocalExecutionBackend:
         producer_generation: int | None = None,
         tool_operations: RuntimeToolOperationBridge | None = None,
     ) -> ExecutionRecord:
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         capture = self._owned_attempt_capture(execution)
         observed = None if owner is None else owner.observed
         same_attempt = (owner is not None and not owner.stopping
@@ -5301,8 +4761,8 @@ class LocalExecutionBackend:
 
             def require_publication() -> None:
                 if not terminal:
-                    self._require_turn_dispatch(owner)
-                elif self._turn_owners.get(execution.execution_id) is not owner:
+                    self.turn_lifecycle.require_dispatch(owner)
+                elif self.turn_lifecycle.owners.get(execution.execution_id) is not owner:
                     raise asyncio.CancelledError
 
             managed = run is not None and self._run_store.has_pending_native_start(run.run_id)
@@ -5481,7 +4941,7 @@ class LocalExecutionBackend:
         async def admit_tool(request, *, observed, event, known_new):
             write, readback = await event_writer(event, require_graph=True)
             async with owner.boundary:
-                self._require_turn_dispatch(owner)
+                self.turn_lifecycle.require_dispatch(owner)
                 if owner.observed is None or owner.attempt is None:
                     owner.observed = await repository.get_observed(execution.execution_id, tenant_id=self._tenant_id)
                 if owner.observed is None:
@@ -5545,7 +5005,7 @@ class LocalExecutionBackend:
             )
 
         self._run_store.bind_step_boundary(agent_run_id, commit_boundary,
-                                           lambda: self._require_turn_dispatch(owner),
+                                           lambda: self.turn_lifecycle.require_dispatch(owner),
                                            confirm_projection=confirm_projection)
 
     def _confirm_execution_projection(
@@ -5554,7 +5014,7 @@ class LocalExecutionBackend:
     ) -> None:
         repository = self._execution.executions
         observed = owner.observed
-        if (store is not repository.state_store or self._turn_owners.get(execution_id) is not owner
+        if (store is not repository.state_store or self.turn_lifecycle.owners.get(execution_id) is not owner
                 or observed is None or observed.storage_revision != before.storage_revision
                 or before.key != repository.execution_record_key(execution_id)
                 or after.storage_revision <= before.storage_revision
@@ -5573,7 +5033,7 @@ class LocalExecutionBackend:
         owner.observed = replace(observed, storage_revision=after.storage_revision)
 
     def _owned_attempt_capture(self, execution: ExecutionRecord) -> _InitialAttemptCapture | None:
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         capture = None if owner is None else owner.attempt
         if (capture is None or owner.producer_generation != execution.producer_generation
                 or capture.execution.producer_generation != execution.producer_generation
@@ -6475,7 +5935,7 @@ class LocalExecutionBackend:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "instruction_overlay_commit", "reason": "execution_recovery_record_missing"},
             )
-        owner = self._turn_owners.get(execution.execution_id)
+        owner = self.turn_lifecycle.owners.get(execution.execution_id)
         if owner is not None:
             owner.attempt = None
         await self.promote_pending_execution(execution.execution_id)
@@ -6622,7 +6082,7 @@ class LocalExecutionBackend:
             return current
         if current.status is ExecutionStatus.RECOVERY_REQUIRED:
             return current
-        owner = self._turn_owners.get(current.execution_id)
+        owner = self.turn_lifecycle.owners.get(current.execution_id)
         if owner is not None and owner.graph_turn is not None:
             if (owner.graph_turns is None or producer_generation is None or output is not None
                     or status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} or not error_code):
@@ -6635,7 +6095,7 @@ class LocalExecutionBackend:
                 error_code=error_code, safe_error_details=safe_error_details or {}, error_diagnostics=error_diagnostics,
                 agent_run_id=agent_run_id,
             )
-        turn_fence = self._source_turn_fence(self._turn_owners.get(current.execution_id))
+        turn_fence = self._source_turn_fence(self.turn_lifecycle.owners.get(current.execution_id))
         if turn_fence is not None and not self.terminal_checkpoints.same_storage_group(
             current, status=status, agent_run_id=agent_run_id,
         ):

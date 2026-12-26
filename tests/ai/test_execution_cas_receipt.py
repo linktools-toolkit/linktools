@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Successful CAS receipts retain the actual physical owner revision."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
@@ -73,11 +74,12 @@ async def test_input_context_does_not_publish_unconfirmed_or_retired_owner(outco
         observed = await repository.get_observed(initial.execution_id, tenant_id='tenant')
         owner = SimpleNamespace(observed=observed)
         backend = LocalExecutionBackend.__new__(LocalExecutionBackend)
+        backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
         backend.publication = _RuntimeExecutionPublication(backend)
         backend._execution = SimpleNamespace(executions=repository)
         backend._tenant_id = 'tenant'
-        backend._turn_owners = {initial.execution_id: owner}
+        backend.turn_lifecycle.owners = {initial.execution_id: owner}
         context = ExecutionInputContext.from_messages(())
         reference = RuntimePayloadRef(StoredPayload.inline_json(context.to_payload()), PersistenceDomain.EXECUTION)
 
@@ -99,7 +101,7 @@ async def test_input_context_does_not_publish_unconfirmed_or_retired_owner(outco
                 if depth == 1:
                     if outcome == 'unknown':
                         raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
-                    backend._turn_owners[initial.execution_id] = SimpleNamespace(observed=None)
+                    backend.turn_lifecycle.owners[initial.execution_id] = SimpleNamespace(observed=None)
                 return result
             finally:
                 depth -= 1

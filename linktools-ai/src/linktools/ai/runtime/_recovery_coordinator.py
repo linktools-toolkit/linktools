@@ -72,6 +72,7 @@ from ..execution import ExecutionRecord, ExecutionRecoveryState, IdempotencyReco
 from ..persistence.runs import AgentRunCheckpoint, AgentRunRecord
 
 if TYPE_CHECKING:
+    from ._turn_lifecycle import _RuntimeTurnLifecycle
     from ._terminal_handoff import _TerminalHandoffCoordinator
 
 _logger = environ.get_logger("ai.runtime.local")
@@ -110,9 +111,7 @@ class _RecoveryCoordinatorPort(Protocol):
     @property
     def tenant_id(self) -> str: ...
 
-    async def run_recovery_turn(
-        self, execution_id: str, action: Callable[[], Awaitable[_T]],
-    ) -> _T: ...
+    turn_lifecycle: "_RuntimeTurnLifecycle"
 
     async def _list_recoverable_executions(
         self,
@@ -917,7 +916,7 @@ class _RecoveryCoordinator:
 
         if execution.status is ExecutionStatus.CANCELLING:
             return await relaunch()
-        return await self._port.run_recovery_turn(execution.execution_id, relaunch)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution.execution_id, relaunch)
 
     async def _relaunch_execution(
         self,
@@ -1174,7 +1173,7 @@ class _RecoveryCoordinator:
                 current, tenant_id=tenant_id, recovery_operation=recovery_operation,
             )
 
-        return await self._port.run_recovery_turn(execution_id, resume)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution_id, resume)
 
     async def _resume_execution(
         self,
@@ -1468,7 +1467,7 @@ class _RecoveryCoordinator:
         async def resume() -> _DeferredResume | None:
             return await self.reconcile_waiting_deferred(execution)
 
-        return await self._port.run_recovery_turn(execution_id, resume)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution_id, resume)
 
     async def reconcile(self, *, allow_active_recovery: bool = True) -> None:
         """Reconcile each recoverable execution once per startup page."""

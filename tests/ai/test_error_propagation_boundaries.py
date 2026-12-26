@@ -291,6 +291,10 @@ async def test_recovery_start_unknown_uses_execution_error_domain() -> None:
     class Port:
         tenant_id = "tenant"
 
+        @property
+        def turn_lifecycle(self):
+            return self
+
         async def run_recovery_turn(
             self, execution_id: str, action: Callable[[], Awaitable[object]],
         ) -> object:

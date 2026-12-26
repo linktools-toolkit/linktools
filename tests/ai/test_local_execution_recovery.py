@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Local execution recovery and worker-supervision contracts."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
@@ -144,14 +145,15 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
-    backend._native_parents = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
+    backend.turn_lifecycle.native_parents = {}
     backend._execution_trace_atomic = True
 
     async def no_resolution_operations(

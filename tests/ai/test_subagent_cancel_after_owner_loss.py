@@ -71,12 +71,12 @@ async def test_explicit_parent_cancel_reaches_child_after_owner_loss(
             execution = await runtime.agents.get().start("delegate", idempotency_key="parent-request")
             await asyncio.wait_for(entered.wait(), 5)
             backend = runtime._execution_service.runtime_backend()
-            parent_owner = backend._turn_owners[execution.execution_id]
+            parent_owner = backend.turn_lifecycle.owners[execution.execution_id]
             children = await runtime.executions.list_children(execution.execution_id,
                                                              principal=runtime.default_principal)
             assert len(children) == 1
             child_id = children[0].execution_id
-            child_owner = backend._turn_owners[child_id]
+            child_owner = backend.turn_lifecycle.owners[child_id]
             cache.lost = child_owner.coordination.lease
             await asyncio.wait_for(child_owner.closed.wait(), 5)
             await asyncio.wait_for(parent_owner.closed.wait(), 5)

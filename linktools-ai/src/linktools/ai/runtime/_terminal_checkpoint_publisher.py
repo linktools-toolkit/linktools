@@ -68,11 +68,11 @@ class _TerminalCheckpointPublisher:
     ) -> None:
         if self._backend._terminal_publication is not None:
             self._backend._terminal_publication(committed if isinstance(committed, ExecutionTerminalPublication) else committed.execution)
-        if session_id is not None and self._backend._turn_observers and isinstance(committed, ExecutionTerminalPublication) and committed.session_released:
-            owner = self._backend._turn_owners.get(committed.execution.execution_id)
+        if session_id is not None and self._backend.turn_lifecycle.observers and isinstance(committed, ExecutionTerminalPublication) and committed.session_released:
+            owner = self._backend.turn_lifecycle.owners.get(committed.execution.execution_id)
             if owner is not None and (owner.notice_admitted or owner.notice_recovery_terminal):
                 owner.notice_admitted = owner.notice_recovery_terminal = False
-                self._backend._notify_turn(SessionTurnNotice(
+                self._backend.turn_lifecycle.notify_turn(SessionTurnNotice(
                     "terminal", session_id, committed.execution.execution_id,
                 ))
         recorder = self._backend._metric_recorder
@@ -610,7 +610,7 @@ class _TerminalCheckpointPublisher:
                     else session.continuation.history_id
                 )
             next_cursor = ConversationCursor(agent_run_id, history_id=history_id)
-        owner = self._backend._turn_owners.get(current.execution_id)
+        owner = self._backend.turn_lifecycle.owners.get(current.execution_id)
         committed = await self._backend._runtime_commands.commit_terminal_checkpoint(
             commit,
             start_identity=(None if owner is None or owner.reservation.idempotency.status is not IdempotencyStatus.STARTED

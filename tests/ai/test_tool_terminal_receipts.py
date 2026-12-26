@@ -229,7 +229,7 @@ async def test_native_success_reuses_control_receipt_but_source_cancel_wins(
 
     async def pause_success(backend, *args, **kwargs):
         nonlocal success_task
-        owner = backend._turn_owners[args[0].execution_id]
+        owner = backend.turn_lifecycle.owners[args[0].execution_id]
         assert owner.tool_admission is not None and owner.observed is not None
         committed_receipts.append(owner.observed)
         success_task = asyncio.current_task()

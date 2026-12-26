@@ -423,7 +423,7 @@ async def test_agent_node_recovery_keeps_first_start_deadline(
             assert all(task.done() for task in backend._tasks.values())
             assert all(task.done() for task in backend._checkpoint_tasks)
             assert all(task.done() for tasks in backend._execution_task_map().values() for task in tasks)
-            assert not backend._turn_monitors
+            assert not backend.turn_lifecycle.monitors
             assert not backend._recovery_reconcile_tasks
             assert not backend._subagent_dispatcher.pending_background_tasks
             run_store = runtime._run_store

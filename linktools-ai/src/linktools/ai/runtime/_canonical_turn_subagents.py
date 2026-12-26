@@ -84,7 +84,7 @@ class _CanonicalTurnSubagents:
             )
             return children
 
-        async with self._backend.canonical_subagent_parent(
+        async with self._backend.turn_lifecycle.canonical_subagent_parent(
             turn.key, turn.generation, principal, stop_children=stop_children,
         ) as parent:
             yield lambda capability: self._dispatcher.claimed_native_leaf(

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """No-source cleanup requires stopped local authority, not just source absence."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
@@ -19,13 +20,14 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 
 def _backend():
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()
     backend._tasks = {}
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
     backend._execution_durable_tasks = {}
     backend._recovery_reconcile_tasks = {}
     backend._worker_failures = {"old": object()}
@@ -123,7 +125,7 @@ async def test_pending_cleanup_rechecks_submission_after_await(race: str) -> Non
         competitor = asyncio.create_task(competing())
         await entered.wait()
         if race == "renewal":
-            backend._turn_monitors["old"] = competitor
+            backend.turn_lifecycle.monitors["old"] = competitor
         else:
             backend._execution_durable_tasks["old"] = {competitor}
         cleanup = asyncio.create_task(backend._cleanup_failed_pending_turn(turn, forget=True))
@@ -154,14 +156,14 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
             await release.wait()
 
     renewal = asyncio.create_task(renew())
-    backend._turn_monitors["old"] = renewal
+    backend.turn_lifecycle.monitors["old"] = renewal
     await entered.wait()
     cleanup = asyncio.create_task(backend._cleanup_failed_pending_turn(turn))
     await cancelled.wait()
     cleanup.cancel()
     with pytest.raises(asyncio.CancelledError):
         await cleanup
-    assert backend._turn_monitors["old"] is renewal and not renewal.done()
+    assert backend.turn_lifecycle.monitors["old"] is renewal and not renewal.done()
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
     release.set()
     await renewal
@@ -244,7 +246,7 @@ async def test_pending_cleanup_rechecks_quiescence_after_owner_read(kind: str) -
         if kind == "source_task":
             backend._execution_durable_tasks["old"] = {task}
         else:
-            target = backend._recovery_reconcile_tasks if kind == "recovery" else backend._turn_monitors
+            target = backend._recovery_reconcile_tasks if kind == "recovery" else backend.turn_lifecycle.monitors
             target["old"] = task
         return None
 
@@ -310,7 +312,7 @@ async def test_pending_cleanup_retains_submitted_plan_after_owner_stops(unknown:
     turn.uncertain = unknown
     closed = asyncio.Event()
     closed.set()
-    backend._turn_owners["old"] = SimpleNamespace(lifetime=None, closed=closed)
+    backend.turn_lifecycle.owners["old"] = SimpleNamespace(lifetime=None, closed=closed)
     await backend._cleanup_failed_pending_turn(turn, forget=True)
     backend._pending_turns.coordination.read_owner.assert_not_awaited()
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
@@ -354,7 +356,7 @@ async def test_revoked_recovery_cleanup_retains_unsettled_work(guard: str) -> No
             target = backend._tasks if guard == "worker" else backend._recovery_reconcile_tasks
             target["old"] = pending
     elif guard == "owner":
-        backend._turn_owners["old"] = SimpleNamespace(closed=asyncio.Event())
+        backend.turn_lifecycle.owners["old"] = SimpleNamespace(closed=asyncio.Event())
 
     async def operations(*args, **kwargs):
         if guard == "new_source_task":
@@ -364,7 +366,7 @@ async def test_revoked_recovery_cleanup_retains_unsettled_work(guard: str) -> No
     backend._tool_operations = SimpleNamespace(list_by_execution=operations)
     if guard == "new_owner_during_proof":
         async def revoked(*args, **kwargs):
-            backend._turn_owners["old"] = SimpleNamespace(closed=asyncio.Event())
+            backend.turn_lifecycle.owners["old"] = SimpleNamespace(closed=asyncio.Event())
         archive.require_revoked_execution_producer.side_effect = revoked
     try:
         await backend._release_revoked_failed_producers()

@@ -77,7 +77,7 @@ async def measure(args: argparse.Namespace) -> dict:
             await owner.agents.get().create_session("session")
             backend = owner._execution_service.runtime_backend()
             warm = await start_bound_execution(owner, "session", "warm", principal=owner.default_principal)
-            warm_owner = backend._turn_owners[warm.execution_id]
+            warm_owner = backend.turn_lifecycle.owners[warm.execution_id]
             assert (await warm.wait(timeout_seconds=8)).result.status is ExecutionStatus.SUCCEEDED
             await warm_owner.closed.wait()
 
@@ -133,7 +133,7 @@ async def measure(args: argparse.Namespace) -> dict:
                     unsub = owner.sessions.observe_changes("session", invalidate)
                 send_ns = perf_counter_ns()
                 execution = await start_bound_execution(owner, "session", "question", principal=owner.default_principal)
-                active_owner = backend._turn_owners[execution.execution_id]
+                active_owner = backend.turn_lifecycle.owners[execution.execution_id]
                 capture = (owner.sessions.capture_published_turn("session", execution.execution_id, principal=owner.default_principal)
                            if args.terminal == "publication" else nullcontext())
                 with capture as read_publication:

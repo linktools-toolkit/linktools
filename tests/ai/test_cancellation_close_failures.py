@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Regression coverage for cancellation close failure propagation."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 @pytest.mark.asyncio
 async def test_local_execution_close_surfaces_recorded_worker_failure() -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
@@ -26,8 +28,8 @@ async def test_local_execution_close_surfaces_recorded_worker_failure() -> None:
     backend._accepting = True
     backend._live_broker = LiveExecutionEventBroker()
     backend._pending_turns = _PendingExecutionTurns()
-    backend._turn_monitors = {}
-    backend._turn_owners = {}
+    backend.turn_lifecycle.monitors = {}
+    backend.turn_lifecycle.owners = {}
     backend._tasks = {}
     backend._executor = SimpleNamespace(pending_background_tasks=())
     backend._subagent_dispatcher = None

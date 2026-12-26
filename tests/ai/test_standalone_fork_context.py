@@ -227,7 +227,7 @@ async def test_reopened_standalone_fork_rejects_mismatched_checkpoint_binding(
             assert all(task.done() for task in backend._tasks.values())
             assert all(task.done() for task in backend._checkpoint_tasks)
             assert all(task.done() for tasks in backend._execution_task_map().values() for task in tasks)
-            assert not backend._turn_monitors
+            assert not backend.turn_lifecycle.monitors
             assert not backend._recovery_reconcile_tasks
             assert not backend._subagent_dispatcher.pending_background_tasks
             run_store = runtime._run_store

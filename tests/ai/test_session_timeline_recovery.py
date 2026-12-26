@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Session timeline recovery handoff regressions."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
@@ -110,6 +111,7 @@ async def test_recovery_handoff_commits_timeline_with_session_continuation() -> 
         await archive.materialize_checkpoint(run, agent_run_checkpoint)
 
         backend = object.__new__(LocalExecutionBackend)
+        backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
         backend.publication = _RuntimeExecutionPublication(backend)
         backend.terminal_handoff = _TerminalHandoffCoordinator(backend)

@@ -254,7 +254,7 @@ async def test_lost_pending_lease_never_executes_effect(tmp_path: Path) -> None:
             execution = await runtime.agents.get().start('question')
             await asyncio.wait_for(entered.wait(), 5)
             backend = runtime._execution_service.runtime_backend()
-            owner = backend._turn_owners[execution.execution_id]
+            owner = backend.turn_lifecycle.owners[execution.execution_id]
             cache.lost = True
 
             async def wait_for_owner_loss():
@@ -478,7 +478,7 @@ async def test_source_replay_release_failure_keeps_confirmed_identity(tmp_path: 
         captured.append((backend, request, reservation))
         if cache.fail_release:
             assert coordination is not None and coordination.lease is not None
-            replay_owners.append(backend._turn_owners[reservation.execution.execution_id])
+            replay_owners.append(backend.turn_lifecycle.owners[reservation.execution.execution_id])
         return await original(backend, request, reservation, session, coordination)
     monkeypatch.setattr(LocalExecutionBackend, 'start_pending', capture)
     calls = []
@@ -500,7 +500,7 @@ async def test_source_replay_release_failure_keeps_confirmed_identity(tmp_path: 
         identity = reservation.idempotency
         candidate = 'candidate-' + uuid.uuid4().hex
         proposal = replace(reservation, execution=replace(reservation.execution, execution_id=candidate, root_execution_id=candidate), idempotency=replace(identity, resource_id=candidate))
-        previous_owner = backend._turn_owners.get(execution.execution_id)
+        previous_owner = backend.turn_lifecycle.owners.get(execution.execution_id)
         if previous_owner is not None:
             await asyncio.wait_for(previous_owner.closed.wait(), 5)
         args, kwargs = admissions[0]

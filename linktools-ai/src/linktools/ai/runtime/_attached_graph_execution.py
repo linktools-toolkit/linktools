@@ -543,7 +543,7 @@ class _AttachedGraphExecution:
             worker.add_done_callback(lambda completed: self._backend._task_done(execution.execution_id, completed))
             return ExecutionHandle(execution.execution_id)
 
-        return await self._backend.run_turn(
+        return await self._backend.turn_lifecycle.run_turn(
             ExecutionStartReservation(execution, identity), principal, admit,
             _graph_claim=(turn, turns, claimed, terminal_notice, producer_stopped, task_repository, task_lease),
         )
@@ -574,10 +574,10 @@ class _AttachedGraphExecution:
                             scope.cancel_tools()
                         self._backend._request_worker_cancel(turn.key.turn_id, worker)
                     continue
-                self._backend._stop_owned_turn(owner)
+                self._backend.turn_lifecycle.stop_owned_turn(owner)
                 return
         except Exception:
-            self._backend._stop_owned_turn(owner)
+            self._backend.turn_lifecycle.stop_owned_turn(owner)
             raise
 
     async def settle_cold_cancel(
@@ -740,7 +740,7 @@ class _AttachedGraphExecution:
         raw_suffix = None
         step_suffix = None
         committed = None
-        owner = self._backend._turn_owners.get(current.execution_id)
+        owner = self._backend.turn_lifecycle.owners.get(current.execution_id)
         step_alias = None if owner is None else owner.graph_step_alias
         status = commit.execution.status
         if current.restart_checkpoints and status is ExecutionStatus.SUCCEEDED and step_alias is None:
@@ -788,11 +788,11 @@ class _AttachedGraphExecution:
                     output_ref = canonical_structured_output_reference(recorded_suffix)
                 step_suffix = (root.slice(prefix, root.count), recorded_suffix)
             async with self._backend.publication.lock(current.execution_id):
-                owner = self._backend._turn_owners.get(current.execution_id)
+                owner = self._backend.turn_lifecycle.owners.get(current.execution_id)
                 if owner is None or owner.producer_generation != producer_generation:
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
                 if commit.execution.status is not ExecutionStatus.CANCELLED:
-                    self._backend._require_turn_dispatch(owner)
+                    self._backend.turn_lifecycle.require_dispatch(owner)
                 checkpoint: tuple[SqlStepStore, str, str, str | None, int] | None = owner.graph_step_checkpoint
                 if current.restart_checkpoints and status is not ExecutionStatus.SUCCEEDED:
                     if (current.recovery is None or current.recovery.pending_tools is not None
@@ -888,7 +888,7 @@ class _AttachedGraphExecution:
 
         async def admit_tool(request, *, observed, event, known_new):
             async with owner.boundary:
-                self._backend._require_turn_dispatch(owner)
+                self._backend.turn_lifecycle.require_dispatch(owner)
                 if owner.observed is None:
                     owner.observed = await repository.get_observed(turn.key.turn_id, tenant_id=self._backend._tenant_id)
                 if owner.observed is None:

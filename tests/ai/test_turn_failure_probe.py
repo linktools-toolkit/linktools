@@ -174,7 +174,7 @@ async def test_volatile_turn_replacement_does_not_publish_the_stale_worker(
                 if interference == 'backend_unavailable':
                     original = cache.renew_turn
                     renewal_attempted = asyncio.Event()
-                    owner = backend._turn_owners[lost.execution_id]
+                    owner = backend.turn_lifecycle.owners[lost.execution_id]
 
                     async def unavailable(*args: object, **kwargs: object) -> object:
                         renewal_attempted.set()
@@ -202,7 +202,7 @@ async def test_volatile_turn_replacement_does_not_publish_the_stale_worker(
                         assert (await replacement.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
                         assert len(replacement_calls) == 2
                         if interference == 'lost_lease':
-                            owner = backend._turn_owners.get(lost.execution_id)
+                            owner = backend.turn_lifecycle.owners.get(lost.execution_id)
                             if owner is not None:
                                 await asyncio.wait_for(owner.closed.wait(), 10)
                             with pytest.raises(AIError) as failed:
