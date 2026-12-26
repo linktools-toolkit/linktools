@@ -993,7 +993,7 @@ class LocalExecutionBackend:
                         _graph_wait=(turns, key, generation, checkpoint_id),
                     )
                 else:
-                    committed = await self._runtime_commands._request_canonical_graph_cancel(
+                    committed = await self._runtime_commands.graph_authority.request_cancel(
                         commit, turns=turns, key=key, generation=generation,
                         expected_status=expected_status,
                         producer_generation=(None if expected_status is ExecutionStatus.PENDING_START
@@ -2434,7 +2434,7 @@ class LocalExecutionBackend:
             session_context=execution.session_context, resolved_binding=binding,
         )
         await self._validate_start(request, execution)
-        started, generation = await self._runtime_commands._claim_expired_undispatched_graph_turn(
+        started, generation = await self._runtime_commands.graph_authority.claim_expired_undispatched_turn(
             execution, turns=turns, key=key, generation=generation, task_repository=task_repository,
             task_lease=lease, recovery_operation=recovery_operation, lease_seconds=_LEASE_SECONDS,
             _native_step=step_store,
@@ -2674,7 +2674,7 @@ class LocalExecutionBackend:
                 # In particular an unknown commit stays unknown: never rerun the
                 # producer CAS or route into ordinary launch.
                 raise
-            state = await self._runtime_commands._observe_canonical_graph_turn(
+            state = await self._runtime_commands.graph_authority.observe_turn(
                 turns=turns, key=turn.key, generation=turn.generation,
             )
             if state is not None and state[1] in {"cancelling", "cancelled", "succeeded", "failed"}:
@@ -2742,12 +2742,12 @@ class LocalExecutionBackend:
         try:
             while True:
                 await asyncio.sleep(_LEASE_SECONDS / 3)
-                if await self._runtime_commands._renew_canonical_graph_turn(
+                if await self._runtime_commands.graph_authority.renew_turn(
                     turns=turns, key=turn.key, generation=turn.generation,
                     lease_seconds=_LEASE_SECONDS, cancelling=cancelling,
                 ):
                     continue
-                if not cancelling and await self._runtime_commands._renew_canonical_graph_turn(
+                if not cancelling and await self._runtime_commands.graph_authority.renew_turn(
                     turns=turns, key=turn.key, generation=turn.generation,
                     lease_seconds=_LEASE_SECONDS, cancelling=True,
                 ):
@@ -6250,7 +6250,7 @@ class LocalExecutionBackend:
                                   execution_id=key.turn_id, agent_run_seq=current.agent_run_seq),
                 make_agent_conversation_id(namespace=self._namespace, tenant_id=self._tenant_id, execution_id=key.turn_id),
             )
-        current, generation = await self._runtime_commands._claim_expired_linked_graph_cancellation(
+        current, generation = await self._runtime_commands.graph_authority.claim_expired_linked_cancellation(
             current, turns=turns, key=key, generation=generation,
             task_repository=task_repository, task_lease=owner, lease_seconds=_LEASE_SECONDS, _cold_step=step,
         )
@@ -6534,7 +6534,7 @@ class LocalExecutionBackend:
         """Admit effects under both native Graph and Execution producer authority."""
         turn, turns = owner.graph_turn, owner.graph_turns
         assert turn is not None and turns is not None
-        store, require_graph = self._runtime_commands._canonical_graph_producer_boundary(
+        store, require_graph = self._runtime_commands.graph_authority.producer_boundary(
             turns=turns, key=turn.key, generation=turn.generation,
         )
         repository = self._execution.executions
@@ -6601,10 +6601,10 @@ class LocalExecutionBackend:
             if owner.graph_turns is None or turn_fence is not None:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
             self._require_attached_graph_step_source(execution, owner.graph_turns)
-            graph_store, graph_guard = self._runtime_commands._canonical_graph_producer_boundary(
+            graph_store, graph_guard = self._runtime_commands.graph_authority.producer_boundary(
                 turns=owner.graph_turns, key=owner.graph_turn.key, generation=owner.graph_turn.generation,
             )
-            _, graph_cancel_guard = self._runtime_commands._canonical_graph_producer_boundary(
+            _, graph_cancel_guard = self._runtime_commands.graph_authority.producer_boundary(
                 turns=owner.graph_turns, key=owner.graph_turn.key, generation=owner.graph_turn.generation,
                 cancelling=True,
             )
