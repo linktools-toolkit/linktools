@@ -98,6 +98,7 @@ from ..observe.service import MetricsService
 from ..history import History
 from ..core import token_seed
 from ._regenerable_turn import _RegenerableTurnRunner
+from ._canonical_turn_storage import _CanonicalTurnStorage
 from ._session import RuntimeSessionService
 from ._subagent import SubagentDispatcher, _delegation_tool_names
 from ..history import TransientExecutionHistoryStore
@@ -106,7 +107,7 @@ from ..execution import ExecutionHistoryReader
 from ..storage import StorageRetentionMode
 from ..persistence import PersistenceDomain, Persistence
 from ..persistence.commands import graph_deferred_wait, graph_task_repository
-from ..persistence.repositories import BudgetRepositoryImpl, ExecutionRepositoryImpl, ToolRepositoryImpl
+from ..persistence.repositories import ExecutionRepositoryImpl, ToolRepositoryImpl
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.runs import StagingAgentRunStore, StateStepArchive
 
@@ -965,130 +966,11 @@ async def _build_local_components(
             execution_id, allow_cancelled=True,
         )
         run_store.bind_pending_producer_guard(backend.require_pending_producer)
-        split_sql_source = state._configured_split_step_source() if enable_turn_sessions else None
-
-        async def read_split_effects(turn_id):
-            return await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant_id)
-
-        async def open_split_recovery_source():
-            from ._canonical_split_step import _CanonicalSplitStep
-
-            source, native, _, _ = await state._open_split_step_archive()
-            return _CanonicalSplitStep(
-                state.session_turns, source, native, read_effects=read_split_effects,
-                stop_effects=(state.checkpoint.tools, tenant_id),
-            )
-
-        async def prepare_split_wait_resume(source, key, generation, binding_payload, resolver, *, ready):
-            from ._tool import RuntimeToolOperationBridge
-
-            if binding_payload is None:
-                raise AIError(
-                    ErrorCode.STORAGE_RECOVERY_REQUIRED,
-                    safe_details={"phase": "tool_receipt_readback", "reason": "execution_binding_missing"},
-                )
-            # This unbound bridge only decodes the persisted native leaf. It
-            # has no canonical write boundary or ability to dispatch.
-            receipt_reader = RuntimeToolOperationBridge(
-                state.checkpoint.tools, state.object_store(PersistenceDomain.CHECKPOINT),
-                namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
-                binding_digest=AgentBindingContract.from_payload(binding_payload).binding_digest,
-                owner=secrets.token_hex(16), background_tasks=set(), fresh_execution=False,
-            )
-            return await source.prepare_waiting_recovery(
-                key, generation=generation, checkpoint=state.checkpoint, tenant_id=tenant_id,
-                binding_payload=binding_payload, resolver=resolver, read_payload=backend.read_deferred_payload,
-                tools=receipt_reader, ready=ready,
-            )
-
-        async def prepare_canonical_step(binding, key, generation, *, settled_split=False):
-            from ..capability.steps import AtomicStepPersistence
-            from ..persistence import SqlStepStore
-            from ._step_store import RuntimeStepStore
-            from ._tool import RuntimeToolOperationBridge
-
-            policy = _runtime_feature_policy(binding.compiled_agent.runtime_contributions)
-            if not policy.session.checkpoints:
-                return None
-            coowned = all(member.storage_group is conversation_group for member in (
-                state.execution.executions.state_store, state.checkpoint.tools.state_store,
-            ))
-            if not coowned and split_sql_source is None:
-                raise AIError(
-                    ErrorCode.STORAGE_CAPABILITY_MISSING,
-                    "Session checkpoints require coowned SQL storage or a supported split SQL topology",
-                )
-            native = await prepare_session_step()
-            if (type(native) is not AtomicStepPersistence or type(native.store) is not SqlStepStore
-                    or native.store.store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id)):
-                raise AIError(ErrorCode.STORAGE_DEPENDENCY_NOT_READY, "Canonical Step requires native SQL persistence")
-            turn_store = state.session_turns
-            selected_store = turn_state
-            split_source = None
-            split_approval_ref = None
-            if native.store.storage_context.engine is not selected_store.storage_group.context.engine:
-                if split_sql_source is None:
-                    raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING,
-                                  "Cross-store Step requires provisioned separate Conversation and Execution/Checkpoint databases")
-
-                from ._canonical_split_step import _CanonicalSplitStep
-
-                split_approval_ref = _CanonicalSplitStep.approval_tool(
-                    binding, policy, capture_frontier=native.capture_frontier,
-                    generation=generation, settled=settled_split,
-                )
-                selected_store = split_sql_source
-                if (native.store.storage_context is not selected_store.context
-                        or not native.store.backup_supported):
-                    raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-                split_source = _CanonicalSplitStep(
-                    turn_store, selected_store, native.store, read_effects=read_split_effects,
-                )
-            tools = RuntimeToolOperationBridge(
-                state.checkpoint.tools, state.object_store(PersistenceDomain.CHECKPOINT),
-                namespace=namespace, tenant_id=tenant_id, execution_id=key.turn_id, agent_run_id=key.turn_id,
-                binding_digest=binding.binding_digest, owner=secrets.token_hex(16),
-                background_tasks=set(), fresh_execution=generation == 1,
-                split_approval_ref=split_approval_ref,
-            )
-            store = RuntimeStepStore.for_canonical_turn(
-                native.store, tools, turn_store=turn_store, state_store=selected_store,
-                key=key, generation=generation, run_id=key.turn_id, split_source=split_source,
-            )
-            return replace(native, store=store, run_id=key.turn_id), tools
-
-        def prepare_canonical_plan(key, generation):
-            from ..capability.planning import PlanningStore
-            from ..persistence.planning import PlanStateStore
-
-            async def guard(transaction):
-                await state.session_turns.guard_step_in_transaction(transaction, key, generation=generation)
-
-            return PlanningStore(PlanStateStore(
-                turn_state,
-                namespace=namespace, tenant_id=tenant_id,
-                owner_kind="session", owner_id=key.session_id, _before_edit=guard,
-            ))
-
-        budget_repository = state.execution.budgets
-
-        def prepare_canonical_budget(key, generation):
-            from ._budget import RunBudgetContext
-            scope = "turn:" + key.turn_id
-
-            async def guard(transaction):
-                await state.session_turns.guard_step_in_transaction(transaction, key, generation=generation)
-
-            authority = turn_state, guard
-            return RunBudgetContext(
-                budget_repository, scope, key.turn_id, key.turn_id, _turn_generation=generation,
-                _guarded_admit_model=lambda request_id: budget_repository.admit_model(
-                    scope, request_id, turn_authority=authority,
-                ),
-                _guarded_admit_tool=lambda call_id: budget_repository.admit_tool(
-                    scope, call_id, turn_authority=authority,
-                ),
-            )
+        canonical_storage = _CanonicalTurnStorage(
+            state, backend, prepare_session_step=prepare_session_step,
+            enable_turn_sessions=enable_turn_sessions, turn_state=turn_state,
+            conversation_group=conversation_group, namespace=namespace, tenant_id=tenant_id,
+        )
 
         async def cancel_native_subagents(key, admitted: Principal, actor: Principal) -> frozenset[str]:
             repository = state.execution.executions
@@ -1197,22 +1079,20 @@ async def _build_local_components(
                     object_key_factory=object_key_factory,
                 ),
                 instruction_resolver=instruction_resolver, instruction_resolver_for=instruction_resolver_for,
-                prepare_step=prepare_canonical_step, prepare_plan=prepare_canonical_plan,
+                prepare_step=canonical_storage.prepare_canonical_step, prepare_plan=canonical_storage.prepare_canonical_plan,
                 abandon_child_repository=(state.execution.executions if native_subagent_topology else None),
                 cancel_subagents=cancel_native_subagents,
                 begin_child_stop=backend.begin_native_child_stop if native_subagent_topology else None,
                 prepare_subagents=prepare_native_subagents if native_subagent_topology else None,
                 recover_subagent=recover_native_subagent,
-                prepare_budget=(prepare_canonical_budget
-                                if type(budget_repository) is BudgetRepositoryImpl
-                                and budget_repository.state_store.storage_group is turn_state.storage_group else None),
+                prepare_budget=canonical_storage.budget_preparer,
             )
         )
         lifecycle.turn_runner = turn_runner
         if turn_runner is not None:
-            if split_sql_source is not None:
-                turn_runner._split_recovery_source = open_split_recovery_source
-                turn_runner._prepare_split_wait_resume = prepare_split_wait_resume
+            if canonical_storage.split_source is not None:
+                turn_runner._split_recovery_source = canonical_storage.open_split_recovery_source
+                turn_runner._prepare_split_wait_resume = canonical_storage.prepare_split_wait_resume
             from ..persistence.runs import ModelInteractionStateStepArchive
             from ._canonical_deferred_publication import bind_deferred_publication
 
@@ -1495,7 +1375,7 @@ async def _build_local_components(
                 state.session_turns, state.checkpoint, authorization, namespace=namespace, tenant_id=tenant_id,
                 objects=state.object_store(PersistenceDomain.CHECKPOINT), read_payload=backend.read_deferred_payload,
                 resume=resume_deferred, turn_store=turn_state,
-                split_source=None if split_sql_source is None else open_split_recovery_source,
+                split_source=None if canonical_storage.split_source is None else canonical_storage.open_split_recovery_source,
             )
 
         approval = DefaultApprovalService(
