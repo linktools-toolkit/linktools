@@ -40,7 +40,7 @@ from ..persistence.turns import (
 from ..session import SessionContext, SessionTurnAdmission, project_tool_process_event
 from ..spec import RepositoryInstructions
 from ._subagent import _delegation_tool_names
-from ._agent_executor import DurableBoundary, LiveDelta, _NativeSubagentLeaf
+from ._agent_executor import DurableBoundary, LiveDelta, _NativeSubagentLeaf, _RegenerableAttemptState
 from .agent_execution import resolve_execution_policy
 from ._regenerable_transcript import prepare_native_turn_transcript, reply_from_turn
 from ._step_store import RuntimeStepStore
@@ -2422,16 +2422,18 @@ class _RegenerableTurnRunner:
                         event_sink=event_sink, thinking=thinking, streamed_output_bytes=_CONTEXT_BYTES,
                         workspace=self._workspace, repository_instructions=turn.repository_instructions,
                         repository_instruction_boundary=repository_boundary,
-                        canonical_step=None if turn.native_step is None else turn.native_step[0],
-                        tool_operations=None if turn.native_step is None else turn.native_step[1],
-                        generation=turn.generation, continuation=turn.continuation,
-                        deferred_tool_results=deferred_results, deferred_approvals=turn.deferred_approvals,
-                        output_retries_used=turn.output_retries_used, mode=turn.mode, planning=turn.planning,
+                        native_step=turn.native_step,
+                        attempt=_RegenerableAttemptState(
+                            generation=turn.generation, continuation=turn.continuation,
+                            deferred_tool_results=deferred_results, deferred_approvals=turn.deferred_approvals,
+                            output_retries_used=turn.output_retries_used,
+                            settled_native_subagents=turn.settled_native_subagents,
+                            previous_turn_interrupted=turn.previous_turn_interrupted,
+                        ),
+                        mode=turn.mode, planning=turn.planning,
                         plan_store=turn.plan_store, budget=turn.budget,
                         preload_skill_inputs=turn.preload_skill_inputs, split_step=turn.split_source is not None,
-                        previous_turn_interrupted=turn.previous_turn_interrupted,
-                        native_subagent_leaf=native_subagent_leaf,
-                        settled_native_subagents=turn.settled_native_subagents, capture_trace=capture_trace,
+                        native_subagent_leaf=native_subagent_leaf, capture_trace=capture_trace,
                         capture_compacted_context=turn.capture_compacted_context,
                         before_first_model_dispatch=check_dispatch if turn.native_step is None else None,
                     )

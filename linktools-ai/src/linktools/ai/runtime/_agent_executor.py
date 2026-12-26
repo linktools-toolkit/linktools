@@ -230,6 +230,19 @@ async def _require_claimed_subagent(*_args, **_kwargs):
 
 
 @dataclass(frozen=True, slots=True)
+class _RegenerableAttemptState:
+    """One attempt's generation and retained continuation facts."""
+
+    generation: int = 1
+    continuation: Sequence[ModelMessage] | None = None
+    deferred_tool_results: DeferredToolResults | None = None
+    deferred_approvals: tuple[PendingDeferredCall, ...] = ()
+    output_retries_used: int = 0
+    settled_native_subagents: bool = False
+    previous_turn_interrupted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class _AgentRunScope:
     binding: AgentBinding
     context: AgentContext[object]
@@ -504,13 +517,8 @@ class AgentExecutor:
         repository_instruction_boundary: RepositoryInstructionBoundary | None = None,
         thinking: ThinkingValue = None,
         streamed_output_bytes: int = 64 * 1024,
-        canonical_step: AtomicStepPersistence | None = None,
-        tool_operations: ToolOperationBridge | None = None,
-        generation: int = 1,
-        continuation: Sequence[ModelMessage] | None = None,
-        deferred_tool_results: DeferredToolResults | None = None,
-        deferred_approvals: tuple[PendingDeferredCall, ...] = (),
-        output_retries_used: int = 0,
+        native_step: "tuple[AtomicStepPersistence, ToolOperationBridge] | None" = None,
+        attempt: _RegenerableAttemptState = _RegenerableAttemptState(),
         budget: RunBudgetContext | None = None,
         capture_trace: Callable[[StagingAgentRunStore], None] | None = None,
         mode: ExecutionMode = "run",
@@ -519,12 +527,18 @@ class AgentExecutor:
         preload_skill_inputs: tuple[Mapping[str, JsonValue], ...] = (),
         split_step: bool = False,
         native_subagent_leaf: _NativeSubagentLeaf | None = None,
-        settled_native_subagents: bool = False,
-        previous_turn_interrupted: bool = False,
         capture_compacted_context: bool = False,
         before_first_model_dispatch: Callable[[], Awaitable[None]] | None = None,
     ) -> AgentExecutionOutcome:
         """Run a plain turn with no durable recorder or execution handoff."""
+        canonical_step, tool_operations = (None, None) if native_step is None else native_step
+        generation = attempt.generation
+        continuation = attempt.continuation
+        deferred_tool_results = attempt.deferred_tool_results
+        deferred_approvals = attempt.deferred_approvals
+        output_retries_used = attempt.output_retries_used
+        settled_native_subagents = attempt.settled_native_subagents
+        previous_turn_interrupted = attempt.previous_turn_interrupted
         if context.session_id is None:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID, "A regenerable turn requires a session")
         if streamed_output_bytes < 1:
