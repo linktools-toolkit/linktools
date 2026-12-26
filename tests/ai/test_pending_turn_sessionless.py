@@ -75,7 +75,7 @@ async def _commit(state, turn, **kwargs):
     if turn.commit.execution.status is ExecutionStatus.SUCCEEDED and not turn.commit.execution.durable_trace:
         kwargs.setdefault("conversation_agent_run", turn.run)
         kwargs.setdefault("conversation_checkpoint", turn.checkpoint)
-    return await state.commands.commit_pending_turn(
+    return await state.commands.pending_commands.commit_pending_turn(
         turn.reservation, turn.commit, audit_events=turn.audit_events,
         **kwargs,
     )
@@ -221,7 +221,7 @@ async def test_sessionless_pending_promotes_before_effects(tmp_path: Path, backe
         turn = _standalone(state)
         before = await _conversation(state)
         context = RuntimePayloadRef(StoredPayload.inline_bytes(b"[]"), PersistenceDomain.EXECUTION) if prepared else None
-        execution = await state.commands.promote_pending_turn(
+        execution = await state.commands.pending_commands.promote_pending_turn(
             turn.reservation, expected_session=None, captured_input_context=context,
         )
         assert execution.session_id is None

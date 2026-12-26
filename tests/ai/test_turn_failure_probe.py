@@ -17,7 +17,7 @@ from linktools.ai.capability import AgentContext, TraceCapability
 from linktools.ai.core import CommitPolicy, ExecutionStatus
 from linktools.ai.errors import ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._pending_commands import PendingTurnStateCommands
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.storage import InMemoryCacheBackend, InMemoryStreamBackend
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
@@ -73,9 +73,9 @@ def _storage(path: Path) -> PersistenceStorage:
 
 
 def _crash_worker(database: str, effects: str, phase: str) -> None:
-    original = StateCommands.commit_pending_turn
+    original = PendingTurnStateCommands.commit_pending_turn
 
-    async def commit(self: StateCommands, *args: object, **kwargs: object) -> object:
+    async def commit(self: PendingTurnStateCommands, *args: object, **kwargs: object) -> object:
         if phase == 'before_terminal':
             os._exit(91)
         result = await original(self, *args, **kwargs)
@@ -83,7 +83,7 @@ def _crash_worker(database: str, effects: str, phase: str) -> None:
             os._exit(91)
         return result
 
-    StateCommands.commit_pending_turn = commit
+    PendingTurnStateCommands.commit_pending_turn = commit
 
     async def run() -> None:
         async with Persistence.open('volatile-probe', storage=_storage(Path(database))) as persistence:
@@ -240,10 +240,10 @@ async def test_probe_lease_loss_after_last_check_before_sql_commit(
     storage = PersistenceStorage.sqlite(database, cache=cache, coordination=cache)
     commit_entered, commit_release = asyncio.Event(), asyncio.Event()
     new_entered, new_release = asyncio.Event(), asyncio.Event()
-    original = StateCommands.commit_pending_turn
+    original = PendingTurnStateCommands.commit_pending_turn
     gated_execution = None
 
-    async def gate(self: StateCommands, reservation: object, commit: object, **kwargs: object) -> object:
+    async def gate(self: PendingTurnStateCommands, reservation: object, commit: object, **kwargs: object) -> object:
         nonlocal gated_execution
         if gated_execution is None:
             gated_execution = reservation.execution.execution_id
@@ -254,7 +254,7 @@ async def test_probe_lease_loss_after_last_check_before_sql_commit(
             raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
         return result
 
-    monkeypatch.setattr(StateCommands, 'commit_pending_turn', gate)
+    monkeypatch.setattr(PendingTurnStateCommands, 'commit_pending_turn', gate)
     outcomes = {}
     old_calls, new_calls = [], []
     old_buffer = _PayloadBuffer() if buffered_trace else None

@@ -20,6 +20,7 @@ from sqlalchemy.engine import Engine
 from linktools.ai.capability import AgentContext, TraceCapability
 from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._pending_commands import PendingTurnStateCommands
 from linktools.ai.persistence._start_commands import StartStateCommands
 from linktools.ai.persistence.commands import ToolStateCommands
 from linktools.ai.persistence._retention import RuntimeRetentionController
@@ -125,8 +126,9 @@ async def test_two_turn_storage_measurement(
             "commit_start_attempt_checkpoint", "commit_recovery_handoff",
         )),
         (StateCommands, "execution", (
-            "commit_terminal_checkpoint", "commit_pending_turn", "commit_cancel_checkpoint",
+            "commit_terminal_checkpoint", "commit_cancel_checkpoint",
         )),
+        (PendingTurnStateCommands, "execution", ("commit_pending_turn",)),
         (ToolStateCommands, "execution", ("commit_tool_admission_boundary",
             "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal")),
         (ExecutionManager, "execution", ("load_result_authorized",)),

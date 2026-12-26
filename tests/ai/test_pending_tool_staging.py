@@ -439,7 +439,7 @@ async def test_pending_tool_terminal_rollback_leaves_no_partial_effect_fact(
         )
 
         async def commit() -> object:
-            return await state.commands.commit_pending_turn(
+            return await state.commands.pending_commands.commit_pending_turn(
                 turn.reservation, turn.commit, expected_session=None,
                 conversation_agent_run=turn.run,
                 conversation_checkpoint=turn.checkpoint, audit_events=turn.audit_events,
@@ -471,7 +471,7 @@ async def test_pending_tool_terminal_rollback_leaves_no_partial_effect_fact(
         assert await state.storage.checkpoint.tools.get_operation("operation", tenant_id="tenant") is None
         await commit()
         assert await state.storage.checkpoint.tools.get_operation("operation", tenant_id="tenant") == operation
-        confirmed = await state.commands.read_pending_turn(
+        confirmed = await state.commands.pending_commands.read_pending_turn(
             turn.reservation, expected_session=None, tool_operations=(operation,),
         )
         assert confirmed is not None and confirmed.execution.status is ExecutionStatus.SUCCEEDED

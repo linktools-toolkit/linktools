@@ -15,7 +15,7 @@ from linktools.ai.core import ExecutionStatus, Principal, RunBudget
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence._execution_content import ExecutionContent
-from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._conversation_checkpoints import ConversationCheckpointCommands
 from linktools.ai.runtime import Runtime
 from linktools.ai.runtime._local import LocalExecutionBackend
 
@@ -49,13 +49,13 @@ async def test_budget_usage_view_skips_bodies_and_preserves_pending_and_custom_s
 
     monkeypatch.setattr(LocalExecutionBackend, "_track_checkpoint_task", track_terminal)
     confirmations = []
-    confirm = StateCommands._confirm_conversation_context
+    confirm = ConversationCheckpointCommands.confirm_context
 
-    async def confirm_context(self: StateCommands, *args: object, **kwargs: object) -> None:
+    async def confirm_context(self: ConversationCheckpointCommands, *args: object, **kwargs: object) -> None:
         await confirm(self, *args, **kwargs)
         confirmations.append(True)
 
-    monkeypatch.setattr(StateCommands, "_confirm_conversation_context", confirm_context)
+    monkeypatch.setattr(ConversationCheckpointCommands, "confirm_context", confirm_context)
     features = _capabilities()
     configure_execution(features, retain_history=True)
     async with Persistence.open("budget-view", storage=PersistenceStorage.in_memory()) as persistence:

@@ -1847,7 +1847,7 @@ class LocalExecutionBackend:
             async def confirm() -> None:
                 value = confirmed
                 if value is None:
-                    value = await self._runtime_commands.read_pending_turn_promotion(
+                    value = await self._runtime_commands.pending_commands.read_pending_turn_promotion(
                         reservation, expected_session=turn.session,
                         captured_input_context=context, producer_claim_id=claim, tool_operations=tool_operations,
                     )
@@ -1874,7 +1874,7 @@ class LocalExecutionBackend:
                         )
 
             async def promote_owned() -> None:
-                execution = await self._runtime_commands.promote_pending_turn(
+                execution = await self._runtime_commands.pending_commands.promote_pending_turn(
                     reservation, expected_session=turn.session,
                     captured_input_context=context, producer_claim_id=claim, context_write=context_write,
                     tool_operations=tool_operations,
@@ -7483,7 +7483,7 @@ class LocalExecutionBackend:
             return True
 
         async def confirm() -> None:
-            committed = await self._runtime_commands.read_pending_turn(
+            committed = await self._runtime_commands.pending_commands.read_pending_turn(
                 reservation, expected_session=turn.session, tool_operations=tool_operations,
             )
             if committed is None:
@@ -7500,7 +7500,7 @@ class LocalExecutionBackend:
         turn.reconcile = lambda: self._reconcile_pending_boundary(turn, confirm)
 
         async def commit_owned() -> ExecutionTerminalCommitResult:
-            committed = await self._runtime_commands.commit_pending_turn(
+            committed = await self._runtime_commands.pending_commands.commit_pending_turn(
                 reservation, commit, expected_session=turn.session,
                 context_write=None if prepared_context is None else (prepared_context.archive, prepared_context.records),
                 capability_run_id=agent_run_id,

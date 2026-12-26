@@ -67,7 +67,7 @@ def _source_group(state: _TurnState):
 async def _promote(
     state: _TurnState, turn: _PendingTurn, context: RuntimePayloadRef | None,
 ) -> ExecutionRecord:
-    return await state.commands.promote_pending_turn(
+    return await state.commands.pending_commands.promote_pending_turn(
         turn.reservation,
         expected_session=state.session if state.storage.conversation.sessions is not None else None,
         captured_input_context=context,

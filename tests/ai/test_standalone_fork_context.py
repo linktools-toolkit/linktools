@@ -174,14 +174,14 @@ async def test_pending_confirmation_rejects_missing_or_corrupt_fork_context(tmp_
     async with _sessionless_state("sqlite", tmp_path) as state:
         turn = _standalone(state)
         await _commit(state, turn)
-        original = await state.commands.read_pending_turn(turn.reservation, expected_session=None)
+        original = await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None)
         await _damage_fork_context(state.storage.run_store.read_store(PersistenceDomain.CONVERSATION).state_store, damage)
         if damage == "projection_digest":
             assert original is not None
-            assert await state.commands.read_pending_turn(turn.reservation, expected_session=None) == original
+            assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None) == original
             return
         with pytest.raises(AIError) as raised:
-            await state.commands.read_pending_turn(turn.reservation, expected_session=None)
+            await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=None)
         assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
