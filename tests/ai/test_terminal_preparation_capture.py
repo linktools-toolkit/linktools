@@ -10,7 +10,7 @@ from sqlalchemy import event
 from linktools.ai.persistence import Persistence
 from linktools.ai.persistence._archive import PreparedArchive
 from linktools.ai.persistence._step_projection_contracts import ExecutionProjectionBatch
-from linktools.ai.persistence._step_archive import LockOrderError
+from linktools.ai.persistence._step_archive_lock import LockOrderError
 from linktools.ai.persistence._step_contracts import AgentRunRecord
 from linktools.ai.persistence._transcript_staging import StagedTranscript
 from linktools.ai.persistence.state import active_state_scope

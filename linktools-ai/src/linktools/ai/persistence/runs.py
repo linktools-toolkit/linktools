@@ -16,7 +16,7 @@ from linktools.core import environ
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, StepStore, StepEvent as NativeStepEvent
 
-from ..core import ExecutionStatus, canonical_json_bytes
+from ..core import canonical_json_bytes
 from ..errors import AIError, ErrorCode
 from ..model.messages import decode_model_messages
 from ._transcript_staging import MessageArchive, StagedTranscript
@@ -64,13 +64,12 @@ from ._step_projection_contracts import (
     _ProjectionOffset,
 )
 from ._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
+from ._step_archive_lock import LockOrderError, _AgentRunHistoryLock
 from ._step_archive import (
-    LockOrderError,
     StateStepArchive,
     _LocalExecutionTerminalSeal,
     _AgentRunDurabilityFlight,
     _AgentRunDurabilityKind,
-    _AgentRunHistoryLock,
     _AgentRunProjectionFlight,
     _StepArchiveBatch,
     _materialize_checkpoint,

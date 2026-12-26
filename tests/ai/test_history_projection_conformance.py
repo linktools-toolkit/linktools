@@ -47,7 +47,8 @@ from linktools.ai.persistence.state import (
     StoredFact,
     StateTransactionNestingError,
 )
-from linktools.ai.persistence.runs import LockOrderError, _AgentRunHistoryLock
+from linktools.ai.persistence.runs import LockOrderError
+from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
 from linktools.ai.spec import AgentSpec
 from linktools.ai.storage import FilesystemObjectStore, ObjectRef, StoredPayload
 from ._runtime_test_helpers import execution_owner_fields

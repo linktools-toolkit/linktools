@@ -23,7 +23,8 @@ from linktools.ai.persistence._execution_repository import ExecutionRepositoryIm
 from linktools.ai.persistence._memory import InMemoryStateStorageGroup, InMemoryStateStore
 from linktools.ai.persistence._model_interaction_store import ModelInteractionStateStepArchive
 from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
-from linktools.ai.persistence._step_archive import StateStepArchive, _AgentRunHistoryLock
+from linktools.ai.persistence._step_archive import StateStepArchive
+from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord, StepEvent
 from linktools.ai.persistence.state import StateTransactionNestingError
 from linktools.ai.persistence.runs import RuntimeAgentRunStore
