@@ -52,6 +52,10 @@ class _OverlayPort:
         self.turn_lifecycle = _RuntimeTurnLifecycle(self)
         self.turn_lifecycle.owners = {}
 
+    @property
+    def pending_execution_ops(self):
+        return self
+
     async def promote_pending_execution(self, execution_id: str) -> None:
         assert execution_id == "execution"
 

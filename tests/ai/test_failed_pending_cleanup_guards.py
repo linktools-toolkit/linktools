@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """No-source cleanup requires stopped local authority, not just source absence."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -20,6 +21,7 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 
 def _backend():
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
@@ -74,7 +76,7 @@ async def test_pending_cleanup_retains_unsettled_authority(guard: str) -> None:
         target = backend._tasks if guard == "worker" else backend._recovery_reconcile_tasks
         target["old"] = pending
     try:
-        await backend._cleanup_failed_pending_turn(turn, forget=True)
+        await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
         backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
         backend._execution_buffer.flush_cleanup.assert_not_awaited()
         assert backend._pending_turns.get("old", tenant_id="tenant") is not None
@@ -94,7 +96,7 @@ async def test_pending_cleanup_requires_coordination_absence(owner_error: bool) 
     else:
         reader.return_value = object()
     with pytest.raises(OSError if owner_error else AIError):
-        await backend._cleanup_failed_pending_turn(turn, forget=True)
+        await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     reader.assert_awaited_once_with("old", tenant_id="tenant")
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
     assert "old" in backend._worker_failures
@@ -120,7 +122,7 @@ async def test_pending_cleanup_rechecks_submission_after_await(race: str) -> Non
             turn.reconcile = object()
             return None
         backend._pending_turns.coordination.read_owner.side_effect = read_owner
-        await backend._cleanup_failed_pending_turn(turn, forget=True)
+        await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     else:
         competitor = asyncio.create_task(competing())
         await entered.wait()
@@ -128,7 +130,7 @@ async def test_pending_cleanup_rechecks_submission_after_await(race: str) -> Non
             backend.turn_lifecycle.monitors["old"] = competitor
         else:
             backend._execution_durable_tasks["old"] = {competitor}
-        cleanup = asyncio.create_task(backend._cleanup_failed_pending_turn(turn, forget=True))
+        cleanup = asyncio.create_task(backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True))
         try:
             if race == "source_task":
                 await asyncio.sleep(0)
@@ -158,7 +160,7 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
     renewal = asyncio.create_task(renew())
     backend.turn_lifecycle.monitors["old"] = renewal
     await entered.wait()
-    cleanup = asyncio.create_task(backend._cleanup_failed_pending_turn(turn))
+    cleanup = asyncio.create_task(backend.pending_execution_ops.cleanup_failed_pending_turn(turn))
     await cancelled.wait()
     cleanup.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -167,7 +169,7 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
     release.set()
     await renewal
-    await backend._cleanup_failed_pending_turn(turn, forget=True)
+    await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     assert backend._pending_turns.get("old", tenant_id="tenant") is None
     assert backend.publication.pending_events == {"new": ["new"]}
 
@@ -175,12 +177,12 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
 @pytest.mark.asyncio
 async def test_failed_pending_promotion_cannot_restart_after_staging_release() -> None:
     backend, turn = _backend()
-    backend._check_pending_lease = AsyncMock()
-    await backend._cleanup_failed_pending_turn(turn)
+    backend.pending_execution_ops.check_pending_lease = AsyncMock()
+    await backend.pending_execution_ops.cleanup_failed_pending_turn(turn)
     with pytest.raises(AIError) as failure:
-        await backend.promote_pending_execution("old")
+        await backend.pending_execution_ops.promote_pending_execution("old")
     assert failure.value is turn.failure
-    backend._check_pending_lease.assert_not_awaited()
+    backend.pending_execution_ops.check_pending_lease.assert_not_awaited()
 
 
 class _Lock:
@@ -252,7 +254,7 @@ async def test_pending_cleanup_rechecks_quiescence_after_owner_read(kind: str) -
 
     backend._pending_turns.coordination.read_owner.side_effect = read_owner
     try:
-        await backend._cleanup_failed_pending_turn(turn, forget=True)
+        await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
         backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
         assert "old" in backend._worker_failures
     finally:
@@ -273,7 +275,7 @@ async def test_execution_source_plan_blocks_sibling_trace_discard(guard: str) ->
         buffer._scopes["old"].sealed = True
     backend._execution_buffer = buffer
     with pytest.raises(AIError) as failure:
-        await backend._cleanup_failed_pending_turn(turn, forget=True)
+        await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     assert failure.value.code is ErrorCode.STORAGE_CONFLICT
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
     assert "old" in backend._worker_failures
@@ -313,7 +315,7 @@ async def test_pending_cleanup_retains_submitted_plan_after_owner_stops(unknown:
     closed = asyncio.Event()
     closed.set()
     backend.turn_lifecycle.owners["old"] = SimpleNamespace(lifetime=None, closed=closed)
-    await backend._cleanup_failed_pending_turn(turn, forget=True)
+    await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     backend._pending_turns.coordination.read_owner.assert_not_awaited()
     backend._run_store.discard_unsubmitted_execution_staging.assert_not_awaited()
     backend._execution_buffer.flush_cleanup.assert_not_awaited()

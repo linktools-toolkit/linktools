@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Local execution recovery and worker-supervision contracts."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -145,6 +146,7 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)

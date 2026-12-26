@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.persistence import Persistence
 """Cross-owner observation and cancellation of coordinated pending turns."""
 from ._runtime_test_helpers import configure_execution
@@ -435,7 +436,7 @@ async def test_lost_promotion_hint_does_not_claim_dependency(tmp_path: Path) -> 
 @pytest.mark.asyncio
 async def test_remote_promotion_wait_has_a_bounded_confirmation_window(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
-    from linktools.ai.runtime import _local
+    from linktools.ai.runtime import _local, _runtime_pending_execution
     source_reads = []
     class Coordinator:
         async def request_promotion(self, execution_id, *, tenant_id):
@@ -450,9 +451,9 @@ async def test_remote_promotion_wait_has_a_bounded_confirmation_window(monkeypat
         return None
     backend.load_execution = read
     clock = iter((0, 31_000_000_000))
-    monkeypatch.setattr(_local, 'monotonic_ns', lambda: next(clock))
+    monkeypatch.setattr(_runtime_pending_execution, 'monotonic_ns', lambda: next(clock))
     with pytest.raises(AIError) as unavailable:
-        await backend._promote_remote_pending('execution')
+        await _runtime_pending_execution._RuntimePendingExecution(backend).promote_remote_pending('execution')
     assert unavailable.value.code is ErrorCode.EXECUTION_NOT_READY
     assert source_reads == ['execution', 'execution']
 
@@ -473,14 +474,15 @@ async def test_source_replay_release_failure_keeps_confirmed_identity(tmp_path: 
     cache = ReleaseFailure(max_bytes=2**20)
     captured = []
     replay_owners = []
-    original = LocalExecutionBackend.start_pending
-    async def capture(backend, request, reservation, session, coordination):
+    original = _RuntimePendingExecution.start_pending
+    async def capture(owner, request, reservation, session, coordination):
+        backend = owner._backend
         captured.append((backend, request, reservation))
         if cache.fail_release:
             assert coordination is not None and coordination.lease is not None
             replay_owners.append(backend.turn_lifecycle.owners[reservation.execution.execution_id])
-        return await original(backend, request, reservation, session, coordination)
-    monkeypatch.setattr(LocalExecutionBackend, 'start_pending', capture)
+        return await original(owner, request, reservation, session, coordination)
+    monkeypatch.setattr(_RuntimePendingExecution, 'start_pending', capture)
     calls = []
     async def model(messages, info):
         calls.append(messages)

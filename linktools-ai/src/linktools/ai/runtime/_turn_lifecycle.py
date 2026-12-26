@@ -543,7 +543,7 @@ class _RuntimeTurnLifecycle:
                     return
                 if not turn.committing and not turn.uncertain and owner.coordination is not None:
                     if await coordinator.promotion_requested(owner.coordination):
-                        await self._backend.promote_pending_execution(execution_id)
+                        await self._backend.pending_execution_ops.promote_pending_execution(execution_id)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -558,7 +558,7 @@ class _RuntimeTurnLifecycle:
                 async with turn.boundary:
                     if self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id) is turn:
                         if type(self._backend._run_store) is not RuntimeAgentRunStore:
-                            await self._backend._check_pending_lease(turn, allow_cancelled=False)
+                            await self._backend.pending_execution_ops.check_pending_lease(turn, allow_cancelled=False)
                         await self._backend._run_store.require_active_producer(agent_run_id, authoritative=authoritative)
                         return
             await self._backend._run_store.require_active_producer(agent_run_id, authoritative=authoritative)

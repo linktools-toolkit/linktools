@@ -68,7 +68,7 @@ async def test_failed_unsubmitted_turn_preserves_error_and_releases_exact_stagin
         async with Runtime.open(persistence=state, features=features, metrics=None) as runtime:
             backend = runtime._execution_service.runtime_backend()
             cleanup_finished = asyncio.Event()
-            original_cleanup = backend._cleanup_failed_pending_turn
+            original_cleanup = backend.pending_execution_ops.cleanup_failed_pending_turn
 
             async def cleanup(turn: _PendingExecutionTurn, *, forget: bool = False) -> None:
                 try:
@@ -77,7 +77,7 @@ async def test_failed_unsubmitted_turn_preserves_error_and_releases_exact_stagin
                     if not forget:
                         cleanup_finished.set()
 
-            monkeypatch.setattr(backend, "_cleanup_failed_pending_turn", cleanup)
+            monkeypatch.setattr(backend.pending_execution_ops, "cleanup_failed_pending_turn", cleanup)
             agent = runtime.agents.get()
             failed = await agent.start("first turn", idempotency_key="first")
             with pytest.raises(AIError) as caught:

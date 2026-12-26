@@ -672,17 +672,17 @@ async def _build_local_components(
     if live_broker.shared is not None and type(state.execution.executions) is ExecutionRepositoryImpl:
         runtime_bridge.child_topology = live_broker.shared.child
     runtime_bridge.prepare_reserved_start = backend.prepare_reserved_start
-    runtime_bridge.pending_start = backend.start_pending
+    runtime_bridge.pending_start = backend.pending_execution_ops.start_pending
     runtime_bridge.run_turn = backend.turn_lifecycle.run_turn
     runtime_bridge.can_group_start = backend.can_group_start
     runtime_bridge.run_existing_turn = backend.turn_lifecycle.run_existing_turn
     runtime_bridge.resume_subagent = backend.turn_lifecycle.resume_subagent
-    runtime_bridge.pending_promote = backend.promote_pending_execution
+    runtime_bridge.pending_promote = backend.pending_execution_ops.promote_pending_execution
     lifecycle.backend = backend
-    runtime_bridge.pending_cancel_promote = lambda execution_id: backend.promote_pending_execution(
+    runtime_bridge.pending_cancel_promote = lambda execution_id: backend.pending_execution_ops.promote_pending_execution(
         execution_id, allow_cancelled=True,
     )
-    run_store.bind_pending_producer_guard(backend.require_pending_producer)
+    run_store.bind_pending_producer_guard(backend.pending_execution_ops.require_pending_producer)
     canonical_storage = _CanonicalTurnStorage(
         state, backend, prepare_session_step=live_features.prepare_session_step,
         enable_turn_sessions=enable_turn_sessions, turn_state=turn_state,
@@ -777,7 +777,7 @@ async def _build_local_components(
     async def prepare_pending_capture(execution_id: str, principal) -> None:
         await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_CAPTURE_INPUT)
         await execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
-        await backend.promote_pending_execution(execution_id)
+        await backend.pending_execution_ops.promote_pending_execution(execution_id)
 
     input_captures = InputCaptures.from_persistence(
         state, authorization=authorization, execution=execution,
@@ -831,7 +831,7 @@ async def _build_local_components(
         authorization,
         backend.worker_failure,
         live_broker,
-        pending_execution=backend.pending_execution,
+        pending_execution=backend.pending_execution_ops.pending_execution,
         pending_stream=runtime_bridge.pending_turns.read_stream,
         local_admission=backend.turn_lifecycle.local_admission,
     )

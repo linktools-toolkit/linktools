@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Runtime-owned cancellation quiescence behavior."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -54,6 +55,7 @@ class _Executor:
 
 def _local_backend(current: object) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
@@ -168,7 +170,7 @@ async def test_failed_pending_cleanup_finishes_before_close_reports_worker_failu
     monkeypatch.setattr(backend._pending_turns, "get", lambda *_args, **_kwargs: turn)
     monkeypatch.setattr(backend._pending_turns, "fail", lambda *_args: None)
     monkeypatch.setattr(backend._pending_turns, "settle_all", settle_all)
-    monkeypatch.setattr(backend, "_cleanup_failed_pending_turn", cleanup)
+    monkeypatch.setattr(backend.pending_execution_ops, "cleanup_failed_pending_turn", cleanup)
     monkeypatch.setattr(backend._live_broker, "close_shared", close_shared)
     task = asyncio.create_task(worker())
     backend._tasks["execution"] = task

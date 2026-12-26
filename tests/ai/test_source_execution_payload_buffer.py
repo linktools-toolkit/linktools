@@ -52,7 +52,7 @@ async def test_source_execution_terminal_uses_buffer(tmp_path: Path, promotion: 
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 if promotion:
-                    await backend.promote_pending_execution(execution.execution_id)
+                    await backend.pending_execution_ops.promote_pending_execution(execution.execution_id)
                 source = await persistence.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
                 assert source is not None
                 assert buffer.captures[-1].audit_events

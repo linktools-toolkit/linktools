@@ -300,7 +300,7 @@ async def test_probe_lease_loss_after_last_check_before_sql_commit(
                         if receipt == 'unknown_close':
                             assert outcomes['new'] == ErrorCode.STORAGE_COMMIT_UNKNOWN.value
                             cleanup_entered, cleanup_release, shared_closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
-                            cleanup = new_backend._cleanup_failed_pending_turn
+                            cleanup = new_backend.pending_execution_ops.cleanup_failed_pending_turn
                             close_shared = new_backend._live_broker.close_shared
                             assert new_backend._live_broker.shared is not None
 
@@ -314,7 +314,7 @@ async def test_probe_lease_loss_after_last_check_before_sql_commit(
                                 shared_closed.set()
                                 await close_shared()
 
-                            monkeypatch.setattr(new_backend, '_cleanup_failed_pending_turn', delayed_cleanup)
+                            monkeypatch.setattr(new_backend.pending_execution_ops, 'cleanup_failed_pending_turn', delayed_cleanup)
                             monkeypatch.setattr(new_backend._live_broker, 'close_shared', observe_shared_close)
                             closing = asyncio.create_task(new.close())
                             try:

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Regression coverage for cancellation close failure propagation."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -19,6 +20,7 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 @pytest.mark.asyncio
 async def test_local_execution_close_surfaces_recorded_worker_failure() -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)

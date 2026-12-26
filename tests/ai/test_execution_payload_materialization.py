@@ -133,7 +133,7 @@ async def test_large_pending_input_is_materialized_only_at_source_boundary(tmp_p
                 assert source is None
                 assert objects.writes == []
             if mode == "promotion":
-                await runtime._execution_service.runtime_backend().promote_pending_execution(execution.execution_id)
+                await runtime._execution_service.runtime_backend().pending_execution_ops.promote_pending_execution(execution.execution_id)
                 source = await runtime._state.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
                 assert source is not None
                 assert source.stored_user_input.payload.kind == "inline"

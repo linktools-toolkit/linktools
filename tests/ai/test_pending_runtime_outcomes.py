@@ -192,7 +192,7 @@ async def test_pending_source_dispatch_rechecks_ownership_after_context_material
             monkeypatch.setattr(backend._context_archive, "prepare", gated)
             execution = await runtime.agents.get().start("question")
             await asyncio.wait_for(model_entered.wait(), 5)
-            promotion = asyncio.create_task(backend.promote_pending_execution(execution.execution_id)) if phase == "promotion" else None
+            promotion = asyncio.create_task(backend.pending_execution_ops.promote_pending_execution(execution.execution_id)) if phase == "promotion" else None
             await asyncio.wait_for(prepare_entered.wait(), 5)
             pending = backend._pending_turns.get(execution.execution_id, tenant_id=runtime.tenant_id)
             coordination = backend._pending_turns.coordination

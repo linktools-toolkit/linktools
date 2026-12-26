@@ -71,7 +71,7 @@ async def test_turn_owner_survives_handle_return_timeout_and_promotion(tmp_path:
         assert not cache.released.is_set()
         try:
             if mode == "promotion":
-                await backend.promote_pending_execution(execution.execution_id)
+                await backend.pending_execution_ops.promote_pending_execution(execution.execution_id)
                 assert await owner()
                 assert not cache.released.is_set()
             with pytest.raises(TimeoutError):

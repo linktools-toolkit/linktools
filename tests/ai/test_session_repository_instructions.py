@@ -560,7 +560,7 @@ async def test_discovery_scope_commit_precedes_execution_pin_across_storage_grou
             monkeypatch.setattr(sessions, "remember_repository_instruction_scopes_in_transaction", fail_scope)
         port = SimpleNamespace(
             _tenant_id="tenant", _legacy_sessions=lambda: sessions, turn_lifecycle=SimpleNamespace(owners={}),
-            promote_pending_execution=promote, _store_repository_instructions=store_pin,
+            pending_execution_ops=SimpleNamespace(promote_pending_execution=promote), _store_repository_instructions=store_pin,
         )
         with pytest.raises(AIError) as interrupted:
             await LocalExecutionBackend.commit_repository_instruction_overlay(

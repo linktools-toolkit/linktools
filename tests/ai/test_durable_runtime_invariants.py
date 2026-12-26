@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """Focused regressions for durable composition and close ownership."""
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
@@ -426,6 +427,7 @@ async def test_runtime_close_coordinator_does_not_close_lower_resources_after_pr
 @pytest.mark.asyncio
 async def test_local_execution_close_rejects_pending_command_owned_work() -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
@@ -473,6 +475,7 @@ async def test_local_execution_close_rejects_pending_command_owned_work() -> Non
 @pytest.mark.parametrize("buffered", (False, True))
 async def test_runtime_release_waits_for_execution_scoped_durable_task(buffered: bool) -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)

@@ -274,7 +274,7 @@ async def test_pending_promotion_keeps_inflight_tool_identity_and_late_result(tm
         # Promotion is an internal boundary also used by dependency consumers;
         # invoke it directly to isolate an in-flight leaf from unrelated work.
         backend = case.runtime._execution_service.runtime_backend()
-        await backend.promote_pending_execution(execution.execution_id)
+        await backend.pending_execution_ops.promote_pending_execution(execution.execution_id)
         promoted = await case.source(execution.execution_id)
         assert promoted is not None and promoted.status is ExecutionStatus.STARTED
         operations = await case.operations(execution.execution_id)
