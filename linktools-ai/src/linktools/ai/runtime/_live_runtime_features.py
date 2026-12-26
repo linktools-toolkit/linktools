@@ -72,10 +72,10 @@ class _LiveRuntimeFeatures(Generic[AppT]):
         self._step_contribution = step_contribution
         self._persistence = persistence
         self._lifecycle = lifecycle
-        self._workspace = workspace
-        self._workspace_factory = workspace_factory
-        self._asset_sources = asset_sources
-        self._execution_commit = execution_commit
+        self.workspace = workspace
+        self.workspace_factory = workspace_factory
+        self.asset_sources = asset_sources
+        self.execution_commit = execution_commit
         self.run_store: "RuntimeAgentRunStore | None" = None
         self._default_step_store: "SqlStepStore | None" = None
         self._resource_lock = asyncio.Lock()
@@ -100,14 +100,14 @@ class _LiveRuntimeFeatures(Generic[AppT]):
         if current is not None:
             selected_workspace = current.workspace
             selected_assets = _resolution_asset_readers(current)
-            if ((selected_workspace is None) != (self._workspace is None)
-                    or (selected_workspace is not None and self._workspace is not None
-                        and (selected_workspace.root != self._workspace.root or selected_workspace.policy != self._workspace.policy))
-                    or current.workspace_factory is not self._workspace_factory
-                    or self._asset_sources.keys() != selected_assets.keys()
-                    or any(self._asset_sources[key] is not reader for key, reader in selected_assets.items())
-                    or current.execution_commit.buffer is not self._execution_commit.buffer
-                    or current.execution_commit.mode != self._execution_commit.mode):
+            if ((selected_workspace is None) != (self.workspace is None)
+                    or (selected_workspace is not None and self.workspace is not None
+                        and (selected_workspace.root != self.workspace.root or selected_workspace.policy != self.workspace.policy))
+                    or current.workspace_factory is not self.workspace_factory
+                    or self.asset_sources.keys() != selected_assets.keys()
+                    or any(self.asset_sources[key] is not reader for key, reader in selected_assets.items())
+                    or current.execution_commit.buffer is not self.execution_commit.buffer
+                    or current.execution_commit.mode != self.execution_commit.mode):
                 raise AIError(ErrorCode.RUNTIME_DEPENDENCY_NOT_READY,
                               safe_details={"reason": "runtime_resource_replacement"})
         return current
