@@ -1798,6 +1798,28 @@ class TaskNodeExecutor(Generic[AppT]):
                 raise asyncio.CancelledError
             raise
 
+    async def _read_confirmed_custom_result(
+        self,
+        node: TaskNode,
+        status: ExecutionStatus,
+        *,
+        execution_id: str,
+        principal: Principal,
+        graph_id: str,
+    ) -> TaskNodeRunResult:
+        with self.confirm_execution_result(execution_id):
+            result = await self._execution_reads.result(execution_id, principal=principal)
+        if status is ExecutionStatus.SUCCEEDED:
+            return await self._complete_output(
+                node, result.output, execution_id=execution_id, principal=principal, graph_id=graph_id,
+            )
+        raise TaskNodeRunError(
+            ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
+            execution_id,
+            safe_details=result.safe_error_details,
+            terminal_status=result.status,
+        )
+
     async def _run_custom_execution(
         self,
         node: TaskNode,
@@ -1813,24 +1835,9 @@ class TaskNodeExecutor(Generic[AppT]):
     ) -> TaskNodeRunResult:
         with self.confirm_execution_result(execution_id):
             view = await self._execution_reads.inspect(execution_id, principal=principal)
-        if view.status is ExecutionStatus.SUCCEEDED:
-            with self.confirm_execution_result(execution_id):
-                result = await self._execution_reads.result(execution_id, principal=principal)
-            return await self._complete_output(
-                node,
-                result.output,
-                execution_id=execution_id,
-                principal=principal,
-                graph_id=graph_id,
-            )
-        if view.status in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-            with self.confirm_execution_result(execution_id):
-                result = await self._execution_reads.result(execution_id, principal=principal)
-            raise TaskNodeRunError(
-                ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                execution_id,
-                safe_details=result.safe_error_details,
-                terminal_status=result.status,
+        if view.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+            return await self._read_confirmed_custom_result(
+                node, view.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
             )
         if view.status is ExecutionStatus.RECOVERY_REQUIRED:
             return await self._reconcile_custom_execution(
@@ -1865,33 +1872,9 @@ class TaskNodeExecutor(Generic[AppT]):
                     execution_id,
                     retry_at=claimed.task_next_attempt_at,
                 )
-            if claimed.status in {
-                ExecutionStatus.FAILED,
-                ExecutionStatus.CANCELLED,
-            }:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                raise TaskNodeRunError(
-                    ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                    execution_id,
-                    safe_details=result.safe_error_details,
-                    terminal_status=result.status,
-                )
-            if claimed.status is ExecutionStatus.SUCCEEDED:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                return await self._complete_output(
-                    node,
-                    result.output,
-                    execution_id=execution_id,
-                    principal=principal,
-                    graph_id=graph_id,
+            if claimed.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+                return await self._read_confirmed_custom_result(
+                    node, claimed.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
                 )
             if (
                 claimed.status is not ExecutionStatus.STARTED
@@ -1930,33 +1913,9 @@ class TaskNodeExecutor(Generic[AppT]):
                     execution_id,
                     safe_details={"phase": "task_claim", "reason": "attempt_requires_recovery"},
                 )
-            if claimed.status in {
-                ExecutionStatus.FAILED,
-                ExecutionStatus.CANCELLED,
-            }:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                raise TaskNodeRunError(
-                    ErrorCode(result.error_code or ErrorCode.TASK_NODE_FAILED.value),
-                    execution_id,
-                    safe_details=result.safe_error_details,
-                    terminal_status=result.status,
-                )
-            if claimed.status is ExecutionStatus.SUCCEEDED:
-                with self.confirm_execution_result(execution_id):
-                    result = await self._execution_reads.result(
-                        execution_id,
-                        principal=principal,
-                    )
-                return await self._complete_output(
-                    node,
-                    result.output,
-                    execution_id=execution_id,
-                    principal=principal,
-                    graph_id=graph_id,
+            if claimed.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
+                return await self._read_confirmed_custom_result(
+                    node, claimed.status, execution_id=execution_id, principal=principal, graph_id=graph_id,
                 )
             if claimed.status is not ExecutionStatus.STARTED:
                 raise AIError(
