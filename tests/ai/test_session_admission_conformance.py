@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Durable Session admission and ownership contracts."""
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.persistence import Persistence
 import asyncio
 from dataclasses import replace
@@ -453,11 +454,12 @@ async def test_rejected_start_preserves_admission_truth_and_cleanup_before_metri
                 commit, session_id=session_id, expected_execution=expected_execution,
             )
             metrics = object.__new__(LocalExecutionBackend)
+            metrics.terminal_checkpoints = _TerminalCheckpointPublisher(metrics)
             metrics._terminal_publication = None
             metrics._metric_recorder = Recorder()
             metrics._namespace = "rejected-start-metric"
             metrics._tenant_id = "tenant"
-            await metrics._record_committed_terminal(result, session_id=session_id, capture_metric=capture_metric)
+            await metrics.terminal_checkpoints.record_committed(result, session_id=session_id, capture_metric=capture_metric)
             if commit_phase == "after":
                 asyncio.current_task().cancel()
                 await asyncio.sleep(0)

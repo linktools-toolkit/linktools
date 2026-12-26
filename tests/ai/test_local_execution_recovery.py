@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Local execution recovery and worker-supervision contracts."""
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -143,6 +144,7 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
@@ -925,8 +927,8 @@ async def test_cancel_terminal_does_not_rebuild_without_known_cancel_transition(
         raise failure
 
     monkeypatch.setattr(backend, "_check_reconcile_tool_effects", no_effects)
-    monkeypatch.setattr(backend, "_same_terminal_storage_group", lambda *args, **kwargs: True)
-    monkeypatch.setattr(backend, "_commit_same_group_recovery_terminal", terminal)
+    monkeypatch.setattr(backend.terminal_checkpoints, "same_storage_group", lambda *args, **kwargs: True)
+    monkeypatch.setattr(backend.terminal_checkpoints, "commit_same_group_recovery", terminal)
     with pytest.raises(AIError) as raised:
         await backend._commit_terminal(current, ExecutionStatus.CANCELLED, None,
             ErrorCode.EXECUTION_CANCELLED.value, StopReason.CANCELLED,

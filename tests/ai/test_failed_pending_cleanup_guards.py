@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """No-source cleanup requires stopped local authority, not just source absence."""
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 
 def _backend():
     backend = object.__new__(LocalExecutionBackend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()

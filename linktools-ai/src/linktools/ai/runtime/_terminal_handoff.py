@@ -5,7 +5,7 @@
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
 
 from linktools.core import environ
 from pydantic import ValidationError
@@ -37,7 +37,7 @@ from ..persistence.contracts import (
     RecoveryTerminalOutcome,
     SessionRepository,
 )
-from ..session import ConversationCursor, SessionRecord
+from ..session import SessionRecord
 from ..execution import (
     ExecutionRecord,
     ExecutionTerminalCommit,
@@ -46,8 +46,11 @@ from ..execution import (
     ResultRecord,
 )
 from ..persistence.runs import (
-    AgentRunCheckpoint, AgentRunRecord, AgentRunStore, OfficialStepReader, RuntimeAgentRunStore,
+    AgentRunStore, OfficialStepReader, RuntimeAgentRunStore,
 )
+
+if TYPE_CHECKING:
+    from ._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 
 _logger = environ.get_logger("ai.runtime.local")
 
@@ -91,19 +94,7 @@ class _TerminalHandoffPort(Protocol):
 
     publication: _RuntimeExecutionPublication
 
-    async def _commit_execution_terminal_checkpoint(
-        self,
-        current: ExecutionRecord,
-        commit: ExecutionTerminalCommit,
-        *,
-        agent_run_id: str | None,
-        handoff: Callable[[ExecutionTerminalCommitResult], Awaitable[ExecutionRecord | None]] | None = None,
-        expected_cursor: ConversationCursor | None = None,
-        conversation_agent_run: AgentRunRecord | None = None,
-        conversation_checkpoint: AgentRunCheckpoint | None = None,
-        conversation_message_range: tuple[int, int] | None = None,
-    ) -> ExecutionTerminalCommitResult:
-        ...
+    terminal_checkpoints: "_TerminalCheckpointPublisher"
 
     async def verify_terminal_projection(
         self, execution: ExecutionRecord, status: ExecutionStatus, agent_run_id: "str | None"
@@ -805,7 +796,7 @@ class _TerminalHandoffCoordinator:
                     execution_id=current.execution_id,
                     agent_run_seq=current.agent_run_seq,
                 )
-            committed = await self._port._commit_execution_terminal_checkpoint(
+            committed = await self._port.terminal_checkpoints.commit(
                 current,
                 ExecutionTerminalCommit(
                     current.revision,

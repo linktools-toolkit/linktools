@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Runtime-owned cancellation quiescence behavior."""
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from types import SimpleNamespace
@@ -52,6 +53,7 @@ class _Executor:
 
 def _local_backend(current: object) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None

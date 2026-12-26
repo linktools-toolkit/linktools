@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.persistence.commands import TerminalConversationWrite
 """Terminal ownership preserves concurrent dependency retention metadata."""
 from ._runtime_test_helpers import configure_execution
@@ -87,7 +88,7 @@ async def test_terminal_preserves_concurrent_hold_metadata(
 ) -> None:
     original_success = LocalExecutionBackend._commit_success
     original_body = (
-        LocalExecutionBackend._commit_execution_terminal_checkpoint_locked_body
+        _TerminalCheckpointPublisher.commit_locked
     )
     changed = []
     terminal_results = []
@@ -106,18 +107,18 @@ async def test_terminal_preserves_concurrent_hold_metadata(
     async def interleave(self, current, commit, **kwargs):
         if commit.execution.status is ExecutionStatus.SUCCEEDED:
             operation = (
-                self._execution.executions.acquire_dependency_hold
+                self._backend._execution.executions.acquire_dependency_hold
                 if hold_change == "acquire"
-                else self._execution.executions.release_dependency_hold
+                else self._backend._execution.executions.release_dependency_hold
             )
             await operation(
                 current.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
                 hold_id="dependent",
             )
-            observed = await self._execution.executions.get(
+            observed = await self._backend._execution.executions.get(
                 current.execution_id,
-                tenant_id=self._tenant_id,
+                tenant_id=self._backend._tenant_id,
             )
             assert observed is not None
             assert observed.revision == current.revision + 1
@@ -136,8 +137,8 @@ async def test_terminal_preserves_concurrent_hold_metadata(
 
     monkeypatch.setattr(LocalExecutionBackend, "_commit_success", prepare_hold)
     monkeypatch.setattr(
-        LocalExecutionBackend,
-        "_commit_execution_terminal_checkpoint_locked_body",
+        _TerminalCheckpointPublisher,
+        "commit_locked",
         interleave,
     )
     group = RuntimeFeatures("terminal-metadata")

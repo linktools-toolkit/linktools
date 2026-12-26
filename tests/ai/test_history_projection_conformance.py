@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Execution history projection for claimed and materialized attempts."""
 
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
 import asyncio
@@ -425,6 +426,7 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
 
     lifecycle = Lifecycle()
     backend = object.__new__(LocalExecutionBackend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_stores = {
@@ -449,11 +451,11 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
         await asyncio.sleep(0.01)
         return SimpleNamespace(execution=SimpleNamespace(event_seq=0))
 
-    backend._commit_execution_terminal_checkpoint_locked_body = commit
+    backend.terminal_checkpoints.commit_locked = commit
     current = _record(ExecutionStatus.SUCCEEDED, 0)
     plan = ExecutionTerminalSealPlan("execution", "a" * 64, (), ())
     task = asyncio.create_task(
-        backend._commit_execution_terminal_checkpoint(
+        backend.terminal_checkpoints.commit(
             current,
             object(),
             agent_run_id=None,
