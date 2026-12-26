@@ -126,13 +126,13 @@ async def test_capability_fact_is_atomic_with_control_budget_and_native_event(ad
         raise RuntimeError("native write failed")
 
     with pytest.raises((RuntimeError, AIError)):
-        await _commands(state).commit_tool_admission_boundary(
+        await _commands(state).tool_commands.commit_tool_admission_boundary(
             request, execution=execution, known_new=True, write=fail_native,
         )
     assert await state.checkpoint.tools.get_operation("operation", tenant_id="tenant") is None
     assert (await state.execution.budgets.read("shared")).tool_calls == 0
     assert await state.execution.executions.get_observed("execution", tenant_id="tenant") == execution
-    receipt = await _commands(state).commit_tool_admission_boundary(
+    receipt = await _commands(state).tool_commands.commit_tool_admission_boundary(
         request, execution=execution, known_new=True,
     )
     assert receipt.operation.value.capability_ref == request.capability_ref

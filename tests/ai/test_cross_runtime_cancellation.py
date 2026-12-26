@@ -555,7 +555,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
 
     from linktools.ai.capability import AgentContext
     from linktools.ai.core import RunBudget, ToolOperationStatus
-    from linktools.ai.persistence._runtime_commands import StateCommands
+    from linktools.ai.persistence.commands import ToolStateCommands
 
     from .test_official_runtime_recovery import _runtime as native_runtime
 
@@ -565,7 +565,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
     effects = []
     requests = []
     admission_method = "commit_tool_admission_boundary" if checkpoint else "commit_tool_admission"
-    original_admit = getattr(StateCommands, admission_method)
+    original_admit = getattr(ToolStateCommands, admission_method)
 
     async def hold_after_admission(commands, *args, **kwargs):
         result = await original_admit(commands, *args, **kwargs)
@@ -573,7 +573,7 @@ async def test_remote_cancel_during_tool_budget_admission_never_dispatches(
         await release.wait()
         return result
 
-    monkeypatch.setattr(StateCommands, admission_method, hold_after_admission)
+    monkeypatch.setattr(ToolStateCommands, admission_method, hold_after_admission)
 
     async def work(_context: AgentContext[None]) -> str:
         effects.append("effect")

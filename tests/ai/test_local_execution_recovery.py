@@ -587,7 +587,7 @@ async def _tool_cancel_state(
             state.execution.executions, namespace="tool-cancel", events=state.execution.events,
             tools=state.checkpoint.tools, background_tasks=set(),
         )
-        await commands.commit_tool_admission(ToolOperationAdmission(
+        await commands.tool_commands.commit_tool_admission(ToolOperationAdmission(
             execution_id="execution", tool_operation_id="tool-operation",
             agent_run_id="agent-run", recovery_agent_run_id=None,
             tool_call_id="tool-call",
@@ -637,7 +637,7 @@ async def test_local_cancel_without_worker_preserves_live_claim_even_when_forced
         assert operation.status is ToolOperationStatus.CLAIMED
         assert (operation.owner, operation.fence, operation.producer_generation) == ("owner", 1, 1)
         # A cancel intent, even forced, does not prove that the remote effect stopped.
-        result, _ = await commands.commit_tool_terminal(
+        result, _ = await commands.tool_commands.commit_tool_terminal(
             "tool-operation", tenant_id="tenant", owner="owner", fence=1,
             result_payload=StoredPayload.inline_json("late known result"),
         )
@@ -654,7 +654,7 @@ async def test_tool_cancellation_requires_exact_cancelling_turn(
         if invalid_authority != "started":
             await _request_tool_cancel(state, current)
         with pytest.raises(AIError) as raised:
-            await commands.reconcile_tool_turn_cancellation(
+            await commands.tool_commands.reconcile_tool_turn_cancellation(
                 "tool-operation", execution_id="execution",
                 producer_generation=2 if invalid_authority == "wrong_generation" else 1,
                 producer_claim_id="other" if invalid_authority == "wrong_claim" else "owner",

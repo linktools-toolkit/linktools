@@ -384,7 +384,7 @@ async def test_sqlite_parallel_tool_lifecycle_persists_each_terminal_effect(
 
             terminal_commands=_runtime_commands(
                 state, "parallel-tools", background_tasks
-            ),
+            ).tool_commands,
         )
         call_ids = ("call-a", "call-b")
         entered = {call_id: asyncio.Event() for call_id in call_ids}

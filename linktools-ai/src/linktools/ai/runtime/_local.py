@@ -2005,14 +2005,14 @@ class LocalExecutionBackend:
                     or current.owner != (None if current.status is ToolOperationStatus.PENDING else original.owner)):
                 raise AIError(ErrorCode.TOOL_OPERATION_CONFLICT)
             if current.status in {ToolOperationStatus.COMPLETED, ToolOperationStatus.FAILED}:
-                await self._runtime_commands.commit_tool_terminal(
+                await self._runtime_commands.tool_commands.commit_tool_terminal(
                     current.tool_operation_id, tenant_id=self._tenant_id,
                     owner=original.owner, fence=original.fence,
                     result_payload=current.result_payload, error_code=current.error_code,
                     error_payload=current.error_payload,
                 )
             elif current.status is ToolOperationStatus.PENDING:
-                await self._runtime_commands.commit_tool_deferred(
+                await self._runtime_commands.tool_commands.commit_tool_deferred(
                     current.tool_operation_id, tenant_id=self._tenant_id,
                     owner=original.owner, fence=original.fence,
                 )
@@ -5281,7 +5281,7 @@ class LocalExecutionBackend:
                 or execution.producer_claim_id is None):
             raise AIError(ErrorCode.STORAGE_CONFLICT)
         for operation in operations:
-            current = await self._runtime_commands.reconcile_tool_turn_takeover(
+            current = await self._runtime_commands.tool_commands.reconcile_tool_turn_takeover(
                 operation.tool_operation_id, execution_id=execution.execution_id,
                 producer_generation=producer_generation,
                 producer_claim_id=execution.producer_claim_id,
@@ -6063,7 +6063,7 @@ class LocalExecutionBackend:
                     operation_ids=recovery_source.operation_ids,
                     fresh_execution=original.agent_run_seq == 0 and current.agent_run_seq == 1,
                     producer_generation=producer_generation,
-                    terminal_commands=self._runtime_commands,
+                    terminal_commands=self._runtime_commands.tool_commands,
                     budget_scope_id=current.budget_scope_id,
                     pending_tools=pending_tools,
                     before_effect=lambda: self.promote_pending_execution(execution_id),
@@ -7386,7 +7386,7 @@ class LocalExecutionBackend:
                     owner.observed = await repository.get_observed(turn.key.turn_id, tenant_id=self._tenant_id)
                 if owner.observed is None:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
-                receipt = await self._runtime_commands.commit_tool_admission_boundary(
+                receipt = await self._runtime_commands.tool_commands.commit_tool_admission_boundary(
                     request, execution=owner.observed, observed=observed, known_new=known_new,
                     stores=(store,), write=require_graph,
                 )
@@ -7401,7 +7401,7 @@ class LocalExecutionBackend:
                 async with turn_owner.boundary:
                     if turn_owner.observed is None:
                         raise AIError(ErrorCode.STORAGE_CONFLICT)
-                    committed = await self._runtime_commands.commit_tool_terminal_boundary(
+                    committed = await self._runtime_commands.tool_commands.commit_tool_terminal_boundary(
                         operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
                         execution=turn_owner.observed, observed=observed, result_payload=result_payload,
                         record_update=record_update,
@@ -7412,7 +7412,7 @@ class LocalExecutionBackend:
                     return committed.operation, False
             # The exact effect receipt, not the live producer, owns a certain
             # result. Trace publishes from the original run; do not add a Step event.
-            return await self._runtime_commands.commit_tool_terminal(
+            return await self._runtime_commands.tool_commands.commit_tool_terminal(
                 operation_id, tenant_id=tenant_id, owner=owner, fence=fence, observed=observed,
                 result_payload=result_payload, error_code=error_code, error_payload=error_payload,
             )
@@ -7684,7 +7684,7 @@ class LocalExecutionBackend:
                     owner.observed = await repository.get_observed(execution.execution_id, tenant_id=self._tenant_id)
                 if owner.observed is None:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
-                receipt = await self._runtime_commands.commit_tool_admission_boundary(
+                receipt = await self._runtime_commands.tool_commands.commit_tool_admission_boundary(
                     request, execution=owner.observed, observed=observed,
                     write=write, readback_write=readback, known_new=known_new, turn_fence=turn_fence,
                     stores=participants if graph_guard is not None else (),
@@ -7702,7 +7702,7 @@ class LocalExecutionBackend:
             async with turn_owner.boundary:
                 # A known external result remains a fact after cancellation or
                 # producer loss. Its own effect fence protects manual/new decisions.
-                receipt = await self._runtime_commands.commit_tool_terminal_boundary(
+                receipt = await self._runtime_commands.tool_commands.commit_tool_terminal_boundary(
                     operation_id, tenant_id=tenant_id, owner=owner, fence=fence,
                     execution=turn_owner.observed or initial_observed, observed=observed,
                     result_payload=result_payload, error_code=error_code, error_payload=error_payload,
@@ -8038,7 +8038,7 @@ class LocalExecutionBackend:
                 if (execution.status is not ExecutionStatus.CANCELLING
                         or execution.producer_generation < 1 or execution.producer_claim_id is None):
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
-                await self._runtime_commands.reconcile_tool_turn_cancellation(
+                await self._runtime_commands.tool_commands.reconcile_tool_turn_cancellation(
                     record.tool_operation_id, execution_id=execution.execution_id,
                     producer_generation=execution.producer_generation,
                     producer_claim_id=execution.producer_claim_id,
@@ -8546,7 +8546,7 @@ class LocalExecutionBackend:
             "version": 1, "kind": "tool_call_failed",
             "message": decision.decision_message or "The tool call was denied.",
         }))
-        await self._runtime_commands.commit_denied_tool_result(
+        await self._runtime_commands.tool_commands.commit_denied_tool_result(
             operation, decision, source_agent_run_id=source_agent_run_id, error_payload=payload,
         )
 
@@ -8577,7 +8577,7 @@ class LocalExecutionBackend:
                 timestamp=supplied.supplied_at,
             )]),))
             payload = await self._recovery_payload(execution, encoded)
-            await self._runtime_commands.commit_external_tool_result(
+            await self._runtime_commands.tool_commands.commit_external_tool_result(
                 operation, supplied, source_agent_run_id=source_agent_run_id, result_payload=payload,
             )
         else:
@@ -8591,7 +8591,7 @@ class LocalExecutionBackend:
                 "version": 1, "kind": "tool_call_rejected" if retry else "tool_call_failed",
                 "message": result,
             }))
-            await self._runtime_commands.commit_external_tool_result(
+            await self._runtime_commands.tool_commands.commit_external_tool_result(
                 operation, supplied, source_agent_run_id=source_agent_run_id, error_payload=payload,
                 error_code=(ErrorCode.TOOL_RETRY_REQUIRED.value if retry else ErrorCode.TOOL_EXECUTION_FAILED.value),
             )

@@ -55,7 +55,7 @@ async def test_fixed_tool_error_reconstructs_original_receipt(
             async def write(group: StateGroupTransaction) -> None:
                 await native.write_prepared_step(group.transaction(tools.state_store), prepared)
 
-            await _commands(state).commit_tool_terminal_boundary("operation", tenant_id="tenant", owner="worker",
+            await _commands(state).tool_commands.commit_tool_terminal_boundary("operation", tenant_id="tenant", owner="worker",
                 fence=1, execution=admission.execution, observed=admission.operation, error_code=code.value,
                 error_payload=payload, error_source=reference, write=write, stores=(tools.state_store,))
         records = await tools.state_store.read(lambda transaction: transaction.scan_records())

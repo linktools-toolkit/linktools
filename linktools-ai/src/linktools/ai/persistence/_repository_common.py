@@ -32,6 +32,7 @@ from .contracts import (
     ArtifactRecord,
     EvaluationRecord,
     ExecutionRecord,
+    ExecutionRepository,
     ExternalCallRecord,
     IdempotencyRecord,
     MemoryRecord,
@@ -46,6 +47,7 @@ from ._evaluation_records import (
     EvaluationCleanupRecord,
 )
 from ._plan import PersistenceDomain
+from .durability import CommitObservation, DurableCommitState
 from .state import (
     OperationQuery,
     RECORD_KEY_MAX_BYTES,
@@ -1252,7 +1254,45 @@ stored_from_operation = _stored_from_operation
 validate_page_limit = _validate_page_limit
 
 
+def dedupe_stores(stores: Sequence[StateStore]) -> tuple[StateStore, ...]:
+    result: list[StateStore] = []
+    seen: set[int] = set()
+    for store in stores:
+        identity = id(store)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        result.append(store)
+    return tuple(result)
+
+
+def partial_runtime_commit(
+    error: AIError | None = None,
+) -> CommitObservation[object]:
+    return CommitObservation(
+        DurableCommitState.PARTIAL_INTEGRITY_ERROR,
+        error=error or AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "runtime_commit", "reason": "durable_commit_partially_visible"},
+        ),
+    )
+
+
+def same_group(stores: Sequence[StateStore]) -> bool:
+    return bool(stores) and all(store.storage_group is stores[0].storage_group for store in stores[1:])
+
+
+async def read_execution(execution: ExecutionRepository, execution_id: str, *, tenant_id: str) -> ExecutionRecord | None:
+    return await execution.state_store.read(
+        lambda _transaction: execution.get(execution_id, tenant_id=tenant_id)
+    )
+
+
 __all__ = [
+    "dedupe_stores",
+    "same_group",
+    "partial_runtime_commit",
+    "read_execution",
     "OperationLedgerRepositoryImpl",
     "RepositoryBase",
     "ResourceRepository",

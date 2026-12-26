@@ -221,7 +221,7 @@ async def test_uncertain_promotion_late_result_cannot_overwrite_successor_fence(
                 commands = StateCommands(case.persistence.execution.executions,
                     namespace="pending-tool-staging", events=case.persistence.execution.events,
                     tools=case.persistence.checkpoint.tools, background_tasks=set())
-                pending = await commands.reconcile_tool_turn_takeover(
+                pending = await commands.tool_commands.reconcile_tool_turn_takeover(
                     loss.admitted.tool_operation_id, execution_id=execution_id,
                     producer_generation=successor.producer_generation,
                     producer_claim_id=successor.producer_claim_id,
@@ -236,7 +236,7 @@ async def test_uncertain_promotion_late_result_cannot_overwrite_successor_fence(
                     owner=successor.producer_claim_id, producer_generation=successor.producer_generation,
                     arguments_payload=pending.arguments_payload, capability_ref=pending.capability_ref,
                 )
-                successor_operation = (await commands.commit_tool_admission(request)).value
+                successor_operation = (await commands.tool_commands.commit_tool_admission(request)).value
                 assert successor_operation.owner == "successor"
                 assert successor_operation.fence == loss.admitted.fence + 1
                 loss.readable = True

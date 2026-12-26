@@ -35,11 +35,12 @@ from .repositories import (
     ToolRepositoryImpl,
 )
 from ._repository_common import (
+    dedupe_stores as _dedupe_stores,
     append_operation as _append_operation,
     operation_identity_matches as _same_operation_identity,
     validate_recovery_operation,
 )
-from .state import StateGroupTransaction, StateStore, StateTransaction
+from .state import StateGroupTransaction, StateTransaction
 
 
 class RuntimeRecoveryCommands:
@@ -705,17 +706,6 @@ def _resolved_tool_matches(
         and current.error_code == error_code
         and current.error_payload == error_payload
     )
-
-
-def _dedupe_stores(stores: Sequence[StateStore]) -> tuple[StateStore, ...]:
-    result: list[StateStore] = []
-    seen: set[int] = set()
-    for store in stores:
-        if id(store) in seen:
-            continue
-        result.append(store)
-        seen.add(id(store))
-    return tuple(result)
 
 
 def _partial(error: BaseException | None = None):

@@ -20,6 +20,7 @@ from sqlalchemy.engine import Engine
 from linktools.ai.capability import AgentContext, TraceCapability
 from linktools.ai.capability.steps import AtomicStepPersistence
 from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence.commands import ToolStateCommands
 from linktools.ai.persistence._retention import RuntimeRetentionController
 from pydantic_ai_harness.step_persistence import StepPersistence
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -120,11 +121,12 @@ async def test_two_turn_storage_measurement(
         (StateCommands, "execution", (
             "read_session_start", "reserve_start_checkpoint", "commit_start_checkpoint",
             "commit_agent_attempt_checkpoint", "commit_prepared_agent_attempt_checkpoint",
-            "commit_start_attempt_checkpoint", "commit_tool_admission_boundary",
-            "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal",
+            "commit_start_attempt_checkpoint",
             "commit_terminal_checkpoint", "commit_pending_turn", "commit_cancel_checkpoint",
             "commit_recovery_handoff",
         )),
+        (ToolStateCommands, "execution", ("commit_tool_admission_boundary",
+            "commit_tool_terminal_boundary", "commit_tool_admission", "commit_tool_terminal")),
         (ExecutionManager, "execution", ("load_result_authorized",)),
         (RuntimeRetentionController, "retention", ("release_execution_handoff", "release_session")),
         (local_module.LocalExecutionBackend, "runtime", (
