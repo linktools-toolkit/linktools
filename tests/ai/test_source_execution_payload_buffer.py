@@ -57,7 +57,7 @@ async def test_source_execution_terminal_uses_buffer(tmp_path: Path, promotion: 
                 assert source is not None
                 assert buffer.captures[-1].audit_events
                 # Source publication must select backend bytes, not this RAM view.
-                backend._pending_audit_events.pop(execution.execution_id, None)
+                backend.publication.pending_events.pop(execution.execution_id, None)
             finally:
                 release.set()
             result = (await execution.wait(timeout_seconds=10)).result

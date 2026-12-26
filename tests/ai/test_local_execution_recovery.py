@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Local execution recovery and worker-supervision contracts."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -142,6 +143,7 @@ class _ExecutionState:
 def _backend() -> LocalExecutionBackend:
     record = _record()
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
@@ -174,8 +176,8 @@ def _backend() -> LocalExecutionBackend:
     backend._worker_shutdown_requests = set()
     backend._recovery_reconcile_tasks = {}
     backend._terminal_events = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -851,7 +853,7 @@ async def test_completion_cleanup_waits_for_control_and_preserves_new_worker(new
     completed = []
     backend._terminal_events["execution"] = asyncio.Event()
     backend._terminal_events["execution"].set()
-    backend._pending_audit_locks["execution"] = asyncio.Lock()
+    backend.publication.pending_locks["execution"] = asyncio.Lock()
 
     async def worker_completed(execution_id: str) -> None:
         completed.append(execution_id)
@@ -879,11 +881,11 @@ async def test_completion_cleanup_waits_for_control_and_preserves_new_worker(new
         if new_worker:
             assert backend._tasks["execution"] is installed
             assert "execution" in backend._terminal_events
-            assert "execution" in backend._pending_audit_locks
+            assert "execution" in backend.publication.pending_locks
             assert completed == []
         else:
             assert backend._terminal_events == {}
-            assert backend._pending_audit_locks == {}
+            assert backend.publication.pending_locks == {}
             assert backend._execution_durable_tasks == {}
             assert completed == ["execution"]
             await asyncio.wait_for(backend.wait_terminal("execution", tenant_id="tenant"), 1)

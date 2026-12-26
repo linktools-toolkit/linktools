@@ -787,7 +787,7 @@ class _AttachedGraphExecution:
 
                     output_ref = canonical_structured_output_reference(recorded_suffix)
                 step_suffix = (root.slice(prefix, root.count), recorded_suffix)
-            async with self._backend._audit_lock(current.execution_id):
+            async with self._backend.publication.lock(current.execution_id):
                 owner = self._backend._turn_owners.get(current.execution_id)
                 if owner is None or owner.producer_generation != producer_generation:
                     raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
@@ -818,7 +818,7 @@ class _AttachedGraphExecution:
                         )
                 if current.restart_checkpoints != (checkpoint is not None):
                     raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-                pending = await self._backend._source_audit_prefix(current.execution_id)
+                pending = await self._backend.publication.source_prefix(current.execution_id)
                 committed = await self._backend._runtime_commands._commit_canonical_graph_terminal(
                     commit, expected_execution=current, turns=turns, key=turn.key,
                     generation=turn.generation, turn_no=turn.number, transcript=transcript,
@@ -830,8 +830,8 @@ class _AttachedGraphExecution:
                                     if owner.reservation.idempotency.status is IdempotencyStatus.STARTED else None),
                 )
                 owner.graph_terminal_confirmed = True
-                self._backend._confirm_source_audits(current.execution_id, len(pending))
-                self._backend._confirm_committed_events(
+                self._backend.publication.confirm_source(current.execution_id, len(pending))
+                self._backend.publication.confirm_committed(
                     current.execution_id, pending_count=len(pending), durable_seq=committed.execution.event_seq,
                 )
         except BaseException as error:
@@ -869,7 +869,7 @@ class _AttachedGraphExecution:
                 )
             except Exception:
                 _logger.exception("attached Graph session terminal notice failed: execution=%s", current.execution_id)
-        self._backend._publish_terminal_event(
+        self._backend.publication.publish_terminal(
             current.execution_id, event_type=commit.terminal_event_type,
             payload=dict(commit.terminal_event_payload), durable_seq=committed.execution.event_seq,
         )

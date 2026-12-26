@@ -79,7 +79,7 @@ async def settle_provider_error(
         await backend._discard_terminal_producer_tail(
             current, agent_run_id=agent_run_id, producer_generation=producer_generation,
         )
-        await backend._publish_persisted_terminal_event(current)
+        await backend.publication.publish_persisted_terminal(current)
         return current, True
     if current.status not in {
         ExecutionStatus.SUCCEEDED,

@@ -177,7 +177,7 @@ async def test_remote_cancel_releases_revoked_producer_staging(
                 assert run_store._staging._payloads == {}
                 assert owner._execution_service._handoff._states == {}
                 assert backend._terminal_events == {}
-                assert backend._pending_audit_locks == {}
+                assert backend.publication.pending_locks == {}
                 assert backend._execution_durable_tasks == {}
                 assert backend._worker_failures == {}
             assert not any(record.levelname == "ERROR" for record in caplog.records)

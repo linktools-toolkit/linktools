@@ -26,6 +26,7 @@ from ..storage import (
     StoredPayload,
 )
 from ._execution import _require_atomic_execution_trace
+from ._execution_publication import _RuntimeExecutionPublication
 from ..persistence.objects import ObjectKeyFactory, put_runtime_object, read_runtime_object
 from ..persistence import PersistenceDomain
 from ..persistence.commands import StateCommands
@@ -88,15 +89,7 @@ class _TerminalHandoffPort(Protocol):
     ) -> IdempotencyRecord:
         ...
 
-    def _publish_terminal_event(
-        self,
-        execution_id: str,
-        *,
-        event_type: ExecutionEventType,
-        payload: JsonValue,
-        durable_seq: int,
-    ) -> None:
-        ...
+    publication: _RuntimeExecutionPublication
 
     async def _commit_execution_terminal_checkpoint(
         self,
@@ -317,7 +310,7 @@ class _TerminalHandoffCoordinator:
                                           "execution_id": execution.execution_id},
                         ) from error
                 completed = await self.complete(execution)
-                self._port._publish_terminal_event(
+                self._port.publication.publish_terminal(
                     execution.execution_id,
                     event_type=outcome.terminal_event_type,
                     payload=dict(outcome.terminal_event_payload),

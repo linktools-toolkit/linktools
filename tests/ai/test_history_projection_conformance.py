@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Execution history projection for claimed and materialized attempts."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
 import asyncio
 import hashlib
@@ -424,6 +425,7 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
 
     lifecycle = Lifecycle()
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_stores = {
         PersistenceDomain.TRACE: object.__new__(ModelInteractionStateStepArchive),
@@ -433,8 +435,8 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
     backend._run_store = object()
     backend._agent_run_lifecycle = lifecycle
     backend._checkpoint_tasks = set()
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._execution_durable_tasks = {}
     backend._metric_recorder = None
     backend._terminal_publication = None

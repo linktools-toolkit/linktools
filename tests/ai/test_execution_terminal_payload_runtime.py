@@ -313,7 +313,7 @@ async def test_pending_payload_dispatch_retains_exact_source_evidence(
             if interference == "late_audit":
                 await asyncio.wait_for(prepare_entered.wait(), 5)
                 pending = backend._pending_turns.get(execution.execution_id, tenant_id=runtime.tenant_id)
-                await backend._append_event(pending.execution, ExecutionEventType.MODEL_REQUEST_STARTED,
+                await backend.publication.append(pending.execution, ExecutionEventType.MODEL_REQUEST_STARTED,
                     {"late": "must not be silently omitted"})
                 prepare_release.set()
             with pytest.raises(AIError) as failed:

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Runtime-owned cancellation quiescence behavior."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from types import SimpleNamespace
 from contextlib import asynccontextmanager
@@ -51,6 +52,7 @@ class _Executor:
 
 def _local_backend(current: object) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._execution = SimpleNamespace(executions=_ExecutionRecords(current))
@@ -62,8 +64,8 @@ def _local_backend(current: object) -> LocalExecutionBackend:
     backend._worker_failures = {}
     backend._captured_usage = {}
     backend._terminal_events = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}

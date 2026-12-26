@@ -219,6 +219,7 @@ class _SubagentDispatcher(Protocol):
 
 
 from ._attached_graph_execution import _AttachedGraphExecution
+from ._execution_publication import _RuntimeExecutionPublication
 from ._worker_outcome import settle_provider_error, settle_worker_cancel
 from ._turn_owner import _InitialAttemptCapture, _ChildWorkerScope, _OwnedNativeParent, _OwnedExecutionTurn
 from ._agent_run import (
@@ -362,8 +363,7 @@ class LocalExecutionBackend:
         self._worker_failures: dict[str, _WorkerFailure] = {}
         self._captured_usage: dict[str, UsageMetrics] = {}
         self._terminal_events: dict[str, asyncio.Event] = {}
-        self._pending_audit_events: dict[str, list[ExecutionEventAppend]] = {}
-        self._pending_audit_locks: dict[str, asyncio.Lock] = {}
+        self.publication = _RuntimeExecutionPublication(self)
         self._agent_run_only_worker_exits: set[str] = set()
         self._checkpoint_tasks: set[asyncio.Task[object]] = set()
         self._execution_durable_tasks: dict[
@@ -829,8 +829,8 @@ class LocalExecutionBackend:
         expected_execution: ExecutionRecord | None = None,
     ) -> ExecutionTerminalCommitResult:
         execution_id = commit.execution.execution_id
-        async with self._audit_lock(execution_id):
-            pending = await self._source_audit_prefix(execution_id)
+        async with self.publication.lock(execution_id):
+            pending = await self.publication.source_prefix(execution_id)
             committed = await self._runtime_commands.commit_terminal_checkpoint(
                 commit,
                 conversation=TerminalConversationWrite(session_id=session_id),
@@ -843,17 +843,17 @@ class LocalExecutionBackend:
                 completed = await self.terminal_handoff.complete(committed.execution)
                 if completed != committed.execution:
                     committed = ExecutionTerminalCommitResult(completed, committed.result)
-            self._confirm_source_audits(execution_id, len(pending))
+            self.publication.confirm_source(execution_id, len(pending))
             if self._execution_buffer is not None:
                 # This necessary control terminal abandons any candidate payload;
                 # only its selected audit prefix was published by this command.
                 self._execution_buffer.discard(execution_id)
-            self._confirm_committed_events(
+            self.publication.confirm_committed(
                 execution_id,
                 pending_count=len(pending),
                 durable_seq=committed.execution.event_seq,
             )
-        self._publish_terminal_event(
+        self.publication.publish_terminal(
             execution_id,
             event_type=commit.terminal_event_type,
             payload=dict(commit.terminal_event_payload),
@@ -896,7 +896,7 @@ class LocalExecutionBackend:
         *,
         expected_status: ExecutionStatus,
     ) -> ExecutionRecord:
-        async with self._audit_lock(commit.execution_id):
+        async with self.publication.lock(commit.execution_id):
             current = await self.load_execution(
                 commit.execution_id,
                 tenant_id=self._tenant_id,
@@ -906,7 +906,7 @@ class LocalExecutionBackend:
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "cancellation_checkpoint", "reason": "execution_record_missing"},
                 )
-            pending = await self._source_audit_prefix(commit.execution_id)
+            pending = await self.publication.source_prefix(commit.execution_id)
             link = await self._graph_cancel_link(current)
             if link is not None:
                 turns, key, generation = link
@@ -941,8 +941,8 @@ class LocalExecutionBackend:
                                              else current.producer_generation),
                         audit_events=pending,
                     )
-                self._confirm_source_audits(current.execution_id, len(pending))
-                self._confirm_committed_events(
+                self.publication.confirm_source(current.execution_id, len(pending))
+                self.publication.confirm_committed(
                     current.execution_id, pending_count=len(pending), durable_seq=committed.event_seq,
                 )
                 return committed
@@ -970,7 +970,7 @@ class LocalExecutionBackend:
                 if control.producer_generation > producer_generation:
                     pending = ()
                     producer_generation = None
-                    self._pending_audit_events.pop(current.execution_id, None)
+                    self.publication.pending_events.pop(current.execution_id, None)
                     self._live_broker.handoff(current.execution_id)
             effective_commit = commit
             effective_status = expected_status
@@ -1032,11 +1032,11 @@ class LocalExecutionBackend:
                 )
             else:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
-            self._confirm_source_audits(commit.execution_id, len(pending))
+            self.publication.confirm_source(commit.execution_id, len(pending))
             cancel_sequence = (
                 effective_commit.expected_event_seq + len(pending) + 1
             )
-            self._confirm_committed_events(
+            self.publication.confirm_committed(
                 commit.execution_id,
                 pending_count=len(pending),
                 durable_seq=cancel_sequence,
@@ -2952,13 +2952,13 @@ class LocalExecutionBackend:
         await self._agent_run_lifecycle.flush_execution_projection(
             continuation.source_agent_run_id, execution_id=execution.execution_id,
         )
-        async with self._audit_lock(execution.execution_id):
+        async with self.publication.lock(execution.execution_id):
             payload_ids: tuple[str, ...] = ()
             if self._execution_buffer is not None:
                 captured, payload_ids = await self._execution_buffer.source_prefix(execution.execution_id)
                 if captured is not None and captured.terminal is not None:
                     raise AIError(ErrorCode.STORAGE_CONFLICT)
-            pending_audit = await self._source_audit_prefix(execution.execution_id)
+            pending_audit = await self.publication.source_prefix(execution.execution_id)
             committed = (
                 await self._runtime_commands.deferred_commands.commit_deferred_checkpoint(
                     execution_id=execution.execution_id,
@@ -2981,7 +2981,7 @@ class LocalExecutionBackend:
                 owner.graph_wait_confirmed = True
             if self._execution_buffer is not None:
                 self._execution_buffer.confirm(execution.execution_id, payload_ids)
-            self._confirm_source_audits(execution.execution_id, len(pending_audit))
+            self.publication.confirm_source(execution.execution_id, len(pending_audit))
             if self._execution_buffer is not None:
                 if producer_generation is None:
                     raise AIError(
@@ -3659,8 +3659,8 @@ class LocalExecutionBackend:
         self._captured_usage.clear()
         self._terminal_events.clear()
         self._worker_failures.clear()
-        self._pending_audit_events.clear()
-        self._pending_audit_locks.clear()
+        self.publication.pending_events.clear()
+        self.publication.pending_locks.clear()
         self._agent_run_only_worker_exits.clear()
         self._checkpoint_tasks.clear()
         self._worker_cancel_requests.clear()
@@ -3731,8 +3731,8 @@ class LocalExecutionBackend:
             if self._execution_buffer is not None:
                 self._execution_buffer.discard(execution_id)
                 await self._execution_buffer.flush_cleanup(execution_id)
-            async with self._audit_lock(execution_id):
-                self._pending_audit_events.pop(execution_id, None)
+            async with self.publication.lock(execution_id):
+                self.publication.pending_events.pop(execution_id, None)
             # Live observers still receive the original failure, not a missing
             # execution or a fabricated terminal result. Close alone forgets it.
             if forget:
@@ -3820,8 +3820,8 @@ class LocalExecutionBackend:
                 await self._execution_buffer.flush_cleanup(execution_id)
                 await self._execution_buffer.release(execution_id)
                 self._execution_buffer.release_owner(execution_id)
-            async with self._audit_lock(execution_id):
-                self._pending_audit_events.pop(execution_id, None)
+            async with self.publication.lock(execution_id):
+                self.publication.pending_events.pop(execution_id, None)
             self._worker_failures.pop(execution_id, None)
             if self._subagent_dispatcher is not None:
                 self._subagent_dispatcher.confirm_terminal_child(current)
@@ -3870,8 +3870,8 @@ class LocalExecutionBackend:
         self._terminal_events.pop(execution_id, None)
         self._worker_failures.pop(execution_id, None)
         self._captured_usage.pop(execution_id, None)
-        self._pending_audit_events.pop(execution_id, None)
-        self._pending_audit_locks.pop(execution_id, None)
+        self.publication.pending_events.pop(execution_id, None)
+        self.publication.pending_locks.pop(execution_id, None)
         self._agent_run_only_worker_exits.discard(execution_id)
         self._recovery_reconcile_tasks.pop(execution_id, None)
         self._execution_task_map().pop(execution_id, None)
@@ -4272,7 +4272,7 @@ class LocalExecutionBackend:
                     await self._runtime_commands.verify_conversation_turn(committed, retained_result)
                 except AIError as publication_error:
                     raise terminal_error from publication_error
-            await self._publish_persisted_terminal_event(committed)
+            await self.publication.publish_persisted_terminal(committed)
         return committed
 
     @sql_observation_phase("runtime.execution.worker", inherit=False)
@@ -4543,7 +4543,7 @@ class LocalExecutionBackend:
                     return
                 error_message = (emission.live_error_message if current.session_id is not None
                                  and current.parent_execution_id is None else None)
-                await self._append_event(current, emission.event_type, emission.payload,
+                await self.publication.append(current, emission.event_type, emission.payload,
                     producer_generation=producer_generation, live_error_message=error_message)
                 if self._turn_observers and current.session_id is not None and current.parent_execution_id is None:
                     owner = self._turn_owners.get(current.execution_id)
@@ -4649,7 +4649,7 @@ class LocalExecutionBackend:
                                 if self._execution_buffer is not None:
                                     await self._execution_buffer.append(_ExecutionPayloadCapture(
                                         current, pending.reservation,
-                                        audit_events=tuple(self._pending_audit_events.get(execution_id, ())),
+                                        audit_events=tuple(self.publication.pending_events.get(execution_id, ())),
                                     ))
                                 assert self._pending_turns.coordination is not None and pending.coordination is not None
                                 await self._pending_turns.coordination.publish(current, pending.coordination)
@@ -4975,7 +4975,7 @@ class LocalExecutionBackend:
                     await self._discard_terminal_producer_tail(
                         deferred, agent_run_id=agent_run_id, producer_generation=producer_generation,
                     )
-                    await self._publish_persisted_terminal_event(deferred)
+                    await self.publication.publish_persisted_terminal(deferred)
                 if isinstance(self._run_store, RuntimeAgentRunStore):
                     self._run_store.release_step_event_receipt(agent_run_id)
                 metric_status = deferred.status.value
@@ -5130,224 +5130,6 @@ class LocalExecutionBackend:
             load_execution=lambda execution_id: self.load_execution(execution_id, tenant_id=self._tenant_id),
         )
 
-    async def _append_event(
-        self,
-        execution: ExecutionRecord,
-        event_type: ExecutionEventType,
-        payload: JsonValue,
-        *, producer_generation: int | None = None, live_error_message: str | None = None,
-    ) -> None:
-        normalized = normalize_json_value(payload)
-        event_payload = normalized if isinstance(normalized, Mapping) else {"value": normalized}
-        async with self._audit_lock(execution.execution_id):
-            pending_events = self._pending_audit_events.setdefault(execution.execution_id, [])
-            event = ExecutionEventAppend(event_type, event_payload)
-            turn = self._pending_turns.get(execution.execution_id, tenant_id=self._tenant_id)
-            if self._execution_buffer is not None:
-                if producer_generation is not None:
-                    self._execution_buffer.require_producer(execution.execution_id, producer_generation)
-                previous = None
-                if self._execution_buffer.has_scope(execution.execution_id):
-                    previous, _ids = await self._execution_buffer.source_prefix(execution.execution_id)
-                capture_execution = turn.execution if turn is not None else execution
-                reservation = turn.reservation if turn is not None else None
-                if previous is not None:
-                    capture_execution = replace(
-                        capture_execution, stored_user_input=previous.execution.stored_user_input,
-                        repository_instructions=(None if previous.execution.input_context is not None
-                            or capture_execution.input_context is not None else previous.execution.repository_instructions),
-                        input_context=previous.execution.input_context or capture_execution.input_context,
-                    )
-                    reservation = previous.reservation
-                    if previous.terminal is not None:
-                        capture_execution = previous.execution
-                await self._execution_buffer.append(_ExecutionPayloadCapture(
-                    capture_execution, reservation,
-                    terminal=None if previous is None else previous.terminal,
-                    audit_events=(*(previous.audit_events if previous is not None else ()), event),
-                    checkpoint_payload=None if previous is None else previous.checkpoint_payload,
-                ))
-            pending_events.append(event)
-            self._live_broker.publish_event(
-                execution.execution_id,
-                event_type,
-                event_payload if live_error_message is None else {**event_payload, "content": {"error_message": live_error_message}},
-                durable_seq=None,
-            )
-        _logger.debug(
-            "execution audit event buffered: execution=%s type=%s pending=%s",
-            execution.execution_id,
-            str(event_type),
-            len(self._pending_audit_events.get(execution.execution_id, ())),
-        )
-
-    async def _source_audit_prefix(self, execution_id: str) -> tuple[ExecutionEventAppend, ...]:
-        if self._execution_buffer is None or not self._execution_buffer.has_scope(execution_id):
-            return tuple(self._pending_audit_events.get(execution_id, ()))
-        if self._execution_buffer.settled(execution_id):
-            return ()
-        captured, _ids = await self._execution_buffer.source_prefix(execution_id)
-        start = self._execution_buffer.audit_position(execution_id)
-        if captured is None:
-            if start:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "execution_audit_prefix", "reason": "captured_audit_prefix_missing"},
-                )
-            return ()
-        if start > len(captured.audit_events):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "execution_audit_prefix", "reason": "audit_start_exceeds_captured_length"},
-            )
-        return captured.audit_events[start:]
-
-    def _confirm_source_audits(self, execution_id: str, count: int) -> None:
-        if self._execution_buffer is not None and self._execution_buffer.has_scope(execution_id):
-            self._execution_buffer.confirm_audits(
-                execution_id, start=self._execution_buffer.audit_position(execution_id), count=count,
-            )
-        tail = self._pending_audit_events.get(execution_id)
-        if tail is not None:
-            del tail[:count]
-            if not tail:
-                self._pending_audit_events.pop(execution_id, None)
-
-    async def _prepare_source_terminal_payload(
-        self, current: ExecutionRecord, commit: ExecutionTerminalCommit, *,
-        checkpoint_payload: bytes | None = None,
-    ) -> tuple[ExecutionTerminalCommit, bytes | None, tuple[str, ...]]:
-        buffer = self._execution_buffer
-        if buffer is None:
-            return commit, checkpoint_payload, ()
-        previous = None
-        ids: tuple[str, ...] = ()
-        if buffer.has_scope(current.execution_id):
-            previous, ids = await buffer.source_prefix(current.execution_id)
-        if buffer.rejection_settled(current.execution_id):
-            if commit.execution.status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}:
-                raise AIError(ErrorCode.STORAGE_CONFLICT)
-            return commit, None if previous is None else previous.checkpoint_payload, ids
-        logical_execution = commit.execution
-        if previous is not None:
-            logical_execution = replace(
-                logical_execution, stored_user_input=previous.execution.stored_user_input,
-                repository_instructions=(None if previous.execution.input_context is not None
-                    or logical_execution.input_context is not None else previous.execution.repository_instructions),
-                input_context=previous.execution.input_context or logical_execution.input_context,
-            )
-        logical_commit = replace(commit, execution=logical_execution)
-        if (previous is not None and previous.terminal is not None
-                and previous.terminal.result.output is not None and commit.result.output is not None
-                and previous.terminal.result.output.digest == commit.result.output.digest):
-            logical_commit = replace(logical_commit,
-                result=replace(logical_commit.result, output=previous.terminal.result.output))
-        try:
-            await buffer.append(_ExecutionPayloadCapture(
-                logical_execution, None if previous is None else previous.reservation,
-                terminal=logical_commit, audit_events=() if previous is None else previous.audit_events,
-                checkpoint_payload=checkpoint_payload,
-            ))
-        except AIError as error:
-            if (commit.execution.status not in {ExecutionStatus.FAILED, ExecutionStatus.CANCELLED}
-                    or not await buffer.settle_rejection(current.execution_id, error)):
-                raise
-            # Only definite rejection of this owner's candidate may settle the
-            # necessary control outcome from its previously accepted prefix.
-            return await self._prepare_source_terminal_payload(current, commit)
-        selected, ids = await buffer.read(current.execution_id)
-        if selected.terminal is None:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "source_terminal_preparation", "reason": "captured_terminal_result_missing"},
-            )
-        # Source-owned admission fields may already be materialized (promotion).
-        # Newly produced result bytes always come from the selected buffer entry.
-        selected_commit = replace(selected.terminal, execution=replace(
-            selected.execution, stored_user_input=current.stored_user_input,
-            repository_instructions=current.repository_instructions, input_context=current.input_context,
-        ))
-        return selected_commit, selected.checkpoint_payload, ids
-
-    def _audit_lock(self, execution_id: str) -> asyncio.Lock:
-        return self._pending_audit_locks.setdefault(execution_id, asyncio.Lock())
-
-    def _confirm_committed_events(
-        self,
-        execution_id: str,
-        *,
-        pending_count: int,
-        durable_seq: int,
-    ) -> None:
-        if pending_count:
-            self._live_broker.confirm_events(
-                execution_id,
-                first_event_seq=durable_seq - pending_count,
-                count=pending_count,
-            )
-
-    def _publish_terminal_event(
-        self,
-        execution_id: str,
-        *,
-        event_type: ExecutionEventType,
-        payload: JsonValue,
-        durable_seq: int,
-    ) -> None:
-        self._live_broker.publish_event(
-            execution_id,
-            event_type,
-            payload,
-            durable_seq=durable_seq,
-        )
-
-    async def _publish_persisted_terminal_event(
-        self,
-        execution: ExecutionRecord,
-    ) -> None:
-        if execution.status not in {
-            ExecutionStatus.SUCCEEDED,
-            ExecutionStatus.FAILED,
-            ExecutionStatus.CANCELLED,
-        } or execution.event_seq < 1:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "terminal_event_publication", "reason": "terminal_status_or_sequence_invalid"},
-            )
-        page = await self._execution.events.list(
-            execution.execution_id,
-            tenant_id=self._tenant_id,
-            after_event_seq=execution.event_seq - 1,
-            limit=1,
-        )
-        if len(page.items) != 1:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "terminal_event_publication", "reason": "expected_exactly_one_terminal_event"},
-            )
-        event = page.items[0]
-        expected_type = (
-            ExecutionEventType.EXECUTION_SUCCEEDED
-            if execution.status is ExecutionStatus.SUCCEEDED
-            else ExecutionEventType.EXECUTION_CANCELLED
-            if execution.status is ExecutionStatus.CANCELLED
-            else ExecutionEventType.EXECUTION_FAILED
-        )
-        if (
-            event.event_seq != execution.event_seq
-            or event.event_type != expected_type
-        ):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "terminal_event_publication", "reason": "terminal_event_sequence_or_type_mismatch"},
-            )
-        self._publish_terminal_event(
-            execution.execution_id,
-            event_type=expected_type,
-            payload=dict(event.payload),
-            durable_seq=event.event_seq,
-        )
-        self._live_broker.complete(execution.execution_id)
 
     def _get_run_store(self, runtime_domain: PersistenceDomain) -> AgentRunStore:
         return self._run_stores[runtime_domain]
@@ -5361,8 +5143,8 @@ class LocalExecutionBackend:
             terminal_publication=(None if self._retained_publication is None else
                 self._retained_publication(execution.execution_id, tenant_id=self._tenant_id)),
         )
-        async with self._audit_lock(execution.execution_id):
-            self._pending_audit_events.pop(execution.execution_id, None)
+        async with self.publication.lock(execution.execution_id):
+            self.publication.pending_events.pop(execution.execution_id, None)
             if self._execution_buffer is not None:
                 self._execution_buffer.discard(execution.execution_id)
 
@@ -5405,8 +5187,8 @@ class LocalExecutionBackend:
             await self._agent_run_lifecycle.discard_revoked_producer_staging(
                 agent_run_id, execution_id=execution_id, producer_generation=producer_generation,
             )
-        async with self._audit_lock(execution_id):
-            self._pending_audit_events.pop(execution_id, None)
+        async with self.publication.lock(execution_id):
+            self.publication.pending_events.pop(execution_id, None)
             if self._execution_buffer is not None and producer_generation is not None:
                 self._execution_buffer.retire(execution_id, producer_generation, abandon=True)
         self._agent_run_only_worker_exits.add(execution_id)
@@ -5999,7 +5781,7 @@ class LocalExecutionBackend:
                 ),
                 execution_id=current.execution_id,
             )
-        async with self._audit_lock(current.execution_id):
+        async with self.publication.lock(current.execution_id):
             payload_ids: tuple[str, ...] | None = None
             if (self._execution_buffer is not None and self._execution_buffer.has_scope(current.execution_id)
                     and not self._execution_buffer.settled(current.execution_id)):
@@ -6011,7 +5793,7 @@ class LocalExecutionBackend:
                         ErrorCode.STORAGE_RECOVERY_REQUIRED,
                         safe_details={"phase": "execution_recovery", "reason": "candidate_requires_checkpoint_settlement"},
                     )
-            pending = await self._source_audit_prefix(current.execution_id)
+            pending = await self.publication.source_prefix(current.execution_id)
             committed = await self._recovery_commands_for(
                 current.execution_id
             ).commit_recovery_required(
@@ -6024,13 +5806,13 @@ class LocalExecutionBackend:
             if payload_ids is not None:
                 self._execution_buffer.confirm(current.execution_id, payload_ids)
             if pending:
-                self._confirm_source_audits(current.execution_id, len(pending))
+                self.publication.confirm_source(current.execution_id, len(pending))
             if payload_ids is not None:
                 # The executor has stopped (or cancellation has drained it).
                 # Preserve effect recovery, while retiring only source-covered bytes.
                 self._execution_buffer.retire(current.execution_id,
                     self._execution_buffer.producer_generation(current.execution_id))
-            self._confirm_committed_events(
+            self.publication.confirm_committed(
                 current.execution_id,
                 pending_count=len(pending),
                 durable_seq=committed.event_seq,
@@ -7041,8 +6823,8 @@ class LocalExecutionBackend:
                         else _terminal_error_payload(error_code, safe_error_details or {}, error_diagnostics),
                         producer_generation=producer_generation,
                     )
-                    async with self._audit_lock(current.execution_id):
-                        selected, selected_checkpoint, _ids = await self._prepare_source_terminal_payload(
+                    async with self.publication.lock(current.execution_id):
+                        selected, selected_checkpoint, _ids = await self.publication.prepare_terminal_payload(
                             current, candidate, checkpoint_payload=checkpoint_payload,
                         )
                     output = selected.result.output
@@ -7260,7 +7042,7 @@ class LocalExecutionBackend:
         terminal_commit = replace(terminal_commit, producer_generation=producer_generation)
 
         async def publish_terminal(committed: ExecutionTerminalCommitResult) -> None:
-            self._publish_terminal_event(
+            self.publication.publish_terminal(
                 current.execution_id,
                 event_type=terminal_commit.terminal_event_type,
                 payload=dict(terminal_commit.terminal_event_payload),
@@ -7346,8 +7128,8 @@ class LocalExecutionBackend:
             producer_generation=producer_generation,
         )
         reservation = turn.reservation
-        async with self._audit_lock(current.execution_id):
-            pending_audit = tuple(self._pending_audit_events.get(current.execution_id, ()))
+        async with self.publication.lock(current.execution_id):
+            pending_audit = tuple(self.publication.pending_events.get(current.execution_id, ()))
             payload_ids: tuple[str, ...] = ()
             if self._execution_buffer is not None:
                 await self._execution_buffer.append(_ExecutionPayloadCapture(
@@ -7463,19 +7245,19 @@ class LocalExecutionBackend:
                     except BaseException:
                         _logger.error("pending Trace cleanup remains unsettled: execution=%s",
                                       current.execution_id, exc_info=True)
-            async with self._audit_lock(current.execution_id):
-                audit_tail = self._pending_audit_events.get(current.execution_id)
+            async with self.publication.lock(current.execution_id):
+                audit_tail = self.publication.pending_events.get(current.execution_id)
                 if audit_tail is not None:
                     del audit_tail[:len(pending_audit)]
                     if not audit_tail:
-                        self._pending_audit_events.pop(current.execution_id, None)
+                        self.publication.pending_events.pop(current.execution_id, None)
             if self._execution_buffer is not None:
                 await self._execution_buffer.release(current.execution_id)
-            self._confirm_committed_events(
+            self.publication.confirm_committed(
                 current.execution_id, pending_count=len(pending_audit) + 1,
                 durable_seq=committed.execution.event_seq,
             )
-            self._publish_terminal_event(
+            self.publication.publish_terminal(
                 current.execution_id, event_type=commit.terminal_event_type,
                 payload=dict(commit.terminal_event_payload), durable_seq=committed.execution.event_seq,
             )
@@ -7674,7 +7456,7 @@ class LocalExecutionBackend:
                     safe_details={"phase": "grouped_terminal_commit", "reason": "conversation_run_or_checkpoint_missing"},
                 )
         async def publish_terminal(committed: ExecutionTerminalCommitResult) -> None:
-            self._publish_terminal_event(
+            self.publication.publish_terminal(
                 current.execution_id,
                 event_type=commit.terminal_event_type,
                 payload=dict(commit.terminal_event_payload),
@@ -7779,8 +7561,8 @@ class LocalExecutionBackend:
                         agent_run_id,
                         execution_id=current.execution_id,
                     )
-                async with self._audit_lock(current.execution_id):
-                    commit, selected_checkpoint, payload_ids = await self._prepare_source_terminal_payload(
+                async with self.publication.lock(current.execution_id):
+                    commit, selected_checkpoint, payload_ids = await self.publication.prepare_terminal_payload(
                         current, commit, checkpoint_payload=checkpoint_payload,
                     )
                     if self._execution_buffer is not None:
@@ -7803,7 +7585,7 @@ class LocalExecutionBackend:
                         elif self._execution_buffer.rejection_settled(current.execution_id):
                             conversation_agent_run = conversation_checkpoint = None
                         self._execution_buffer.seal(current.execution_id, payload_ids)
-                    selected_audit = await self._source_audit_prefix(current.execution_id)
+                    selected_audit = await self.publication.source_prefix(current.execution_id)
                     pending_count = len(selected_audit)
                     try:
                         committed = (
@@ -7840,11 +7622,11 @@ class LocalExecutionBackend:
                     durable_commit = True
                     if self._execution_buffer is not None:
                         self._execution_buffer.confirm(current.execution_id, payload_ids)
-                    self._confirm_source_audits(current.execution_id, pending_count)
+                    self.publication.confirm_source(current.execution_id, pending_count)
                 if self._execution_buffer is not None:
                     await self._execution_buffer.release(current.execution_id)
                 try:
-                    self._confirm_committed_events(
+                    self.publication.confirm_committed(
                         current.execution_id,
                         pending_count=pending_count,
                         durable_seq=committed.execution.event_seq,
@@ -7956,8 +7738,8 @@ class LocalExecutionBackend:
                             if self._execution_buffer is not None:
                                 self._execution_buffer.confirm(current.execution_id, payload_ids)
                                 await self._execution_buffer.release(current.execution_id)
-                            self._confirm_source_audits(current.execution_id, pending_count)
-                            self._confirm_committed_events(
+                            self.publication.confirm_source(current.execution_id, pending_count)
+                            self.publication.confirm_committed(
                                 current.execution_id,
                                 pending_count=pending_count,
                                 durable_seq=observed.event_seq,
@@ -8036,7 +7818,7 @@ class LocalExecutionBackend:
         conversation_message_range: tuple[int, int] | None = None,
         terminal_plan: ExecutionTerminalSealPlan | None,
     ) -> ExecutionTerminalCommitResult:
-        pending_audit = await self._source_audit_prefix(current.execution_id)
+        pending_audit = await self.publication.source_prefix(current.execution_id)
         agent_run = None
         step_events: Sequence[StepEvent] = ()
         checkpoints: Sequence[AgentRunCheckpoint] = ()

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """Focused regressions for durable composition and close ownership."""
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.model import create_model_binding
 
 from linktools.ai.persistence import Persistence
@@ -423,6 +424,7 @@ async def test_runtime_close_coordinator_does_not_close_lower_resources_after_pr
 @pytest.mark.asyncio
 async def test_local_execution_close_rejects_pending_command_owned_work() -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._live_broker = LiveExecutionEventBroker()
@@ -436,8 +438,8 @@ async def test_local_execution_close_rejects_pending_command_owned_work() -> Non
     backend._captured_usage = {}
     backend._terminal_events = {}
     backend._worker_failures = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -467,6 +469,7 @@ async def test_local_execution_close_rejects_pending_command_owned_work() -> Non
 @pytest.mark.parametrize("buffered", (False, True))
 async def test_runtime_release_waits_for_execution_scoped_durable_task(buffered: bool) -> None:
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = _ExecutionPayloadBuffer(InMemoryCacheBackend(max_bytes=1024)) if buffered else None
     if backend._execution_buffer is not None:
         backend._execution_buffer.bind_producer("execution", 2)
@@ -476,8 +479,8 @@ async def test_runtime_release_waits_for_execution_scoped_durable_task(buffered:
     backend._terminal_events = {}
     backend._worker_failures = {}
     backend._captured_usage = {}
-    backend._pending_audit_events = {}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {}
+    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}

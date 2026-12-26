@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """No-source cleanup requires stopped local authority, not just source absence."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ from linktools.ai.runtime._pending_turn import _PendingExecutionTurns
 
 def _backend():
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()
     backend._tasks = {}
@@ -25,8 +27,8 @@ def _backend():
     backend._execution_durable_tasks = {}
     backend._recovery_reconcile_tasks = {}
     backend._worker_failures = {"old": object()}
-    backend._pending_audit_events = {"old": ["old"], "new": ["new"]}
-    backend._pending_audit_locks = {}
+    backend.publication.pending_events = {"old": ["old"], "new": ["new"]}
+    backend.publication.pending_locks = {}
     backend._execution_buffer = SimpleNamespace(discard=lambda _id: None, flush_cleanup=AsyncMock(),
                                                 require_unsubmitted=lambda _id: None)
     backend._run_store = object.__new__(RuntimeAgentRunStore)
@@ -163,7 +165,7 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
     await renewal
     await backend._cleanup_failed_pending_turn(turn, forget=True)
     assert backend._pending_turns.get("old", tenant_id="tenant") is None
-    assert backend._pending_audit_events == {"new": ["new"]}
+    assert backend.publication.pending_events == {"new": ["new"]}
 
 
 @pytest.mark.asyncio
@@ -367,7 +369,7 @@ async def test_revoked_recovery_cleanup_retains_unsettled_work(guard: str) -> No
         assert await cache.read_batch(scope.id, limit=10) == (("capture-id", "old", content),)
         assert not scope.released
         assert "old" in backend._worker_failures
-        assert backend._pending_audit_events["old"] == ["old"]
+        assert backend.publication.pending_events["old"] == ["old"]
         backend._agent_run_lifecycle.discard_revoked_producer_staging.assert_not_awaited()
     finally:
         if pending is not None:

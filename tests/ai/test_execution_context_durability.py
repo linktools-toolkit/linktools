@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Durable Execution correlation and recovery-owner regressions."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -65,6 +66,7 @@ def _execution(*, correlation: dict[str, str | int]) -> ExecutionRecord:
 
 def _backend(execution: ExecutionRecord) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.publication = _RuntimeExecutionPublication(backend)
     backend._accepting = True
     backend._tenant_id = "tenant"
     backend._execution_trace_atomic = True

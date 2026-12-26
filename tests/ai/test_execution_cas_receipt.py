@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Successful CAS receipts retain the actual physical owner revision."""
 
+from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
 from pathlib import Path
 
@@ -71,6 +72,7 @@ async def test_input_context_does_not_publish_unconfirmed_or_retired_owner(outco
         observed = await repository.get_observed(initial.execution_id, tenant_id='tenant')
         owner = SimpleNamespace(observed=observed)
         backend = LocalExecutionBackend.__new__(LocalExecutionBackend)
+        backend.publication = _RuntimeExecutionPublication(backend)
         backend._execution = SimpleNamespace(executions=repository)
         backend._tenant_id = 'tenant'
         backend._turn_owners = {initial.execution_id: owner}
