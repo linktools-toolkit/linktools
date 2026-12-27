@@ -17,9 +17,6 @@ from typing import Literal, TypeAlias
 
 from linktools.errors import Error
 
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
-
 _SafeJsonValue: TypeAlias = (
     None
     | bool
