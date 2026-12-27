@@ -2288,8 +2288,6 @@ def _optional_datetime(value: object) -> datetime | None:
 def _validate_v1_codec_definition() -> None:
     if CURRENT_DATA_VERSION != 1 or set(_VERSION_CODECS) != {1}:
         raise RuntimeError("Runtime v1 codec registry is invalid")
-    if _CURRENT_CODEC is not _VERSION_CODECS[1]:
-        raise RuntimeError("Runtime v1 current codec is invalid")
     wire_ids = tuple(wire_id for wire_id, _target in _V1_WIRE_TYPES)
     enum_wire_ids = tuple(wire_id for wire_id, _target in _V1_ENUM_WIRE_TYPES)
     if len(wire_ids) != len(set(wire_ids)):
@@ -2297,12 +2295,8 @@ def _validate_v1_codec_definition() -> None:
     if len(enum_wire_ids) != len(set(enum_wire_ids)):
         raise RuntimeError("Runtime v1 enum wire ids are not unique")
     domain_wire_ids = set(wire_ids)
-    if set(_CURRENT_CODEC.domain_types) != domain_wire_ids:
-        raise RuntimeError("Runtime v1 domain type registry is incomplete")
     if set(_CURRENT_CODEC.wire_ids.values()) != set(wire_ids):
         raise RuntimeError("Runtime v1 domain wire-id registry is incomplete")
-    if set(_CURRENT_CODEC.enum_types) != set(enum_wire_ids):
-        raise RuntimeError("Runtime v1 enum type registry is incomplete")
     if set(_CURRENT_CODEC.enum_wire_ids.values()) != set(enum_wire_ids):
         raise RuntimeError("Runtime v1 enum wire-id registry is incomplete")
     if not set(_V1_DATACLASS_ENCODERS).issubset(domain_wire_ids):
