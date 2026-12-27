@@ -944,7 +944,7 @@ def restore_native_user_input(reference: NativeUserInputReference, raw: bytes) -
         part = messages[0].parts[reference.part_index]
         if not isinstance(part, UserPromptPart):
             raise ValueError("native input source is not a user prompt")
-        return validate_native_user_input(reference, capture_native_graph_input(part.content, messages[0].metadata))
+        return capture_native_graph_input(part.content, messages[0].metadata)
     except (TypeError, ValueError, KeyError) as error:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
