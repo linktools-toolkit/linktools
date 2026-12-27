@@ -631,7 +631,7 @@ class _RuntimeTerminalOutcome:
         history_id = None if turn.session is None else turn.session.history_id or (
             None if turn.session.continuation is None else turn.session.continuation.history_id
         )
-        await self._backend.pending_execution_ops.check_pending_lease(turn, allow_cancelled=not successful)
+        self._backend.turn_lifecycle.check_pending_lease(turn, allow_cancelled=not successful)
         now = datetime.now(timezone.utc)
         terminal = replace(
             _terminal_record(current, status, now, error_code=error_code,
@@ -721,7 +721,7 @@ class _RuntimeTerminalOutcome:
                             )):
                         raise
                     plan = await prepare_trace()
-            await self._backend.pending_execution_ops.check_pending_lease(turn, allow_cancelled=not successful)
+            self._backend.turn_lifecycle.check_pending_lease(turn, allow_cancelled=not successful)
             if self._backend._execution_buffer is not None:
                 self._backend._execution_buffer.seal(current.execution_id, payload_ids)
             turn.begin_commit()

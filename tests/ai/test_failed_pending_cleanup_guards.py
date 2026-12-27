@@ -10,7 +10,7 @@ from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublica
 import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -181,12 +181,12 @@ async def test_cancelled_cleanup_keeps_renewal_identity_until_it_stops() -> None
 @pytest.mark.asyncio
 async def test_failed_pending_promotion_cannot_restart_after_staging_release() -> None:
     backend, turn = _backend()
-    backend.pending_execution_ops.check_pending_lease = AsyncMock()
+    backend.turn_lifecycle.check_pending_lease = Mock()
     await backend.pending_execution_ops.cleanup_failed_pending_turn(turn)
     with pytest.raises(AIError) as failure:
         await backend.pending_execution_ops.promote_pending_execution("old")
     assert failure.value is turn.failure
-    backend.pending_execution_ops.check_pending_lease.assert_not_awaited()
+    backend.turn_lifecycle.check_pending_lease.assert_not_called()
 
 
 class _Lock:
@@ -387,3 +387,30 @@ async def test_revoked_recovery_cleanup_retains_unsettled_work(guard: str) -> No
         if pending is not None:
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+
+
+def test_pending_producer_uses_the_lifecycle_owner_fence() -> None:
+    backend, turn = _backend()
+    scope = SimpleNamespace(require_active=Mock())
+    turn.require_active = Mock()
+    owner = SimpleNamespace(
+        reservation=turn.reservation, scope=scope, stopping=False, cancel_requested=False,
+    )
+    backend.turn_lifecycle.owners["old"] = owner
+
+    assert backend.turn_lifecycle.require_pending_producer("old", 2, False)
+    scope.require_active.assert_called_once_with()
+    turn.require_active.assert_called_once_with(2, allow_cancelling=False)
+
+    owner.cancel_requested = True
+    with pytest.raises(AIError) as cancelled:
+        backend.turn_lifecycle.require_pending_producer("old", 2, False)
+    assert cancelled.value.code is ErrorCode.EXECUTION_CANCELLED
+
+    scope.require_active.reset_mock()
+    assert backend.turn_lifecycle.require_pending_producer("old", 2, True)
+    scope.require_active.assert_called_once_with()
+    backend.turn_lifecycle.owners.clear()
+    with pytest.raises(AIError) as missing:
+        backend.turn_lifecycle.require_pending_producer("old", 2, True)
+    assert missing.value.code is ErrorCode.STORAGE_OWNER_MISMATCH

@@ -681,7 +681,7 @@ async def _build_local_components(
     runtime_bridge.pending_cancel_promote = lambda execution_id: backend.pending_execution_ops.promote_pending_execution(
         execution_id, allow_cancelled=True,
     )
-    run_store.bind_pending_producer_guard(backend.pending_execution_ops.require_pending_producer)
+    run_store.bind_pending_producer_guard(backend.turn_lifecycle.require_pending_producer)
     canonical_storage = _CanonicalTurnStorage(
         state, backend, prepare_session_step=live_features.prepare_session_step,
         enable_turn_sessions=enable_turn_sessions, turn_state=turn_state,

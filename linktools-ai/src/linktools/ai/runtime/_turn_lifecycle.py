@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from ._regenerable_turn import _AttachedGraphTurn
     from ._native_subagent import NativeSubagentAdmission
     from ._local import LocalExecutionBackend
+    from ._pending_turn import _PendingExecutionTurn
 
 _logger = environ.get_logger("ai.runtime.local")
 
@@ -144,6 +145,33 @@ class _RuntimeTurnLifecycle:
             except AIError as error:
                 self.stop_owned_turn(owner)
                 raise asyncio.CancelledError from error
+
+    def require_pending_producer(
+        self, execution_id: str, generation: int, allow_cancelling: bool,
+    ) -> bool:
+        owner = self.owners.get(execution_id)
+        if owner is not None and not allow_cancelling:
+            self.require_dispatch(owner)
+        turn = self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id)
+        if turn is None or turn.committed is not None:
+            return False
+        turn.require_active(generation, allow_cancelling=allow_cancelling)
+        if owner is None or owner.scope is None:
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        if allow_cancelling:
+            owner.scope.require_active()
+        elif owner.cancel_requested:
+            raise AIError(ErrorCode.EXECUTION_CANCELLED)
+        return True
+
+    def check_pending_lease(self, turn: "_PendingExecutionTurn", *, allow_cancelled: bool) -> None:
+        owner = self.owners.get(turn.execution.execution_id)
+        if owner is None or owner.scope is None:
+            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
+        owner.scope.require_active()
+        if not allow_cancelled and (owner.cancel_requested
+                                    or turn.execution.status is ExecutionStatus.CANCELLING):
+            raise asyncio.CancelledError
 
     async def run_turn(
         self, reservation: ExecutionStartReservation, principal: Principal,
@@ -558,7 +586,7 @@ class _RuntimeTurnLifecycle:
                 async with turn.boundary:
                     if self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id) is turn:
                         if type(self._backend._run_store) is not RuntimeAgentRunStore:
-                            await self._backend.pending_execution_ops.check_pending_lease(turn, allow_cancelled=False)
+                            self.check_pending_lease(turn, allow_cancelled=False)
                         await self._backend._run_store.require_active_producer(agent_run_id, authoritative=authoritative)
                         return
             await self._backend._run_store.require_active_producer(agent_run_id, authoritative=authoritative)

@@ -104,24 +104,6 @@ class _RuntimePendingExecution:
             return None
         return await self._backend._pending_turns.read_remote_execution(execution_id, tenant_id=tenant_id)
 
-    def require_pending_producer(
-        self, execution_id: str, generation: int, allow_cancelling: bool,
-    ) -> bool:
-        owner = self._backend.turn_lifecycle.owners.get(execution_id)
-        if owner is not None and not allow_cancelling:
-            self._backend.turn_lifecycle.require_dispatch(owner)
-        turn = self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id)
-        if turn is None or turn.committed is not None:
-            return False
-        turn.require_active(generation, allow_cancelling=allow_cancelling)
-        owner = self._backend.turn_lifecycle.owners.get(execution_id)
-        if owner is None or owner.scope is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        owner.scope.require_active()
-        if owner.cancel_requested and not allow_cancelling:
-            raise AIError(ErrorCode.EXECUTION_CANCELLED)
-        return True
-
     async def start_pending(
         self, request: ExecutionRequest, reservation: ExecutionStartReservation,
         session: SessionRecord | None, coordination: TurnCoordination | None,
@@ -248,15 +230,6 @@ class _RuntimePendingExecution:
             # lease and releases it on failure.
             raise
 
-    async def check_pending_lease(self, turn: _PendingExecutionTurn, *, allow_cancelled: bool) -> None:
-        owner = self._backend.turn_lifecycle.owners.get(turn.execution.execution_id)
-        if owner is None or owner.scope is None:
-            raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-        owner.scope.require_active()
-        if not allow_cancelled and (owner.cancel_requested
-                                    or turn.execution.status is ExecutionStatus.CANCELLING):
-            raise asyncio.CancelledError
-
     async def promote_pending_execution(self, execution_id: str, *, allow_cancelled: bool = False) -> None:
         """Establish source authority before effects or dependent work can begin."""
         turn = self._backend._pending_turns.get(execution_id, tenant_id=self._backend._tenant_id)
@@ -275,7 +248,7 @@ class _RuntimePendingExecution:
             if turn.failure is not None:
                 raise turn.failure
 
-            await self.check_pending_lease(turn, allow_cancelled=allow_cancelled)
+            self._backend.turn_lifecycle.check_pending_lease(turn, allow_cancelled=allow_cancelled)
             reservation = turn.reservation
             context = turn.execution.input_context
             if self._backend._execution_buffer is not None:
@@ -359,7 +332,7 @@ class _RuntimePendingExecution:
                 )
                 await accept(execution)
 
-            await self.check_pending_lease(turn, allow_cancelled=allow_cancelled)
+            self._backend.turn_lifecycle.check_pending_lease(turn, allow_cancelled=allow_cancelled)
             turn.reconcile = lambda: self.reconcile_pending_boundary(turn, confirm)
             task = asyncio.create_task(promote_owned(), name=f"ai-promote-pending-{execution_id}")
             try:
