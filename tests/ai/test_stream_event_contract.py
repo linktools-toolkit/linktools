@@ -89,6 +89,8 @@ class _StreamingAgent:
 
 
 class _StreamingRuntime:
+    sessions = SimpleNamespace(_uses_turn_sessions=False)
+
     def __init__(self, events: tuple[ExecutionTreeEvent, ...]) -> None:
         self._events = events
 
@@ -367,7 +369,7 @@ def stub_acp_admission(monkeypatch: pytest.MonkeyPatch) -> None:
 class _ACPAgentRuntime:
     def __init__(self, execution: _ACPExecution) -> None:
         self._execution = execution
-        self.sessions = SimpleNamespace()
+        self.sessions = SimpleNamespace(_uses_turn_sessions=False)
         self.request_id: str | None = None
 
     async def start_bound_execution(
@@ -603,7 +605,7 @@ async def test_acp_protocol_rejections_use_supported_error_factories(
         acp = SimpleNamespace(RequestError=_ACPRequestError, PROTOCOL_VERSION=1)
         schema = _ACPSchema
     agent = ACPAgent(
-        SimpleNamespace(),  # type: ignore[arg-type]
+        SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)),  # type: ignore[arg-type]
         principal=Principal("principal", "tenant", "service"),
     )
     monkeypatch.setattr("linktools.ai.acp._require_acp", lambda: (acp, schema))

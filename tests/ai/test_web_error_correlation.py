@@ -146,7 +146,7 @@ async def test_expected_session_denial_and_stream_infrastructure_failure_keep_sa
 
     runtime = SimpleNamespace(
         history=None, default_principal=Principal("runtime", "default"),
-        sessions=SimpleNamespace(supports_turn_sessions=False, watch=watch),
+        sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=watch),
     )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app(runtime=runtime)), base_url="http://127.0.0.1",
