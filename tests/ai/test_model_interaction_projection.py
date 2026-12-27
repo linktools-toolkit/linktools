@@ -889,3 +889,19 @@ def test_inline_trace_message_reuses_the_same_encoding(monkeypatch: pytest.Monke
     assert len(projection.items) == len(messages)
     assert sum(map(len, encoded)) <= sum(map(len, interned))
     assert [message for raw in interned for message in decode_model_messages(raw)] == list(messages)
+
+
+def test_trace_usage_preserves_sdk_counters_without_coercion() -> None:
+    from pydantic_ai.usage import RequestUsage, RunUsage
+    from linktools.ai.core import UsageMetrics
+    from linktools.ai.runtime._trace_capture import _usage_metrics
+
+    assert _usage_metrics(None) is None
+    assert _usage_metrics(RequestUsage()) == UsageMetrics(model_requests=1)
+    expected = UsageMetrics(model_requests=1, input_tokens=23, output_tokens=7,
+                            cache_read_tokens=5, cache_write_tokens=3)
+    for kind in (RequestUsage, RunUsage):
+        usage = kind(input_tokens=23, output_tokens=7, cache_read_tokens=5, cache_write_tokens=3)
+        assert _usage_metrics(usage) == expected
+    with pytest.raises(ValueError):
+        _usage_metrics(RequestUsage(input_tokens=True))

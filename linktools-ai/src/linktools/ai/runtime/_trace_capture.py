@@ -9,7 +9,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from pydantic_ai.capabilities import AbstractCapability, CombinedCapability, WrapperCapability
-from pydantic_ai.usage import UsageLimitExceeded
+from pydantic_ai.usage import RequestUsage, RunUsage, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.models import Model, ModelRequestParameters
 from pydantic_ai.settings import ModelSettings
@@ -226,7 +226,7 @@ class ModelInteractionCapture:
         status: str,
         error_code: str | None,
         duration_ns: int,
-        usage: object | None,
+        usage: RequestUsage | RunUsage | None,
         client_requests: tuple[ModelClientRequest, ...] | None = None,
         response_message_index: int | None = None,
         stream_attempts: tuple[ModelStreamAttempt, ...] | None = None,
@@ -341,15 +341,15 @@ def _reported_cache_tokens(
     )
 
 
-def _usage_metrics(value: object | None) -> UsageMetrics | None:
+def _usage_metrics(value: RequestUsage | RunUsage | None) -> UsageMetrics | None:
     if value is None:
         return None
     return UsageMetrics(
         model_requests=1,
-        input_tokens=int(getattr(value, "input_tokens", 0)),
-        output_tokens=int(getattr(value, "output_tokens", 0)),
-        cache_read_tokens=int(getattr(value, "cache_read_tokens", 0)),
-        cache_write_tokens=int(getattr(value, "cache_write_tokens", 0)),
+        input_tokens=value.input_tokens,
+        output_tokens=value.output_tokens,
+        cache_read_tokens=value.cache_read_tokens,
+        cache_write_tokens=value.cache_write_tokens,
     )
 
 

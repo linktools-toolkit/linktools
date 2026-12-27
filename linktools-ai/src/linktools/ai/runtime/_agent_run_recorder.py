@@ -873,7 +873,7 @@ class AgentRunRecorder:
         status: str,
         error_code: str | None,
         duration_ns: int,
-        usage: object | None,
+        usage: RequestUsage | RunUsage | None,
         client_requests: tuple[ModelClientRequest, ...] | None = None,
         stream_attempts: tuple[ModelStreamAttempt, ...] | None = None,
     ) -> None:
