@@ -636,7 +636,7 @@ class AssetStore:
             value = values[0]
             info = infos[key]
             content_key = f"v{_SNAPSHOT_VERSION}/asset-content/{info.digest}"
-            await _put_snapshot_object(object_store, content_key, value)
+            await _put_snapshot_object(object_store, content_key, value, digest=info.digest)
             entries.append(_snapshot_entry(info, content_key))
         if await self.current_revision() != captured_revision:
             raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
@@ -649,7 +649,7 @@ class AssetStore:
         payload = canonical_json_bytes(manifest)
         digest = hashlib.sha256(payload).hexdigest()
         key = f"v{_SNAPSHOT_VERSION}/asset-snapshot/{digest}"
-        await _put_snapshot_object(object_store, key, payload)
+        await _put_snapshot_object(object_store, key, payload, digest=digest)
         _logger.info(
             "asset snapshot published: entries=%s revision=%s digest=%s",
             len(entries),
@@ -705,8 +705,9 @@ async def _put_snapshot_object(
     object_store: ObjectStore,
     key: str,
     value: bytes,
+    *,
+    digest: str,
 ) -> None:
-    digest = hashlib.sha256(value).hexdigest()
     current = await object_store.stat(key)
     if current is not None:
         if current.digest != digest or current.size != len(value):

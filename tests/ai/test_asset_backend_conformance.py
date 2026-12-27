@@ -7,10 +7,12 @@ import json
 import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 
+from linktools.ai.asset import _store as asset_store_module
 from linktools.ai.asset import AssetKey, AssetStore, AssetVersionRef, InMemoryAssetBackend, SqlAssetBackend
 from linktools.ai.capability import CapabilityLoadContext, CapabilityLoadEntry
 from linktools.ai.core import canonical_json_bytes
@@ -164,7 +166,9 @@ async def test_empty_asset_bytes_round_trip_through_versions_and_snapshot(asset_
 
 
 @pytest.mark.asyncio
-async def test_asset_digest_binds_metadata_receipts_versions_and_snapshot(asset_store: AssetStore) -> None:
+async def test_asset_digest_binds_metadata_receipts_versions_and_snapshot(
+    asset_store: AssetStore, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     key = AssetKey("resource", "digest-contract")
     value = b"\x00asset-content\xff"
     digest = hashlib.sha256(value).hexdigest()
@@ -199,11 +203,21 @@ async def test_asset_digest_binds_metadata_receipts_versions_and_snapshot(asset_
     assert await context.read(key) == value
 
     objects = InMemoryObjectStore()
-    snapshot = await asset_store.snapshot((key,), object_store=objects)
+    hashed: list[bytes] = []
+
+    def digest_snapshot_bytes(data: bytes):
+        hashed.append(data)
+        return hashlib.sha256(data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(asset_store_module, "hashlib", SimpleNamespace(sha256=digest_snapshot_bytes))
+        snapshot = await asset_store.snapshot((key,), object_store=objects)
+        assert await asset_store.snapshot((key,), object_store=objects) == snapshot
     manifest_bytes = await read_object(
         objects, snapshot.key, expected_digest=snapshot.digest, expected_size=snapshot.size,
     )
     assert snapshot.digest == hashlib.sha256(manifest_bytes).hexdigest()
+    assert hashed == [manifest_bytes, manifest_bytes]
     assert snapshot.key == f"v1/asset-snapshot/{snapshot.digest}"
     manifest = json.loads(manifest_bytes)
     entry = manifest["entries"][0]
