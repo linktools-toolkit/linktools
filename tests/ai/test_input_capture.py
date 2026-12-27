@@ -8,6 +8,7 @@ from ._runtime_test_helpers import model_features
 
 import json
 from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import asyncio
@@ -68,16 +69,6 @@ async def test_captured_task_dependencies_outlive_source_execution(
                                      storage_revision=record.storage_revision + 1)
             assert await state.mutate(lambda transaction: transaction.replace_record(
                 changed, expected_storage_revision=record.storage_revision))
-        capture = await runtime_engine.inputs.capture_input(execution.execution_id,
-            CaptureInputRequest(principal, "capture-task-input-0001", "clean"))
-        rerun = await engine.start(TaskGraph("rerun-graph", (
-            TaskNode("target", task=consumer, input_capture=capture),
-        )), idempotency_key="capture-rerun-graph-0001", principal=principal)
-        assert ((await rerun.wait()).result).status is TaskStatus.SUCCEEDED
-        assert await rerun.result("target") == {"value": 17, "input": {"original": True}}
-        assert await source_run.result("target") == await rerun.result("target")
-
-        prepared = await runtime_engine.inputs.task_input(capture, principal=principal)
         from linktools.ai.inputs import _input_capture
 
         body = {"number": 17}
@@ -91,6 +82,36 @@ async def test_captured_task_dependencies_outlive_source_execution(
             return canonical_sha256(value)
 
         monkeypatch.setattr(_input_capture, "canonical_sha256", observe_hash)
+
+        captures = runtime_engine.inputs
+        read_result = captures._execution.result
+
+        async def mismatched_result(*args, **kwargs):
+            return replace(await read_result(*args, **kwargs), output={"number": 18})
+
+        with monkeypatch.context() as patch:
+            patch.setattr(captures._execution, "result", mismatched_result)
+            with pytest.raises(AIError) as mismatch:
+                await captures.capture_input(execution.execution_id,
+                    CaptureInputRequest(principal, "capture-task-input-0001", "clean"))
+            assert mismatch.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+            assert mismatch.value.safe_details["reason"] == "dependency_result_digest_mismatch"
+            state = runtime._state.task.tasks.state_store
+            key = input_capture_key("input-capture", principal.tenant_id, "result", digest)
+            assert await read_capture_record(state, namespace="input-capture", tenant_id=principal.tenant_id, key=key) is None
+
+        capture = await runtime_engine.inputs.capture_input(execution.execution_id,
+            CaptureInputRequest(principal, "capture-task-input-0001", "clean"))
+        assert body_hashes == 2  # The source and its input alias each capture one digest.
+        rerun = await engine.start(TaskGraph("rerun-graph", (
+            TaskNode("target", task=consumer, input_capture=capture),
+        )), idempotency_key="capture-rerun-graph-0001", principal=principal)
+        assert ((await rerun.wait()).result).status is TaskStatus.SUCCEEDED
+        assert await rerun.result("target") == {"value": 17, "input": {"original": True}}
+        assert await source_run.result("target") == await rerun.result("target")
+
+        prepared = await runtime_engine.inputs.task_input(capture, principal=principal)
+        body_hashes = 0
         assert await runtime_engine.inputs.find_dependency(prepared, "alias", principal=principal) == (True, body)
         assert body_hashes == 1
 

@@ -211,8 +211,13 @@ class InputCaptures:
     def _key(self, tenant_id: str, kind: str, identity: str) -> str:
         return input_capture_key(self._namespace, tenant_id, kind, identity)
 
-    async def _put(self, key: str, value: JsonValue) -> str:
+    async def _put(self, key: str, value: JsonValue, *, expected_digest: str | None = None) -> str:
         digest = canonical_sha256(value)
+        if expected_digest is not None and digest != expected_digest:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "input_capture", "reason": "dependency_result_digest_mismatch"},
+            )
         stored = await prepare_capture_value(key, value, write_object=lambda raw: put_runtime_object(
             self._objects(PersistenceDomain.TASK), ObjectKeyFactory(self._namespace),
             PersistenceDomain.TASK, self._tenant_id, raw))
@@ -592,12 +597,8 @@ class InputCaptures:
             await self._authorize(principal, ResourceKind.EXECUTION, record.execution_id, AuthorizationAction.EXECUTION_READ, source.principal_id)
             await self._authorize(principal, ResourceKind.EXECUTION, record.execution_id, AuthorizationAction.EXECUTION_CAPTURE_INPUT, source.principal_id)
             result = await self._execution.result(record.execution_id, principal=principal)
-            if canonical_sha256(result.output) != state.result_digest:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "input_capture", "reason": "dependency_result_digest_mismatch"},
-                )
-            await self._put(self._key(principal.tenant_id, "result", state.result_digest), result.output)
+            await self._put(self._key(principal.tenant_id, "result", state.result_digest),
+                            result.output, expected_digest=state.result_digest)
             captured.append(TaskDependencyCapture(name, state, TaskResultRef(self._namespace, principal.tenant_id, source_graph, source_node, state.result_digest), record.execution_id, state.result_digest))
         if node.input_capture is not None:
             previous = await self.read_task(node.input_capture, principal=principal)
