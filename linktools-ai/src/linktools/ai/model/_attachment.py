@@ -53,6 +53,13 @@ def binary_attachment_text(
     The metadata tag associates generated text with its binary without treating
     arbitrary neighboring user text as attachment provenance.
     """
+    return TextContent(
+        json.dumps(_binary_attachment_value(item, path=path), ensure_ascii=True, separators=(",", ":")),
+        metadata={"source": "linktools.attachment", "attachment": item.identifier},
+    )
+
+
+def _binary_attachment_value(item: BinaryContent, *, path: str | None) -> dict[str, JsonValue]:
     value: dict[str, JsonValue] = {
         "attachment": None if _is_external_reference(item.identifier) else item.identifier,
         "size": len(item.data),
@@ -60,10 +67,7 @@ def binary_attachment_text(
     }
     if path is not None:
         value["path"] = validate_workspace_path(path)
-    return TextContent(
-        json.dumps(value, ensure_ascii=True, separators=(",", ":")),
-        metadata={"source": "linktools.attachment", "attachment": item.identifier},
-    )
+    return value
 
 
 def is_binary_attachment_text(
@@ -86,7 +90,7 @@ def is_binary_attachment_text(
             return False
         if path is not None and known_path != path:
             return False
-        return metadata == json.loads(binary_attachment_text(item, path=known_path).content)
+        return metadata == _binary_attachment_value(item, path=known_path)
     except (TypeError, ValueError):
         return False
 

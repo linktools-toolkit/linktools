@@ -176,6 +176,17 @@ def test_generated_metadata_requires_the_canonical_mime_field() -> None:
     assert not is_binary_attachment_text(TextContent(json.dumps(value), metadata=current.metadata), binary)
 
 
+def test_generated_metadata_requires_exact_value_types_and_path() -> None:
+    binary = BinaryContent(b"x", media_type="image/png", identifier="image-id")
+    current = binary_attachment_text(binary, path="image.png")
+    value = json.loads(current.content)
+    for change in ({"size": True}, {"size": 1.0}, {"path": None},
+                   {"path": "../image.png"}, {"extra": "value"}):
+        assert not is_binary_attachment_text(
+            TextContent(json.dumps(value | change), metadata=current.metadata), binary,
+        )
+
+
 def test_arbitrary_json_text_is_not_treated_as_generated_metadata() -> None:
     binary = BinaryContent(_BODY, media_type="image/png")
     text = binary_attachment_text(binary).content
