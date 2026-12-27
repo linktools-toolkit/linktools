@@ -915,7 +915,6 @@ async def test_cancel_local_bookkeeping_survives_caller_cancellation() -> None:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
     backend._tenant_id = "tenant"
@@ -923,14 +922,16 @@ async def test_cancel_local_bookkeeping_survives_caller_cancellation() -> None:
     backend._agent_run_lifecycle = SimpleNamespace(
         latest_local_producer_generation=lambda *, execution_id: 1,
     )
-    backend.publication.pending_events = {"execution": [pending]}
-    backend.publication.pending_locks = {}
     backend._checkpoint_tasks = set()
     backend._execution_durable_tasks = {}
     backend._execution = SimpleNamespace(executions=_ExecutionReader(replace(
         _execution(), agent_run_seq=1, producer_generation=1, producer_claim_id="claim",
     )))
     backend._live_broker = broker
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=broker, events=None, tenant_id="tenant",
+    )
+    backend.publication.pending_events = {"execution": [pending]}
     backend._runtime_commands = commands
     backend._metric_recorder = None
     commit = ExecutionCancelRequestCommit(
@@ -1033,15 +1034,17 @@ async def test_terminal_local_bookkeeping_survives_caller_cancellation() -> None
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._tenant_id = "tenant"
     backend.turn_lifecycle.owners = {}
-    backend.publication.pending_events = {"execution": [pending]}
-    backend.publication.pending_locks = {}
     backend._checkpoint_tasks = set()
     backend._execution_durable_tasks = {}
     backend._live_broker = broker
+    backend._pending_turns = _PendingExecutionTurns()
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=broker, events=None, tenant_id="tenant",
+    )
+    backend.publication.pending_events = {"execution": [pending]}
     backend._runtime_commands = commands
     backend._terminal_events = {}
     published = []

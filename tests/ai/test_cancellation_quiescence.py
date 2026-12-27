@@ -60,7 +60,6 @@ def _local_backend(current: object) -> LocalExecutionBackend:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._execution = SimpleNamespace(executions=_ExecutionRecords(current))
@@ -72,8 +71,6 @@ def _local_backend(current: object) -> LocalExecutionBackend:
     backend._worker_failures = {}
     backend._captured_usage = {}
     backend._terminal_events = {}
-    backend.publication.pending_events = {}
-    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -85,6 +82,10 @@ def _local_backend(current: object) -> LocalExecutionBackend:
     backend._recovery_reconcile_tasks = {}
     backend._recovery_enabled = False
     backend._live_broker = _LiveBroker()
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=backend._live_broker,
+        events=None, tenant_id="tenant",
+    )
     backend._executor = _Executor()
     backend._subagent_dispatcher = None
     backend._accepting = True

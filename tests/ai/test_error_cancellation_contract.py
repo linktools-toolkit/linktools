@@ -640,11 +640,14 @@ async def test_subagent_child_cleanup_failure_does_not_replace_cancellation() ->
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._live_broker = LiveExecutionEventBroker()
     backend._pending_turns = _PendingExecutionTurns()
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=backend._live_broker,
+        events=None, tenant_id="tenant",
+    )
     backend.turn_lifecycle.monitors = {}
     backend.turn_lifecycle.owners = {}
     backend._accepting = True

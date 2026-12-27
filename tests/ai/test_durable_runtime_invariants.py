@@ -432,11 +432,14 @@ async def test_local_execution_close_rejects_pending_command_owned_work() -> Non
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = None
     backend._run_store = None
     backend._live_broker = LiveExecutionEventBroker()
     backend._pending_turns = _PendingExecutionTurns()
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=backend._live_broker,
+        events=None, tenant_id="tenant",
+    )
     backend.turn_lifecycle.monitors = {}
     backend.turn_lifecycle.owners = {}
     backend._accepting = True
@@ -481,12 +484,14 @@ async def test_runtime_release_waits_for_execution_scoped_durable_task(buffered:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._execution_buffer = _ExecutionPayloadBuffer(InMemoryCacheBackend(max_bytes=1024)) if buffered else None
     if backend._execution_buffer is not None:
         backend._execution_buffer.bind_producer("execution", 2)
         await backend._execution_buffer.release("execution")
     backend._tenant_id = "tenant"
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=None, buffer=backend._execution_buffer, broker=None, events=None, tenant_id="tenant",
+    )
     backend._tasks = {}
     backend._terminal_events = {}
     backend._worker_failures = {}

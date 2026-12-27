@@ -26,7 +26,6 @@ def _backend():
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
     backend._pending_turns = _PendingExecutionTurns()
     backend._tasks = {}
@@ -35,10 +34,13 @@ def _backend():
     backend._execution_durable_tasks = {}
     backend._recovery_reconcile_tasks = {}
     backend._worker_failures = {"old": object()}
-    backend.publication.pending_events = {"old": ["old"], "new": ["new"]}
-    backend.publication.pending_locks = {}
     backend._execution_buffer = SimpleNamespace(discard=lambda _id: None, flush_cleanup=AsyncMock(),
                                                 require_unsubmitted=lambda _id: None)
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=backend._execution_buffer, broker=None,
+        events=None, tenant_id="tenant",
+    )
+    backend.publication.pending_events = {"old": ["old"], "new": ["new"]}
     backend._run_store = object.__new__(RuntimeAgentRunStore)
     backend._run_store.discard_unsubmitted_execution_staging = AsyncMock()
     coordinator = SimpleNamespace(read_owner=AsyncMock(return_value=None))
@@ -276,6 +278,7 @@ async def test_execution_source_plan_blocks_sibling_trace_discard(guard: str) ->
     if guard == "sealed":
         buffer._scopes["old"].sealed = True
     backend._execution_buffer = buffer
+    backend.publication._buffer = buffer
     with pytest.raises(AIError) as failure:
         await backend.pending_execution_ops.cleanup_failed_pending_turn(turn, forget=True)
     assert failure.value.code is ErrorCode.STORAGE_CONFLICT
@@ -346,6 +349,7 @@ async def test_revoked_recovery_cleanup_retains_unsettled_work(guard: str) -> No
     backend._agent_run_lifecycle = SimpleNamespace(discard_revoked_producer_staging=AsyncMock())
     cache = InMemoryCacheBackend(max_bytes=2**20)
     buffer = backend._execution_buffer = _ExecutionPayloadBuffer(cache)
+    backend.publication._buffer = buffer
     buffer.bind_producer("old", 2)
     scope = buffer._scopes["old"]
     content = b"capture whose source outcome is not settled"

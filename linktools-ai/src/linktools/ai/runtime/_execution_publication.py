@@ -22,7 +22,10 @@ from ..execution import (
 )
 
 if TYPE_CHECKING:
-    from ._local import LocalExecutionBackend
+    from ._execution_buffer import _ExecutionPayloadBuffer
+    from ._pending_turn import _PendingExecutionTurns
+    from ..execution.events import LiveExecutionEventBroker
+    from ..persistence.contracts import EventRepository
 
 _logger = environ.get_logger("ai.runtime.local")
 
@@ -30,8 +33,15 @@ _logger = environ.get_logger("ai.runtime.local")
 class _RuntimeExecutionPublication:
     """Own buffered execution audit facts, source payload and live event publication."""
 
-    def __init__(self, backend: "LocalExecutionBackend") -> None:
-        self._backend = backend
+    def __init__(
+        self, *, pending_turns: "_PendingExecutionTurns", buffer: "_ExecutionPayloadBuffer | None",
+        broker: "LiveExecutionEventBroker", events: "EventRepository", tenant_id: str,
+    ) -> None:
+        self._pending_turns = pending_turns
+        self._buffer = buffer
+        self._broker = broker
+        self._events = events
+        self._tenant_id = tenant_id
         self.pending_events: dict[str, list[ExecutionEventAppend]] = {}
         self.pending_locks: dict[str, asyncio.Lock] = {}
 
@@ -47,13 +57,13 @@ class _RuntimeExecutionPublication:
         async with self.lock(execution.execution_id):
             pending_events = self.pending_events.setdefault(execution.execution_id, [])
             event = ExecutionEventAppend(event_type, event_payload)
-            turn = self._backend._pending_turns.get(execution.execution_id, tenant_id=self._backend._tenant_id)
-            if self._backend._execution_buffer is not None:
+            turn = self._pending_turns.get(execution.execution_id, tenant_id=self._tenant_id)
+            if self._buffer is not None:
                 if producer_generation is not None:
-                    self._backend._execution_buffer.require_producer(execution.execution_id, producer_generation)
+                    self._buffer.require_producer(execution.execution_id, producer_generation)
                 previous = None
-                if self._backend._execution_buffer.has_scope(execution.execution_id):
-                    previous, _ids = await self._backend._execution_buffer.source_prefix(execution.execution_id)
+                if self._buffer.has_scope(execution.execution_id):
+                    previous, _ids = await self._buffer.source_prefix(execution.execution_id)
                 capture_execution = turn.execution if turn is not None else execution
                 reservation = turn.reservation if turn is not None else None
                 if previous is not None:
@@ -66,14 +76,14 @@ class _RuntimeExecutionPublication:
                     reservation = previous.reservation
                     if previous.terminal is not None:
                         capture_execution = previous.execution
-                await self._backend._execution_buffer.append(_ExecutionPayloadCapture(
+                await self._buffer.append(_ExecutionPayloadCapture(
                     capture_execution, reservation,
                     terminal=None if previous is None else previous.terminal,
                     audit_events=(*(previous.audit_events if previous is not None else ()), event),
                     checkpoint_payload=None if previous is None else previous.checkpoint_payload,
                 ))
             pending_events.append(event)
-            self._backend._live_broker.publish_event(
+            self._broker.publish_event(
                 execution.execution_id,
                 event_type,
                 event_payload if live_error_message is None else {**event_payload, "content": {"error_message": live_error_message}},
@@ -87,12 +97,12 @@ class _RuntimeExecutionPublication:
         )
 
     async def source_prefix(self, execution_id: str) -> tuple[ExecutionEventAppend, ...]:
-        if self._backend._execution_buffer is None or not self._backend._execution_buffer.has_scope(execution_id):
+        if self._buffer is None or not self._buffer.has_scope(execution_id):
             return tuple(self.pending_events.get(execution_id, ()))
-        if self._backend._execution_buffer.settled(execution_id):
+        if self._buffer.settled(execution_id):
             return ()
-        captured, _ids = await self._backend._execution_buffer.source_prefix(execution_id)
-        start = self._backend._execution_buffer.audit_position(execution_id)
+        captured, _ids = await self._buffer.source_prefix(execution_id)
+        start = self._buffer.audit_position(execution_id)
         if captured is None:
             if start:
                 raise AIError(
@@ -108,9 +118,9 @@ class _RuntimeExecutionPublication:
         return captured.audit_events[start:]
 
     def confirm_source(self, execution_id: str, count: int) -> None:
-        if self._backend._execution_buffer is not None and self._backend._execution_buffer.has_scope(execution_id):
-            self._backend._execution_buffer.confirm_audits(
-                execution_id, start=self._backend._execution_buffer.audit_position(execution_id), count=count,
+        if self._buffer is not None and self._buffer.has_scope(execution_id):
+            self._buffer.confirm_audits(
+                execution_id, start=self._buffer.audit_position(execution_id), count=count,
             )
         tail = self.pending_events.get(execution_id)
         if tail is not None:
@@ -122,7 +132,7 @@ class _RuntimeExecutionPublication:
         self, current: ExecutionRecord, commit: ExecutionTerminalCommit, *,
         checkpoint_payload: bytes | None = None,
     ) -> tuple[ExecutionTerminalCommit, bytes | None, tuple[str, ...]]:
-        buffer = self._backend._execution_buffer
+        buffer = self._buffer
         if buffer is None:
             return commit, checkpoint_payload, ()
         previous = None
@@ -185,7 +195,7 @@ class _RuntimeExecutionPublication:
         durable_seq: int,
     ) -> None:
         if pending_count:
-            self._backend._live_broker.confirm_events(
+            self._broker.confirm_events(
                 execution_id,
                 first_event_seq=durable_seq - pending_count,
                 count=pending_count,
@@ -199,7 +209,7 @@ class _RuntimeExecutionPublication:
         payload: JsonValue,
         durable_seq: int,
     ) -> None:
-        self._backend._live_broker.publish_event(
+        self._broker.publish_event(
             execution_id,
             event_type,
             payload,
@@ -219,9 +229,9 @@ class _RuntimeExecutionPublication:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "terminal_event_publication", "reason": "terminal_status_or_sequence_invalid"},
             )
-        page = await self._backend._execution.events.list(
+        page = await self._events.list(
             execution.execution_id,
-            tenant_id=self._backend._tenant_id,
+            tenant_id=self._tenant_id,
             after_event_seq=execution.event_seq - 1,
             limit=1,
         )
@@ -252,4 +262,4 @@ class _RuntimeExecutionPublication:
             payload=dict(event.payload),
             durable_seq=event.event_seq,
         )
-        self._backend._live_broker.complete(execution.execution_id)
+        self._broker.complete(execution.execution_id)

@@ -6,7 +6,6 @@ from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecu
 from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
-from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from linktools.ai.persistence import Persistence
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -117,7 +116,6 @@ async def test_recovery_handoff_commits_timeline_with_session_continuation() -> 
         backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
         backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-        backend.publication = _RuntimeExecutionPublication(backend)
         backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
         backend._tenant_id = "tenant"
         backend._conversation = state.conversation

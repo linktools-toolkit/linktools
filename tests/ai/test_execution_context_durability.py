@@ -6,7 +6,6 @@ from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecu
 from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
-from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -74,7 +73,6 @@ def _backend(execution: ExecutionRecord) -> LocalExecutionBackend:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._accepting = True
     backend._tenant_id = "tenant"
     backend._execution_trace_atomic = True

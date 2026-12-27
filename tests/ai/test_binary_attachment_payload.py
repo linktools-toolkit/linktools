@@ -6,7 +6,6 @@ from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecu
 from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
-from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 import hashlib
 from dataclasses import replace
 
@@ -203,6 +202,5 @@ async def test_json_attachment_consumers_restore_detached_verified_source() -> N
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._checkpoint_objects = objects
     assert await LocalExecutionBackend.read_deferred_payload(backend, payload) == source

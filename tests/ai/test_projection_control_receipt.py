@@ -5,7 +5,6 @@ from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecu
 from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
-from linktools.ai.runtime._execution_publication import _RuntimeExecutionPublication
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,7 +37,6 @@ async def test_projection_receipt_updates_only_its_exact_live_owner(case: str) -
         backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
         backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
         backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-        backend.publication = _RuntimeExecutionPublication(backend)
         backend._execution = SimpleNamespace(executions=repository)
         backend.turn_lifecycle.owners = {initial.execution_id: owner}
         store = repository.state_store

@@ -343,7 +343,10 @@ class LocalExecutionBackend:
         self._worker_failures: dict[str, _WorkerFailure] = {}
         self._captured_usage: dict[str, UsageMetrics] = {}
         self._terminal_events: dict[str, asyncio.Event] = {}
-        self.publication = _RuntimeExecutionPublication(self)
+        self.publication = _RuntimeExecutionPublication(
+            pending_turns=self._pending_turns, buffer=self._execution_buffer,
+            broker=self._live_broker, events=execution_state.events, tenant_id=self._tenant_id,
+        )
         self.terminal_checkpoints = _TerminalCheckpointPublisher(self)
         self._agent_run_only_worker_exits: set[str] = set()
         self._checkpoint_tasks: set[asyncio.Task[object]] = set()

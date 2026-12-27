@@ -25,13 +25,16 @@ async def test_local_execution_close_surfaces_recorded_worker_failure() -> None:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend._tenant_id = "tenant"
     backend._execution_buffer = None
     backend._run_store = None
     backend._accepting = True
     backend._live_broker = LiveExecutionEventBroker()
     backend._pending_turns = _PendingExecutionTurns()
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=backend._live_broker,
+        events=None, tenant_id="tenant",
+    )
     backend.turn_lifecycle.monitors = {}
     backend.turn_lifecycle.owners = {}
     backend._tasks = {}

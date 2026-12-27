@@ -151,7 +151,6 @@ def _backend() -> LocalExecutionBackend:
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
     backend.terminal_handoff = _TerminalHandoffCoordinator(backend)
     backend._execution_buffer = None
     backend._pending_turns = _PendingExecutionTurns()
@@ -184,8 +183,6 @@ def _backend() -> LocalExecutionBackend:
     backend._worker_shutdown_requests = set()
     backend._recovery_reconcile_tasks = {}
     backend._terminal_events = {}
-    backend.publication.pending_events = {}
-    backend.publication.pending_locks = {}
     backend._approval_pause_segments = {}
     backend._agent_run_only_worker_exits = set()
     backend._repository_instruction_provenance = {}
@@ -195,6 +192,10 @@ def _backend() -> LocalExecutionBackend:
     backend._worker_completed = None
     backend._tool_operations = None
     backend._live_broker = SimpleNamespace(complete=lambda _execution_id: None)
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=backend._pending_turns, buffer=None, broker=backend._live_broker,
+        events=None, tenant_id="tenant",
+    )
     return backend
 
 
@@ -242,6 +243,7 @@ async def test_prepare_start_persists_exact_binding_and_execution_policy(
     async with Persistence.open("prepare-start", tenant_id="tenant", storage=storage) as state:
         await state.execution.executions.create_execution(execution)
         backend._execution = state.execution
+        backend.publication._events = state.execution.events
         backend._recovery_enabled = True
         backend._runtime_commands = StateCommands(
             state.execution.executions, namespace="prepare-start",
@@ -629,6 +631,7 @@ async def test_local_cancel_without_worker_preserves_live_claim_even_when_forced
         current = await _request_tool_cancel(state, current)
         backend = _backend()
         backend._execution = state.execution
+        backend.publication._events = state.execution.events
         backend._tool_operations = state.checkpoint.tools
         backend._runtime_commands = commands
         observed: list[tuple[ExecutionRecord, tuple[object, ...]]] = []

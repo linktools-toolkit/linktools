@@ -434,7 +434,9 @@ async def test_terminal_commit_cancellation_still_finalizes_after_durable_commit
     backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
     backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
     backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
-    backend.publication = _RuntimeExecutionPublication(backend)
+    backend.publication = _RuntimeExecutionPublication(
+        pending_turns=None, buffer=None, broker=None, events=None, tenant_id="tenant",
+    )
     backend._execution_buffer = None
     backend._run_stores = {
         PersistenceDomain.TRACE: object.__new__(ModelInteractionStateStepArchive),
