@@ -108,10 +108,7 @@ class _TerminalCheckpointPublisher:
         status: ExecutionStatus,
         agent_run_id: str | None,
     ) -> bool:
-        stores = [
-            self._backend._execution.executions.state_store,
-            self._backend._execution.executions.state_store,
-        ]
+        stores = [self._backend._execution.executions.state_store]
         if execution.session_id is not None:
             stores.append(self._backend._legacy_sessions().state_store)
         if agent_run_id is not None:
