@@ -3,6 +3,7 @@
 """Durable Session admission and ownership contracts."""
 
 from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 from linktools.ai.persistence import Persistence
 import asyncio
 from dataclasses import replace
@@ -454,6 +455,7 @@ async def test_rejected_start_preserves_admission_truth_and_cleanup_before_metri
                 commit, session_id=session_id, expected_execution=expected_execution,
             )
             metrics = object.__new__(LocalExecutionBackend)
+            metrics.turn_lifecycle = _RuntimeTurnLifecycle(metrics)
             metrics.terminal_checkpoints = _TerminalCheckpointPublisher(metrics)
             metrics._terminal_publication = None
             metrics._metric_recorder = Recorder()
