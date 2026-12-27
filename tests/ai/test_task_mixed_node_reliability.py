@@ -42,6 +42,7 @@ from ._task_test_helpers import (
 from linktools.ai.agent import restore_output
 from linktools.ai.capability import MemoryCapability
 from linktools.ai.core import (
+    ExecutionStatus,
     JsonValue,
     OperationKind,
     Principal,
@@ -602,22 +603,16 @@ async def test_execution_cancel_winning_during_output_store_projects_cancelled_n
                 del invocation
 
         runner = _OutputRaceRunner()
-        original_store = runtime_engine._execution_service._store_task_output
+        repository = runtime._state.execution.executions
+        original_commit = repository.commit_terminal
 
-        async def delayed_store(
-            output: JsonValue,
-            *,
-            tenant_id: str,
-        ) -> StoredPayload:
-            store_entered.set()
-            await release_store.wait()
-            return await original_store(output, tenant_id=tenant_id)
+        async def delayed_commit(terminal):
+            if terminal.execution.status is ExecutionStatus.SUCCEEDED:
+                store_entered.set()
+                await release_store.wait()
+            return await original_commit(terminal)
 
-        monkeypatch.setattr(
-            runtime_engine._execution_service,
-            "_store_task_output",
-            delayed_store,
-        )
+        monkeypatch.setattr(repository, "commit_terminal", delayed_commit)
         task = Task.from_runner(
             "example.execution-output-race",
             runner,
@@ -683,22 +678,16 @@ async def test_function_task_cancel_winning_during_output_store_projects_cancell
         (TaskNode("node", task=task),),
     )
     async with Persistence.open('function-task-output-race', storage=state) as persistence_692, Runtime.open(persistence=persistence_692, features=model_features(_TaskTestModels())) as runtime, task_engine_scope(runtime, persistence_692) as runtime_engine:
-        original_store = runtime_engine._execution_service._store_task_output
+        repository = runtime._state.execution.executions
+        original_commit = repository.commit_terminal
 
-        async def delayed_store(
-            output: JsonValue,
-            *,
-            tenant_id: str,
-        ) -> StoredPayload:
-            store_entered.set()
-            await release_store.wait()
-            return await original_store(output, tenant_id=tenant_id)
+        async def delayed_commit(terminal):
+            if terminal.execution.status is ExecutionStatus.SUCCEEDED:
+                store_entered.set()
+                await release_store.wait()
+            return await original_commit(terminal)
 
-        monkeypatch.setattr(
-            runtime_engine._execution_service,
-            "_store_task_output",
-            delayed_store,
-        )
+        monkeypatch.setattr(repository, "commit_terminal", delayed_commit)
         graph_run = await runtime_engine.with_definitions(task).start(
             graph,
             idempotency_key="function-output-race-graph-0001",
