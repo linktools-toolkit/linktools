@@ -345,7 +345,7 @@ class Snapshot:
         if replace_policy == "same" and current is not None:
             if current.get("snapshot_digest") != ref.digest:
                 raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
-            inspection = await cls.inspect_target(
+            inspection = await cls._inspect_verified_target(
                 root,
                 ref,
                 object_store=object_store,
@@ -418,7 +418,7 @@ class Snapshot:
                         if replace_policy == "same" and latest is not None:
                             if latest.get("snapshot_digest") != ref.digest:
                                 raise AIError(ErrorCode.SNAPSHOT_CONFLICT)
-                            inspection = await cls.inspect_target(
+                            inspection = await cls._inspect_verified_target(
                                 root,
                                 ref,
                                 object_store=object_store,
@@ -492,6 +492,19 @@ class Snapshot:
         limits: SnapshotLimits,
     ) -> SnapshotTargetInfo:
         await cls.verify(ref, object_store=object_store, limits=limits)
+        return await cls._inspect_verified_target(
+            target, ref, object_store=object_store, limits=limits,
+        )
+
+    @classmethod
+    async def _inspect_verified_target(
+        cls,
+        target: str | Path,
+        ref: ObjectRef,
+        *,
+        object_store: ObjectStore,
+        limits: SnapshotLimits,
+    ) -> SnapshotTargetInfo:
         current = _read_current(Path(target) / "current.json")
         if current is None:
             return SnapshotTargetInfo("missing", None, ref.digest)
