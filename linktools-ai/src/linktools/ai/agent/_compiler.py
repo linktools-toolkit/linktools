@@ -22,7 +22,6 @@ from ._model_resolver import _ModelResolver
 from ..spec import (
     AgentSpec,
     RepositoryInstructions,
-    AgentSpecCodec,
     CapabilityRef,
     SubagentRef,
     mcp_server_name_token,
@@ -304,9 +303,7 @@ class AgentCompiler:
             model=self._models.capture(self._models.resolve(compiled_agent.spec.model)),
         )
         binding_contract = AgentBindingContract(
-            agent_spec=AgentSpecCodec().from_payload(
-                AgentSpecCodec().to_wire_payload(compiled_agent.spec)
-            ),
+            agent_spec=compiled_agent.spec,
             model_contract=dict(compiled_agent.model.contract),
             selected=_compiled_agent_selected_refs(compiled_agent),
             subagents=tuple(subagents),
