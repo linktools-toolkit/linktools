@@ -1312,7 +1312,7 @@ async def _export_snapshot(
                 content = ContentRecord.from_record(record)
                 encoded = await content.read_encoded(lambda ref: read_object(
                     source.archive_object_store(domain), ref.key, expected_digest=ref.digest, expected_size=ref.size))
-                _validate_archive_content(content, encoded)
+                _decode_archive_content(content, encoded)
         archives.append({"scope_id": scope, "domain": domain.value,
                          "records": [accept(encode_record(record)) for record in retained]})
     native_checkpoints = []
@@ -1619,7 +1619,7 @@ async def restore_snapshot(
         native_encoded_payloads[group_id] = {}
         closure = native_closures[group_id]
         for row in entry["messages"]:
-            content = validate_native_message_content(row, group_id=group_id,
+            content = validate_native_message_content(row, group_id=group_id, verify_inline=False,
                 content_scope=archive_content_scope(namespace, tenant_id))
             async def resolve(reference: ObjectRef) -> bytes:
                 identity = entry["domain"], reference.key, reference.digest, reference.size
@@ -1637,13 +1637,12 @@ async def restore_snapshot(
                 return await read_object(object_store, content_ref.key,
                                          expected_digest=content_ref.digest, expected_size=content_ref.size)
             encoded = await content.read_encoded(resolve)
-            _validate_archive_content(content, encoded)
+            raw = _decode_archive_content(content, encoded)
             native_encoded_payloads[group_id][(row["store_key"], row["sha256"])] = encoded
             if group_id in native_checkpoints or group_id in ordinary_group_ids:
-                raw = decode_payload_bytes(encoded, codec=content.compression,
-                                           raw_digest=content.raw_digest, raw_size=content.raw_size)
                 decode_model_message_payloads((raw,))
                 checkpoint_payloads[(row["store_key"], row["sha256"])] = raw
+            del raw
         if group_id in native_checkpoints:
             _validate_native_checkpoint_payloads(native_checkpoints[group_id], closure, checkpoint_payloads)
         validate_ordinary_turn_messages(
@@ -1932,13 +1931,12 @@ async def restore_snapshot(
                 content_ref = decoded[2]
                 return await read_object(object_store, content_ref.key, expected_digest=content_ref.digest, expected_size=content_ref.size)
             encoded = await content.read_encoded(resolve)
-            _validate_archive_content(content, encoded)
+            raw = _decode_archive_content(content, encoded)
             if scope == ordinary_binding_archive and content.identity in ordinary_bindings:
                 from .codec import decode_agent_binding_content
 
-                raw = decode_payload_bytes(encoded, codec=content.compression,
-                                           raw_digest=content.raw_digest, raw_size=content.raw_size)
                 ordinary_binding_payloads[content.identity] = decode_agent_binding_content(raw).to_payload()
+            del raw
 
     if ordinary_sessions is not None:
         validate_ordinary_turn_bindings(ordinary_sessions, ordinary_binding_payloads)
@@ -2418,9 +2416,7 @@ def _expand_snapshot_native_content(
             )
         content = validate_native_message_content(row, group_id=root.group_id,
             content_scope=archive_content_scope(namespace, tenant_id))
-        _validate_archive_content(content, encoded)
-        raw = decode_payload_bytes(encoded, codec=content.compression,
-            raw_digest=content.raw_digest, raw_size=content.raw_size)
+        raw = _decode_archive_content(content, encoded)
         if is_execution and _path == ("stored_user_input",):
             restored[reference] = restore_native_user_input(reference, raw)
         elif not is_execution and _path == "arguments_payload":
@@ -2580,14 +2576,14 @@ def _mark_archive_value(closures: Mapping[str, ArchiveClosure], value: object) -
         closure.mark_content(scope, content_scope, identity)
 
 
-def _validate_archive_content(content: ContentRecord, encoded: object) -> None:
+def _decode_archive_content(content: ContentRecord, encoded: object) -> bytes:
     if not isinstance(encoded, bytes):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
             safe_details={"phase": "storage_snapshot", "reason": "archive_content_is_not_bytes"},
         )
-    decode_payload_bytes(encoded, codec=content.compression,
-                         raw_digest=content.raw_digest, raw_size=content.raw_size)
+    return decode_payload_bytes(encoded, codec=content.compression,
+                                raw_digest=content.raw_digest, raw_size=content.raw_size)
 
 
 def _decode_snapshot_stream_key(value: object) -> bytes:
