@@ -40,7 +40,8 @@ async def test_acp_load_does_not_read_older_pages_without_current_recipient(
         return SimpleNamespace(session=SimpleNamespace(cwd=None), timeline=page)
 
     expected_principal = principal
-    agent = adapter.ACPAgent(SimpleNamespace(history=SimpleNamespace(session_detail=session_detail)),
+    agent = adapter.ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False),
+                                             history=SimpleNamespace(session_detail=session_detail)),
                              principal=principal)
     if disconnect != "unattached":
         agent.on_connect(previous)

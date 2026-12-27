@@ -60,7 +60,7 @@ async def test_acp_session_listing_advertises_and_preserves_pagination(
         ), None)
 
     agent = ACPAgent(
-        SimpleNamespace(sessions=SimpleNamespace(list=list_sessions)),
+        SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False, list=list_sessions)),
         principal=principal,
         workspace=workspace,
     )

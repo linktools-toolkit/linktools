@@ -41,7 +41,7 @@ async def test_acp_cancel_during_admission_targets_only_the_prompt_its_connectio
         return await start(*args, **kwargs)
 
     monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
-    runtime = SimpleNamespace(sessions=SimpleNamespace())
+    runtime = SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False))
     agent, other = ACPAgent(runtime, principal=principal), ACPAgent(runtime, principal=principal)
     agent.on_connect(connection)
     other.on_connect(SimpleNamespace(session_update=AsyncMock()))
@@ -76,7 +76,7 @@ async def test_acp_admission_busy_is_a_safe_protocol_error(monkeypatch: pytest.M
         return await start(*args, **kwargs)
 
     monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)), principal=Principal("caller", "tenant"))
     await agent.initialize(acp.PROTOCOL_VERSION)
     with pytest.raises(acp.RequestError) as failed:
         await agent.prompt("session", [SimpleNamespace(text="hi")])
@@ -98,7 +98,7 @@ async def test_acp_preserves_safe_durable_fault_context(monkeypatch: pytest.Monk
     wait = AsyncMock(return_value=SimpleNamespace(result=result, observation_error=None))
     execution = SimpleNamespace(execution_id="execution", wait=wait)
     monkeypatch.setattr("linktools.ai.acp.start_bound_execution", AsyncMock(return_value=execution))
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)), principal=Principal("caller", "tenant"))
     await agent.initialize(acp.PROTOCOL_VERSION)
     with pytest.raises(acp.RequestError) as failed:
         await agent.prompt("session", [SimpleNamespace(text="hi")])
@@ -141,7 +141,8 @@ async def test_acp_load_replays_only_committed_public_history_in_turn_order(tmp_
         return SimpleNamespace(session=SimpleNamespace(cwd=None), timeline=page)
 
     expected_principal = principal
-    agent = ACPAgent(SimpleNamespace(history=SimpleNamespace(session_detail=session_detail)),
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False),
+                                             history=SimpleNamespace(session_detail=session_detail)),
                      principal=principal, workspace=workspace)
     connection = SimpleNamespace(session_update=AsyncMock())
     agent.on_connect(connection)
@@ -182,7 +183,7 @@ async def test_acp_prompt_streams_sdk_thinking_and_tool_status_without_private_p
         return await start(*args, **kwargs)
 
     monkeypatch.setattr("linktools.ai.acp.start_bound_execution", admit)
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=Principal("caller", "tenant"))
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)), principal=Principal("caller", "tenant"))
     connection = SimpleNamespace(session_update=AsyncMock())
     agent.on_connect(connection)
     await agent.initialize(acp.PROTOCOL_VERSION)

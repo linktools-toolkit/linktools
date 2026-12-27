@@ -24,7 +24,7 @@ async def test_acp_baseline_content_preserves_context_and_routes_principal(dispa
         calls.append((session_id, prompt, principal, idempotency_key))
         return SimpleNamespace(execution_id='execution', wait=wait)
     monkeypatch.setattr("linktools.ai.acp.start_bound_execution", start)
-    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace()), principal=principal)
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)), principal=principal)
     response = await agent.initialize(acp.PROTOCOL_VERSION)
     assert not response.agent_capabilities.prompt_capabilities.embedded_context
     blocks = [{'type': 'text', 'text': 'before'}]
@@ -60,7 +60,7 @@ async def test_acp_unadvertised_content_returns_protocol_error(content: dict[str
     acp = pytest.importorskip('acp')
     schema = pytest.importorskip('acp.schema')
     from acp.agent.router import build_agent_router
-    agent = ACPAgent(SimpleNamespace(), principal=Principal('caller', 'tenant'))
+    agent = ACPAgent(SimpleNamespace(sessions=SimpleNamespace(_uses_turn_sessions=False)), principal=Principal('caller', 'tenant'))
     await agent.initialize(acp.PROTOCOL_VERSION)
     request = schema.PromptRequest.model_validate({'sessionId': 'session', 'prompt': [content]})
     with pytest.raises(acp.RequestError) as failed:
