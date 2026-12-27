@@ -876,7 +876,7 @@ async def test_public_transcript_rejects_corrupt_chunk_content(
         content = (await _message_content_records(contents, (chunk.content,)))[0]
         identity = content.identity
         raw = decode_payload_bytes(content.body, codec=content.compression,
-                                   raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                   raw_size=content.raw_size)
         compressed = zlib.compress(raw)
         if corruption == "zlib":
             compressed = b"not a zlib stream"

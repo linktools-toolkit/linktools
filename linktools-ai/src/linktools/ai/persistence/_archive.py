@@ -575,7 +575,7 @@ class ContentArchive:
                 validate_attachment_payload(raw, existing.payload)
                 return existing.compression, existing.payload, raw
             if decode_payload_bytes(existing.body, codec=existing.compression,
-                                    raw_digest=existing.raw_digest, raw_size=existing.raw_size) != raw:
+                                    raw_size=existing.raw_size) != raw:
                 raise _integrity("existing_payload_body_mismatch")
             return existing.compression, None, existing.body
         if codec == "model-message" and self._objects is not None:
@@ -1203,7 +1203,7 @@ class ContentArchive:
     async def _read_content(self, content: ContentRecord) -> bytes:
         raw = await content.read_encoded(self.read_payload_object)
         return decode_payload_bytes(raw, codec=content.compression,
-                                    raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                    raw_size=content.raw_size)
 
 
 __all__ = ["EXECUTION_PAYLOAD_CODEC", "ArchiveContentInput", "ArchiveSlice", "ArchiveRoot", "ImmutableSequenceNode", "ContentRecord", "PreparedArchive", "ContentArchive", "archive_content_scope", "archive_scope_key", "archive_scope_parts", "archive_scope_token", "decode_archive_scope", "archive_content_identity", "validate_archive_content_identity", "validate_archive_group_id"]

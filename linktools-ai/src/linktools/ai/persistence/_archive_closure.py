@@ -754,7 +754,7 @@ def validate_native_message_content(
         if content.payload is None:
             if verify_inline:
                 decode_payload_bytes(content.body, codec=content.compression,
-                                     raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                     raw_size=content.raw_size)
         elif content.payload.encoding == "json-attachments":
             if (content.compression != "raw" or content.payload.digest != content.raw_digest
                     or content.payload.size != content.raw_size):

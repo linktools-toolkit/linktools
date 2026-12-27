@@ -394,7 +394,7 @@ async def purge_step_content(
                             safe_details={"phase": "step_maintenance", "reason": "message_body_bytes_mismatch"},
                         )
                     decode_payload_bytes(encoded, codec=content.compression,
-                                         raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                         raw_size=content.raw_size)
         unused_nodes = sorted({row["sha256"] for row in rows}.difference(retained_nodes))
         unused_messages = sorted(body_ids.difference(retained_messages))
         for table, identities in ((sequences, unused_nodes), (messages, unused_messages)):

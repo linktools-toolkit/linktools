@@ -1414,7 +1414,7 @@ class TranscriptRepository:
                         safe_details={"phase": "transcript_history", "reason": "archived_message_range_count_mismatch"},
                     )
                 if whole_chunk:
-                    decode_payload_bytes(raw, codec=chunk.codec, raw_digest=chunk.raw_digest, raw_size=chunk.raw_size)
+                    decode_payload_bytes(raw, codec=chunk.codec, raw_size=chunk.raw_size)
                 results.append(messages)
             return tuple(results)
 

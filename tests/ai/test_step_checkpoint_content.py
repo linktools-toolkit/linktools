@@ -77,7 +77,7 @@ async def test_checkpoint_changes_share_message_bodies_and_restore_exact_state(a
             for row in rows:
                 body = ContentRecord.from_native_row(row)
                 assert b"\\u" not in decode_payload_bytes(body.body, codec=body.compression,
-                    raw_digest=body.raw_digest, raw_size=body.raw_size)
+                    raw_size=body.raw_size)
             descriptors = (await connection.execute(text("SELECT messages FROM ai_step_snapshots WHERE pruned = 0"))).scalars().all()
             assert all(set(json.loads(item)["checkpoint"]) == {"output_retries_used"} for item in descriptors)
         # Re-publishing an ordinary business message reuses the same body.

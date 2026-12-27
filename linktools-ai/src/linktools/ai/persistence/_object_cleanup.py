@@ -552,7 +552,7 @@ async def _purge_unreferenced_objects(
                 content_scope=archive_content_scope(parts[1], parts[2]))
             encoded = await content.read_encoded(read_native_object)
             raw = decode_payload_bytes(encoded, codec=content.compression,
-                                       raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                       raw_size=content.raw_size)
             if is_execution:
                 restored[reference] = (restore_native_user_input(reference, raw) if path == ("stored_user_input",)
                                        else restore_native_text_payload(reference, raw))
@@ -703,7 +703,7 @@ async def _purge_unreferenced_objects(
                     safe_details={"phase": "object_cleanup", "reason": "retained_object_bytes_mismatch"},
                 )
             decode_payload_bytes(encoded, codec=content.compression,
-                                 raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                 raw_size=content.raw_size)
 
     for store, record in capture_records:
         if record.kind in CAPTURE_RECORD_KINDS and capture_record_key(record) not in retained_captures:

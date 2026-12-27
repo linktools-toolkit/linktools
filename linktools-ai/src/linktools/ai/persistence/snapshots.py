@@ -2454,7 +2454,7 @@ async def _capture_native_payloads(
         encoded = await content.read_encoded(lambda ref: read_object(
             objects, ref.key, expected_digest=ref.digest, expected_size=ref.size))
         raw = decode_payload_bytes(encoded, codec=content.compression,
-                                   raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                   raw_size=content.raw_size)
         decode_model_message_payloads((raw,))
         identity = row["store_key"], row["sha256"]
         encoded_payloads[identity] = encoded
@@ -2583,7 +2583,7 @@ def _decode_archive_content(content: ContentRecord, encoded: object) -> bytes:
             safe_details={"phase": "storage_snapshot", "reason": "archive_content_is_not_bytes"},
         )
     return decode_payload_bytes(encoded, codec=content.compression,
-                                raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                raw_size=content.raw_size)
 
 
 def _decode_snapshot_stream_key(value: object) -> bytes:

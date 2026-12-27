@@ -210,7 +210,7 @@ def _expand_execution_content(record: StoredRecord, contents: Mapping[tuple[str,
         if reserve is not None:
             reserve(content.raw_size)
         decoded[reference] = decode_payload_bytes(content.body, codec=content.compression,
-            raw_digest=content.raw_digest, raw_size=content.raw_size)
+            raw_size=content.raw_size)
     policy = policy_reference(record)
     if policy is not None:
         record = expand_policy(record, decoded[policy])
@@ -904,7 +904,7 @@ class ExecutionContent:
                 if content.payload is not None:
                     continue
                 raw = decode_payload_bytes(content.body, codec=content.compression,
-                                           raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                           raw_size=content.raw_size)
                 for message in decode_model_messages(raw):
                     if isinstance(message, ModelRequest) and any(isinstance(part, UserPromptPart)
                             and (isinstance(part.content, str) or isinstance(part.content, (list, tuple))

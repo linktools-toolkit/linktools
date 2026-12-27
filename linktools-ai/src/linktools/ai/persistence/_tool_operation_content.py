@@ -101,7 +101,7 @@ def expand_tool_content(record: StoredRecord, contents: Mapping[tuple[str, str, 
         if reserve is not None:
             reserve(content.raw_size)
         raw = decode_payload_bytes(content.body, codec=content.compression,
-                                   raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                   raw_size=content.raw_size)
         return _decode(raw)
     return _map_record(record, expand)
 
