@@ -174,11 +174,8 @@ class _TerminalHandoffCoordinator:
                 safe_details={"phase": "terminal_handoff", "reason": "execution_terminal_status_mismatch"},
             )
         if checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.COMPLETED:
-            await self._validate_committed_handoff(checkpoint)
+            result = await self._validate_committed_handoff(checkpoint)
             if execution.session_id is not None and execution.conversation:
-                result = await self._port._execution.executions.get_result(
-                    execution.execution_id, tenant_id=self._port._tenant_id,
-                )
                 await self._port._runtime_commands.verify_conversation_turn(execution, result)
             return execution
         if checkpoint.recovery.handoff_phase is RecoveryHandoffPhase.PREPARED:
@@ -833,7 +830,7 @@ class _TerminalHandoffCoordinator:
     async def _validate_committed_handoff(
         self,
         checkpoint: ExecutionRecord,
-    ) -> None:
+    ) -> ResultRecord:
         handoff = checkpoint.recovery.terminal_handoff
         if handoff is None:
             raise AIError(
@@ -914,6 +911,7 @@ class _TerminalHandoffCoordinator:
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "terminal_readback", "reason": "idempotency_terminal_receipt_mismatch"},
             )
+        return result
 
 
 def _terminal_record(
