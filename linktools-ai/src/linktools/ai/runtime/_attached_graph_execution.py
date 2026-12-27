@@ -433,8 +433,6 @@ class _AttachedGraphExecution:
             authorization=authorization, task_repository=task_repository,
             task_admission=task_admission, task_invocation=task_invocation, binding=binding,
         )
-        if receipt.idempotency.request_digest != identity.request_digest:
-            raise AIError(ErrorCode.IDEMPOTENCY_CONFLICT)
         if not receipt.created:
             if (receipt.execution.status is ExecutionStatus.PENDING_START
                     or receipt.execution.status is ExecutionStatus.STARTED

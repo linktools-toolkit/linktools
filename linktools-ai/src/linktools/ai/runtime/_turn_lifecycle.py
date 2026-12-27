@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, TypeVar
 from linktools.core import environ
 from ..core import (
@@ -20,20 +21,23 @@ from ..storage import (
 )
 from ._execution import _GroupedTurnStart
 from ._tool_boundary import _NativeDelegateInterruption
-from ..session import SessionTurnNotice
+from ..session import SessionTurnNotice, project_tool_process_event
 from ..execution import (
     ExecutionRecord,
     ExecutionHandle,
     ExecutionStartReservation,
     ExecutionStartReservationResult,
 )
+from ..persistence.contracts import ExecutionTerminalPublication
 from ..persistence.runs import RuntimeAgentRunStore
 from ..persistence.state import Observed
 from ._turn_owner import _ChildWorkerScope, _OwnedNativeParent, _OwnedExecutionTurn
 
 if TYPE_CHECKING:
     from ..persistence.turns import SessionTurnKey, SqlSessionTurns
-    from ..persistence.contracts import TaskRepository
+    from ..persistence.contracts import ExecutionStartReceipt, TaskRepository
+    from ..execution import ExecutionTerminalCommitResult
+    from ._agent_executor import DurableBoundary
     from ..task import TaskLease
     from ._regenerable_turn import _AttachedGraphTurn
     from ._native_subagent import NativeSubagentAdmission
@@ -608,6 +612,48 @@ class _RuntimeTurnLifecycle:
 
         self.observers.add(callback)
         return lambda: self.observers.discard(callback)
+
+    def notify_admitted(self, owner: _OwnedExecutionTurn, result: "ExecutionStartReceipt") -> None:
+        if (not self.observers or result.turn is None or result.session is None
+                or result.session.active_execution_id != result.execution.execution_id):
+            return
+        if owner.scope is not None:
+            try:
+                owner.scope.require_active()
+            except AIError:
+                return
+        owner.notice_admitted = True
+        self.notify_turn(SessionTurnNotice("admitted", result.turn.session_id, result.execution.execution_id))
+
+    def notify_tool(
+        self, execution: ExecutionRecord, emission: "DurableBoundary", *,
+        producer_generation: int, error_message: str | None,
+    ) -> None:
+        if not self.observers or execution.session_id is None or execution.parent_execution_id is not None:
+            return
+        owner = self.owners.get(execution.execution_id)
+        if (owner is None or not owner.notice_admitted or owner.stopping
+                or owner.producer_generation != producer_generation):
+            return
+        if owner.scope is not None:
+            try:
+                owner.scope.require_active()
+            except AIError:
+                return
+        process = project_tool_process_event(emission.event_type.value, emission.payload)
+        if process is not None:
+            if error_message is not None:
+                process = replace(process, error_message=error_message)
+            self.notify_turn(SessionTurnNotice("tool", execution.session_id, execution.execution_id, process))
+
+    def notify_terminal(self, committed: "ExecutionTerminalCommitResult", session_id: str | None) -> None:
+        if (session_id is None or not self.observers or not isinstance(committed, ExecutionTerminalPublication)
+                or not committed.session_released):
+            return
+        owner = self.owners.get(committed.execution.execution_id)
+        if owner is not None and (owner.notice_admitted or owner.notice_recovery_terminal):
+            owner.notice_admitted = owner.notice_recovery_terminal = False
+            self.notify_turn(SessionTurnNotice("terminal", session_id, committed.execution.execution_id))
 
     def notify_turn(self, notice: SessionTurnNotice) -> None:
         for callback in tuple(self.observers):

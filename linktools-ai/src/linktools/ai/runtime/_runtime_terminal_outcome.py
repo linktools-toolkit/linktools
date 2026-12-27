@@ -200,7 +200,7 @@ class _RuntimeTerminalOutcome:
                 error_code=error_code, safe_error_details=safe_error_details or {}, error_diagnostics=error_diagnostics,
                 agent_run_id=agent_run_id,
             )
-        turn_fence = self._backend._source_turn_fence(self._backend.turn_lifecycle.owners.get(current.execution_id))
+        turn_fence = self._backend._source_turn_fence(owner)
         if turn_fence is not None and not self._backend.terminal_checkpoints.same_storage_group(
             current, status=status, agent_run_id=agent_run_id,
         ):

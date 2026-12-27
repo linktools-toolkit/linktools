@@ -37,7 +37,7 @@ from ..persistence.contracts import (
     ExecutionEventAppend,
     RecoveryHandoffPhase,
 )
-from ..session import ConversationCursor, SessionTurnNotice
+from ..session import ConversationCursor
 from ..execution import (
     ExecutionRecord,
     ExecutionTerminalCommit,
@@ -68,13 +68,7 @@ class _TerminalCheckpointPublisher:
     ) -> None:
         if self._backend._terminal_publication is not None:
             self._backend._terminal_publication(committed if isinstance(committed, ExecutionTerminalPublication) else committed.execution)
-        if session_id is not None and self._backend.turn_lifecycle.observers and isinstance(committed, ExecutionTerminalPublication) and committed.session_released:
-            owner = self._backend.turn_lifecycle.owners.get(committed.execution.execution_id)
-            if owner is not None and (owner.notice_admitted or owner.notice_recovery_terminal):
-                owner.notice_admitted = owner.notice_recovery_terminal = False
-                self._backend.turn_lifecycle.notify_turn(SessionTurnNotice(
-                    "terminal", session_id, committed.execution.execution_id,
-                ))
+        self._backend.turn_lifecycle.notify_terminal(committed, session_id)
         recorder = self._backend._metric_recorder
         if recorder is None:
             return

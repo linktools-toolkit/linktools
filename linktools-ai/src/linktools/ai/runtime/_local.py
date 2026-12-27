@@ -145,7 +145,7 @@ from ..persistence.contracts import (
     SessionRepository,
     ToolOperationRecord,
 )
-from ..session import ConversationCursor, SessionTurnNotice, SessionRecord, project_tool_process_event
+from ..session import ConversationCursor, SessionRecord
 from ..execution import (
     ExecutionCancelRequestCommit,
     ExecutionRecord,
@@ -1067,18 +1067,7 @@ class LocalExecutionBackend:
                 owner.observed = result.observed
                 owner.reservation = replace(owner.reservation, idempotency=result.idempotency)
                 owner.session_turn = result.turn
-                if (self.turn_lifecycle.observers and result.turn is not None
-                        and result.session is not None
-                        and result.session.active_execution_id == result.execution.execution_id):
-                    if owner.scope is not None:
-                        try:
-                            owner.scope.require_active()
-                        except AIError:
-                            return
-                    owner.notice_admitted = True
-                    self.turn_lifecycle.notify_turn(SessionTurnNotice(
-                        "admitted", result.turn.session_id, result.execution.execution_id,
-                    ))
+                self.turn_lifecycle.notify_admitted(owner, result)
 
     async def prepare_reserved_start(
         self, request: ExecutionRequest, reservation: ExecutionStartReservation,
@@ -3553,22 +3542,9 @@ class LocalExecutionBackend:
                                  and current.parent_execution_id is None else None)
                 await self.publication.append(current, emission.event_type, emission.payload,
                     producer_generation=producer_generation, live_error_message=error_message)
-                if self.turn_lifecycle.observers and current.session_id is not None and current.parent_execution_id is None:
-                    owner = self.turn_lifecycle.owners.get(current.execution_id)
-                    if (owner is not None and owner.notice_admitted and not owner.stopping
-                            and owner.producer_generation == producer_generation):
-                        if owner.scope is not None:
-                            try:
-                                owner.scope.require_active()
-                            except AIError:
-                                return
-                        process = project_tool_process_event(emission.event_type.value, emission.payload)
-                        if process is not None and error_message is not None:
-                            process = replace(process, error_message=error_message)
-                        if process is not None:
-                            self.turn_lifecycle.notify_turn(SessionTurnNotice(
-                                "tool", current.session_id, current.execution_id, process,
-                            ))
+                self.turn_lifecycle.notify_tool(
+                    current, emission, producer_generation=producer_generation, error_message=error_message,
+                )
 
             subagent_refs = binding.binding_contract.subagents
             subagent_available = (
