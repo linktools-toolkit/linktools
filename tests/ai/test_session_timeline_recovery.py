@@ -61,6 +61,25 @@ def _session() -> SessionRecord:
 
 
 @pytest.mark.asyncio
+async def test_terminal_handoff_does_not_redecode_validated_inline_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = StoredPayload.from_json(StoredPayload.inline_json({"answer": [1, 2]}).to_json())
+
+    def unexpected_decode(_payload: StoredPayload) -> object:
+        pytest.fail("handoff redecoded immutable inline content")
+
+    monkeypatch.setattr(StoredPayload, "decode", unexpected_decode)
+    coordinator = _TerminalHandoffCoordinator(SimpleNamespace())
+    await coordinator._validate_handoff_output(payload, None)
+    attached = StoredPayload("inline", "json-attachments", "a" * 64, 1, {
+        "format": "test", "content": {"a": None}, "attachments": [{
+            "path": ["a"], "ref": {"store_id": "test", "key": "value", "digest": "b" * 64, "size": 1},
+        }],
+    })
+    with pytest.raises(ValueError, match="attachment payload requires ObjectStore resolution"):
+        await coordinator._validate_handoff_output(attached, None)
+
+
+@pytest.mark.asyncio
 async def test_recovery_handoff_commits_timeline_with_session_continuation() -> None:
     state = PersistenceStorage.in_memory()
     state = Persistence(state)

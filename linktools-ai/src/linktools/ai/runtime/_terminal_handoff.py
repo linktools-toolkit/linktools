@@ -108,20 +108,17 @@ class _TerminalHandoffCoordinator:
     def __init__(self, port: _TerminalHandoffPort) -> None:
         self._port = port
 
-    async def _validate_handoff_output(self, outcome: RecoveryTerminalOutcome) -> None:
-        output = outcome.output
-        if output is None:
-            return
+    async def _validate_handoff_output(
+        self, output: StoredPayload, source: PersistenceDomain | None,
+    ) -> None:
         if output.kind == "inline":
-            output.decode()
+            # StoredPayload owns its already-validated immutable inline bytes.
+            # Attachments still require resolution and are not terminal output.
+            if output.encoding == "json-attachments":
+                raise ValueError("attachment payload requires ObjectStore resolution")
             return
-        source = outcome.object_source_domain
         reference = output.ref
-        if source is None or reference is None:
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "terminal_handoff", "reason": "output_archive_or_reference_missing"},
-            )
+        assert reference is not None
         store = (
             self._port._checkpoint_objects
             if source is PersistenceDomain.CHECKPOINT
@@ -225,7 +222,7 @@ class _TerminalHandoffCoordinator:
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "terminal_handoff", "reason": "successful_output_missing"},
                     )
-                await self._validate_handoff_output(outcome)
+                await self._validate_handoff_output(outcome.output, outcome.object_source_domain)
                 if execution.status is ExecutionStatus.CANCELLING:
                     checkpoint = await self._rewrite_prepared_success_handoff(
                         checkpoint,
