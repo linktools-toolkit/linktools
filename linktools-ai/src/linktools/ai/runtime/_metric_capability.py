@@ -1312,7 +1312,7 @@ class ModelObservationCapability(AbstractCapability[AgentContext[object]]):
             messages = request_context.messages
             model_settings = request_context.model_settings
             parameters = request_context.model_request_parameters
-            streaming = bool(getattr(request_context, "streaming", False))
+            streaming = request_context.streaming
             model = request_context.model
             model_id = request_context.model_id
         if messages is None or parameters is None or model is None:
