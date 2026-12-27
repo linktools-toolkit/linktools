@@ -58,6 +58,27 @@ def _backend():
 
 
 @pytest.mark.asyncio
+async def test_pending_durable_tasks_do_not_allocate_or_mutate_owned_set() -> None:
+    backend, _turn = _backend()
+    assert backend.pending_durable_tasks("missing") == ()
+    assert backend._execution_durable_tasks == {}
+
+    stopped, pending = asyncio.create_task(asyncio.sleep(0)), asyncio.create_task(asyncio.Event().wait())
+    try:
+        await stopped
+        caller = asyncio.current_task()
+        tasks = backend.execution_task_set("old")
+        tasks.update((stopped, pending, caller))
+        assert backend.execution_task_set("old") is tasks
+        assert set(backend.pending_durable_tasks("old")) == {pending, caller}
+        assert backend.pending_durable_tasks("old", excluding=caller) == (pending,)
+        assert tasks == {stopped, pending, caller}
+    finally:
+        pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("guard", (
     "uncertain", "committing", "committed", "reconcile", "healthy", "replaced", "no_failure",
     "worker", "recovery",

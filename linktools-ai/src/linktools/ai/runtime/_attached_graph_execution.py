@@ -351,7 +351,7 @@ class _AttachedGraphExecution:
             execution_id=execution.execution_id, tenant_id=self._backend._tenant_id,
             expected_execution_revision=execution.revision, expected_event_seq=execution.event_seq,
             expected_agent_run_seq=execution.agent_run_seq, expected_pending_tools=continuation,
-            background_tasks=self._backend._execution_task_set(execution.execution_id),
+            background_tasks=self._backend.execution_task_set(execution.execution_id),
             recovery_operation=recovery_operation, _graph_ready=(graph, _LEASE_SECONDS),
         )
         observed = await self._backend._execution.executions.get_observed(execution.execution_id, tenant_id=self._backend._tenant_id)

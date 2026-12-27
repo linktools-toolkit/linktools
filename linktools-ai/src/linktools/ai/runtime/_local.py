@@ -679,22 +679,15 @@ class LocalExecutionBackend:
                 safe_details={"phase": "execution_start", "reason": "request_settings_mismatch"},
             )
 
-    def _execution_task_map(
-        self,
-    ) -> "dict[str, set[asyncio.Task[object]]]":
-        return self._execution_durable_tasks
+    def execution_task_set(self, execution_id: str) -> set[asyncio.Task[object]]:
+        """Share the actual owned operation set with durable commit boundaries."""
+        return self._execution_durable_tasks.setdefault(execution_id, set())
 
-    def _execution_task_set(
-        self,
-        execution_id: str,
-    ) -> set[asyncio.Task[object]]:
-        return self._execution_task_map().setdefault(execution_id, set())
-
-    def execution_task_set(
-        self,
-        execution_id: str,
-    ) -> set[asyncio.Task[object]]:
-        return self._execution_task_set(execution_id)
+    def pending_durable_tasks(
+        self, execution_id: str, *, excluding: asyncio.Task[object] | None = None,
+    ) -> tuple[asyncio.Task[object], ...]:
+        return tuple(task for task in self._execution_durable_tasks.get(execution_id, ())
+                     if task is not excluding and not task.done())
 
     def _track_checkpoint_task(
         self,
@@ -704,7 +697,7 @@ class LocalExecutionBackend:
     ) -> None:
         self._checkpoint_tasks.add(task)
         execution_tasks = (
-            None if execution_id is None else self._execution_task_set(execution_id)
+            None if execution_id is None else self.execution_task_set(execution_id)
         )
         if execution_tasks is not None:
             execution_tasks.add(task)
@@ -779,7 +772,7 @@ class LocalExecutionBackend:
                 conversation=TerminalConversationWrite(session_id=session_id),
                 expected_execution=expected_execution,
                 audit_events=pending,
-                background_tasks=self._execution_task_set(execution_id),
+                background_tasks=self.execution_task_set(execution_id),
             )
             if (committed.execution.recovery is not None
                     and committed.execution.recovery.handoff_phase is RecoveryHandoffPhase.PREPARED):
@@ -873,7 +866,7 @@ class LocalExecutionBackend:
                     committed = await self._runtime_commands.deferred_commands.commit_deferred_cancel_checkpoint(
                         replace(commit, expected_revision=current.revision, expected_event_seq=current.event_seq),
                         expected_pending_tools=checkpoint.recovery.pending_tools,
-                        background_tasks=self._execution_task_set(commit.execution_id),
+                        background_tasks=self.execution_task_set(commit.execution_id),
                         _graph_wait=(turns, key, generation, checkpoint_id),
                     )
                 else:
@@ -954,7 +947,7 @@ class LocalExecutionBackend:
                 committed = await self._runtime_commands.deferred_commands.commit_deferred_cancel_checkpoint(
                     effective_commit,
                     expected_pending_tools=checkpoint.recovery.pending_tools,
-                    background_tasks=self._execution_task_set(commit.execution_id),
+                    background_tasks=self.execution_task_set(commit.execution_id),
                 )
                 if proof is not None and committed.status is ExecutionStatus.CANCELLING:
                     # This exact WAITING predecessor CAS proves that no child
@@ -971,7 +964,7 @@ class LocalExecutionBackend:
                     expected_status=effective_status,
                     audit_events=pending,
                     producer_generation=producer_generation,
-                    background_tasks=self._execution_task_set(commit.execution_id),
+                    background_tasks=self.execution_task_set(commit.execution_id),
                 )
             else:
                 raise AIError(ErrorCode.STORAGE_CONFLICT)
@@ -1540,10 +1533,10 @@ class LocalExecutionBackend:
             while True:
                 if self.worker_installed(execution_id) or execution_id in self._worker_failures:
                     return
-                owned = tuple(self._execution_task_map().get(execution_id, ()))
+                pending = self.pending_durable_tasks(execution_id, excluding=asyncio.current_task())
                 recovery = self._recovery_reconcile_tasks.get(execution_id)
-                pending = tuple(task for task in (*owned, recovery) if task is not None
-                                and task is not asyncio.current_task() and not task.done())
+                if recovery is not None and recovery is not asyncio.current_task() and not recovery.done():
+                    pending = (*pending, recovery)
                 if not pending:
                     break
                 # Operation callers own their outcomes; cleanup only waits for quiescence.
@@ -2022,7 +2015,7 @@ class LocalExecutionBackend:
                     approval_records=approval_records,
                     external_records=external_records,
                     occurred_at=occurred_at,
-                    background_tasks=self._execution_task_set(execution.execution_id),
+                    background_tasks=self.execution_task_set(execution.execution_id),
                     producer_generation=producer_generation,
                     turn_fence=self._source_turn_fence(owner),
                     _graph_wait=graph_wait,
@@ -2137,7 +2130,7 @@ class LocalExecutionBackend:
             expected_event_seq=execution.event_seq,
             expected_agent_run_seq=execution.agent_run_seq,
             expected_pending_tools=execution.recovery.pending_tools,
-            background_tasks=self._execution_task_set(execution.execution_id),
+            background_tasks=self.execution_task_set(execution.execution_id),
             recovery_operation=recovery_operation, _native_child=native,
         )
         if native is not None:
@@ -2601,7 +2594,7 @@ class LocalExecutionBackend:
                 else self._subagent_dispatcher.pending_background_tasks
             )
             execution_background = {
-                task for tasks_for_execution in self._execution_task_map().values()
+                task for tasks_for_execution in self._execution_durable_tasks.values()
                 for task in tasks_for_execution
             }
             owned_background = tuple(
@@ -2646,7 +2639,7 @@ class LocalExecutionBackend:
         checkpoint_background = tuple(
             task for task in self._checkpoint_tasks if not task.done()
         )
-        execution_task_map = self._execution_task_map()
+        execution_task_map = self._execution_durable_tasks
         execution_background = tuple(
             task
             for tasks_for_execution in execution_task_map.values()
@@ -2716,7 +2709,7 @@ class LocalExecutionBackend:
         self._checkpoint_tasks.clear()
         self._worker_cancel_requests.clear()
         self._worker_shutdown_requests.clear()
-        self._execution_task_map().clear()
+        self._execution_durable_tasks.clear()
 
 
     async def _release_revoked_failed_producers(self, execution_ids: Sequence[str] | None = None) -> None:
@@ -2734,8 +2727,7 @@ class LocalExecutionBackend:
                     and (owner is None or owner.closed.is_set())
                     and (recovery is None or recovery.done())
                     and (monitor is None or monitor.done())
-                    and not any(task is not asyncio.current_task() and not task.done()
-                                for task in self._execution_task_map().get(execution_id, ())))
+                    and not self.pending_durable_tasks(execution_id, excluding=asyncio.current_task()))
 
         for execution_id in tuple(self._worker_failures) if execution_ids is None else execution_ids:
             if execution_id not in self._worker_failures:
@@ -2820,12 +2812,7 @@ class LocalExecutionBackend:
         recovery_task = self._recovery_reconcile_tasks.get(execution_id)
         if recovery_task is not None and not recovery_task.done():
             raise AIError(ErrorCode.STORAGE_CONFLICT)
-        execution_tasks = self._execution_task_map().get(execution_id)
-        pending_execution_tasks = tuple(
-            task
-            for task in (() if execution_tasks is None else execution_tasks)
-            if not task.done()
-        )
+        pending_execution_tasks = self.pending_durable_tasks(execution_id)
         if pending_execution_tasks:
             _logger.debug(
                 "local execution release blocked by durable tasks: execution=%s count=%s",
@@ -2854,7 +2841,7 @@ class LocalExecutionBackend:
         self.publication.pending_locks.pop(execution_id, None)
         self._agent_run_only_worker_exits.discard(execution_id)
         self._recovery_reconcile_tasks.pop(execution_id, None)
-        self._execution_task_map().pop(execution_id, None)
+        self._execution_durable_tasks.pop(execution_id, None)
         _logger.debug(
             "local execution runtime cache released: tenant=%s execution=%s",
             tenant_id,
@@ -3326,7 +3313,7 @@ class LocalExecutionBackend:
             handoff_scope.stop()
         self._handoff_scopes[execution_id] = handoff_scope
         execution_handoff_scope.set(handoff_scope)
-        execution_tasks = self._execution_task_set(execution_id)
+        execution_tasks = self.execution_task_set(execution_id)
         checkpoint: ExecutionRecord | None = None
         agent_run_id: str | None = None
         metric_recorder = self._metric_recorder
@@ -4129,10 +4116,7 @@ class LocalExecutionBackend:
             and current.status is ExecutionStatus.RECOVERY_REQUIRED
         ):
             return None
-        pending = tuple(
-            task for task in self._execution_task_set(execution_id)
-            if task is not asyncio.current_task() and not task.done()
-        )
+        pending = self.pending_durable_tasks(execution_id, excluding=asyncio.current_task())
         if pending:
             await asyncio.gather(*(asyncio.shield(task) for task in pending))
         if producer_generation is not None and agent_run_id is not None:
@@ -4595,7 +4579,7 @@ class LocalExecutionBackend:
             self._checkpoint.operations,
             self._tool_operations,
             execution_operations=self._execution.operations,
-            background_tasks=self._execution_task_set(execution_id),
+            background_tasks=self.execution_task_set(execution_id),
         )
 
     async def _commit_recovery_required_owned(

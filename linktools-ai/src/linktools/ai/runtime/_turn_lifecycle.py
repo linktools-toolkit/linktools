@@ -479,8 +479,9 @@ class _RuntimeTurnLifecycle:
         await self.drain_child_workers(owner)
         while True:
             recovery = self._backend._recovery_reconcile_tasks.get(execution_id)
-            pending = tuple(task for task in (*self._backend._execution_task_map().get(execution_id, ()), recovery)
-                            if task is not None and task is not asyncio.current_task() and not task.done())
+            pending = self._backend.pending_durable_tasks(execution_id, excluding=asyncio.current_task())
+            if recovery is not None and recovery is not asyncio.current_task() and not recovery.done():
+                pending = (*pending, recovery)
             if not pending:
                 break
             await asyncio.wait(pending)
@@ -490,7 +491,7 @@ class _RuntimeTurnLifecycle:
             await asyncio.gather(monitor, return_exceptions=True)
         # Monitor cancellation can leave an admitted durable operation settling.
         while True:
-            pending = tuple(task for task in self._backend._execution_task_map().get(execution_id, ()) if not task.done())
+            pending = self._backend.pending_durable_tasks(execution_id)
             if not pending:
                 break
             await asyncio.wait(pending)

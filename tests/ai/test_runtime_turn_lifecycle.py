@@ -174,7 +174,7 @@ async def test_turn_owner_outlives_worker_until_owned_work_settles(tmp_path: Pat
         worker = backend._tasks[execution.execution_id]
         background = asyncio.create_task(settled.wait())
         if background_kind == "durable":
-            backend._execution_task_set(execution.execution_id).add(background)
+            backend.execution_task_set(execution.execution_id).add(background)
         else:
             backend._recovery_reconcile_tasks[execution.execution_id] = background
         try:

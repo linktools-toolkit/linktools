@@ -430,8 +430,7 @@ class _RuntimePendingExecution:
             monitor = self._backend.turn_lifecycle.monitors.get(execution_id)
             return (eligible() and (recovery is None or recovery.done())
                     and (monitor is None or monitor.done())
-                    and not any(task is not asyncio.current_task() and not task.done()
-                                for task in self._backend._execution_task_map().get(execution_id, ())))
+                    and not self._backend.pending_durable_tasks(execution_id, excluding=asyncio.current_task()))
 
         if not failed_turn():
             return
@@ -450,8 +449,7 @@ class _RuntimePendingExecution:
         if not eligible() or not isinstance(self._backend._run_store, RuntimeAgentRunStore):
             return
         while True:
-            pending = tuple(task for task in self._backend._execution_task_map().get(execution_id, ())
-                            if task is not asyncio.current_task() and not task.done())
+            pending = self._backend.pending_durable_tasks(execution_id, excluding=asyncio.current_task())
             if not pending:
                 break
             await asyncio.gather(*(asyncio.shield(task) for task in pending), return_exceptions=True)

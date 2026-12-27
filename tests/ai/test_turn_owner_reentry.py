@@ -28,6 +28,7 @@ class _Backend(LocalExecutionBackend):
         self.turn_lifecycle.owners = {}
         self.turn_lifecycle.native_parents = {}
         self._tasks = {}
+        self._execution_durable_tasks = {}
         self._handoff_scopes = {}
         self.turn_lifecycle.monitors = {}
         self._recovery_reconcile_tasks = {}
@@ -42,9 +43,6 @@ class _Backend(LocalExecutionBackend):
 
     def _record_worker_failure(self, execution_id, error, *, phase=None):
         self.failures.append(error)
-
-    def _execution_task_map(self):
-        return {}
 
     def _request_worker_shutdown(self, execution_id, worker):
         worker.cancel()

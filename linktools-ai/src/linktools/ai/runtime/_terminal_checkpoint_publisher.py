@@ -625,6 +625,6 @@ class _TerminalCheckpointPublisher:
             ),
             capability_run_id=agent_run_id,
             audit_events=pending_audit,
-            background_tasks=self._backend._execution_task_set(current.execution_id),
+            background_tasks=self._backend.execution_task_set(current.execution_id),
         )
         return committed
