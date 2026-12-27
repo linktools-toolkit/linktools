@@ -13,7 +13,7 @@ from ._terminal_handoff import (
 )
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from time import monotonic_ns
@@ -1429,19 +1429,11 @@ class LocalExecutionBackend:
             if recovery_operation is not None and session is not None and self.turn_lifecycle.observers:
                 # The claimed recovery still owns the existing Session turn; it is not a new admission.
                 owner.notice_recovery_terminal = True
-        self._terminal_events[execution.execution_id] = asyncio.Event()
         run = (self._run(request, execution, resume, producer_generation=producer_generation)
                if initial_attempt is None else
                self._run(request, execution, resume, producer_generation=producer_generation,
                          initial_attempt=initial_attempt))
-        task = asyncio.create_task(run, name=f"ai-execution-{execution.execution_id}")
-        self._tasks[execution.execution_id] = task
-        task.add_done_callback(
-            lambda completed, execution_id=execution.execution_id: self._task_done(
-                execution_id,
-                completed,
-            )
-        )
+        self.install_worker(execution.execution_id, run)
         _logger.debug(
             "local execution launched: execution=%s compiled_agent=%s",
             execution.execution_id,
@@ -1488,6 +1480,13 @@ class LocalExecutionBackend:
                     },
                 )
         _logger.info("start admission aborted: execution=%s", current.execution_id)
+
+    def install_worker(self, execution_id: str, run: Coroutine[object, object, None]) -> None:
+        """Install the already-admitted local execution worker and its completion owner."""
+        self._terminal_events[execution_id] = asyncio.Event()
+        task = asyncio.create_task(run, name=f"ai-execution-{execution_id}")
+        self._tasks[execution_id] = task
+        task.add_done_callback(lambda completed: self._task_done(execution_id, completed))
 
     def _task_done(self, execution_id: str, task: asyncio.Task[None]) -> None:
         if task.cancelled():

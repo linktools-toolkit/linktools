@@ -195,15 +195,11 @@ class _RuntimePendingExecution:
                 execution.execution_id, ExecutionEventType.EXECUTION_STARTED, {}, durable_seq=None,
             )
             self._backend.turn_lifecycle.require_dispatch(owner)
-            self._backend._terminal_events[execution.execution_id] = asyncio.Event()
-            task = asyncio.create_task(
+            self._backend.install_worker(
+                execution.execution_id,
                 self._backend._run(request, turn.execution, initial_attempt=_InitialAttemptCapture(
                     turn.execution, turn.session,
-                )), name=f"ai-execution-{execution.execution_id}",
-            )
-            self._backend._tasks[execution.execution_id] = task
-            task.add_done_callback(
-                lambda completed: self._backend._task_done(execution.execution_id, completed)
+                )),
             )
             return turn.execution.execution_id
         except BaseException:

@@ -534,13 +534,10 @@ class _AttachedGraphExecution:
 
         async def admit(_coordination: TurnCoordination | None) -> ExecutionHandle:
             self._backend._live_broker.register_local_producer(execution.execution_id, execution.event_seq)
-            self._backend._terminal_events[execution.execution_id] = asyncio.Event()
-            worker = asyncio.create_task(self._backend._run(
+            self._backend.install_worker(execution.execution_id, self._backend._run(
                 request, execution, resume=resume, graph_resume_source=graph_resume_source, initial_attempt=_InitialAttemptCapture(execution, None),
                 producer_generation=execution.producer_generation,
-            ), name=f"ai-execution-{execution.execution_id}")
-            self._backend._tasks[execution.execution_id] = worker
-            worker.add_done_callback(lambda completed: self._backend._task_done(execution.execution_id, completed))
+            ))
             return ExecutionHandle(execution.execution_id)
 
         return await self._backend.turn_lifecycle.run_turn(
