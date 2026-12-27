@@ -150,7 +150,7 @@ async def test_internal_index_error_is_not_reclassified_as_provider_response(mon
         "id": "fixture", "object": "chat.completion", "created": 1, "model": "fixture",
         "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
     }))
-    monkeypatch.setattr(OpenAIChatModel, "_validate_completion", invalid_hook)
+    monkeypatch.setattr(OpenAIChatModel, "validate_completion", invalid_hook)
     binding = create_model_binding(api="openai", model="fixture", api_key="synthetic",
                            base_url="https://offline.invalid/v1", max_retries=2, retry_delay=0)
     async with binding.materialize() as model:
