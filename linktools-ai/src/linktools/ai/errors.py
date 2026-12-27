@@ -8,6 +8,7 @@ import math
 import re
 import sys
 import traceback
+from builtins import BaseExceptionGroup
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar

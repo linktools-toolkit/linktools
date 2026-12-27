@@ -4,6 +4,7 @@
 
 import json
 import traceback
+from builtins import BaseExceptionGroup
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
