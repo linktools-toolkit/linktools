@@ -19,7 +19,7 @@ from linktools.ai.task.engine._agent import AgentTaskRunner
 
 
 @pytest.mark.asyncio
-async def test_agent_task_binding_preserves_snapshot_and_distinct_port_surfaces() -> None:
+async def test_agent_task_binding_preserves_snapshot_and_distinct_port_surfaces(monkeypatch) -> None:
     binding = AgentBindingContract(
         agent_spec=AgentSpec("agent", model="model", tool_retries=3, output_retries=3),
         model_contract={"route_id": "model", "model_identity": "test:model"},
@@ -59,6 +59,10 @@ async def test_agent_task_binding_preserves_snapshot_and_distinct_port_surfaces(
         default_principal=principal, correlation={}, _captures=captures,
     )
     task = Task.from_agent("agent-task", SimpleNamespace(execution_port=port))
+    def unexpected_decode(*args, **kwargs):
+        raise AssertionError("admitted binding must not round-trip through its durable reader")
+
+    monkeypatch.setattr(AgentBindingContract, "from_payload", unexpected_decode)
     admissions = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(
         graph_id="graph", budget_scope_id=None, tool_effects="live",
     )))
@@ -77,6 +81,9 @@ async def test_agent_task_binding_preserves_snapshot_and_distinct_port_surfaces(
     assert reads == ["binding", "binding"]
     operations.ensure_open.assert_called_once()
     assert runner.execution_port is port
+    assert runner._binding_digest == binding.binding_digest
+    assert bound.contract == task.contract
+    runner.validate_binding(persistence, bound)
     invocation = TaskNodeInvocation(
         TaskNode("node", input=AgentTaskInput("prompt")), "graph", principal, {}, {},
     )
