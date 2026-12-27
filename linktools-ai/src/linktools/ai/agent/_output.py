@@ -3,7 +3,6 @@
 """Agent output bindings backed by one durable JSON-schema contract."""
 
 import json
-import sys
 import traceback
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -15,9 +14,6 @@ from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from pydantic import BaseModel, ConfigDict, ValidationError
 from pydantic_ai import StructuredDict
 from pydantic_core import PydanticCustomError, core_schema
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 from ..core import JsonValue, canonical_json_bytes
 from ..errors import AIError, ErrorCode, ErrorDiagnostics
@@ -117,7 +113,7 @@ class OutputBinding(_OutputBindingState):
     def runtime_output_type(self) -> "type[object]":
         if self.mode == "text":
             return AssistantTextOutput
-        return _durable_runtime_type(self._payload_validator().schema)
+        return _durable_runtime_type(_normalize_schema(self._payload_validator().schema))
 
 
 def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
@@ -130,6 +126,7 @@ def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
         })
     try:
         schema = canonicalize_pydantic_model_schema(output)
+        binding = OutputBinding("structured", canonical_json_bytes(schema))
         _durable_runtime_type(schema)
     except AIError:
         raise
@@ -138,7 +135,7 @@ def bind_output(output: "type[BaseModel] | None" = None) -> OutputBinding:
             "phase": "output_contract", "reason": "schema_generation_failed",
             "exception_type": type(error).__name__,
         }) from error
-    return OutputBinding.create("structured", schema)
+    return binding
 
 
 def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
@@ -154,7 +151,7 @@ def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
             cast(Mapping[str, JsonValue], schema),
         )
         if binding.mode == "structured":
-            binding.runtime_output_type
+            _durable_runtime_type(binding.schema_definition)
         return binding
     except AIError:
         raise
@@ -166,19 +163,18 @@ def restore_output(mode: JsonValue, schema: JsonValue) -> OutputBinding:
 
 
 def _durable_runtime_type(
-    schema: Mapping[str, JsonValue],
+    schema: dict[str, JsonValue],
 ) -> "type[object]":
-    normalized = _normalize_schema(schema)
-    validator = Draft202012Validator(dict(normalized))
+    validator = Draft202012Validator(dict(schema))
     try:
-        structured_type = StructuredDict(cast(object, normalized))
+        structured_type = StructuredDict(cast(object, schema))
     except Exception as error:
         raise AIError(
             ErrorCode.OUTPUT_CONTRACT_INVALID,
             safe_details={"reason": "output_schema_not_durable"},
         ) from error
 
-    declared_names = _declared_property_names(normalized)
+    declared_names = _declared_property_names(schema)
 
     def validate(value: object, handler: core_schema.ValidatorFunctionWrapHandler) -> object:
         try:

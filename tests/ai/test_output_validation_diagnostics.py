@@ -112,6 +112,32 @@ def test_output_binding_validation_survives_mutation_of_exported_schema_and_pick
         assert candidate.schema_definition["properties"]["count"]["type"] == "integer"
 
 
+
+def test_output_admission_normalizes_schema_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.spec import _schema
+
+    class Count(BaseModel):
+        count: int
+
+    normalize = _schema._canonicalize_schema_resource
+    calls = 0
+
+    def canonicalize(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        return normalize(*args, **kwargs)
+
+    monkeypatch.setattr(_schema, "_canonicalize_schema_resource", canonicalize)
+    binding = bind_output(Count)
+    assert calls == 1
+    calls = 0
+    restored = restore_output(binding.mode, binding.schema_definition)
+    assert calls == 1
+    assert restored == binding
+    restored.validate_payload({"count": 3})
+    assert TypeAdapter(restored.runtime_output_type).validate_python({"count": 3}) == {"count": 3}
+
+
 def test_schema_failure_keeps_chained_frames_without_rejected_literals(
     tmp_path: Path,
 ) -> None:
