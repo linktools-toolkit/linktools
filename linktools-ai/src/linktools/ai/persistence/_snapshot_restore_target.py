@@ -272,18 +272,10 @@ async def apply_prepared_snapshot(
                 for row in entry["messages"]:
                     if (row["store_key"], row["sha256"]) not in domain_closure.retained_messages:
                         continue
-                    content = validate_native_message_content(row, group_id=source_group)
+                    content = validate_native_message_content(row, group_id=source_group, verify_inline=False)
                     rewritten = {}
                     for reference in content.object_refs():
                         prefix = f"v1/archive/{source_group}/"
-                        if not reference.key.startswith(prefix):
-                            raise AIError(
-                                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                                safe_details={
-                                    "phase": "storage_snapshot",
-                                    "reason": "runtime_object_has_unexpected_key_prefix",
-                                },
-                            )
                         key = f"v1/archive/{target_scope}/" + reference.key[len(prefix):]
                         content_ref = prepared.decoded_by_identity[(entry["domain"], reference.key, reference.digest, reference.size)][2]
                         destination = resources.archive_object_store(domain)

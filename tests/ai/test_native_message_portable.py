@@ -88,8 +88,46 @@ async def test_partial_trace_snapshot_restores_native_bodies_and_rekeys_group(
     assert not manifest["archives"]
     assert bool(manifest["objects"]) is object_payload
     original_group = manifest["native_messages"][0]["group_id"]
+    from linktools.ai.persistence import _archive_closure, snapshots
+    original_apply = snapshots.apply_prepared_snapshot
+    original_decode = _archive_closure.decode_payload_bytes
+    apply_calls, apply_decodes = 0, []
+
+    async def observe_apply(*args, **kwargs):
+        nonlocal apply_calls
+        apply_calls += 1
+        def observe_decode(*args, **kwargs):
+            apply_decodes.append(1)
+            return original_decode(*args, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(_archive_closure, "decode_payload_bytes", observe_decode)
+            await original_apply(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots, "apply_prepared_snapshot", observe_apply)
+    if not object_payload:
+        import base64
+        import hashlib
+        from linktools.ai.storage import ObjectRef
+
+        broken = json.loads(json.dumps(manifest))
+        row = broken["native_messages"][0]["messages"][0]
+        assert row["compression"] == "zlib"
+        row["message"] = base64.b64encode(base64.b64decode(row["message"])[:-1]).decode("ascii")
+        payload = json.dumps(broken).encode("utf-8")
+        digest = hashlib.sha256(payload).hexdigest()
+        async def chunks():
+            yield payload
+        stat = await objects.put("broken", chunks(), expected_size=len(payload), expected_digest=digest)
+        with pytest.raises(AIError) as rejected:
+            await Persistence.restore_snapshot(ObjectRef(objects.store_id, stat.key, stat.digest, stat.size),
+                object_store=objects, root=tmp_path / "broken-target", limits=_LIMITS)
+        assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert apply_calls == 0
+
     target = tmp_path / "target"
     await Persistence.restore_snapshot(ref, object_store=objects, root=target, limits=_LIMITS)
+    assert apply_calls == 1
+    assert not apply_decodes, "applying admitted native rows must not decompress them again"
     async with Persistence.open("archive-boundaries", tenant_id="tenant",
                                 storage=PersistenceStorage.from_root(target), read_only=True) as restored:
         archive = restored.run_store.read_store(PersistenceDomain.TRACE)
