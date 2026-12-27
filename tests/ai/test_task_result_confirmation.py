@@ -274,6 +274,41 @@ async def test_runner_success_confirmation_preserves_unknown_outcome(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("matches", (True, False))
+async def test_runner_confirmation_reuses_verified_digest(monkeypatch: pytest.MonkeyPatch, matches: bool) -> None:
+    from types import SimpleNamespace
+
+    from linktools.ai.task import TaskNodeInvocation
+    from linktools.ai.task.engine import _runner
+
+    hashes = []
+    def counted_digest(value):
+        hashes.append(value)
+        return canonical_sha256(value)
+
+    async with Persistence.open("digest", storage=PersistenceStorage.in_memory()) as state, TaskEngine.open(persistence=state) as engine:
+        async def succeeded(*args, **kwargs):
+            return SimpleNamespace(status=ExecutionStatus.SUCCEEDED, output=OUTPUT)
+
+        async def body(ctx):
+            return OUTPUT
+
+        task = Task("producer", body, effect_policy="none")
+        invocation = TaskNodeInvocation(TaskNode("node", task=task), "graph", engine._default_principal, {}, {})
+        monkeypatch.setattr(engine._execution_reads, "result", succeeded)
+        monkeypatch.setattr(_runner, "canonical_sha256", counted_digest)
+        claim = TaskNodeRunResult(canonical_sha256(OUTPUT) if matches else "a" * 64, "execution")
+        if matches:
+            assert await engine._task_node_runtime._complete_runner_result(invocation, claim) == claim
+        else:
+            with pytest.raises(AIError) as raised:
+                await engine._task_node_runtime._complete_runner_result(invocation, claim)
+            assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+            assert raised.value.safe_details["reason"] == "runner_execution_output_mismatch"
+        assert hashes == [OUTPUT]
+
+
+@pytest.mark.asyncio
 async def test_runner_result_confirmation_preserves_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
     from linktools.ai.task import TaskNodeInvocation
     async with Persistence.open("cancel", storage=PersistenceStorage.in_memory()) as state, TaskEngine.open(persistence=state) as engine:

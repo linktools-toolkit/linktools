@@ -3011,10 +3011,7 @@ class TaskNodeExecutor(Generic[AppT]):
                     safe_details={"phase": "graph_complete_runner_result", "reason": "runner_result_execution_unavailable"},
                 ) from error
             raise
-        if (
-            execution_result.status is not ExecutionStatus.SUCCEEDED
-            or canonical_sha256(execution_result.output) != result.result_digest
-        ):
+        if execution_result.status is not ExecutionStatus.SUCCEEDED:
             raise AIError(
                 ErrorCode.STORAGE_INTEGRITY_ERROR,
                 safe_details={"phase": "graph_complete_runner_result", "reason": "runner_execution_output_mismatch"},
@@ -3025,6 +3022,7 @@ class TaskNodeExecutor(Generic[AppT]):
             execution_id=execution_id,
             principal=invocation.principal,
             graph_id=invocation.graph_id,
+            expected_result_digest=result.result_digest,
         )
 
     async def _complete_output(
@@ -3035,6 +3033,7 @@ class TaskNodeExecutor(Generic[AppT]):
         execution_id: str | None,
         principal: Principal,
         graph_id: str,
+        expected_result_digest: str | None = None,
     ) -> TaskNodeRunResult:
         if execution_id is None:
             raise AIError(
@@ -3042,8 +3041,13 @@ class TaskNodeExecutor(Generic[AppT]):
                 safe_details={"phase": "graph_complete_output", "reason": "completion_execution_id_missing"},
             )
         normalized = normalize_json_value(output)
-        validate_task_output(node, normalized)
         digest = canonical_sha256(normalized)
+        if expected_result_digest is not None and digest != expected_result_digest:
+            raise AIError(
+                ErrorCode.STORAGE_INTEGRITY_ERROR,
+                safe_details={"phase": "graph_complete_runner_result", "reason": "runner_execution_output_mismatch"},
+            )
+        validate_task_output(node, normalized)
         if node.expander is not None:
             await self._check_graph_budget(graph_id)
         expanded_nodes = self._expand_nodes(
