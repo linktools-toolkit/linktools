@@ -31,7 +31,9 @@ from .test_task_mixed_node_reliability import _TaskTestModels
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra_invocation_fields", (False, True))
-async def test_captured_task_dependencies_outlive_source_execution(tmp_path: Path, extra_invocation_fields: bool) -> None:
+async def test_captured_task_dependencies_outlive_source_execution(
+    tmp_path: Path, extra_invocation_fields: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def source(context: TaskNodeContext[None]) -> JsonValue:
         return {"number": 17}
 
@@ -74,6 +76,36 @@ async def test_captured_task_dependencies_outlive_source_execution(tmp_path: Pat
         assert ((await rerun.wait()).result).status is TaskStatus.SUCCEEDED
         assert await rerun.result("target") == {"value": 17, "input": {"original": True}}
         assert await source_run.result("target") == await rerun.result("target")
+
+        prepared = await runtime_engine.inputs.task_input(capture, principal=principal)
+        from linktools.ai.inputs import _input_capture
+
+        body = {"number": 17}
+        digest = canonical_sha256(body)
+        body_hashes = 0
+
+        def observe_hash(value: JsonValue) -> str:
+            nonlocal body_hashes
+            if value == body:
+                body_hashes += 1
+            return canonical_sha256(value)
+
+        monkeypatch.setattr(_input_capture, "canonical_sha256", observe_hash)
+        assert await runtime_engine.inputs.find_dependency(prepared, "alias", principal=principal) == (True, body)
+        assert body_hashes == 1
+
+        state = runtime._state.task.tasks.state_store
+        key = input_capture_key("input-capture", principal.tenant_id, "result", digest)
+        record = await read_capture_record(state, namespace="input-capture", tenant_id=principal.tenant_id, key=key)
+        assert record is not None
+        changed = capture_record("input-capture", principal.tenant_id, key, {"number": 18},
+                                 storage_revision=record.storage_revision + 1)
+        assert await state.mutate(lambda transaction: transaction.replace_record(
+            changed, expected_storage_revision=record.storage_revision))
+        with pytest.raises(AIError) as raised:
+            await runtime_engine.inputs.find_dependency(prepared, "alias", principal=principal)
+        assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert raised.value.safe_details["reason"] == "captured_content_digest_mismatch"
 
 
 @pytest.mark.asyncio

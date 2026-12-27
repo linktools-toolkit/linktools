@@ -850,8 +850,6 @@ class InputCaptures:
         value = await self._get(key, item.body_digest)
         if value is None:
             raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
-        if canonical_sha256(value) != item.body_digest:
-            raise AIError(ErrorCode.INPUT_CAPTURE_UNAVAILABLE)
         return True, value
 
     def _captured_original_input(
