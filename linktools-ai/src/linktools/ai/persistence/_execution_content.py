@@ -240,7 +240,7 @@ def _project_native_text_payload(reference: NativeTextReference, message: ModelM
         if not isinstance(part, TextPart):
             raise ValueError("native output source is not text")
         value = part.content if reference.projection == "text" else {"text": part.content}
-    return validate_native_text_payload(reference, StoredPayload.inline_json(value))
+    return StoredPayload.inline_json(value)
 
 
 def restore_native_text_payload(reference: NativeTextReference, raw: bytes) -> StoredPayload:
