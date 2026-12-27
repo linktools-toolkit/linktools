@@ -4,12 +4,17 @@
 
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from ..errors import AIError, ErrorCode
 from ..storage import TurnScopeIdentity
 from ._turn_sql import SESSION, STANDALONE, SqlTurnProof, turn_hex, turn_session_address
 from ._turn_sql_schema import TURN_EXECUTION_MAX_BYTES, TURN_REQUEST_MAX_BYTES, RUNTIME_TURN_SCOPE, unoccupied_turn_route
-from .state import StoredRecord, record_key, scope_key
+from .state import StoredRecord, record_key, scope_key, state_store_key
+
+
+if TYPE_CHECKING:
+    from ._sql import SqlStateStore
 
 
 TURN_SNAPSHOT_KINDS = frozenset({"turn_admission"})
@@ -152,3 +157,8 @@ def decode_turn_snapshot(
            for row in split_rows):
         raise _integrity("split_session_retired_turn_fence_without_successor")
     return list(execution_receipts.values())
+
+
+def require_turn_snapshot_partition(store: "SqlStateStore", *, namespace: str, tenant_id: str) -> None:
+    if store.store_key != state_store_key(namespace, tenant_id, "execution"):
+        raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)

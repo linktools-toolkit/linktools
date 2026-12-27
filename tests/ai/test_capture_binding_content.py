@@ -16,9 +16,8 @@ from linktools.ai.persistence._capture_binding_content import (
     capture_binding_references, expand_capture_bindings, map_capture_binding_slots,
     prepare_capture_bindings, restore_capture_bindings,
 )
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain, decode_domain, encode_agent_binding_content, encode_domain,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_domain, encode_agent_binding_content, encode_domain
 from linktools.ai.task import TaskRef
 from linktools.ai.task._invocation_input import TaskInvocationInputContract
 

@@ -31,9 +31,9 @@ from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence import PersistenceDomain
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
 from linktools.ai.persistence.codec import (
     _decode_enveloped_domain,
-    _encode_persisted_domain,
     decode_domain,
     encode_domain,
     encode_envelope,
@@ -495,22 +495,22 @@ async def test_remote_force_cancel_orders_with_tool_admission(
 
     from linktools.ai.core import ToolOperationStatus
     from linktools.ai.persistence.contracts import ToolOperationAdmission, ToolOperationRecord
-    from linktools.ai.persistence._runtime_commands import StateCommands
+    from linktools.ai.persistence.commands import ToolStateCommands
 
     reached = asyncio.Event()
     release = asyncio.Event()
     effects: list[str] = []
-    original_admit = StateCommands.commit_tool_admission
+    original_admit = ToolStateCommands.commit_tool_admission
 
     async def pause_admission(
-        commands: StateCommands, request: ToolOperationAdmission, **kwargs: object,
+        commands: ToolStateCommands, request: ToolOperationAdmission, **kwargs: object,
     ) -> ToolOperationRecord:
         record = await original_admit(commands, request, **kwargs) if claimed else None
         reached.set()
         await release.wait()
         return record if record is not None else await original_admit(commands, request, **kwargs)
 
-    monkeypatch.setattr(StateCommands, "commit_tool_admission", pause_admission)
+    monkeypatch.setattr(ToolStateCommands, "commit_tool_admission", pause_admission)
 
     async def effect(_context: AgentContext[None]) -> str:
         effects.append("effect")

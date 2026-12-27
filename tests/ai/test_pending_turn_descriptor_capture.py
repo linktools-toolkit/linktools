@@ -111,7 +111,7 @@ async def test_unmatched_owner_keeps_original_read_path(
             calls.append((args, kwargs))
             return await original(*args, **kwargs)
         monkeypatch.setattr(owner, "get", standalone)
-        monkeypatch.setattr(state.commands, "_conversation_history", owner)
+        monkeypatch.setattr(state.commands.conversation_checkpoints, "history_repository", owner)
         try:
             if scope in {"namespace", "tenant"}:
                 before = await _snapshot(state)

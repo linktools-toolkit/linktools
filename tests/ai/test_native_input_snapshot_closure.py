@@ -14,9 +14,8 @@ from linktools.ai.model.messages import encode_model_messages
 from linktools.ai.persistence._archive import ImmutableSequenceNode
 from linktools.ai.persistence._archive_closure import iter_native_message_roots, rekey_native_message_roots
 from linktools.ai.persistence._message_root import NativeMessageRoot, NativeMessageSlice, NativeUserInputReference
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain, decode_envelope, encode_envelope, native_user_input_reference,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_envelope, encode_envelope, native_user_input_reference
 from linktools.ai.persistence.snapshots import _expand_snapshot_native_content
 from linktools.ai.persistence.state import StoredRecord
 from linktools.ai.steps import native_store_key

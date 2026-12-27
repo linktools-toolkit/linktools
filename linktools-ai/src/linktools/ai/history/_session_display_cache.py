@@ -209,7 +209,7 @@ class SessionDisplayCache:
                     or self._display_session_identity(record) != entry["root"]
                     or record.revision > detail.session.revision):
                 return False
-            ids = tuple(dict.fromkeys((*identities, *commits)))
+            ids = (*identities, *commits)
             current_revision = record.revision == detail.session.revision
             if current_revision and record.active_execution_id is not None and record.active_execution_id not in identities:
                 ids += (record.active_execution_id,)
@@ -314,15 +314,16 @@ class SessionDisplayCache:
                 Page(detail.timeline.items[:-1], detail.timeline.next_cursor),
             )
         try:
+            commits = {value.execution_id: self._display_commit_identity(value)
+                       for value in state.commits.values()}
             entry = {
                 "key": key, "started": started, "expires": started + max_age,
                 "root": self._display_session_identity(state.root),
                 "executions": {key: self._display_execution_identity(value)
                                for key, value in state.executions.items()
                                if (pending is None or key != pending.execution_id)
-                               and key not in {item.execution_id for item in state.commits.values()}},
-                "commits": {value.execution_id: self._display_commit_identity(value)
-                            for value in state.commits.values()},
+                               and key not in commits},
+                "commits": commits,
                 "pending": None if pending is None else self._display_execution_identity(pending),
                 "message_end": max((value.end_message_index for value in state.commits.values()), default=0),
                 "detail": asdict(detail),

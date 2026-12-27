@@ -22,7 +22,7 @@ from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.observe.journal import MESSAGE_SEQ_METADATA_KEY, MODEL_REQUEST_SEQ_METADATA_KEY
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence._trace_event_store import SqlTraceEventStore
 from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence._memory_transaction import _MemoryOverlay, _MemoryTransaction
@@ -37,7 +37,7 @@ from .test_history_projection_conformance import _record
 def _capture_fact_batches(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[list[int]]]:
     """Observe physical rows per SQL read independently of the query route."""
     batches: list[list[int]] = []
-    original = _sql._fact_from_row
+    original = _sql_state_rows._fact_from_row
     original_trace = SqlTraceEventStore.row_to_fact
 
     def capture_sql(_connection, _cursor, statement, _parameters, _context, _many) -> None:
@@ -59,7 +59,7 @@ def _capture_fact_batches(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> It
         return fact
 
     with monkeypatch.context() as patch:
-        patch.setattr(_sql, "_fact_from_row", materialize)
+        patch.setattr(_sql_state_rows, "_fact_from_row", materialize)
         patch.setattr(SqlTraceEventStore, "row_to_fact", materialize_trace)
         sql_event.listen(engine, "before_cursor_execute", capture_sql)
         try:

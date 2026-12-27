@@ -92,7 +92,7 @@ async def test_same_snapshot_concurrent_restore_publishes_one_generation(
     )
     monkeypatch.setattr(
         Snapshot,
-        "inspect_target",
+        "_inspect_verified_target",
         classmethod(inspect_target),
     )
 

@@ -25,14 +25,14 @@ from .test_session_timeline import _execution
 
 
 @pytest.mark.parametrize("compression", ("raw", "zlib"))
-def test_fixed_payload_decoding_preserves_limits_not_byte_digest(compression: str) -> None:
+def test_fixed_payload_decoding_preserves_codec_and_size_limits(compression: str) -> None:
     raw = b'{"valid":"new"}'
     encoded = zlib.compress(raw) if compression == "zlib" else raw
-    assert decode_payload_bytes(encoded, codec=compression, raw_digest="0" * 64, raw_size=len(raw)) == raw
+    assert decode_payload_bytes(encoded, codec=compression, raw_size=len(raw)) == raw
     with pytest.raises(AIError):
-        decode_payload_bytes(encoded, codec=compression, raw_digest="0" * 64, raw_size=len(raw) - 1)
+        decode_payload_bytes(encoded, codec=compression, raw_size=len(raw) - 1)
     with pytest.raises(AIError):
-        decode_payload_bytes(encoded, codec="unsupported", raw_digest="0" * 64, raw_size=len(raw))
+        decode_payload_bytes(encoded, codec="unsupported", raw_size=len(raw))
 
 
 @pytest.mark.asyncio
@@ -53,7 +53,7 @@ async def test_execution_fixed_owners_accept_changed_bytes_but_reject_invalid_st
         for row in rows:
             original = ContentRecord.from_record(row)
             raw = decode_payload_bytes(original.body, codec=original.compression,
-                                       raw_digest=original.raw_digest, raw_size=original.raw_size)
+                                       raw_size=original.raw_size)
             parsed = json.loads(raw)
             changed = json.dumps(dict(reversed(tuple(parsed.items()))), ensure_ascii=False, separators=(",", ":")).encode()
             assert len(changed) == len(raw) and changed != raw

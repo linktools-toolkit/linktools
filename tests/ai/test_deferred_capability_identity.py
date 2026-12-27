@@ -21,7 +21,8 @@ from linktools.ai.core import ApprovalDecision, ExecutionStatus, Principal
 from linktools.ai.errors import ErrorCode
 from linktools.ai.execution import ApprovalDecisionRequest, PendingDeferredCall
 from linktools.ai.migrate import provision_database
-from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore, codec
+from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
+from linktools.ai.persistence import _domain_codec
 from linktools.ai.persistence.runs import StagingAgentRunStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
@@ -223,5 +224,5 @@ async def test_generic_native_approval_retains_sdk_semantics_without_invented_id
 def test_pending_capability_reference_round_trips_current_wire(persisted: bool) -> None:
     pending = PendingDeferredCall("call", "checked", StoredPayload.inline_json({}),
                                   capability_ref=CapabilityRef("tool", "checked", 1), operation_id="test-operation")
-    encoded = codec._encode_domain(pending, codec._CURRENT_CODEC, persisted=persisted)
-    assert codec._decode_domain(encoded, PendingDeferredCall, codec._CURRENT_CODEC, persisted=persisted) == pending
+    encoded = _domain_codec._encode_domain(pending, _domain_codec._CURRENT_CODEC, persisted=persisted)
+    assert _domain_codec._decode_domain(encoded, PendingDeferredCall, _domain_codec._CURRENT_CODEC, persisted=persisted) == pending

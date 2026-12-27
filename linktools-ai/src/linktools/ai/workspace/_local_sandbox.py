@@ -818,7 +818,6 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         self._reject_read_only()
         try:
             validate_request_values(command=command, timeout_seconds=timeout_seconds)
-            _validate_command_input(command)
             _validate_command(command)
             timeout = _command_timeout(timeout_seconds)
         except AIError as error:
@@ -864,7 +863,6 @@ class LocalWorkspaceBackend(_NativeWorkspaceOperations):
         self._reject_read_only()
         try:
             validate_request_values(command=command)
-            _validate_command_input(command)
             _validate_command(command)
         except AIError as error:
             raise WorkspaceOperationRejected.from_error(error) from error

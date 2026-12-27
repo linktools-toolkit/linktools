@@ -40,7 +40,7 @@ async def _admit(state: Persistence):
                       recovery=ExecutionRecoveryDetail(agent_run_id="run"))
     await repository.create_execution(initial)
     observed = await repository.get_observed("execution", tenant_id="tenant")
-    return await _commands(state).commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
+    return await _commands(state).tool_commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
 
 
 @pytest.mark.asyncio
@@ -51,7 +51,7 @@ async def test_tool_result_after_cancellation_never_republishes_control(tmp_path
         repository = state.execution.executions
         stopped = replace(receipt.execution.value, revision=receipt.execution.value.revision + 1, status=ExecutionStatus.CANCELLING)
         await repository.compare_and_swap("execution", tenant_id="tenant", expected_revision=receipt.execution.value.revision, next_record=stopped)
-        result = await _commands(state).commit_tool_terminal_boundary(
+        result = await _commands(state).tool_commands.commit_tool_terminal_boundary(
             "operation", tenant_id="tenant", owner="worker", fence=1,
             execution=receipt.execution, observed=receipt.operation, result_payload=StoredPayload.inline_text("known"),
         )
@@ -62,7 +62,7 @@ async def test_tool_result_after_cancellation_never_republishes_control(tmp_path
         assert await state.checkpoint.tools.get_operation(result.operation.value.tool_operation_id, tenant_id="tenant") == result.operation.value
         assert result.operation.value.to_tool_effect("run").status == "completed"
         with pytest.raises(AIError) as stale:
-            await _commands(state).commit_tool_admission_boundary(
+            await _commands(state).tool_commands.commit_tool_admission_boundary(
                 replace(_request(), tool_operation_id="next", tool_call_id="next"),
                 execution=receipt.execution, known_new=True,
             )
@@ -84,8 +84,8 @@ async def test_known_new_admission_and_result_use_no_select_or_alias(tmp_path: P
             statements.append(statement)
         event.listen(engine, "after_cursor_execute", executed)
         try:
-            receipt = await _commands(state).commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
-            settled = await _commands(state).commit_tool_terminal_boundary(
+            receipt = await _commands(state).tool_commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
+            settled = await _commands(state).tool_commands.commit_tool_terminal_boundary(
                 "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
                 observed=receipt.operation, result_payload=StoredPayload.inline_text("known"),
             )
@@ -117,7 +117,7 @@ async def test_native_admission_failure_rolls_back_both_owners(tmp_path: Path, b
         async def fail(_group):
             raise RuntimeError("native write failed")
         with pytest.raises((RuntimeError, AIError)):
-            await _commands(state).commit_tool_admission_boundary(_request(), execution=observed, known_new=True, write=fail)
+            await _commands(state).tool_commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True, write=fail)
         assert await repository.get("execution", tenant_id="tenant") == initial
         assert await state.checkpoint.tools.get_operation("operation", tenant_id="tenant") is None
 
@@ -130,7 +130,7 @@ async def test_native_result_failure_preserves_permitted_outcome(tmp_path: Path,
         async def fail(_group):
             raise RuntimeError("native write failed")
         with pytest.raises(RuntimeError, match="native write failed"):
-            await _commands(state).commit_tool_terminal_boundary(
+            await _commands(state).tool_commands.commit_tool_terminal_boundary(
                 "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
                 observed=receipt.operation, result_payload=StoredPayload.inline_text("known"), write=fail,
             )
@@ -145,12 +145,12 @@ async def test_native_result_failure_preserves_permitted_outcome(tmp_path: Path,
 async def test_late_result_cannot_replace_an_independent_terminal_decision(tmp_path: Path, backend: str) -> None:
     async with Persistence.open("tool-boundary", tenant_id="tenant", storage=_storage(backend, tmp_path)) as state:
         receipt = await _admit(state)
-        first = await _commands(state).commit_tool_terminal_boundary(
+        first = await _commands(state).tool_commands.commit_tool_terminal_boundary(
             "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
             observed=receipt.operation, result_payload=StoredPayload.inline_text("decided"),
         )
         with pytest.raises(AIError) as conflict:
-            await _commands(state).commit_tool_terminal_boundary(
+            await _commands(state).tool_commands.commit_tool_terminal_boundary(
                 "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
                 observed=receipt.operation, result_payload=StoredPayload.inline_text("late"),
             )
@@ -173,7 +173,7 @@ async def test_certain_result_refreshes_stale_same_fence_unknown_receipt(tmp_pat
             payload = StoredPayload.inline_bytes(b'{"version":1,"kind":"tool_call_failed","message":"certain failure"}')
             values = {"error_code": ErrorCode.TOOL_EXECUTION_FAILED.value, "error_payload": payload}
             decode_tool_operation_failure(values["error_code"], payload)
-        settled = await _commands(state).commit_tool_terminal_boundary(
+        settled = await _commands(state).tool_commands.commit_tool_terminal_boundary(
             "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
             observed=receipt.operation, **values,
         )
@@ -196,7 +196,7 @@ async def test_late_outcome_cannot_overwrite_manual_resolution_and_new_fence(tmp
         successor = await tools.admit(replace(_request(), owner="successor", producer_generation=2))
         assert successor.fence == 2
         with pytest.raises(AIError) as conflict:
-            await _commands(state).commit_tool_terminal_boundary(
+            await _commands(state).tool_commands.commit_tool_terminal_boundary(
                 "operation", tenant_id="tenant", owner="worker", fence=1, execution=receipt.execution,
                 observed=receipt.operation, result_payload=StoredPayload.inline_text("late"),
             )
@@ -229,14 +229,14 @@ async def test_admission_refreshes_only_unchanged_control_after_trace_guard(
             writes.append("native")
         if change_business:
             with pytest.raises(AIError) as failure:
-                await _commands(state).commit_tool_admission_boundary(
+                await _commands(state).tool_commands.commit_tool_admission_boundary(
                     _request(), execution=observed, known_new=True, write=publish,
                 )
             assert failure.value.code is ErrorCode.STORAGE_CONFLICT
             assert writes == []
             assert await state.checkpoint.tools.get_operation("operation", tenant_id="tenant") is None
         else:
-            confirmed = await _commands(state).commit_tool_admission_boundary(
+            confirmed = await _commands(state).tool_commands.commit_tool_admission_boundary(
                 _request(), execution=observed, known_new=True, write=publish,
             )
             assert confirmed.execution.value == initial

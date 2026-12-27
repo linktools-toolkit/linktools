@@ -17,7 +17,7 @@ from linktools.ai.persistence._record_owner import record_owner_rows
 from linktools.ai.persistence.schema import build_runtime_sql_metadata
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.state import RecordQuery, record_key
-from linktools.ai.persistence._sql import _record_query_statement
+from linktools.ai.persistence._sql_state_rows import _record_query_statement
 
 from ._metrics_server_test_helpers import _mysql_server, _postgresql_server, _server_database
 

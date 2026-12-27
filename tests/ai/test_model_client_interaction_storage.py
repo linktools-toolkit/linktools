@@ -19,11 +19,9 @@ from linktools.ai.storage import StorageRoute
 from linktools.ai.persistence._model_interaction import StagedModelInteraction
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.snapshots import SnapshotLimits
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
 from linktools.ai.persistence.codec import (
-    _CURRENT_CODEC,
-    _decode_domain,
     _decode_step_envelope,
-    _encode_persisted_domain,
     _encode_step_envelope,
     iter_runtime_object_refs,
 )

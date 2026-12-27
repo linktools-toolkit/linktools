@@ -16,7 +16,8 @@ from .contracts import (
     LoadedModelContext,
     TranscriptHeadRecord,
 )
-from ._step_archive import InMemoryStepArchive, StateStepArchive
+from ._staging_step_archive import InMemoryStepArchive
+from ._step_archive import StateStepArchive
 from ._step_contracts import AgentRunStore
 
 

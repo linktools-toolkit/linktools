@@ -182,7 +182,7 @@ async def test_supply_final_projection_is_confirmation_but_initial_load_and_publ
         assert initial.value is fault
         assert (await service.inspect(started.execution_id, principal=principal)).status is ExecutionStatus.WAITING_DEFERRED
         with monkeypatch.context() as patch:
-            patch.setattr(service, "_store_task_output", unavailable)
+            patch.setattr(state.execution.executions, "commit_terminal", unavailable)
             with pytest.raises(AIError) as precommit:
                 await service.supply_task_input(started.execution_id, principal=principal, value="x" * 80000)
         assert precommit.value is fault

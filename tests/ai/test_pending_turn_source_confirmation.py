@@ -72,7 +72,7 @@ async def test_terminal_unknown_can_later_confirm_source_without_mutation(tmp_pa
             return await read_many(self, stores, callback)
 
         publish = _commit_standalone if standalone else _commit
-        assert await state.commands.read_pending_turn(turn.reservation, expected_session=expected) is None
+        assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=expected) is None
         with monkeypatch.context() as patch:
             patch.setattr(type(group), "mutate", lost_ack)
             patch.setattr(type(group), "read_many", unavailable)
@@ -86,14 +86,14 @@ async def test_terminal_unknown_can_later_confirm_source_without_mutation(tmp_pa
 
         with monkeypatch.context() as patch:
             patch.setattr(type(group), "mutate", forbidden)
-            result = await state.commands.read_pending_turn(turn.reservation, expected_session=expected)
+            result = await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=expected)
             assert result is not None and result.result == turn.commit.result
             assert not isinstance(result, ExecutionTerminalPublication)
             assert await publish(state, turn, include_publication=True) == result
-            assert await state.commands.read_pending_turn(turn.reservation, expected_session=expected) == result
+            assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=expected) == result
             if expected is not None:
                 current = await state.storage.conversation.sessions.get(expected.session_id, tenant_id="tenant")
-                assert await state.commands.read_pending_turn(turn.reservation, expected_session=current) == result
+                assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=current) == result
         assert await _snapshot(state) == before
 
 
@@ -127,7 +127,7 @@ async def test_promotion_unknown_confirms_only_original_source_receipt(tmp_path,
                 raise RuntimeError("source temporarily unavailable")
             return await read_many(self, stores, callback)
 
-        assert await state.commands.read_pending_turn_promotion(
+        assert await state.commands.pending_commands.read_pending_turn_promotion(
             turn.reservation, expected_session=expected,
             captured_input_context=context, producer_claim_id=claim,
         ) is None
@@ -135,7 +135,7 @@ async def test_promotion_unknown_confirms_only_original_source_receipt(tmp_path,
             patch.setattr(type(group), "mutate", lost_ack)
             patch.setattr(type(group), "read_many", unavailable)
             with pytest.raises(AIError) as raised:
-                await state.commands.promote_pending_turn(
+                await state.commands.pending_commands.promote_pending_turn(
                     turn.reservation, expected_session=expected,
                     captured_input_context=context, producer_claim_id=claim,
                 )
@@ -147,14 +147,14 @@ async def test_promotion_unknown_confirms_only_original_source_receipt(tmp_path,
 
         with monkeypatch.context() as patch:
             patch.setattr(type(group), "mutate", forbidden)
-            result = await state.commands.read_pending_turn_promotion(
+            result = await state.commands.pending_commands.read_pending_turn_promotion(
                 turn.reservation, expected_session=expected,
                 captured_input_context=context, producer_claim_id=claim,
             )
             assert result is not None and result.revision == (3 if prepared else 1)
             if prepared:
                 with pytest.raises(AIError) as raised:
-                    await state.commands.read_pending_turn_promotion(
+                    await state.commands.pending_commands.read_pending_turn_promotion(
                         turn.reservation, expected_session=expected,
                         captured_input_context=context, producer_claim_id="foreign",
                     )
@@ -186,7 +186,7 @@ async def test_promotion_concurrent_conflicting_digest_is_definite_conflict(tmp_
             with monkeypatch.context() as patch:
                 patch.setattr(type(groups[0]), "mutate", mutate)
                 results = await asyncio.wait_for(asyncio.gather(*(
-                    state.commands.promote_pending_turn(
+                    state.commands.pending_commands.promote_pending_turn(
                         turn.reservation, expected_session=None, captured_input_context=context,
                         producer_claim_id="claim-" + turn.reservation.execution.execution_id,
                     ) for state, turn in zip((first, second), turns)

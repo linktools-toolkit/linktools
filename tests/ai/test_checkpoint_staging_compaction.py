@@ -10,7 +10,8 @@ import pytest
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 
 from linktools.ai.persistence._transcript_staging import MessageArchive
-from linktools.ai.persistence._step_archive import StagingAgentRunStore, _ProjectionOffset
+from linktools.ai.persistence._step_projection_contracts import _ProjectionOffset
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 
 
@@ -74,7 +75,7 @@ def test_message_staging_releases_unreferenced_context_and_returns_independent_v
 
 def test_trace_staging_waits_for_its_acknowledged_frontier():
     from linktools.ai.persistence._plan import PersistenceDomain
-    from linktools.ai.persistence._step_archive import InMemoryStepArchive
+    from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive
     from linktools.ai.persistence.runs import RuntimeAgentRunStore
 
     staging = StagingAgentRunStore()
@@ -129,7 +130,7 @@ def test_message_staging_sequential_read_does_not_repeat_index_traversal(monkeyp
 async def test_memory_archive_counts_and_ranges_do_not_decode_whole_checkpoint(monkeypatch):
     from linktools.ai.persistence import _transcript_staging
     from linktools.ai.persistence._plan import PersistenceDomain
-    from linktools.ai.persistence._step_archive import InMemoryStepArchive
+    from linktools.ai.persistence._staging_step_archive import InMemoryStepArchive
 
     archive = InMemoryStepArchive(PersistenceDomain.CONVERSATION)
     archive.register_agent_run_local(AgentRunRecord(agent_run_id="run"))

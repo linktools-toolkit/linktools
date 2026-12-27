@@ -12,10 +12,15 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.steps import native_store_key
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._sql import (
-    SqlStateStore, _fact_from_row, _fact_values, _operation_from_row,
-    _operation_values, _record_from_row, _record_values,
+from linktools.ai.persistence._sql_state_rows import (
+    _fact_from_row,
+    _fact_values,
+    _operation_from_row,
+    _operation_values,
+    _record_from_row,
+    _record_values,
 )
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import (
     STATE_GROUP_ARCHIVE_KEY, STATE_GROUP_METADATA_KEY, STORE_KEY_MAX_BYTES,
     OPERATION_KEY_MAX_BYTES, STREAM_KEY_MAX_BYTES,

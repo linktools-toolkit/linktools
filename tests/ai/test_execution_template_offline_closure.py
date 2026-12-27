@@ -11,6 +11,7 @@ from dataclasses import replace
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from pydantic_ai.messages import ModelResponse,TextPart
+from linktools.ai.persistence.commands import TerminalTraceWrite
 from linktools.ai.persistence import Persistence,PersistenceStorage,PersistenceDomain,SqlStepStore
 from linktools.ai.persistence._runtime_commands import StateCommands
 from linktools.ai.persistence._step_contracts import AgentRunRecord,AgentRunCheckpoint
@@ -39,7 +40,14 @@ async def test_terminal_template_gc_snapshot_roundtrip(tmp_path: Path, native_re
         output=StoredPayload.inline_json('done' if native_result else {'structured':'done'})
         result=ResultRecord(output,StopReason.END_TURN,UsageMetrics(),current.updated_at)
         commit=ExecutionTerminalCommit(current.revision,current.event_seq,replace(current,status=ExecutionStatus.SUCCEEDED),result,ExecutionEventType.EXECUTION_SUCCEEDED,{'agent_run_id':'run'},producer_generation=1)
-        await commands.commit_terminal_checkpoint(commit,expected_execution=current,execution_run=run,execution_checkpoints=(checkpoint,))
+        await commands.commit_terminal_checkpoint(
+            commit,
+            expected_execution=current,
+            trace=TerminalTraceWrite(
+                run=run,
+                checkpoints=(checkpoint,),
+            ),
+        )
         await state.purge_unreferenced_objects((),exclusive=Guard())
         assert (await repo.get_result_record('execution',tenant_id='tenant',fresh=True)).result==result
         assert (await repo.get_fresh('execution',tenant_id='tenant')).result==result

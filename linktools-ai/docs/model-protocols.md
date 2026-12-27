@@ -189,8 +189,8 @@ features.agent("classifier", model="decision", allow_tools=())
 
 Install the chosen SDK adapter's own optional dependency only when needed. The
 base LinkTools package neither imports a decision vendor nor adds one as a
-mandatory dependency. Use an SDK version that provides the chosen native model;
-older supported SDKs without decision models retain their existing functionality.
+mandatory dependency. The required PydanticAI SDK provides the native decision
+model interface.
 A loader is evaluated once per agent run/admission, not once per tool round or
 individual model request; all requests inside that run share the captured binding.
 

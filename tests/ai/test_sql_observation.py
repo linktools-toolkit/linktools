@@ -155,7 +155,7 @@ async def test_standalone_execution_preserves_live_sql_source_phases(tmp_path: P
 
         block()
         turn = await runtime.agents.get().start("never-log-this-prompt", principal=principal, idempotency_key="standalone")
-        holder = producer._turn_owners[turn.execution_id]
+        holder = producer.turn_lifecycle.owners[turn.execution_id]
         await asyncio.wait_for(entered.wait(), 5)
         busy = await reader.executions.inspect(turn.execution_id, principal=reader.default_principal)
         assert busy.status is ExecutionStatus.STARTED and busy.session_id is None

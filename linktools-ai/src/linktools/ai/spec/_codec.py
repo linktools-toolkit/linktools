@@ -12,7 +12,7 @@ import yaml
 from ..core import ImmutableJsonMapping, JsonValue, normalize_json_value
 from ..errors import AIError, ErrorCode
 from ..asset import AssetKey, AssetVersionRef
-from ._contract import AgentRecordRef, AgentSpec, AgentUsageLimits, MCPServerSpec, SkillSpec, normalize_thinking
+from ._contract import AgentRecordRef, AgentSpec, AgentUsageLimits, MCPServerSpec, SkillSpec
 
 SpecT = TypeVar("SpecT")
 _USAGE_LIMIT_FIELDS = (
@@ -131,7 +131,6 @@ class AgentSpecCodec:
             raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID, "description must contain 1..1024 characters")
         record = _decode_agent_record(raw.get("record", {}))
         try:
-            normalized_thinking = normalize_thinking(thinking)
             return AgentSpec(
                 id=identity,
                 model=model,
@@ -144,7 +143,7 @@ class AgentSpecCodec:
                 allow_capabilities=tuple(allow_capabilities),
                 usage_limits=_decode_usage_limits(raw.get("usage_limits")),
                 planning=planning,
-                thinking=normalized_thinking,
+                thinking=thinking,
                 tool_retries=tool_retries,
                 output_retries=output_retries,
                 output_schema=raw.get("output_schema"),

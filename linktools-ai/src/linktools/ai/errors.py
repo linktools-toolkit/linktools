@@ -8,6 +8,7 @@ import math
 import re
 import sys
 import traceback
+from builtins import BaseExceptionGroup
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -16,9 +17,6 @@ from enum import Enum
 from typing import Literal, TypeAlias
 
 from linktools.errors import Error
-
-if sys.version_info < (3, 11):
-    from exceptiongroup import BaseExceptionGroup
 
 _SafeJsonValue: TypeAlias = (
     None

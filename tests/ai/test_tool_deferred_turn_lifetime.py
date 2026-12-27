@@ -12,7 +12,8 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 from linktools.ai.capability import AgentContext
 from linktools.ai.core import ApprovalDecision, ApprovalStatus, ExecutionStatus, ExternalCallStatus, Principal
 from linktools.ai.execution import ApprovalDecisionRequest, ExternalCallSucceeded, ExternalSupplyRequest
-from linktools.ai.persistence import _checkpoint_repositories, _sql
+from linktools.ai.persistence import _checkpoint_repositories
+from linktools.ai.persistence import _sql_transaction
 from linktools.ai.runtime import _approval, _external
 
 from ._runtime_test_helpers import _wait_for_committed
@@ -71,11 +72,11 @@ async def test_deferred_result_resumes_after_cold_worker_and_long_delay(
         def now(cls, tz: tzinfo | None = None) -> datetime:
             return future if tz is None else future.astimezone(tz)
 
-    async def transaction_now(_clock: _sql._SqlTransactionClock) -> datetime:
+    async def transaction_now(_clock: _sql_transaction._SqlTransactionClock) -> datetime:
         return future
 
     # Both durable transaction time and callback/tool time advance with no live worker.
-    monkeypatch.setattr(_sql._SqlTransactionClock, "now", transaction_now)
+    monkeypatch.setattr(_sql_transaction._SqlTransactionClock, "now", transaction_now)
     for module in (_checkpoint_repositories, _approval, _external):
         monkeypatch.setattr(module, "datetime", Later)
     async with _runtime(database, model, checked) as (runtime, persistence, _steps):

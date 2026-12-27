@@ -177,7 +177,7 @@ async def test_recovery_deadline_guard_does_not_block_pending_cancellation() -> 
         validate_binding=AsyncMock(),
         _reconcile_session_recovery=AsyncMock(return_value=True),
         _recovery_idempotency=AsyncMock(return_value=None),
-        _commit_terminal=AsyncMock(),
+        terminal_outcomes=SimpleNamespace(commit_terminal=AsyncMock()),
     )
     coordinator = _RecoveryCoordinator(port, None)
     guard = AsyncMock(return_value=False)
@@ -185,7 +185,7 @@ async def test_recovery_deadline_guard_does_not_block_pending_cancellation() -> 
     launched = await coordinator.reconcile_execution(execution)
     assert not launched
     guard.assert_not_awaited()
-    assert port._commit_terminal.await_args.args[1] is ExecutionStatus.CANCELLED
+    assert port.terminal_outcomes.commit_terminal.await_args.args[1] is ExecutionStatus.CANCELLED
 
 
 @pytest.mark.asyncio

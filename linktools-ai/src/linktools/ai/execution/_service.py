@@ -1156,11 +1156,7 @@ class TaskExecutionService:
             ExecutionStatus.RECOVERY_REQUIRED,
         }:
             raise AIError(ErrorCode.STORAGE_CONFLICT)
-        normalized = normalize_json_value(output)
-        payload = await self._store_task_output(
-            normalized,
-            tenant_id=self._repositories.executions.tenant_id,
-        )
+        payload = StoredPayload.inline_json(output)
         now = datetime.now(timezone.utc)
         result = ResultRecord(
             payload,
@@ -1275,14 +1271,6 @@ class TaskExecutionService:
         )
         with self._confirm_task_terminal(execution_id):
             return await self.result(execution_id, principal=principal)
-
-    async def _store_task_output(
-        self,
-        output: JsonValue,
-        *,
-        tenant_id: str,
-    ) -> StoredPayload:
-        return StoredPayload.inline_json(output)
 
     async def _task_terminal_idempotency(
         self,

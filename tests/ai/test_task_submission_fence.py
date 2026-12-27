@@ -18,9 +18,8 @@ from linktools.ai.core import (
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain, _encode_persisted_domain, encode_envelope,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, encode_envelope
 from linktools.ai.persistence.state import OperationQuery, RecordQuery, StateTransaction, stream_key
 from linktools.ai.task import (
     DefaultTaskGraphService,

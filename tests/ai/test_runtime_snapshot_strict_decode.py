@@ -29,12 +29,8 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence.snapshots import SnapshotLimits
 from linktools.ai.persistence import snapshots as runtime_storage_snapshot_module
 from linktools.ai.persistence import captures as capture_contracts
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain,
-    encode_envelope,
-    encode_record,
-    wire_type_id,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import encode_envelope, encode_record, wire_type_id
 from linktools.ai.persistence.contracts import (
     ExecutionRecord,
     SessionRecord,

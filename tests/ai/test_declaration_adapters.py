@@ -164,6 +164,29 @@ def test_agent_markdown_resolves_only_stable_author_defaults() -> None:
     assert spec.usage_limits is None
 
 
+def test_agent_author_defaults_use_the_codec_without_inheriting_runtime_options() -> None:
+    adapter = AgentSpecAdapter()
+    stable_fields = {
+        "revision": 2,
+        "model": "worker-model",
+        "instructions": ["operate carefully"],
+        "allow_tools": ["query"],
+        "allow_skills": [],
+        "preload_skills": [],
+        "allow_subagents": [],
+        "allow_capabilities": [],
+        "output_retries": 2,
+        "description": "Worker",
+        "metadata": {"owner": "team"},
+    }
+    expected = AgentSpecCodec().from_payload({"version": 1, "id": "worker", **stable_fields})
+    assert adapter.from_mapping({}, logical_id="worker", defaults=stable_fields) == expected
+    assert adapter.from_mapping(stable_fields, logical_id="worker") == expected
+    with pytest.raises(AIError) as error:
+        adapter.from_mapping({"model": "valid"}, logical_id="worker", defaults={"model": []})
+    assert error.value.code is ErrorCode.OUTPUT_CONTRACT_INVALID
+
+
 def test_skill_markdown_ignores_unrelated_frontmatter_fields() -> None:
     spec = SkillSpecAdapter().decode_markdown(
         b"---\nname: review\ndescription: Review changes.\n"

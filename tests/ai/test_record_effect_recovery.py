@@ -17,7 +17,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.execution import ToolEffectApplied
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
-from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence.commands import ToolStateCommands
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.spec import AgentRecordRef
 
@@ -59,9 +59,9 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
             return ModelResponse(parts=[ToolCallPart("save", {"name": "uncertain"}, tool_call_id="save-uncertain")])
         return ModelResponse(parts=[TextPart("done")])
 
-    original = StateCommands.commit_tool_terminal_boundary
+    original = ToolStateCommands.commit_tool_terminal_boundary
 
-    async def lose_ack(commands: StateCommands, *args, **kwargs):
+    async def lose_ack(commands: ToolStateCommands, *args, **kwargs):
         nonlocal lost_acknowledgements
         committed = await original(commands, *args, **kwargs)
         if kwargs.get("record_update") is not None and not lost_acknowledgements:
@@ -70,7 +70,7 @@ async def test_recording_recovery_does_not_repeat_or_infer_tool_effects(
         return committed
 
     if disruption == "lost_ack":
-        monkeypatch.setattr(StateCommands, "commit_tool_terminal_boundary", lose_ack)
+        monkeypatch.setattr(ToolStateCommands, "commit_tool_terminal_boundary", lose_ack)
 
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'recovery.db'}")
     try:

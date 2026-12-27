@@ -208,7 +208,18 @@ def validate_snapshot_native_rows(sequences: object, messages: object) -> None:
                 ContentRecord.from_native_row(decode_native_message_row(row))
 
 
+def validate_native_partition(store_key: bytes, namespace: str, tenant_id: str) -> None:
+    from ._step_store import SqlStepStore
+
+    if store_key != SqlStepStore.scope_key(namespace=namespace, tenant_id=tenant_id):
+        raise AIError(
+            ErrorCode.STORAGE_INTEGRITY_ERROR,
+            safe_details={"phase": "storage_snapshot", "reason": "native_checkpoint_store_key_does_not_match_scope"},
+        )
+
+
 __all__ = [
+    "validate_native_partition",
     "encode_native_sequence_row", "decode_native_sequence_row",
     "validate_snapshot_native_rows",
     "encode_native_message_row",

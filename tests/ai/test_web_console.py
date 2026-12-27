@@ -69,7 +69,7 @@ async def test_session_events_expose_only_authorized_occupancy() -> None:
             yield SimpleNamespace(status=SessionStatus.OPEN, active_execution_id=execution_id, revision=revision,
                                   metadata={"title": "private"})
 
-    runtime = SimpleNamespace(history=None, default_principal=principal, sessions=SimpleNamespace(supports_turn_sessions=False, watch=watch))
+    runtime = SimpleNamespace(history=None, default_principal=principal, sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=watch))
     async with client(create_app(runtime=runtime)) as http:
         response = await http.get("/api/session/events?session_id=chosen")
         assert response.headers["content-type"].startswith("text/event-stream")
@@ -112,7 +112,7 @@ async def test_session_release_does_not_wait_for_stalled_chat_observer() -> None
 
     runtime = SimpleNamespace(
         history=None, default_principal=Principal("runtime", "default"),
-        sessions=SimpleNamespace(supports_turn_sessions=False, watch=session_watch, capture_published_turn=_no_published_turn), executions=SimpleNamespace(get=execution_get),
+        sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=session_watch, capture_published_turn=_no_published_turn), executions=SimpleNamespace(get=execution_get),
         events=SimpleNamespace(has_local_producer=lambda execution_id: execution_id == "first"),
     )
     async with client(create_app(runtime=runtime)) as http:
@@ -171,7 +171,7 @@ async def test_session_disconnect_joins_observer_that_finishes_during_cancellati
     runtime = SimpleNamespace(
         history=SimpleNamespace(inspect_execution=inspect_execution),
         default_principal=Principal("runtime", "default"),
-        sessions=SimpleNamespace(supports_turn_sessions=False, watch=session_watch, capture_published_turn=_no_published_turn), executions=SimpleNamespace(get=execution_get),
+        sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=session_watch, capture_published_turn=_no_published_turn), executions=SimpleNamespace(get=execution_get),
         events=SimpleNamespace(has_local_producer=lambda _: True),
     )
     app = create_app(runtime=runtime, shutdown_event=asyncio.Event())
@@ -835,7 +835,7 @@ async def test_leaving_stream_closes_observer_without_cancelling_execution(serve
     from types import SimpleNamespace
 
     class RuntimeStub:
-        sessions = SimpleNamespace(supports_turn_sessions=False)
+        sessions = SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False)
         default_principal = object()
         history = None
         executions = Executions()
@@ -1379,7 +1379,7 @@ async def test_chat_transport_uses_public_tool_progress_and_excludes_native_cont
         await closed.wait()
 
     runtime = SimpleNamespace(history=History(), default_principal=principal,
-                              sessions=SimpleNamespace(supports_turn_sessions=False, watch=watch_session, capture_published_turn=_no_published_turn),
+                              sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=watch_session, capture_published_turn=_no_published_turn),
                               events=SimpleNamespace(has_local_producer=lambda _identity: True),
                               executions=SimpleNamespace(get=get_execution))
     app = create_app(runtime=runtime)
@@ -1743,7 +1743,7 @@ async def test_passive_session_tool_notice_requires_event_authorization(allowed:
 
     runtime = SimpleNamespace(
         history=None, default_principal=Principal("runtime", "default"),
-        sessions=SimpleNamespace(supports_turn_sessions=False, watch=watch),
+        sessions=SimpleNamespace(_uses_turn_sessions=False, supports_turn_sessions=False, watch=watch),
         events=SimpleNamespace(has_local_producer=lambda _: False, authorize_read=authorize),
     )
     async with client(create_app(runtime=runtime, session_notices=feed)) as http:

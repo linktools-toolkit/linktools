@@ -4,6 +4,7 @@
 
 from linktools.ai.persistence import Persistence
 import asyncio
+import hashlib
 from contextlib import aclosing
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -95,10 +96,11 @@ async def test_bounded_transcript_read_has_a_metadata_io_budget(
         body_ids: list[str] = []
         decode_body = _step_message_content.decode_payload_bytes
 
-        def read_body(encoded, *, codec, raw_digest, raw_size):
+        def read_body(encoded, *, codec, raw_size):
             assert active_state_scope() is None
-            body_ids.append(raw_digest)
-            return decode_body(encoded, codec=codec, raw_digest=raw_digest, raw_size=raw_size)
+            raw = decode_body(encoded, codec=codec, raw_size=raw_size)
+            body_ids.append(hashlib.sha256(raw).hexdigest())
+            return raw
 
         monkeypatch.setattr(_step_message_content, "decode_payload_bytes", read_body)
         statements: list[tuple[str, object]] = []

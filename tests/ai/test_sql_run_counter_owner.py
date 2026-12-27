@@ -127,7 +127,7 @@ def test_run_counter_cursor_mapping_preserves_arbitrary_binary_order() -> None:
 
 @pytest.mark.asyncio
 async def test_sql_run_counter_pages_bound_each_physical_source(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
     async with _open_store("sql", tmp_path) as bare:
         store = await bare.storage_group.open_partition(state_store_key("a", "tenant", "trace"), create=True)
         assert store is not None
@@ -197,7 +197,7 @@ async def test_run_counter_reservation_uses_authoritative_dialect_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dialect_name: str,
 ) -> None:
     from sqlalchemy.dialects import mysql, postgresql, sqlite
-    from linktools.ai.persistence._sql import _SqlTransaction
+    from linktools.ai.persistence._sql_transaction import _SqlTransaction
     async with _open_store("sql", tmp_path) as bare:
         store = await bare.storage_group.open_partition(
             state_store_key("run-counter", "tenant", "trace"), create=True,

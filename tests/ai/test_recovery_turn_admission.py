@@ -61,7 +61,7 @@ def _port(admission: _TurnAdmission) -> SimpleNamespace:
     execution = replace(_execution(now), recovery=ExecutionRecoveryDetail(agent_run_id="run"))
     return SimpleNamespace(
         tenant_id="tenant", execution=execution,
-        run_recovery_turn=admission.run,
+        turn_lifecycle=SimpleNamespace(run_recovery_turn=admission.run),
         load_execution=AsyncMock(return_value=execution),
         load_recovery_execution=AsyncMock(return_value=execution),
         _reconcile_tool_effects=AsyncMock(return_value=((), 0)),

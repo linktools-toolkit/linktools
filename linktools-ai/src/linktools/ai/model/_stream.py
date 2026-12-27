@@ -477,9 +477,8 @@ def _known_usage(response: ModelResponse | None) -> RequestUsage | None:
     if response is None:
         return None
     usage = deepcopy(response.usage)
-    positive = any(getattr(usage, field, 0) for field in (
-        "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "audio_seconds",
-    ))
+    positive = any((usage.input_tokens, usage.output_tokens, usage.cache_read_tokens,
+                    usage.cache_write_tokens, usage.audio_seconds))
     # Public stream usage does not distinguish an unreported in-flight zero
     # from an explicitly reported zero on every supported SDK.
     if not positive and usage.cost is None:

@@ -11,7 +11,7 @@ from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence.state import state_store_key
 
 from .test_model_interaction_direct_archive import _record

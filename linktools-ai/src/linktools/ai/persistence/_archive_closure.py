@@ -18,14 +18,8 @@ from ._message_root import NativeMessageRoot, NativeMessageSlice, NativeToolResu
 from ._native_tool_error import NativeToolErrorReference
 from ._payload import decode_payload_bytes
 from .codec import tool_payload_slots, tool_payload_reference, map_tool_payload_slots, native_tool_result_reference, native_tool_arguments_reference, native_tool_error_reference
-from .codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    binding_reference,
-    decode_domain,
-    encode_domain,
-    encode_envelope,
-)
+from ._domain_codec import _encode_persisted_domain
+from .codec import _decode_enveloped_domain, binding_reference, decode_domain, encode_domain, encode_envelope
 from .state import StoredRecord, record_key
 from .captures import task_binding_content_reference
 from .codec import (runtime_policy_reference, execution_payload_slots, payload_reference, map_execution_payload_slots,
@@ -760,7 +754,7 @@ def validate_native_message_content(
         if content.payload is None:
             if verify_inline:
                 decode_payload_bytes(content.body, codec=content.compression,
-                                     raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                     raw_size=content.raw_size)
         elif content.payload.encoding == "json-attachments":
             if (content.compression != "raw" or content.payload.digest != content.raw_digest
                     or content.payload.size != content.raw_size):

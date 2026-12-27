@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Offline deletion of unreferenced Runtime-owned object candidates."""
 
-import hashlib
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -548,11 +547,11 @@ async def _purge_unreferenced_objects(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,
                     safe_details={"phase": "object_cleanup", "reason": "native_template_row_missing"},
                 )
-            content = validate_native_message_content(row, group_id=root.group_id,
+            content = validate_native_message_content(row, group_id=root.group_id, verify_inline=False,
                 content_scope=archive_content_scope(parts[1], parts[2]))
             encoded = await content.read_encoded(read_native_object)
             raw = decode_payload_bytes(encoded, codec=content.compression,
-                                       raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                       raw_size=content.raw_size)
             if is_execution:
                 restored[reference] = (restore_native_user_input(reference, raw) if path == ("stored_user_input",)
                                        else restore_native_text_payload(reference, raw))
@@ -696,14 +695,7 @@ async def _purge_unreferenced_objects(
                     safe_details={"phase": "object_cleanup", "reason": "retained_object_group_missing"},
                 )
 
-            encoded = await content.read_encoded(read_native_object)
-            if len(encoded) != content.payload.size or hashlib.sha256(encoded).hexdigest() != content.payload.digest:
-                raise AIError(
-                    ErrorCode.STORAGE_INTEGRITY_ERROR,
-                    safe_details={"phase": "object_cleanup", "reason": "retained_object_bytes_mismatch"},
-                )
-            decode_payload_bytes(encoded, codec=content.compression,
-                                 raw_digest=content.raw_digest, raw_size=content.raw_size)
+            await content.read_encoded(read_native_object)
 
     for store, record in capture_records:
         if record.kind in CAPTURE_RECORD_KINDS and capture_record_key(record) not in retained_captures:

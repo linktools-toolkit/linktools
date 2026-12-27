@@ -14,14 +14,16 @@ from linktools.ai.steps import native_store_key
 from linktools.ai.core import ExecutionStatus, BudgetUsage, IdempotencyStatus, OperationStatus, RunBudget, UsageMetrics
 from linktools.ai.evaluation import CaseRef
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence.codec import (
+from linktools.ai.persistence._domain_codec import (
     _V1_ENUM_WIRE_TYPES,
     _V1_WIRE_TYPES,
     _CURRENT_CODEC,
     _decode_domain,
+    _encode_persisted_domain,
+)
+from linktools.ai.persistence.codec import (
     _decode_step_envelope,
     _encode_step_envelope,
-    _encode_persisted_domain,
     CURRENT_DATA_VERSION,
     decode_domain,
     decode_envelope,

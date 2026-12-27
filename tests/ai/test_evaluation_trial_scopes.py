@@ -480,7 +480,7 @@ async def _exercise_admitted_agent_recovery(
                                 producer_generation=producer_generation,
                             )
 
-                        fault.setattr(backend, "_commit_failure", commit_stopped_owner)
+                        fault.setattr(backend.terminal_outcomes, "commit_failure", commit_stopped_owner)
                     elif hold_change is not None:
                         backend = child._execution_service.runtime_backend()
                         original_resume = backend._commit_recovery_resume

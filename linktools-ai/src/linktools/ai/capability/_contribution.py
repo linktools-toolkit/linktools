@@ -227,6 +227,10 @@ class _ContractContribution(CapabilityContribution[AppT]):
             )
 
     @property
+    def revision(self) -> int:
+        return cast(int, capability_ref_payload(self.kind, self.id, self._contract)["revision"])
+
+    @property
     def contract(self) -> "dict[str, JsonValue]":
         return dict(self._contract)
 

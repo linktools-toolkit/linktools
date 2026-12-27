@@ -11,7 +11,8 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.migrate import build_sql_schema_metadata, provision_database
-from linktools.ai.persistence._sql import SqlStateStore, _record_query_statement
+from linktools.ai.persistence._sql_state_rows import _record_query_statement
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import RecordQuery
 from linktools.ai.storage._dialects import column_type_matches
 

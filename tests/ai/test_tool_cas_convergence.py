@@ -14,7 +14,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_runtime_database
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge, ToolOperationDecision, ToolOperationRecord
 from linktools.ai.persistence import PersistenceStorage
-from linktools.ai.persistence.commands import StateCommands
+from linktools.ai.persistence.commands import ToolStateCommands
 from linktools.ai.persistence.contracts import ToolOperationAdmission
 from linktools.ai.storage import FilesystemObjectStore, InMemoryObjectStore, StoredPayload
 from linktools.ai.persistence.state import Observed
@@ -241,7 +241,7 @@ class _CommandTools:
 @pytest.mark.asyncio
 async def test_tool_terminal_command_retries_after_outer_transaction_exits() -> None:
     tools = _CommandTools(_record())
-    commands = object.__new__(StateCommands)
+    commands = object.__new__(ToolStateCommands)
     commands._tools = tools
     commands._observe_cancellation = True
     commands._execution = _CommandExecution(tools.state_store)
@@ -266,7 +266,7 @@ async def test_tool_terminal_command_retries_after_outer_transaction_exits() -> 
 @pytest.mark.asyncio
 async def test_tool_terminal_command_preserves_new_owner_after_conflict() -> None:
     tools = _CommandTools(_record(owner="new-owner", fence=2))
-    commands = object.__new__(StateCommands)
+    commands = object.__new__(ToolStateCommands)
     commands._tools = tools
     commands._observe_cancellation = True
     commands._execution = _CommandExecution(tools.state_store)

@@ -16,7 +16,7 @@ from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import Persistence
 from linktools.ai.persistence._runtime_commands import StateCommands
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._step_message_content import NativeMessageContent
 from linktools.ai.persistence._step_schema import build_step_sql_metadata
 

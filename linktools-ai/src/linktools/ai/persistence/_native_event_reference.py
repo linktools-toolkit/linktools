@@ -497,7 +497,7 @@ class NativeEventReferences:
     def statement(self, *, query: FactQuery | None = None, sequences: Sequence[int] | None = None,
                   scan: tuple[FactScanCursor | None, int] | None = None,
                   full_source: bool = False) -> "Select":
-        from ._sql import _key_matches
+        from ._sql_state_rows import _key_matches
         from sqlalchemy import and_, cast, func, or_, select
 
         facts, events, runs = self._facts, self._events, self._runs

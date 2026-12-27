@@ -285,8 +285,11 @@ class AgentBinding:
             not isinstance(self.compiled_agent, CompiledAgent)
             or not isinstance(self.output_binding, OutputBinding)
             or not isinstance(self.binding_contract, AgentBindingContract)
-            or AgentSpecCodec().to_contract_payload(self.compiled_agent.spec)
-            != AgentSpecCodec().to_contract_payload(self.binding_contract.agent_spec)
+            or (
+                self.compiled_agent.spec is not self.binding_contract.agent_spec
+                and AgentSpecCodec().to_contract_payload(self.compiled_agent.spec)
+                != AgentSpecCodec().to_contract_payload(self.binding_contract.agent_spec)
+            )
             or _compiled_agent_selected_refs(self.compiled_agent) != self.binding_contract.selected
             or self.compiled_agent.selected_subagents != self.binding_contract.subagent_ids
             or self.output_binding.mode != self.binding_contract.output_mode

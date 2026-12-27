@@ -8,11 +8,11 @@ import pytest
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence.durability import CommitObservation, DurableCommitState
+from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
 from linktools.ai.persistence.runs import (
     RuntimeAgentRunStore,
     _AgentRunDurabilityFlight,
     _AgentRunDurabilityKind,
-    _AgentRunHistoryLock,
 )
 
 

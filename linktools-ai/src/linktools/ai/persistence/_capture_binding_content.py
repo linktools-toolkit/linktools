@@ -2,13 +2,12 @@
 # -*- coding: utf-8 -*-
 """Independent capture owners of the existing immutable Agent binding content."""
 
-import hashlib
 from collections.abc import Callable, Mapping
 
 from ..agent import AgentBindingContract
 from ..core import JsonValue, canonical_json_bytes
 from ..errors import AIError, ErrorCode
-from ._archive import ContentArchive, PreparedArchive, archive_content_identity
+from ._archive import ArchiveContentInput, ContentArchive, PreparedArchive
 from .codec import (
     binding_reference, decode_agent_binding_content,
     decode_domain, encode_agent_binding_content, encode_domain,
@@ -92,14 +91,13 @@ async def prepare_capture_bindings(
         # Preserve additive fields and their exact JSON meaning on reconstruction.
         if canonical_json_bytes(contract.to_payload()) != canonical_json_bytes(binding):
             return binding
-        raw = encode_agent_binding_content(contract)
-        identity = archive_content_identity(BINDING_CODEC, hashlib.sha256(raw).hexdigest())
-        bodies[identity] = raw
-        return {"$execution_binding": identity, "archive_scope": archive.scope_id,
+        content = ArchiveContentInput(BINDING_CODEC, encode_agent_binding_content(contract))
+        bodies[content.identity] = content
+        return {"$execution_binding": content.identity, "archive_scope": archive.scope_id,
                 "content_scope": archive.content_scope}
     projected = map_capture_binding_slots(key, value, prepare)
     if bodies:
-        await archive.prepare_content(tuple((BINDING_CODEC, raw) for raw in bodies.values()), prepared)
+        await archive.prepare_content(tuple(bodies.values()), prepared)
     return projected
 
 

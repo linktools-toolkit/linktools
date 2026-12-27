@@ -439,7 +439,7 @@ async def test_attachment_inclusion_is_readable_from_running_interaction_without
 
 @pytest.mark.asyncio
 async def test_resumed_tool_reuses_started_fact_and_restored_arguments() -> None:
-    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 
     store = StagingAgentRunStore()
     run = AgentRunRecord("run")

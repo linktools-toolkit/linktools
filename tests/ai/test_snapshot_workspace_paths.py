@@ -336,3 +336,26 @@ async def test_snapshot_restore_reuses_verified_root_manifest(tmp_path: Path) ->
     assert restored.workspace_root is not None
     assert (restored.workspace_root / "content.txt").read_text(encoding="utf-8") == "content"
     assert root_opens == 1
+
+    same = await Snapshot.restore(
+        original, object_store=Source(archive), target=tmp_path / "restored",
+        namespace="workspace-modes", tenant_id="default", limits=SnapshotLimits(1000, 1024 * 1024),
+    )
+    assert same.generation == restored.generation
+    assert root_opens == 2
+
+    inspection = await Snapshot.inspect_target(
+        tmp_path / "restored", original, object_store=Source(archive),
+        limits=SnapshotLimits(1000, 1024 * 1024),
+    )
+    assert inspection.status == "matching"
+    assert root_opens == 3
+
+    (restored.workspace_root / "content.txt").write_text("other!!", encoding="utf-8")
+    with pytest.raises(AIError) as rejected:
+        await Snapshot.restore(
+            original, object_store=Source(archive), target=tmp_path / "restored",
+            namespace="workspace-modes", tenant_id="default", limits=SnapshotLimits(1000, 1024 * 1024),
+        )
+    assert rejected.value.code is ErrorCode.SNAPSHOT_CONFLICT
+    assert root_opens == 4

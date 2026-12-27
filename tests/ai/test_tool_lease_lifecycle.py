@@ -319,7 +319,7 @@ async def _owned_bridge(state: Persistence) -> tuple[RuntimeToolOperationBridge,
         state.checkpoint.tools, InMemoryObjectStore(), namespace="tool-lease",
         tenant_id="tenant", execution_id="execution", agent_run_id="run",
         binding_digest="b" * 64, owner="owner", background_tasks=set(),
-         terminal_commands=commands,
+         terminal_commands=commands.tool_commands,
         producer_generation=1, require_active=require_active,
     ), commands
 
@@ -332,7 +332,7 @@ async def _takeover(state: Persistence, commands: StateCommands) -> None:
         expected_agent_run_seq=current.agent_run_seq, producer_claim_id="successor",
     )
     operation, = await state.checkpoint.tools.list_by_execution("execution", tenant_id="tenant")
-    await commands.reconcile_tool_turn_takeover(
+    await commands.tool_commands.reconcile_tool_turn_takeover(
         operation.tool_operation_id, execution_id="execution",
         producer_generation=successor.producer_generation, producer_claim_id="successor",
     )

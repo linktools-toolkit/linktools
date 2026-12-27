@@ -879,7 +879,7 @@ async def test_metadata_batch_rejects_missing_durable_rows(tmp_path: Path, backe
 
 async def test_metadata_batch_rejects_fact_in_place_of_authoritative_record(tmp_path: Path) -> None:
     from .test_model_interaction_lifecycle_paging import _terminal
-    from linktools.ai.persistence._step_archive import _encode_step
+    from linktools.ai.persistence.codec import _encode_step_envelope
     from linktools.ai.persistence.state import StoredFact
 
     state = Persistence(PersistenceStorage.sqlite(tmp_path / "missing-record-metadata.db"))
@@ -892,7 +892,7 @@ async def test_metadata_batch_rejects_fact_in_place_of_authoritative_record(tmp_
         fact = StoredFact(
             archive._stream(run.agent_run_id, "interaction"), 1,
             archive._agent_run_key(run.agent_run_id), "model_interaction",
-            "request-1", terminal.status, _encode_step(terminal),
+            "request-1", terminal.status, _encode_step_envelope(terminal),
         )
         async def seed(transaction):
             owner = await transaction.get_record(fact.owner_key)

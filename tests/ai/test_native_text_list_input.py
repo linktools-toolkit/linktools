@@ -105,3 +105,25 @@ async def test_attachment_input_is_not_a_plain_text_projection_candidate() -> No
     assert plain_text_input_content(original) is None
     assert payload.to_json() == before
     assert original.payload.object_refs() == payload.object_refs()
+
+
+def test_plain_text_projection_uses_existing_payload_and_exact_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.model import StoredUserInput, capture_plain_text_input, plain_text_input_content
+    from linktools.ai.model import _user_input
+    from linktools.ai.storage import StoredPayload
+
+    text = capture_plain_text_input("hello")
+    listed = capture_plain_text_input(("one", "", "two"))
+
+    def fail_recapture(*args, **kwargs):
+        pytest.fail("reading an owned canonical payload must not recapture it")
+
+    monkeypatch.setattr(_user_input, "capture_plain_text_input", fail_recapture)
+    assert plain_text_input_content(text) == "hello"
+    assert plain_text_input_content(listed) == ["one", "", "two"]
+    assert plain_text_input_content(StoredUserInput("text", StoredPayload.inline_json("hello"))) is None
+    assert plain_text_input_content(replace(text, view={"version": 1})) is None
+    assert plain_text_input_content(replace(listed, view=None)) is None
+    assert plain_text_input_content(replace(listed, view={**listed.view, "version": True})) is None
+    assert plain_text_input_content(replace(listed, view={**listed.view, "version": 1.0})) is None
+    assert plain_text_input_content(replace(listed, view={**listed.view, "files": [{"path": "a"}]})) is None

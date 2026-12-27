@@ -4,12 +4,8 @@
 
 from datetime import datetime, timezone
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    encode_envelope,
-    wire_type_id,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, encode_envelope, wire_type_id
 from linktools.ai.persistence.contracts import (
     ArtifactRecord,
     ContextProjection,

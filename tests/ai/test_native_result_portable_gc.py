@@ -11,6 +11,7 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 from sqlalchemy import text as sqltext
 
+from linktools.ai.persistence.commands import TerminalTraceWrite
 from linktools.ai.core import ExecutionStatus, ExecutionEventType, StopReason, UsageMetrics
 from linktools.ai.persistence import Persistence, PersistenceStorage, PersistenceDomain, SqlStepStore
 from linktools.ai.persistence._archive_closure import iter_native_message_roots
@@ -53,8 +54,14 @@ async def test_native_result_readonly_snapshot_and_last_owner_gc(tmp_path: Path)
         commit = ExecutionTerminalCommit(current.revision, current.event_seq,
             replace(current, status=ExecutionStatus.SUCCEEDED), result, ExecutionEventType.EXECUTION_SUCCEEDED,
             {"agent_run_id": "run"}, producer_generation=1)
-        await commands.commit_terminal_checkpoint(commit, expected_execution=current,
-            execution_run=run, execution_checkpoints=(checkpoint,))
+        await commands.commit_terminal_checkpoint(
+            commit,
+            expected_execution=current,
+            trace=TerminalTraceWrite(
+                run=run,
+                checkpoints=(checkpoint,),
+            ),
+        )
         raw = await store.read_record(repo.execution_record_key("execution"))
         assert any(native_text_reference(payload) for _, payload in
                    execution_payload_slots(decode_envelope(raw.data).value["payload"]))

@@ -14,7 +14,7 @@ from linktools.ai.core import ExecutionStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage
 from linktools.ai.persistence.contracts import ExecutionHistorySealRecord
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.persistence.state import active_state_scope, active_state_transaction
 from linktools.ai.storage import InMemoryCacheBackend, StoredPayload
 

@@ -11,7 +11,21 @@ from linktools.ai.core import ExecutionStatus, Principal
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime._native_session import _NativeMetadataObserver, _NativeSessionTurn
-from linktools.ai.runtime.turn_clients import TurnObserver
+from linktools.ai.runtime._domains import RuntimeSessions
+from linktools.ai.runtime.turn_clients import TurnObserver, uses_turn_sessions
+
+
+@pytest.mark.parametrize("native", (True, False))
+def test_turn_clients_use_the_configured_storage_topology(native):
+    # Runner setup is independent of the selected storage topology.
+    sessions = RuntimeSessions(None, None, bind_session=None, turn_store=object() if native else None)
+    assert not sessions.supports_turn_sessions
+    assert uses_turn_sessions(SimpleNamespace(sessions=sessions)) is native
+
+
+def test_turn_clients_do_not_silently_route_an_incompletely_composed_runtime():
+    with pytest.raises(AttributeError):
+        uses_turn_sessions(SimpleNamespace(sessions=SimpleNamespace(supports_turn_sessions=False)))
 
 
 @pytest.mark.asyncio

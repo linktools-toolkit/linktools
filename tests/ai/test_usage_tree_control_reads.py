@@ -10,7 +10,7 @@ from linktools.ai.core import Principal, TenantAuthorizationPolicy
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.history import History
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 
 from .test_runtime_execution_query import _record
 from .test_runtime_usage_summary import _GraphUsageHistory, _UsageService

@@ -49,7 +49,7 @@ async def _takeover(state: Persistence, execution: ExecutionRecord, *, owner: st
 
 
 async def _reconcile(commands: StateCommands, successor: ExecutionRecord) -> ToolOperationRecord:
-    return await commands.reconcile_tool_turn_takeover("operation", execution_id="execution",
+    return await commands.tool_commands.reconcile_tool_turn_takeover("operation", execution_id="execution",
         producer_generation=successor.producer_generation, producer_claim_id=successor.producer_claim_id)
 
 
@@ -58,7 +58,7 @@ async def _finish(commands: StateCommands, observed: Observed[ToolOperationRecor
     kwargs = ({"error_code": ErrorCode.TOOL_EXECUTION_FAILED.value,
                "error_payload": StoredPayload.inline_bytes(b'{"version":1,"kind":"tool_call_failed","message":"failed"}')}
               if failed else {"result_payload": StoredPayload.inline_bytes(b"actual-result")})
-    return await commands.commit_tool_terminal(record.tool_operation_id, tenant_id="tenant",
+    return await commands.tool_commands.commit_tool_terminal(record.tool_operation_id, tenant_id="tenant",
         owner=record.owner, fence=record.fence, observed=observed, **kwargs)
 
 
@@ -67,13 +67,13 @@ async def test_only_exact_current_execution_turn_can_admit_or_reconcile(turn: To
     state, commands, execution = turn
     request = _request(execution)
     assert decode_domain(encode_domain(request), ToolOperationAdmission) == request
-    admitted = await commands.commit_tool_admission(request)
+    admitted = await commands.tool_commands.commit_tool_admission(request)
     assert admitted.value.producer_generation == execution.producer_generation
     assert await _reconcile(commands, execution) == admitted.value
     successor = await _takeover(state, execution)
     for stale in (request, replace(_request(successor), owner="another-owner")):
         with pytest.raises(AIError) as rejected:
-            await commands.commit_tool_admission(stale)
+            await commands.tool_commands.commit_tool_admission(stale)
         assert rejected.value.code is ErrorCode.STORAGE_CONFLICT
         assert rejected.value.retryable is False
     with pytest.raises(AIError) as rejected:
@@ -84,7 +84,7 @@ async def test_only_exact_current_execution_turn_can_admit_or_reconcile(turn: To
     assert unknown.status is ToolOperationStatus.EFFECT_UNKNOWN
     assert (unknown.owner, unknown.fence, unknown.producer_generation) == ("owner", 1, 1)
     with pytest.raises(AIError) as rejected:
-        await commands.commit_tool_admission(_request(successor))
+        await commands.tool_commands.commit_tool_admission(_request(successor))
     assert rejected.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
 
 
@@ -92,7 +92,7 @@ async def test_only_exact_current_execution_turn_can_admit_or_reconcile(turn: To
 @pytest.mark.parametrize("failed", (False, True))
 async def test_definite_old_outcome_can_settle_unresolved_unknown_with_stale_receipt(turn: ToolTurn, failed: bool) -> None:
     state, commands, execution = turn
-    admitted = await commands.commit_tool_admission(_request(execution))
+    admitted = await commands.tool_commands.commit_tool_admission(_request(execution))
     successor = await _takeover(state, execution)
     unknown = await _reconcile(commands, successor)
     assert unknown.status is ToolOperationStatus.EFFECT_UNKNOWN
@@ -110,11 +110,11 @@ async def test_definite_old_outcome_can_settle_unresolved_unknown_with_stale_rec
 @pytest.mark.parametrize("successor_finished", (False, True))
 async def test_replay_safe_retry_new_fence_rejects_old_result(turn: ToolTurn, successor_finished: bool) -> None:
     state, commands, execution = turn
-    first = await commands.commit_tool_admission(_request(execution, replay_safe=True))
+    first = await commands.tool_commands.commit_tool_admission(_request(execution, replay_safe=True))
     successor = await _takeover(state, execution)
     pending = await _reconcile(commands, successor)
     assert pending.status is ToolOperationStatus.PENDING and pending.owner is None
-    second = await commands.commit_tool_admission(_request(successor, replay_safe=True))
+    second = await commands.tool_commands.commit_tool_admission(_request(successor, replay_safe=True))
     assert second.value.fence == first.value.fence + 1
     assert second.value.owner == successor.producer_claim_id
     current = (await _finish(commands, second))[0] if successor_finished else second
@@ -128,7 +128,7 @@ async def test_replay_safe_retry_new_fence_rejects_old_result(turn: ToolTurn, su
 @pytest.mark.parametrize("target", (ToolOperationStatus.PENDING, ToolOperationStatus.COMPLETED))
 async def test_manual_resolution_prevents_late_worker_overwrite(turn: ToolTurn, target: ToolOperationStatus) -> None:
     state, commands, execution = turn
-    first = await commands.commit_tool_admission(_request(execution))
+    first = await commands.tool_commands.commit_tool_admission(_request(execution))
     successor = await _takeover(state, execution)
     await _reconcile(commands, successor)
     resolution = replace(_resolution_operation(execution.updated_at), resource_id="operation", result_ref="operation")
@@ -144,12 +144,12 @@ async def test_manual_resolution_prevents_late_worker_overwrite(turn: ToolTurn, 
 @pytest.mark.asyncio
 async def test_cancellation_is_observed_without_discarding_known_tool_result(turn: ToolTurn) -> None:
     state, commands, execution = turn
-    first = await commands.commit_tool_admission(_request(execution))
+    first = await commands.tool_commands.commit_tool_admission(_request(execution))
     await state.execution.executions.compare_and_swap("execution", tenant_id="tenant", expected_revision=execution.revision,
         next_record=replace(execution, revision=execution.revision + 1, status=ExecutionStatus.CANCELLING))
     settled, cancellation_requested = await _finish(commands, first)
     assert cancellation_requested
     assert settled.value.result_payload == StoredPayload.inline_bytes(b"actual-result")
     with pytest.raises(AIError) as blocked:
-        await commands.commit_tool_admission(replace(_request(execution), tool_operation_id="other", tool_call_id="other"))
+        await commands.tool_commands.commit_tool_admission(replace(_request(execution), tool_operation_id="other", tool_call_id="other"))
     assert blocked.value.code in {ErrorCode.EXECUTION_CANCELLED, ErrorCode.STORAGE_CONFLICT}

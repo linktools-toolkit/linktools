@@ -12,12 +12,8 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from linktools.ai.steps import native_store_key
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    decode_envelope,
-    encode_envelope,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, decode_envelope, encode_envelope
 from linktools.ai.persistence.contracts import TranscriptChunk, TranscriptHeadRecord
 from linktools.ai.persistence._snapshot_validation import (
     canonical_snapshot_indexes,

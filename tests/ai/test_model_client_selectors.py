@@ -32,7 +32,8 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._archive import ArchiveRoot, ContentArchive, PreparedArchive
 from linktools.ai.persistence.state import active_state_scope
 from linktools.ai.persistence._archive_closure import iter_archive_roots, iter_native_message_roots
-from linktools.ai.persistence.codec import _encode_persisted_domain, iter_runtime_object_refs
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import iter_runtime_object_refs
 from linktools.ai.persistence._step_contracts import AgentRunRecord
 
 from .test_history_projection_conformance import _message_content_records, _reader, _record

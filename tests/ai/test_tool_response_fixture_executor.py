@@ -111,7 +111,7 @@ async def test_executor_rejects_live_fixture_mode_mismatch_before_any_model_or_t
 async def test_fixture_dependency_failure_remains_recoverable_before_model_execution(
     monkeypatch: pytest.MonkeyPatch, code: ErrorCode,
 ) -> None:
-    from linktools.ai.runtime._local import _is_infrastructure_error
+    from linktools.ai.runtime._worker_outcome import _is_infrastructure_error
 
     store, fixture = await _store(_manifest())
     try:

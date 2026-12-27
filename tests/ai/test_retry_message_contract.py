@@ -6,12 +6,9 @@ import json
 from datetime import datetime, timezone
 
 import pytest
-from pydantic_ai.messages import ModelRequest, ModelResponse, NativeToolReturnPart, ToolReturnPart
-
-try:
-    from pydantic_ai.messages import RetryFeedbackPart, RetryInfo
-except ImportError:
-    RetryFeedbackPart = RetryInfo = None
+from pydantic_ai.messages import (
+    ModelRequest, ModelResponse, NativeToolReturnPart, RetryFeedbackPart, RetryInfo, ToolReturnPart,
+)
 
 from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
@@ -21,7 +18,6 @@ from linktools.ai.persistence._views import project_session_history_message
 _STAMP = datetime(2026, 10, 23, tzinfo=timezone.utc)
 _RETRY = {"cause": "model_retry", "attempt": 1, "max_retries": 2}
 _ERRORS = [{"type": "int_parsing", "loc": ("count",), "input": "bad", "msg": "expected integer"}]
-_NEW_SDK = pytest.mark.skipif(RetryInfo is None, reason="SDK does not provide retry feedback types")
 
 
 def _return_part(*, native: bool = False, outcome: str = "success") -> ToolReturnPart | NativeToolReturnPart:
@@ -62,7 +58,6 @@ def test_tool_return_fields_and_retry_default_round_trip(native: bool) -> None:
     assert json.loads(encoded)[0]["parts"][0].get("retry") is None
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("content,cause", [("fix output", "model_retry"), (_ERRORS, "validation_error"),
                                          ("Please return text.", "no_output")])
 @pytest.mark.parametrize("attempt,max_retries", [(None, None), (1, 2), (3, 1), (None, 2)])
@@ -79,7 +74,6 @@ def test_retry_feedback_round_trip_preserves_content_and_budget(
     assert decode_model_messages(encoded) == (message,)
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("cause", ("model_retry", "validation_error", "unknown_tool", "unavailable_tool"))
 def test_retried_tool_return_retains_retry_information(cause: str) -> None:
     part = ToolReturnPart("lookup", "try again", tool_call_id="call-1", timestamp=_STAMP, outcome="retried",
@@ -88,7 +82,6 @@ def test_retried_tool_return_retains_retry_information(cause: str) -> None:
     assert decode_model_messages(encode_model_messages((message,))) == (message,)
 
 
-@_NEW_SDK
 def test_output_feedback_keeps_its_payload_without_inventing_tool_coordinates() -> None:
     feedback = RetryFeedbackPart("fix output", retry=RetryInfo(**_RETRY), timestamp=_STAMP)
     frozen, = freeze_model_messages((ModelRequest(parts=[feedback], timestamp=_STAMP),))
@@ -101,40 +94,25 @@ def test_output_feedback_keeps_its_payload_without_inventing_tool_coordinates() 
 
 
 @pytest.mark.parametrize("native", (False, True))
-def test_retried_outcome_requires_sdk_support_even_without_retry_information(native: bool) -> None:
+def test_retried_outcome_round_trips_without_retry_information(native: bool) -> None:
     part = _tool_wire(native=native)
     part["outcome"] = "retried"
     for nullable in ((False,) if native else (False, True)):
         if nullable:
             part["retry"] = None
         encoded = _wire(part, native=native)
-        if RetryInfo is None:
-            with pytest.raises(AIError) as caught:
-                decode_model_messages(encoded)
-            assert caught.value.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
-            with pytest.raises(AIError) as caught:
-                encode_model_messages((ModelResponse(parts=[_return_part(native=True, outcome="retried")])
-                                       if native else ModelRequest(parts=[_return_part(outcome="retried")]),))
-            assert caught.value.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
-        else:
-            restored, = decode_model_messages(encoded)
-            assert restored.parts[0].outcome == "retried"
-            assert json.loads(encode_model_messages((restored,)))[0]["parts"][0].get("retry") is None
+        restored, = decode_model_messages(encoded)
+        assert restored.parts[0].outcome == "retried"
+        assert json.loads(encode_model_messages((restored,)))[0]["parts"][0].get("retry") is None
 
 
 @pytest.mark.parametrize("feedback", (False, True))
-def test_new_retry_payload_requires_supported_sdk(feedback: bool) -> None:
+def test_retry_payload_decodes_native_feedback(feedback: bool) -> None:
     part = _feedback_wire() if feedback else {**_tool_wire(), "retry": dict(_RETRY)}
-    if RetryInfo is None:
-        with pytest.raises(AIError) as caught:
-            decode_model_messages(_wire(part))
-        assert caught.value.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
-    else:
-        restored, = decode_model_messages(_wire(part))
-        assert restored.parts[0].retry.cause == "model_retry"
+    restored, = decode_model_messages(_wire(part))
+    assert restored.parts[0].retry.cause == "model_retry"
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("feedback", (False, True))
 @pytest.mark.parametrize("field,value", [("cause", "unknown"), ("cause", 1), ("attempt", True),
                                         ("attempt", "1"), ("max_retries", False), ("max_retries", 1.5)])
@@ -146,7 +124,6 @@ def test_retry_reader_rejects_invalid_fields(feedback: bool, field: str, value: 
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("feedback,cause", [(True, "unknown_tool"), (True, "unavailable_tool"), (False, "no_output")])
 def test_retry_cause_keeps_feedback_and_tool_domains_separate(feedback: bool, cause: str) -> None:
     retry = RetryInfo(cause=cause)
@@ -161,14 +138,12 @@ def test_retry_cause_keeps_feedback_and_tool_domains_separate(feedback: bool, ca
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
-@_NEW_SDK
 def test_feedback_retry_uses_declared_optional_defaults() -> None:
     restored, = decode_model_messages(_wire({**_feedback_wire(), "retry": {"cause": "model_retry"}}))
     expected = RetryFeedbackPart("fix output", retry=RetryInfo(cause="model_retry"), timestamp=_STAMP)
     assert restored == ModelRequest(parts=[expected], timestamp=_STAMP)
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("retry", [None, "retry", {}])
 def test_feedback_requires_known_retry_structure(retry: object) -> None:
     with pytest.raises(AIError) as caught:
@@ -183,7 +158,6 @@ def test_native_tool_return_cannot_carry_retry_fields(retry: object) -> None:
     assert caught.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
-@_NEW_SDK
 @pytest.mark.parametrize("feedback", (False, True))
 @pytest.mark.parametrize("invalid", ["unknown_cause", "boolean_budget", "wrong_type"])
 def test_retry_writer_rejects_invalid_information_instead_of_omitting_it(feedback: bool, invalid: str) -> None:

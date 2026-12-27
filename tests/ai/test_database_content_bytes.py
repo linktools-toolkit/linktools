@@ -84,26 +84,24 @@ async def test_archive_body_is_binary_in_database_and_round_trips_portable_codec
         await engine.dispose()
 
 
-@pytest.mark.parametrize("damage", ("truncated", "trailing", "size", "digest", "codec"))
+@pytest.mark.parametrize("damage", ("truncated", "trailing", "size", "valid", "codec"))
 def test_binary_content_uses_existing_source_integrity_and_bounded_decode(damage: str) -> None:
     raw = b"compressible content" * 8192
     codec, body = encode_payload_bytes(raw)
-    digest, size = hashlib.sha256(raw).hexdigest(), len(raw)
+    size = len(raw)
     if damage == "truncated":
         body = body[:-1]
     elif damage == "trailing":
         body += b"unconsumed bytes"
     elif damage == "size":
         size -= 1
-    elif damage == "digest":
-        digest = "0" * 64
-    else:
+    elif damage == "codec":
         codec = "unknown"
-    if damage == "digest":
-        assert decode_payload_bytes(body, codec=codec, raw_digest=digest, raw_size=size) == raw
+    if damage == "valid":
+        assert decode_payload_bytes(body, codec=codec, raw_size=size) == raw
         return
     with pytest.raises(AIError) as rejected:
-        decode_payload_bytes(body, codec=codec, raw_digest=digest, raw_size=size)
+        decode_payload_bytes(body, codec=codec, raw_size=size)
     assert rejected.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
 
 
@@ -140,7 +138,7 @@ async def test_native_body_stays_binary_through_publication_and_portable_boundar
         restored = ContentRecord.from_native_row(decode_native_message_row(portable))
         assert restored.body == physical["message"]
         assert decode_payload_bytes(restored.body, codec=restored.compression,
-                                    raw_digest=restored.raw_digest, raw_size=restored.raw_size) == raw
+                                    raw_size=restored.raw_size) == raw
     finally:
         await store.close()
         await engine.dispose()

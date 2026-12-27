@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from pydantic_ai.messages import (
-    ModelMessagesTypeAdapter, ModelRequest, StructuredContent, TextContent, ToolReturnPart, UserPromptPart,
+    ModelMessagesTypeAdapter, ModelRequest, ModelResponse, RetryFeedbackPart, RetryInfo, StructuredContent,
+    TextContent, ToolCallPart, ToolReturnPart, UserPromptPart,
 )
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, FileStepStore, InMemoryStepStore, RunRecord, SqliteStepStore, StepStore
 
@@ -75,6 +76,38 @@ def _item(case):
             'type': 'runtime-reference', 'version': 2, 'value': {'kind': 'json', 'value': 42},
         }}}
     raise AssertionError(case)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answered", (False, True))
+async def test_interrupted_checkpoint_preserves_tool_retry_and_unanswered_calls(
+    store: StepStore, answered: bool,
+) -> None:
+    retry = ToolReturnPart("lookup", "retry lookup", "retried-call", outcome="retried",
+                           retry=RetryInfo(cause="model_retry"))
+    feedback = RetryFeedbackPart("correct output", retry=RetryInfo(cause="model_retry"))
+    calls = [ToolCallPart("lookup", {}, "retried-call"), ToolCallPart("waiting", {}, "pending-call")]
+    parts = [retry, feedback] if answered else [feedback]
+    writer = RuntimeStepStore(store, InMemoryStepStore())
+    await writer.register_run(RunRecord(run_id="run"))
+    await writer.save_snapshot(ContinuableSnapshot(
+        run_id="run", step_index=1, idempotency_key="retry-frontier", state="interrupted",
+        messages=[ModelResponse(parts=calls), ModelRequest(parts=parts)],
+    ))
+    retained = await OfficialStepReader(store).latest_snapshot(run_id="run", include_interrupted=True)
+    assert retained is not None and retained.state == "interrupted"
+    assert retained.idempotency_key == "retry-frontier"
+    response, request = retained.messages
+    assert isinstance(response, ModelResponse)
+    assert response.parts == calls
+    assert isinstance(request, ModelRequest)
+    assert request.parts == parts
+    assert isinstance(request.parts[-1], RetryFeedbackPart)
+    returns = [part for part in request.parts if isinstance(part, ToolReturnPart)]
+    assert returns == ([retry] if answered else [])
+    assert {part.tool_call_id for part in response.parts} - {part.tool_call_id for part in returns} == (
+        {"pending-call"} if answered else {"retried-call", "pending-call"}
+    )
 
 
 @pytest.mark.asyncio

@@ -83,7 +83,7 @@ async def test_rejected_boundary_rolls_back_usage_control_effect_and_native(
         raise RuntimeError("native admission failed")
 
     with pytest.raises((AIError, RuntimeError)) as rejected:
-        await _commands(state).commit_tool_admission_boundary(
+        await _commands(state).tool_commands.commit_tool_admission_boundary(
             _request(), execution=observed, known_new=True, write=write,
         )
     if failure == "budget":
@@ -120,9 +120,9 @@ async def test_lost_ack_confirms_same_budget_and_effect_without_second_charge(
 
     monkeypatch.setattr(group, "mutate", lose_ack)
     if split:
-        effect = await commands.commit_tool_admission(_request())
+        effect = await commands.tool_commands.commit_tool_admission(_request())
     else:
-        receipt = await commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
+        receipt = await commands.tool_commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
         effect = receipt.operation
         assert receipt.budget.tool_calls == 1
     assert effect.value.status is ToolOperationStatus.CLAIMED
@@ -130,9 +130,9 @@ async def test_lost_ack_confirms_same_budget_and_effect_without_second_charge(
     current = await state.execution.executions.get_observed("execution", tenant_id="tenant")
     with pytest.raises(AIError) as repeated:
         if split:
-            await commands.commit_tool_admission(_request(), observed=effect)
+            await commands.tool_commands.commit_tool_admission(_request(), observed=effect)
         else:
-            await commands.commit_tool_admission_boundary(_request(), execution=current, observed=effect)
+            await commands.tool_commands.commit_tool_admission_boundary(_request(), execution=current, observed=effect)
     assert repeated.value.code is ErrorCode.TOOL_OPERATION_CONFLICT
     assert repeated.value.safe_details["reason"] == "duplicate_dispatch"
     assert (await state.execution.budgets.read("shared")).tool_calls == 1
@@ -147,7 +147,7 @@ async def test_parallel_executions_share_atomic_dispatch_limit(admission_state: 
                         tool_operation_id=f"operation-{index}", tool_call_id=f"call-{index}")
                 for index in range(8)]
     results = await asyncio.gather(*(
-        commands.commit_tool_admission_boundary(request, execution=observed, known_new=True)
+        commands.tool_commands.commit_tool_admission_boundary(request, execution=observed, known_new=True)
         for request, observed in zip(requests, observations, strict=True)
     ), return_exceptions=True)
     assert sum(isinstance(result, ToolBoundaryReceipt) for result in results) == 3
@@ -182,7 +182,7 @@ async def test_cancelled_admission_resolves_commit_before_propagating(
         return result
 
     monkeypatch.setattr(group, "mutate", pause_ack)
-    pending = asyncio.create_task(_commands(state).commit_tool_admission_boundary(
+    pending = asyncio.create_task(_commands(state).tool_commands.commit_tool_admission_boundary(
         _request(), execution=observed, known_new=True,
     ))
     try:
@@ -205,21 +205,21 @@ async def test_new_fence_counts_once_and_cached_terminal_result_spends_nothing(a
     state = admission_state
     commands = _commands(state)
     observed = await _execution(state, limit=2)
-    first = await commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
+    first = await commands.tool_commands.commit_tool_admission_boundary(_request(), execution=observed, known_new=True)
     await state.checkpoint.tools.defer("operation", tenant_id="tenant", owner="worker", fence=1)
-    second = await commands.commit_tool_admission_boundary(_request(), execution=first.execution)
+    second = await commands.tool_commands.commit_tool_admission_boundary(_request(), execution=first.execution)
     assert second.operation.value.fence == 2 and second.budget.tool_calls == 2
-    result = await commands.commit_tool_terminal_boundary(
+    result = await commands.tool_commands.commit_tool_terminal_boundary(
         "operation", tenant_id="tenant", owner="worker", fence=2, execution=second.execution,
         observed=second.operation, result_payload=StoredPayload.inline_text("certain"),
     )
-    cached = await commands.commit_tool_admission_boundary(
+    cached = await commands.tool_commands.commit_tool_admission_boundary(
         _request(), execution=second.execution, observed=result.operation,
     )
     assert cached.operation == result.operation
     assert (await state.execution.budgets.read("shared")).tool_calls == 2
     with pytest.raises(AIError) as stale:
-        await commands.commit_tool_terminal_boundary(
+        await commands.tool_commands.commit_tool_terminal_boundary(
             "operation", tenant_id="tenant", owner="worker", fence=1, execution=first.execution,
             observed=first.operation, result_payload=StoredPayload.inline_text("late"),
         )
@@ -318,7 +318,7 @@ async def test_native_started_and_budget_share_the_exact_admission_commit(
 
             if outcome == "lost_ack":
                 monkeypatch.setattr(store.storage_group, "mutate", lose_ack)
-            operation = _commands(state).commit_tool_admission_boundary(
+            operation = _commands(state).tool_commands.commit_tool_admission_boundary(
                 _request(), execution=observed, known_new=True, write=write, readback_write=readback,
             )
             if outcome == "rollback":
@@ -347,7 +347,7 @@ async def test_budgeted_bridge_cannot_reuse_a_claimed_dispatch_receipt(admission
     bridge = RuntimeToolOperationBridge(
         state.checkpoint.tools, InMemoryObjectStore(), namespace="budget-admission", tenant_id="tenant",
         execution_id="execution", agent_run_id="run", binding_digest="b" * 64, owner="worker",
-        background_tasks=set(),  terminal_commands=_commands(state),
+        background_tasks=set(),  terminal_commands=_commands(state).tool_commands,
         producer_generation=1, budget_scope_id="shared",
     )
     ctx, call, definition = tool_run_context(), ToolCallPart("work", {}, tool_call_id="call"), ToolDefinition(name="work")
@@ -371,9 +371,9 @@ async def test_record_update_commits_with_tool_receipt_and_is_not_replayed(admis
     state = admission_state
     commands = _commands(state)
     execution = await _execution(state, limit=2)
-    admitted = await commands.commit_tool_admission_boundary(_request(), execution=execution, known_new=True)
+    admitted = await commands.tool_commands.commit_tool_admission_boundary(_request(), execution=execution, known_new=True)
     assert admitted.operation.value.status is ToolOperationStatus.CLAIMED
-    dependent = await commands.commit_tool_admission_boundary(
+    dependent = await commands.tool_commands.commit_tool_admission_boundary(
         replace(_request(), tool_operation_id="dependent", tool_call_id="dependent"),
         execution=admitted.execution, known_new=True,
     )
@@ -396,7 +396,7 @@ async def test_record_update_commits_with_tool_receipt_and_is_not_replayed(admis
         raise AIError(ErrorCode.STORAGE_UNAVAILABLE, "cannot commit the recording")
 
     with pytest.raises(AIError, match="cannot commit the recording"):
-        await commands.commit_tool_terminal_boundary("operation", after_complete=broken, **result_kwargs)
+        await commands.tool_commands.commit_tool_terminal_boundary("operation", after_complete=broken, **result_kwargs)
     assert (await tools.get_operation("operation", tenant_id="tenant")).status is ToolOperationStatus.CLAIMED
 
     assert (await tools.get_operation("dependent", tenant_id="tenant")).status is ToolOperationStatus.CLAIMED
@@ -407,8 +407,8 @@ async def test_record_update_commits_with_tool_receipt_and_is_not_replayed(admis
         await write_dependent(transaction)
         written.append(receipt.tool_operation_id)
 
-    first = await commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
-    replay = await commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
+    first = await commands.tool_commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
+    replay = await commands.tool_commands.commit_tool_terminal_boundary("operation", after_complete=project, **result_kwargs)
     assert replay.operation == first.operation
     assert written == ["operation"]
     assert (await tools.get_operation("dependent", tenant_id="tenant")).status is ToolOperationStatus.COMPLETED

@@ -22,10 +22,11 @@ from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.runtime._step_store import RuntimeStepStore
-from linktools.ai.persistence._runtime_commands import StateCommands
+from linktools.ai.persistence._start_commands import StartStateCommands
 from pydantic_ai.messages import ModelResponse, ToolReturnPart
 from pydantic_ai.models.test import TestModel
 from sqlalchemy.engine import URL
@@ -116,12 +117,12 @@ def _crash_session_process(
     original_complete = RuntimeToolOperationBridge.complete
     original_step = RuntimeStepStore.commit_step
     original_snapshot = SqliteStepStore.save_snapshot
-    original_success = LocalExecutionBackend._commit_success
-    original_reconcile_handoff = LocalExecutionBackend._reconcile_handoff
-    original_commit_reconciled = LocalExecutionBackend._commit_reconciled_terminal
-    original_activate = StateCommands.commit_agent_attempt_checkpoint
+    original_success = _RuntimeTerminalOutcome.commit_success
+    original_reconcile_handoff = _TerminalHandoffCoordinator.reconcile
+    original_commit_reconciled = _TerminalHandoffCoordinator._commit_reconciled_terminal
+    original_activate = StartStateCommands.commit_agent_attempt_checkpoint
 
-    async def activate(self: StateCommands, *args: Any, **kwargs: Any) -> Any:
+    async def activate(self: StartStateCommands, *args: Any, **kwargs: Any) -> Any:
         result = await original_activate(self, *args, **kwargs)
         if phase == "activated":
             os._exit(91)
@@ -160,7 +161,7 @@ def _crash_session_process(
             os._exit(91)
 
     async def commit_success(
-        self: LocalExecutionBackend, *args: Any, **kwargs: Any
+        self: _RuntimeTerminalOutcome, *args: Any, **kwargs: Any
     ) -> Any:
         if phase in {"before_terminal", "recovered_before_terminal"}:
             os._exit(91)
@@ -170,7 +171,7 @@ def _crash_session_process(
         return result
 
     async def reconcile_handoff(
-        self: LocalExecutionBackend,
+        self: _TerminalHandoffCoordinator,
         checkpoint: Any,
     ) -> Any:
         if phase == "handoff_prepared":
@@ -178,7 +179,7 @@ def _crash_session_process(
         return await original_reconcile_handoff(self, checkpoint)
 
     async def commit_reconciled(
-        self: LocalExecutionBackend,
+        self: _TerminalHandoffCoordinator,
         checkpoint: Any,
         *,
         finish: Any,
@@ -193,12 +194,12 @@ def _crash_session_process(
         )
 
     RuntimeToolOperationBridge.complete = complete
-    StateCommands.commit_agent_attempt_checkpoint = activate
+    StartStateCommands.commit_agent_attempt_checkpoint = activate
     RuntimeStepStore.commit_step = commit_step
     SqliteStepStore.save_snapshot = save_snapshot
-    LocalExecutionBackend._commit_success = commit_success
-    LocalExecutionBackend._reconcile_handoff = reconcile_handoff
-    LocalExecutionBackend._commit_reconciled_terminal = commit_reconciled
+    _RuntimeTerminalOutcome.commit_success = commit_success
+    _TerminalHandoffCoordinator.reconcile = reconcile_handoff
+    _TerminalHandoffCoordinator._commit_reconciled_terminal = commit_reconciled
 
     async def run() -> None:
         if backend == "sqlite":

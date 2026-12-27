@@ -232,7 +232,7 @@ async def test_pending_publish_cannot_install_worker_after_captured_owner_is_los
         try:
             await asyncio.wait_for(publishing.wait(), 5)
             scope = authority.scopes[0]
-            owner = backend._turn_owners[captured_ids[0]]
+            owner = backend.turn_lifecycle.owners[captured_ids[0]]
             scope.lost.set()
             async with asyncio.timeout(5):
                 while not owner.stopping:

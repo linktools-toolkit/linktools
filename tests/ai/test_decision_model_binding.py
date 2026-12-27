@@ -13,7 +13,6 @@ from pydantic_ai import Agent
 from pydantic_ai.models import Model
 from pydantic_ai.usage import RequestUsage
 
-pytest.importorskip("pydantic_ai.models.decision")
 from pydantic_ai.models.decision import (
     ChoiceAnswer, DecisionModel, DecisionModelSettings, DecisionRequest,
     DecisionResponse, NoulAnswer, UnfillableRoute,

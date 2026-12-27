@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence._memory import InMemoryStateStore
-from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import (
     FactQuery, RecordQuery, StateStore, StateTransaction, StateTransactionNestingError,
     StoredFact, StoredOperation, StoredRecord,

@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Protocol, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from linktools.core import environ
 from pydantic_ai.messages import ModelMessage, ToolCallPart
@@ -35,10 +35,9 @@ from ..core import (
     ResourceKind,
     StopReason,
     ToolOperationStatus,
-    UsageMetrics,
     canonical_sha256,
 )
-from ..errors import AIError, ErrorCode, ErrorDiagnostics
+from ..errors import AIError, ErrorCode
 from ..storage import StoredPayload
 from ..spec import CapabilityRef, RepositoryInstructionResolver, RepositoryInstructions
 from ..inputs import CanonicalUserInput
@@ -69,7 +68,12 @@ from ..persistence.contracts import (
 )
 from ..session import ConversationCursor
 from ..execution import ExecutionRecord, ExecutionRecoveryState, IdempotencyRecord, RuntimePayloadRef
-from ..persistence.runs import AgentRunCheckpoint, AgentRunRecord
+from ..persistence.runs import AgentRunCheckpoint
+
+if TYPE_CHECKING:
+    from ._turn_lifecycle import _RuntimeTurnLifecycle
+    from ._runtime_terminal_outcome import _RuntimeTerminalOutcome
+    from ._terminal_handoff import _TerminalHandoffCoordinator
 
 _logger = environ.get_logger("ai.runtime.local")
 _T = TypeVar("_T")
@@ -107,9 +111,8 @@ class _RecoveryCoordinatorPort(Protocol):
     @property
     def tenant_id(self) -> str: ...
 
-    async def run_recovery_turn(
-        self, execution_id: str, action: Callable[[], Awaitable[_T]],
-    ) -> _T: ...
+    turn_lifecycle: "_RuntimeTurnLifecycle"
+    terminal_outcomes: "_RuntimeTerminalOutcome"
 
     async def _list_recoverable_executions(
         self,
@@ -282,10 +285,7 @@ class _RecoveryCoordinatorPort(Protocol):
         recovery_operation: OperationLedgerInput | None = None,
     ) -> bool: ...
 
-    async def _reconcile_handoff(
-        self,
-        execution: ExecutionRecord,
-    ) -> ExecutionRecord: ...
+    terminal_handoff: "_TerminalHandoffCoordinator"
 
     async def _release_session_execution(
         self,
@@ -316,26 +316,6 @@ class _RecoveryCoordinatorPort(Protocol):
         self,
         execution: ExecutionRecord,
     ) -> ConversationCursor | None: ...
-
-    async def _commit_terminal(
-        self,
-        execution: ExecutionRecord,
-        status: ExecutionStatus,
-        output: StoredPayload | None,
-        error_code: str | None,
-        stop_reason: StopReason,
-        *,
-        binding: AgentBinding | None = None,
-        agent_run_id: str | None = None,
-        usage: UsageMetrics | None = None,
-        safe_error_details: Mapping[str, JsonValue] | None = None,
-        error_diagnostics: ErrorDiagnostics | None = None,
-        expected_cursor: ConversationCursor | None = None,
-        conversation_agent_run: AgentRunRecord | None = None,
-        conversation_checkpoint: AgentRunCheckpoint | None = None,
-        producer_generation: int | None = None,
-        expected_revision: int | None = None,
-    ) -> ExecutionRecord: ...
 
     async def _commit_start_recovery_checkpoint(
         self,
@@ -887,7 +867,7 @@ class _RecoveryCoordinator:
                 return False
         if execution.recovery.handoff_phase is not RecoveryHandoffPhase.NONE:
             # Terminal publication uses durable facts, not an executable Agent directory.
-            await self._port._reconcile_handoff(execution)
+            await self._port.terminal_handoff.reconcile(execution)
             return False
         if execution.status in {
             ExecutionStatus.SUCCEEDED,
@@ -917,7 +897,7 @@ class _RecoveryCoordinator:
 
         if execution.status is ExecutionStatus.CANCELLING:
             return await relaunch()
-        return await self._port.run_recovery_turn(execution.execution_id, relaunch)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution.execution_id, relaunch)
 
     async def _relaunch_execution(
         self,
@@ -959,7 +939,7 @@ class _RecoveryCoordinator:
                 identity,
             )
         elif execution.status is ExecutionStatus.CANCELLING:
-            await self._port._commit_terminal(
+            await self._port.terminal_outcomes.commit_terminal(
                 execution,
                 ExecutionStatus.CANCELLED,
                 None,
@@ -1107,7 +1087,7 @@ class _RecoveryCoordinator:
                 )
             if recovery_operation is not None:
                 await self._port._admit_recovery_without_producer(current, recovery_operation)
-            return await self._port._reconcile_handoff(current), False
+            return await self._port.terminal_handoff.reconcile(current), False
         if current.status is ExecutionStatus.CANCELLING:
             await self._port._reconcile_cancelled_tool_claims(current)
         unresolved, _ = await self._port._reconcile_tool_effects(
@@ -1174,7 +1154,7 @@ class _RecoveryCoordinator:
                 current, tenant_id=tenant_id, recovery_operation=recovery_operation,
             )
 
-        return await self._port.run_recovery_turn(execution_id, resume)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution_id, resume)
 
     async def _resume_execution(
         self,
@@ -1468,7 +1448,7 @@ class _RecoveryCoordinator:
         async def resume() -> _DeferredResume | None:
             return await self.reconcile_waiting_deferred(execution)
 
-        return await self._port.run_recovery_turn(execution_id, resume)
+        return await self._port.turn_lifecycle.run_recovery_turn(execution_id, resume)
 
     async def reconcile(self, *, allow_active_recovery: bool = True) -> None:
         """Reconcile each recoverable execution once per startup page."""

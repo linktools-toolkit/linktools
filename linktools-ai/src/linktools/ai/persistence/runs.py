@@ -16,7 +16,7 @@ from linktools.core import environ
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, StepStore, StepEvent as NativeStepEvent
 
-from ..core import ExecutionStatus, canonical_json_bytes
+from ..core import canonical_json_bytes
 from ..errors import AIError, ErrorCode
 from ..model.messages import decode_model_messages
 from ._transcript_staging import MessageArchive, StagedTranscript
@@ -42,7 +42,7 @@ from .contracts import (
     TranscriptOrigin,
     TranscriptSpanRef,
 )
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 from .durability import (
     CommitObservation,
     DurableCommitState,
@@ -54,22 +54,22 @@ from ._run_registration import RunRegistrationStore
 from ._plan import PersistenceDomain
 from ._archive import PreparedArchive
 from ._message_root import NativeMessageRoot
-from ._step_archive import (
+from ._step_projection_contracts import (
     CapturedExecutionProjection,
     ExecutionProjectionBatch,
     ExecutionTerminalSealPlan,
-    InMemoryStepArchive,
-    LockOrderError,
     PreparedExecutionProjection,
     PreparedAgentRunCheckpoint,
     PreparedAgentRunCheckpointBatch,
-    StagingAgentRunStore,
+    _ProjectionOffset,
+)
+from ._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
+from ._step_archive_lock import LockOrderError, _AgentRunHistoryLock
+from ._step_archive import (
     StateStepArchive,
     _LocalExecutionTerminalSeal,
-    _ProjectionOffset,
     _AgentRunDurabilityFlight,
     _AgentRunDurabilityKind,
-    _AgentRunHistoryLock,
     _AgentRunProjectionFlight,
     _StepArchiveBatch,
     _materialize_checkpoint,

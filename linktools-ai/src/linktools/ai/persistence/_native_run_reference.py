@@ -131,7 +131,7 @@ class NativeRunReferences:
                   scan: tuple[RecordScanCursor | None, int] | None = None,
                   expected_start: NativeStepEvent | None = None,
                   expected_terminal: NativeStepEvent | None = None, include_run_counters: bool = False) -> "Select":
-        from ._sql import _key_matches, _keys_match
+        from ._sql_state_rows import _key_matches, _keys_match
         from sqlalchemy import and_, bindparam, select
         from sqlalchemy import literal_column
         from sqlalchemy.sql import visitors

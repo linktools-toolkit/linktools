@@ -4,19 +4,24 @@
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
-from pydantic_ai.messages import StructuredContent, TextContent
+from pydantic_ai.messages import ModelRequest, StructuredContent, TextContent, UserPromptPart
 
-from linktools.ai.core import (ExecutionLineageKind, ExecutionStatus, IdempotencyStatus, Principal, PromptLimits,
+from linktools.ai.asset import AssetKey, AssetVersionRef
+from linktools.ai.core import (AuthorizationAction, ExecutionLineageKind, ExecutionStatus, IdempotencyStatus, Principal, PromptLimits, RunBudget,
+                               PersistenceDomain,
                                ResourceKind, WorkspaceFileInput)
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.execution import ExecutionRecord, ExecutionRequest, ExecutionStartClaim, IdempotencyRecord, StoredUserInput
+from linktools.ai.execution import (ExecutionHandle, ExecutionInputContext, ExecutionRecord, ExecutionRequest, ExecutionStartClaim,
+                                    ForkExecutionRequest, IdempotencyRecord, RetryExecutionRequest, RuntimePayloadRef, StoredUserInput)
 from linktools.ai.inputs import ExecutionInputMaterializer, encode_user_content
 from linktools.ai.model import ModelBinding, create_model_binding
 from linktools.ai.persistence import Persistence, PersistenceStorage
-from linktools.ai.runtime._execution import ExecutionStartIdentity, _request_digest
-from linktools.ai.storage import StoredPayload
+from linktools.ai.runtime._execution import DefaultExecutionService, ExecutionStartIdentity, _request_digest, _ExecutionStartLineage
+from linktools.ai.storage import StorageEntryRevision, StoredPayload
 
 from .persistence.test_execution_start_service import _Launcher, _binding, _request, _service
 from .test_history_projection_conformance import _record
@@ -33,9 +38,7 @@ def _structured(value: int = 1, tag: str = "state") -> StructuredContent:
 
 def _digest(request: ExecutionRequest, binding_digest: str) -> str:
     return _request_digest(
-        request, binding_digest, session_id=None, previous_execution_id=None,
-        fork_base_execution_id=None, parent_execution_id=None, root_execution_id=None,
-        parent_invocation_id=None, lineage_kind=ExecutionLineageKind.RUN,
+        request, binding_digest, session_id=None, lineage=_ExecutionStartLineage(),
     )
 
 
@@ -190,3 +193,102 @@ async def test_canonical_failure_receipt_preserves_error_without_execution_paylo
             await service.start(binding.binding_digest, request)
         assert caught.value.code is ErrorCode.EXECUTION_START_PERSISTENCE_FAILED
         assert backend.calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ("retry", "retry-imported", "fork", "fork-budget", "fork-imported"))
+async def test_derived_execution_preserves_inherited_request_and_distinct_lineage(route: str) -> None:
+    service = object.__new__(DefaultExecutionService)
+    retry = route.startswith("retry")
+    imported = route.endswith("imported")
+    context = ExecutionInputContext.from_messages((ModelRequest(parts=[UserPromptPart("accepted context")]),))
+    reference = RuntimePayloadRef(StoredPayload.inline_json(context.to_payload()), PersistenceDomain.EXECUTION)
+    fixture = AssetVersionRef(AssetKey("tool-response", "fixture"), "layer", StorageEntryRevision(1), "a" * 64, 42)
+    previous = replace(
+        _record(ExecutionStatus.STARTED, 1),
+        session_id=None if imported else "session", root_execution_id="root", previous_execution_id="older",
+        fork_base_execution_id="base", lineage_kind=ExecutionLineageKind.FORK, mode="plan", planning=True,
+        thinking="high", memory_scope="inherited-memory", conversation_agent_run_id="conversation",
+        correlation={"retained": 4, "override": "old"}, budget_scope_id="inherited-budget",
+        input_context=reference if imported else None, context_imported=imported,
+        tool_response_ref=fixture if imported else None, tool_effects="read_only",
+        session_context="all" if imported else "current_turn",
+    )
+    budget = RunBudget(model_requests=3) if route == "fork-budget" else None
+    principal = Principal("current-owner", "tenant", "user")
+    fields = {
+        "user_prompt": "new prompt", "principal": principal, "idempotency_key": "derived",
+        "correlation": {"override": "new", "new": 9}, "files": ("fixture.txt",),
+    }
+    request = RetryExecutionRequest(**fields) if retry else ForkExecutionRequest(**fields, budget=budget)
+    trace = Mock()
+    service.load_authorized = AsyncMock(return_value=previous)
+    service._binding = AsyncMock()
+    service._start = AsyncMock(return_value=ExecutionHandle("derived"))
+    load = AsyncMock(return_value=context)
+    service._context_archive = SimpleNamespace(load=load)
+    for name, method in (("read", service.load_authorized), ("binding", service._binding),
+                         ("context", load), ("start", service._start)):
+        trace.attach_mock(method, name)
+
+    operation = service.retry if retry else service.fork
+    assert await operation(previous.execution_id, request) == ExecutionHandle("derived")
+    accepted_context = context if retry and imported else None
+    expected = ExecutionRequest(
+        user_prompt=request.user_prompt, principal=principal, idempotency_key=request.idempotency_key,
+        memory_scope=None if accepted_context is not None else previous.memory_scope,
+        mode=previous.mode, planning=previous.planning, thinking=previous.thinking,
+        correlation={"retained": 4, "override": "new", "new": 9}, files=request.files,
+        input_context=accepted_context, budget=budget, tool_response_ref=previous.tool_response_ref,
+        tool_effects=previous.tool_effects, session_context=previous.session_context,
+    )
+    start_arguments = {
+        "session_id": previous.session_id, "scope": "execution.retry" if retry else "execution.fork",
+        "lineage": _ExecutionStartLineage(
+            kind=ExecutionLineageKind.RETRY if retry else ExecutionLineageKind.FORK,
+            parent_execution_id=previous.parent_execution_id, root_execution_id=previous.root_execution_id,
+            previous_execution_id=previous.execution_id,
+            fork_base_execution_id=previous.fork_base_execution_id if retry else previous.execution_id,
+        ),
+        "binding_contract": previous.binding, "budget_scope_id": previous.budget_scope_id if budget is None else None,
+    }
+    if retry:
+        start_arguments["conversation_agent_run_id"] = previous.conversation_agent_run_id
+    expected_calls = [
+        call.read(previous.execution_id, principal, AuthorizationAction.EXECUTION_READ),
+        call.binding(previous.binding_digest, previous.binding),
+    ]
+    if retry and imported:
+        expected_calls.append(call.context(previous.input_context))
+    expected_calls.append(call.start(previous.binding_digest, expected, **start_arguments))
+    assert trace.mock_calls == expected_calls
+    assert service._start.call_args.args[1].resolved_binding is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route,code", (
+    ("retry", ErrorCode.RUNTIME_DEPENDENCY_NOT_READY),
+    ("fork", ErrorCode.CAPABILITY_REQUIRED_MISSING),
+))
+async def test_derived_execution_preserves_missing_context_or_conversation_rejection(route: str, code: ErrorCode) -> None:
+    service = object.__new__(DefaultExecutionService)
+    previous = _record(ExecutionStatus.STARTED, 1)
+    principal = Principal("owner", "tenant")
+    if route == "retry":
+        context = ExecutionInputContext.from_messages(())
+        previous = replace(previous, context_imported=True,
+                           input_context=RuntimePayloadRef(StoredPayload.inline_json(context.to_payload()), PersistenceDomain.EXECUTION))
+        request = RetryExecutionRequest("prompt", principal, "retry")
+    else:
+        previous = replace(previous, conversation=False)
+        request = ForkExecutionRequest("prompt", principal, "fork")
+    service.load_authorized = AsyncMock(return_value=previous)
+    service._binding = AsyncMock()
+    service._context_archive = None
+    service._start = AsyncMock()
+    with pytest.raises(AIError) as caught:
+        await (service.retry if route == "retry" else service.fork)(previous.execution_id, request)
+    assert caught.value.code is code
+    service.load_authorized.assert_awaited_once_with(previous.execution_id, principal, AuthorizationAction.EXECUTION_READ)
+    assert service._binding.await_count == (1 if route == "retry" else 0)
+    service._start.assert_not_awaited()

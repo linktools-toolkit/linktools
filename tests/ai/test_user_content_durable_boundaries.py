@@ -5,9 +5,9 @@ import pytest
 from pydantic_ai.messages import BinaryContent
 
 from linktools.ai.agent import AgentBindingContract
-from linktools.ai.core import ExecutionLineageKind, Principal
+from linktools.ai.core import Principal
 from linktools.ai.execution import ExecutionRequest
-from linktools.ai.runtime._execution import _request_digest
+from linktools.ai.runtime._execution import _request_digest, _ExecutionStartLineage
 from linktools.ai.inputs import input_intent
 from linktools.ai.persistence.contracts import StoredUserInput
 from linktools.ai.spec import AgentSpec
@@ -42,12 +42,7 @@ def _execution_request_digest(request: ExecutionRequest) -> str:
         request,
         _binding().binding_digest,
         session_id=None,
-        previous_execution_id=None,
-        fork_base_execution_id=None,
-        parent_execution_id=None,
-        root_execution_id=None,
-        parent_invocation_id=None,
-        lineage_kind=ExecutionLineageKind.RUN,
+        lineage=_ExecutionStartLineage(),
     )
 
 

@@ -18,7 +18,7 @@ from linktools.ai.history import History
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage
 from linktools.ai.runtime._execution import DefaultExecutionService, _ExecutionRuntimeBridge
 from linktools.ai.execution.events import LiveExecutionEventBroker
-from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
 from linktools.ai.storage import ObjectRef, StoredPayload
 
 from .test_incremental_projection_boundaries import _storage

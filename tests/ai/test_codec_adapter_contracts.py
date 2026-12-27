@@ -5,7 +5,7 @@
 import pytest
 
 from linktools.ai.errors import AIError, ErrorCode, ErrorDiagnostics
-from linktools.ai.persistence import codec
+from linktools.ai.persistence import _domain_codec as codec
 from linktools.ai.persistence.contracts import StoredUserInput
 from linktools.ai.storage import StoredPayload
 from linktools.ai.task import TaskResultRecord

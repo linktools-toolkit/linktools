@@ -36,7 +36,7 @@ def _outcome(state, status, *, sessionless=False, sequence=1, execution_id="exec
 
 
 async def _publish(state, turn, *, sessionless=False):
-    return await state.commands.commit_pending_turn(
+    return await state.commands.pending_commands.commit_pending_turn(
         turn.reservation, turn.commit,
         expected_session=None if sessionless else state.session,
         audit_events=turn.audit_events,
@@ -87,7 +87,7 @@ async def test_pending_unsuccessful_outcome_and_source_replay(
             assert recovery.completed_at == turn.commit.result.created_at
             assert committed.start_message_index == committed.end_message_index == 0
         before = await _snapshot(state)
-        assert await state.commands.read_pending_turn(
+        assert await state.commands.pending_commands.read_pending_turn(
             turn.reservation, expected_session=None if sessionless else state.session,
         ) == result
         assert await _publish(state, turn, sessionless=sessionless) == result
@@ -157,7 +157,7 @@ async def test_pending_failure_rejects_success_artifacts(tmp_path: Path, invalid
                 turn = replace(turn, commit=replace(turn.commit, terminal_event_type=ExecutionEventType.EXECUTION_SUCCEEDED))
             else:
                 kwargs["next_cursor"] = turn.cursor
-            await state.commands.commit_pending_turn(
+            await state.commands.pending_commands.commit_pending_turn(
                 turn.reservation, turn.commit, expected_session=state.session, **kwargs,
             )
         if isinstance(error.value, AIError):
@@ -188,7 +188,7 @@ async def test_pending_failure_requires_conversation_repository(tmp_path: Path, 
         turn = _outcome(state, status)
         before = await _snapshot(state)
         with pytest.raises(AIError) as error:
-            await commands.commit_pending_turn(turn.reservation, turn.commit, expected_session=state.session)
+            await commands.pending_commands.commit_pending_turn(turn.reservation, turn.commit, expected_session=state.session)
         assert error.value.code is ErrorCode.RUNTIME_DEPENDENCY_NOT_READY
         assert await _snapshot(state) == before
 

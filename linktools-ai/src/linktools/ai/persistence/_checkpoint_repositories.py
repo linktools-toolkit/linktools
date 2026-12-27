@@ -1331,7 +1331,7 @@ class ToolRepositoryImpl(_RepositoryBase):
                     possible_returns = True
                     continue
                 raw = decode_payload_bytes(content.body, codec=content.compression,
-                                           raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                           raw_size=content.raw_size)
                 for message in decode_model_messages(raw):
                     if isinstance(message, ModelResponse):
                         new_calls.update(part.tool_call_id for part in message.parts if isinstance(part, ToolCallPart))

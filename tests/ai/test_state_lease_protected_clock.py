@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence.state import RecordLeaseTransition, RecordReplacement
 
 from .test_state_batch_delete_backends import _open_store, _record

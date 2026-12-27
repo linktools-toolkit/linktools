@@ -14,7 +14,7 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolRetu
 
 from linktools.ai.capability import TOOL_MCP_SELECTOR_METADATA_KEY, TraceCapability
 from linktools.ai.core import ExecutionStatus, Principal
-from linktools.ai.history._projection import _trace_payload
+from linktools.ai.history._step_event_projection import project_trace_payload
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.runs import StepEvent
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -112,7 +112,7 @@ def test_trace_does_not_relabel_unidentified_calls(selector: str | None) -> None
         "run", "TOOL_CALL_STARTED", 1, tool_call_id="call", tool_name=name,
         metadata={} if selector is None else {TOOL_MCP_SELECTOR_METADATA_KEY: selector},
     )
-    payload = _trace_payload(event, agent_run_seq=1, depth=0)
+    payload = project_trace_payload(event, agent_run_seq=1, depth=0)
     assert payload is not None and payload["tool_name"] == name
     assert "mcp_selector" not in payload
 
