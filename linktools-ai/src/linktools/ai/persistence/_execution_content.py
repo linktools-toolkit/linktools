@@ -226,24 +226,30 @@ def _expand_execution_content(record: StoredRecord, contents: Mapping[tuple[str,
     return _map_payloads(record, expand)
 
 
+def _project_native_text_payload(reference: NativeTextReference, message: ModelMessage) -> StoredPayload:
+    if (not isinstance(message, ModelResponse)
+            or not 0 <= reference.part_index < len(message.parts)):
+        raise ValueError("native output source is not a response part")
+    part = message.parts[reference.part_index]
+    if reference.projection == "tool-call-output":
+        if (not isinstance(part, ToolCallPart) or part.tool_name != reference.tool_name
+                or part.tool_call_id != reference.tool_call_id):
+            raise ValueError("native output tool identity mismatch")
+        value = part.args_as_dict()
+    else:
+        if not isinstance(part, TextPart):
+            raise ValueError("native output source is not text")
+        value = part.content if reference.projection == "text" else {"text": part.content}
+    return validate_native_text_payload(reference, StoredPayload.inline_json(value))
+
+
 def restore_native_text_payload(reference: NativeTextReference, raw: bytes) -> StoredPayload:
     """Rebuild exact output semantics from an authenticated fixed response part."""
     try:
         messages = decode_model_messages(raw)
-        if (len(messages) != 1 or not isinstance(messages[0], ModelResponse)
-                or not 0 <= reference.part_index < len(messages[0].parts)):
+        if len(messages) != 1:
             raise ValueError("native output source is not a response part")
-        part = messages[0].parts[reference.part_index]
-        if reference.projection == "tool-call-output":
-            if (not isinstance(part, ToolCallPart) or part.tool_name != reference.tool_name
-                    or part.tool_call_id != reference.tool_call_id):
-                raise ValueError("native output tool identity mismatch")
-            value = part.args_as_dict()
-        else:
-            if not isinstance(part, TextPart):
-                raise ValueError("native output source is not text")
-            value = part.content if reference.projection == "text" else {"text": part.content}
-        return validate_native_text_payload(reference, StoredPayload.inline_json(value))
+        return _project_native_text_payload(reference, messages[0])
     except (TypeError, ValueError, KeyError, IndexError) as error:
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
@@ -263,6 +269,10 @@ def select_native_text_reference(
     trailing = messages[response_index + 1:]
     root = root.slice(response_index, response_index + 1)
     raw = encode_model_messages((message,))
+    try:
+        canonical, = decode_model_messages(raw)
+    except (AIError, TypeError, ValueError, KeyError, IndexError):
+        return None
     expected = canonical_json_bytes(output.to_json())
     matches = []
     for index, part in enumerate(message.parts):
@@ -284,8 +294,8 @@ def select_native_text_reference(
             continue
         for reference in projections:
             try:
-                value = restore_native_text_payload(reference, raw)
-            except AIError:
+                value = _project_native_text_payload(reference, canonical)
+            except (AIError, TypeError, ValueError, KeyError, IndexError):
                 continue
             if canonical_json_bytes(value.to_json()) == expected:
                 matches.append(reference)

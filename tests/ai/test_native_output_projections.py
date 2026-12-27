@@ -166,3 +166,24 @@ def test_final_response_reference_selection(case: str) -> None:
         assert reference is not None and reference.projection == expected
         assert reference.root == root.slice(response_index, response_index + 1) and reference.part_index == 0
         assert restore_native_text_payload(reference, encode_model_messages((messages[response_index],))) == output
+
+
+def test_final_response_selection_decodes_one_canonical_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    from linktools.ai.persistence import _execution_content
+
+    parts = [TextPart(str(index)) for index in range(32)]
+    messages = [ModelResponse(parts=parts)]
+    root = NativeMessageRoot("a" * 32, native_store_key("native-output", "tenant"),
+                             (NativeMessageSlice("b" * 64, 1, 0, 1),))
+    original = _execution_content.decode_model_messages
+    calls = 0
+
+    def decode_once(raw):
+        nonlocal calls
+        calls += 1
+        return original(raw)
+
+    monkeypatch.setattr(_execution_content, "decode_model_messages", decode_once)
+    reference = select_native_text_reference(StoredPayload.inline_json("31"), root, messages)
+    assert reference == NativeTextReference(root, "text", 31)
+    assert calls == 1
