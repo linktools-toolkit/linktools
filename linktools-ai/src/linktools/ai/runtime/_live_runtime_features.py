@@ -114,8 +114,9 @@ class _LiveRuntimeFeatures(Generic[AppT]):
 
     async def current_binding_source(self) -> "tuple[AgentCompiler, Mapping[tuple[str, int], AgentRecordRule]]":
         current = await self.current_resolution()
+        compiler = self.build_compiler(current)
         await self._prepare_runtime_policy(_runtime_feature_policy(_runtime_candidates(current, self._step_contribution)))
-        return self.build_compiler(current), {} if current is None else current.record_rules
+        return compiler, {} if current is None else current.record_rules
 
     async def current_policy(self) -> _RuntimeFeaturePolicy:
         current = await self.current_resolution()

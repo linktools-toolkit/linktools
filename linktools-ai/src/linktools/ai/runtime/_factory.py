@@ -27,7 +27,7 @@ from ._lifecycle import _RuntimeCloseCoordinator
 from ._native_session import _NativeTurnRead
 from ._feature_policy import _RuntimeFeaturePolicy, _runtime_feature_policy
 from ._live_runtime_features import (
-    _LiveRuntimeFeatures, _resolution_asset_readers, _runtime_candidates, _validate_candidate_uniqueness,
+    _LiveRuntimeFeatures, _resolution_asset_readers, _runtime_candidates,
 )
 from ._features import (
     RuntimeFeatures,
@@ -249,14 +249,7 @@ async def compose_runtime_components(
         asset_sources: dict[str, AssetStoreReader] = {}
         if captured is not None:
             asset_sources.update(_resolution_asset_readers(captured))
-        _validate_candidate_uniqueness(candidates)
-        policy = _runtime_feature_policy(candidates)
-        runtime_capabilities = policy.capabilities
         execution_commit = CommitPolicy.sync() if captured is None else captured.execution_commit
-        capability_revisions = policy.capability_revisions
-        skill_sources = SkillSourceRegistry(tuple(
-            AssetSkillSource(group_id, reader) for group_id, reader in asset_sources.items()
-        ))
 
         live_features = _LiveRuntimeFeatures(
             source, step_contribution=step_contribution, persistence=persistence, lifecycle=lifecycle,
@@ -265,6 +258,12 @@ async def compose_runtime_components(
         )
 
         compiler = live_features.build_compiler(captured)
+        policy = _runtime_feature_policy(candidates)
+        runtime_capabilities = policy.capabilities
+        capability_revisions = policy.capability_revisions
+        skill_sources = SkillSourceRegistry(tuple(
+            AssetSkillSource(group_id, reader) for group_id, reader in asset_sources.items()
+        ))
         root_agents = {agent_id: compiler.compile_registered(agent_id) for agent_id in compiler.agent_ids}
         catalog = AgentCatalog(root_agents)
 
