@@ -3482,11 +3482,11 @@ async def test_runner_task_contract_is_persisted_and_validated_after_reopen(
                 ),
             ),
         )
-        await runtime_engine.with_definitions(task, expander).start(
+        run = await runtime_engine.with_definitions(task, expander).start(
             graph,
             idempotency_key="runner-contract-graph-0001",
          principal=runtime.default_principal)
-        wait_id = await _wait_for_input_execution(runtime, graph.graph_id)
+        wait_id = await _wait_for_input_execution(run)
         deferred_execution = await runtime_engine._execution_service.inspect(
             wait_id,
             principal=runtime.default_principal,
@@ -4195,22 +4195,12 @@ async def test_task_execution_scope_survives_unknown_and_bound_recovery(
             assert closed is not None and closed.retention_closed is True
 
 
-async def _wait_for_input_execution(runtime: Runtime, graph_id: str) -> str:
-    async def wait() -> str:
-        while True:
-            snapshot = await task_graph_state(runtime,
-                graph_id,
-                principal=runtime.default_principal,
-            )
-            input_state = next(
-                state for state in snapshot.node_states if state.node_id == "input"
-            )
-            if input_state.status is TaskStatus.WAITING:
-                assert input_state.execution_id is not None
-                return input_state.execution_id
-            await asyncio.sleep(0)
-
-    return await asyncio.wait_for(wait(), timeout=10)
+async def _wait_for_input_execution(run: TaskGraphRun[object]) -> str:
+    snapshot = (await run.wait(timeout_seconds=10)).result
+    input_state = next(state for state in snapshot.node_states if state.node_id == "input")
+    assert input_state.status is TaskStatus.WAITING
+    assert input_state.execution_id is not None
+    return input_state.execution_id
 
 
 @pytest.mark.asyncio
@@ -4259,11 +4249,11 @@ async def test_reopened_expansion_uses_captured_candidates_and_supports_nesting(
     initial_application.task(unused, effect_policy="none")
     initial_application.task_expander(expander)
     async with Persistence.open('reopened-expansion', storage=PersistenceStorage.from_root(storage_root, exclusive_writer=True)) as persistence_4178, Runtime.open(persistence=persistence_4178, features=model_features(_TaskTestModels(), initial_application)) as runtime, task_engine_scope(runtime, persistence_4178) as runtime_engine:
-        await start_task_graph(runtime,
+        run = await start_task_graph(runtime,
             graph,
             idempotency_key="reopened-expansion-run-0001",
         )
-        wait_id = await _wait_for_input_execution(runtime, graph.graph_id)
+        wait_id = await _wait_for_input_execution(run)
 
     application = RuntimeFeatures[None]("application")
     application.task(handler, effect_policy="none")
@@ -4322,11 +4312,11 @@ async def test_reopened_expansion_rejects_a_new_runtime_task_candidate(
     )
     storage_root = tmp_path / "state"
     async with Persistence.open('reopened-added-candidate', storage=PersistenceStorage.from_root(storage_root, exclusive_writer=True)) as persistence_4249, Runtime.open(persistence=persistence_4249, features=model_features(_TaskTestModels())) as runtime, task_engine_scope(runtime, persistence_4249) as runtime_engine:
-        await runtime_engine.with_definitions(required, expander).start(
+        run = await runtime_engine.with_definitions(required, expander).start(
             graph,
             idempotency_key="reopened-added-candidate-run-0001",
          principal=runtime.default_principal)
-        wait_id = await _wait_for_input_execution(runtime, graph.graph_id)
+        wait_id = await _wait_for_input_execution(run)
 
     async with Persistence.open('reopened-added-candidate', storage=PersistenceStorage.from_root(storage_root, exclusive_writer=True)) as persistence_4260, Runtime.open(persistence=persistence_4260, features=model_features(_TaskTestModels())) as runtime, task_engine_scope(runtime, persistence_4260) as runtime_engine:
         principal = runtime.default_principal
@@ -4444,11 +4434,11 @@ async def test_persisted_node_output_contracts_survive_runtime_reopen(
                 ),
             ),
         )
-        await start_task_graph(runtime,
+        run = await start_task_graph(runtime,
             graph,
             idempotency_key="typed-contract-reopen-0001",
         )
-        wait_id = await _wait_for_input_execution(runtime, graph.graph_id)
+        wait_id = await _wait_for_input_execution(run)
         invalid_custom_graph = TaskGraph(
             "typed-custom-invalid-reopen",
             (
@@ -4461,14 +4451,11 @@ async def test_persisted_node_output_contracts_survive_runtime_reopen(
                 ),
             ),
         )
-        await start_task_graph(runtime,
+        invalid_custom_run = await start_task_graph(runtime,
             invalid_custom_graph,
             idempotency_key="typed-custom-invalid-reopen-0001",
         )
-        invalid_custom_wait_id = await _wait_for_input_execution(
-            runtime,
-            invalid_custom_graph.graph_id,
-        )
+        invalid_custom_wait_id = await _wait_for_input_execution(invalid_custom_run)
 
     state = PersistenceStorage.from_root(storage_root, exclusive_writer=True)
     async with Persistence.open('typed-contract-reopen', storage=state) as persistence_4415, Runtime.open(persistence=persistence_4415, features=model_features(_StructuredTaskTestModels(), application)) as runtime, task_engine_scope(runtime, persistence_4415) as runtime_engine:
