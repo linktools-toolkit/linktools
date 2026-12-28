@@ -298,7 +298,6 @@ async def test_recovery_cannot_enable_restart_after_execution_admission(
         try:
             await asyncio.wait_for(entered.wait(), 10)
             before = await owner._state.execution.executions.get(execution.execution_id, tenant_id=owner.tenant_id)
-            head = await owner._state.execution.executions.get(execution.execution_id, tenant_id=owner.tenant_id)
             assert before is not None and not before.restart_checkpoints
             assert before.agent_run_seq > 0
             if reopen_with_restart:
@@ -319,11 +318,6 @@ async def test_recovery_cannot_enable_restart_after_execution_admission(
                 assert await owner._state.execution.executions.get(
                     execution.execution_id, tenant_id=owner.tenant_id,
                 ) == before
-                current_head = await owner._state.execution.executions.get(
-                    execution.execution_id, tenant_id=owner.tenant_id,
-                )
-                assert current_head is not None and head is not None
-                assert current_head == head
         finally:
             release.set()
         assert (await execution.wait(timeout_seconds=10)).result.status is ExecutionStatus.SUCCEEDED
@@ -393,11 +387,7 @@ async def test_remote_force_cancel_fences_late_provider(
                     execution.execution_id, tenant_id=observer.tenant_id,
                 )
                 assert terminal is not None and terminal.status is ExecutionStatus.CANCELLED
-                head = await observer._state.execution.executions.get(
-                    execution.execution_id, tenant_id=observer.tenant_id,
-                )
-                assert head is not None
-                assert (head.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} and (head.history_seal_digest is not None) is trace)
+                assert (terminal.history_seal_digest is not None) is trace
                 assert (await remote.cancel(idempotency_key="force-cancel", force=True)).cancelled
                 assert calls == ["hold the provider"] and effects == []
 
@@ -406,9 +396,6 @@ async def test_remote_force_cancel_fences_late_provider(
                 assert await observer._state.execution.executions.get(
                     execution.execution_id, tenant_id=observer.tenant_id,
                 ) == terminal
-                assert await observer._state.execution.executions.get(
-                    execution.execution_id, tenant_id=observer.tenant_id,
-                ) == head
                 assert (await remote.wait(timeout_seconds=10)).result.status is ExecutionStatus.CANCELLED
                 assert effects == []
                 next_turn = await observer.agents.get().run(
@@ -756,27 +743,19 @@ async def test_remote_force_cancel_recursively_fences_ordinary_delegated_tree(tm
                 remote = await observer.executions.get(root.execution_id)
                 assert (await remote.cancel(idempotency_key="cancel-tree", force=True)).cancelled
                 terminal_records = []
-                terminal_heads = []
                 for execution_id in execution_ids:
                     record = await observer._state.execution.executions.get(execution_id, tenant_id=observer.tenant_id)
                     assert record is not None and record.status is ExecutionStatus.CANCELLED
                     assert not record.restart_checkpoints and not record.durable_trace
                     assert record.root_execution_id == root.execution_id
+                    assert record.history_seal_digest is None
                     terminal_records.append(record)
-                    head = await observer._state.execution.executions.get(
-                        execution_id, tenant_id=observer.tenant_id,
-                    )
-                    assert head is not None and (head.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} and head.history_seal_digest is None)
-                    terminal_heads.append(head)
                 assert (await remote.cancel(idempotency_key="cancel-tree", force=True)).cancelled
                 assert all(not worker.done() for worker in workers)
                 release.set()
                 await asyncio.wait_for(asyncio.gather(*workers, return_exceptions=True), 10)
-                for execution_id, record, head in zip(execution_ids, terminal_records, terminal_heads):
+                for execution_id, record in zip(execution_ids, terminal_records):
                     assert await observer._state.execution.executions.get(execution_id, tenant_id=observer.tenant_id) == record
-                    assert await observer._state.execution.executions.get(
-                        execution_id, tenant_id=observer.tenant_id,
-                    ) == head
         finally:
             release.set()
     assert calls == ["root", "child", "grandchild"]
@@ -1018,8 +997,7 @@ async def test_no_trace_terminal_readback_preserves_execution_and_single_metric(
         record = await runtime._state.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
         assert record is not None and record.status is ExecutionStatus.SUCCEEDED
         assert record.restart_checkpoints is restart and not record.durable_trace
-        head = await runtime._state.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
-        assert head is not None and (head.status in {ExecutionStatus.SUCCEEDED, ExecutionStatus.FAILED, ExecutionStatus.CANCELLED} and head.history_seal_digest is None)
+        assert record.history_seal_digest is None
         assert await runtime._state.execution.executions.get_history_seal(execution.execution_id, tenant_id=runtime.tenant_id) is None
         run_id = agent_run_id(
             namespace=_NAMESPACE, tenant_id=runtime.tenant_id,
@@ -1079,8 +1057,6 @@ async def test_default_admission_without_worker_never_restarts_on_reopen(
         assert admitted is not None and admitted.status is ExecutionStatus.STARTED
         assert admitted.agent_run_seq == 0
         assert not admitted.restart_checkpoints and not admitted.durable_trace
-        head = await runtime._state.execution.executions.get(execution.execution_id, tenant_id=runtime.tenant_id)
-        assert head is not None
         assert requests == []
 
     if reopen_with_restart:
@@ -1091,9 +1067,6 @@ async def test_default_admission_without_worker_never_restarts_on_reopen(
         assert await runtime._state.execution.executions.get(
             execution.execution_id, tenant_id=runtime.tenant_id,
         ) == admitted
-        assert await runtime._state.execution.executions.get(
-            execution.execution_id, tenant_id=runtime.tenant_id,
-        ) == head
         assert not runtime._execution_service.runtime_backend().worker_installed(execution.execution_id)
         assert requests == []
         restored = await runtime.executions.get(execution.execution_id)
@@ -1105,7 +1078,4 @@ async def test_default_admission_without_worker_never_restarts_on_reopen(
         assert await runtime._state.execution.executions.get(
             execution.execution_id, tenant_id=runtime.tenant_id,
         ) == admitted
-        assert await runtime._state.execution.executions.get(
-            execution.execution_id, tenant_id=runtime.tenant_id,
-        ) == head
         assert requests == []
