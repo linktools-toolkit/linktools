@@ -10,6 +10,8 @@ from ._runtime_test_helpers import model_features
 
 from ._runtime_test_helpers import workspace_features
 
+import shutil
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -21,7 +23,7 @@ from linktools.ai.inputs import AgentTaskInput, CaptureGraphRequest, CaptureInpu
 from linktools.ai.execution import ExecutionInputContext
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
-from linktools.ai.task import TaskGraph, TaskNode
+from linktools.ai.task import TaskGraph, TaskGraphCaptureRef, TaskNode
 from linktools.ai.workspace import Workspace
 from .test_evaluation_consumers import CONTEXT, PRINCIPAL, FixtureModels
 
@@ -32,37 +34,73 @@ def _agents(*, workspace: Workspace | None = None) -> RuntimeFeatures:
     return group
 
 
+@pytest.fixture(scope="module")
+def accepted_attachment_source(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Path, str], Awaitable[TaskGraphCaptureRef]]:
+    frozen: dict[str, tuple[Path, TaskGraphCaptureRef]] = {}
+
+    async def prepare(destination: Path, mode: str) -> TaskGraphCaptureRef:
+        if mode not in frozen:
+            root = tmp_path_factory.mktemp("accepted-attachment")
+            work = root / "workspace"
+            work.mkdir()
+            (work / "input.txt").write_text("accepted file bytes", encoding="utf-8")
+            models = FixtureModels()
+            async with (
+                Persistence.open("capture-files", storage=PersistenceStorage.from_root(root / "state", exclusive_writer=True), tenant_id=PRINCIPAL.tenant_id) as persistence,
+                Runtime.open(persistence=persistence, context=CONTEXT,
+                             features=model_features(models, _agents(workspace=Workspace.load(work)))) as runtime,
+                TaskEngine.open(persistence=persistence, context=runtime.context,
+                                authorization=runtime._execution_service._authorization) as runtime_engine,
+            ):
+                task = Task.from_agent("capture.agent", runtime.agents.get())
+                run = await runtime_engine.with_definitions(task).start(TaskGraph("source", (
+                    TaskNode("agent", task=task, input=AgentTaskInput("question", files=("input.txt",))),
+                )), principal=PRINCIPAL, idempotency_key="source")
+                assert ((await run.wait()).result).status is TaskStatus.SUCCEEDED
+                assert models.attachments == [b"accepted file bytes"]
+                capture = await runtime_engine.inputs.capture_graph("source", CaptureGraphRequest(PRINCIPAL, "capture", mode=mode))
+            assert not persistence.ready
+            # All writers are closed. Each branch reopens its own storage and
+            # workspace; the original physical path must not be readable.
+            stopped = root.rename(root.with_name(root.name + "-stopped"))
+            frozen[mode] = stopped, capture
+        root, capture = frozen[mode]
+        shutil.copytree(root, destination, dirs_exist_ok=True)
+        return capture
+
+    return prepare
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("file_change", ["unchanged", "changed", "deleted"])
 @pytest.mark.parametrize("mode", ["declaration_graph", "materialized_graph"])
 async def test_graph_capture_replays_each_accepted_attachment_once(
     tmp_path: Path, file_change: str, mode: str,
+    accepted_attachment_source: Callable[[Path, str], Awaitable[TaskGraphCaptureRef]],
 ) -> None:
+    capture = await accepted_attachment_source(tmp_path, mode)
     work = tmp_path / "workspace"
-    work.mkdir()
     attachment = work / "input.txt"
-    attachment.write_text("accepted file bytes", encoding="utf-8")
     features = _agents(workspace=Workspace.load(work))
     models = FixtureModels()
-    async with Persistence.open('capture-files', storage=PersistenceStorage.from_root(tmp_path / 'state', exclusive_writer=True), tenant_id='evaluation-consumers') as persistence_42, Runtime.open(persistence=persistence_42, context=CONTEXT, features=model_features(models, features)) as runtime, TaskEngine.open(persistence=persistence_42, context=runtime.context, authorization=runtime._execution_service._authorization) as runtime_engine:
-        task = Task.from_agent("capture.agent", runtime.agents.get())
-        run = await runtime_engine.with_definitions(task).start(TaskGraph("source", (
-            TaskNode("agent", task=task, input=AgentTaskInput("question", files=("input.txt",))),
-        )), principal=PRINCIPAL, idempotency_key="source")
-        assert ((await run.wait()).result).status is TaskStatus.SUCCEEDED
-        assert models.attachments == [b"accepted file bytes"]
-        capture = await runtime_engine.inputs.capture_graph("source", CaptureGraphRequest(PRINCIPAL, "capture", mode=mode))
     if file_change == "changed":
         attachment.write_text("changed live file", encoding="utf-8")
     elif file_change == "deleted":
         attachment.unlink()
-    async with Persistence.open('capture-files', storage=PersistenceStorage.from_root(tmp_path / 'state', exclusive_writer=True), tenant_id='evaluation-consumers') as persistence_56, Runtime.open(persistence=persistence_56, context=CONTEXT, features=model_features(models, features)) as runtime, TaskEngine.open(persistence=persistence_56, context=runtime.context, authorization=runtime._execution_service._authorization) as runtime_engine:
+    async with (
+        Persistence.open("capture-files", storage=PersistenceStorage.from_root(tmp_path / "state", exclusive_writer=True), tenant_id=PRINCIPAL.tenant_id) as persistence,
+        Runtime.open(persistence=persistence, context=CONTEXT, features=model_features(models, features)) as runtime,
+        TaskEngine.open(persistence=persistence, context=runtime.context,
+                        authorization=runtime._execution_service._authorization) as runtime_engine,
+    ):
         task = Task.from_agent("capture.agent", runtime.agents.get())
         template = await runtime_engine.inputs.read_graph(capture, principal=PRINCIPAL)
         replay = await runtime_engine.with_definitions(task).start(TaskGraph("replay", template.nodes),
             principal=PRINCIPAL, idempotency_key="replay")
         assert ((await replay.wait()).result).status is TaskStatus.SUCCEEDED
-        assert models.attachments == [b"accepted file bytes", b"accepted file bytes"]
+        assert models.attachments == [b"accepted file bytes"]
 
 
 @pytest.mark.asyncio
