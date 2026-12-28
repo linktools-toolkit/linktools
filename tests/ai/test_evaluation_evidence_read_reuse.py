@@ -57,6 +57,7 @@ class Policy:
 async def assert_coordinator_completed(
     evaluations: Evaluations, run: EvaluationRun, *,
     timeout_seconds: float = EVALUATION_COMPLETION_TIMEOUT_SECONDS,
+    completion: str = "complete",
 ) -> EvaluationView:
     # This fixture needs the real producer to finish, not a second concurrent
     # status polling loop. Keep authoritative completion and the same timeout.
@@ -65,7 +66,7 @@ async def assert_coordinator_completed(
         if coordinator is not None:
             await asyncio.shield(coordinator)
         view = await run.inspect()
-        assert view.completion == "complete"
+        assert view.completion == completion
         return view
 
 

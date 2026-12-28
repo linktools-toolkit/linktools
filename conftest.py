@@ -58,6 +58,7 @@ class _WorkerTiming:
 
     def __init__(self) -> None:
         self.workers: typing.Dict[str, _WorkerWindow] = {}
+        self.file_phase_seconds: typing.Dict[str, float] = {}
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         worker = getattr(report, "worker_id", None)
@@ -70,6 +71,8 @@ class _WorkerTiming:
         window.stop = max(window.stop, report.stop)
         window.phase_seconds += report.duration
         window.calls += (report.when == "call")
+        path = report.nodeid.partition("::")[0]
+        self.file_phase_seconds[path] = self.file_phase_seconds.get(path, 0.0) + report.duration
 
     def pytest_terminal_summary(self, terminalreporter: object) -> None:
         if not self.workers:
@@ -91,6 +94,9 @@ class _WorkerTiming:
                 for worker, window in self.workers.items()
             },
         }, sort_keys=True))
+        terminalreporter.write_line("xdist_file_timing " + json.dumps({
+            path: round(seconds, 3) for path, seconds in self.file_phase_seconds.items()
+        }, sort_keys=True, separators=(",", ":")))
 
 
 class _StorageCostReports:
@@ -559,13 +565,16 @@ class _ManifestGroups:
 
     def pytest_collection_modifyitems(self, config: pytest.Config, items: "typing.List[pytest.Item]") -> None:
         tier = config.getoption("--test-tier")
+        excluded_paths: typing.Dict[Path, bool] = {}
         selected = []
         deselected = []
         for item in items:
             path = getattr(item, "path", None)
             if path is None:
                 path = Path(str(item.fspath))
-            excluded = self._excludes(path) or (
+            if path not in excluded_paths:
+                excluded_paths[path] = self._excludes(path)
+            excluded = excluded_paths[path] or (
                 tier != "all" and item.get_closest_marker("manual") is not None
             ) or (
                 tier == "daily" and item.get_closest_marker("merge") is not None

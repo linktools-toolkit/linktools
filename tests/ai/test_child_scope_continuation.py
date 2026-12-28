@@ -21,7 +21,7 @@ from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._execution import DefaultExecutionService
 
-from ._runtime_test_helpers import _Models, _UsageFunctionModel, _wait_for_committed
+from ._runtime_test_helpers import _Models, _UsageFunctionModel
 from .test_runtime_turn_lifecycle import _ObservedCache
 
 
@@ -32,6 +32,7 @@ class _Scenario:
     def __init__(self, kind: str) -> None:
         self.kind = kind
         self.tool_entries = 0
+        self.checked_entered = asyncio.Event()
         self.effects: list[str] = []
         self.child_requests = 0
         self.parent_requests = 0
@@ -47,6 +48,7 @@ class _Scenario:
     async def checked(self, context: AgentContext[object]) -> str:
         del context
         self.tool_entries += 1
+        self.checked_entered.set()
         if self.kind == "external":
             raise CallDeferred()
         if self.tool_entries == 1:
@@ -75,19 +77,16 @@ class _Scenario:
         return ModelResponse(parts=[ToolCallPart("checked", {}, tool_call_id="checked-call")])
 
     async def paused_child(self, runtime: Runtime, parent_id: str) -> str:
-        children = await _wait_for_committed(
-            lambda: runtime.executions.list_children(parent_id, principal=runtime.default_principal),
-            lambda values: len(values) == 1,
-        )
+        await asyncio.wait_for(self.checked_entered.wait(), 5)
+        children = await runtime.executions.list_children(parent_id, principal=runtime.default_principal)
+        assert len(children) == 1
         child_id = children[0].execution_id
-        await _wait_for_committed(
-            lambda: runtime._state.execution.executions.get(child_id, tenant_id=runtime.tenant_id),
-            lambda record: record is not None and record.status is ExecutionStatus.WAITING_DEFERRED,
-        )
         backend = runtime._execution_service.runtime_backend()
         owner = backend.turn_lifecycle.owners.get(child_id)
         if owner is not None:
             await asyncio.wait_for(owner.closed.wait(), 5)
+        record = await runtime._state.execution.executions.get(child_id, tenant_id=runtime.tenant_id)
+        assert record is not None and record.status is ExecutionStatus.WAITING_DEFERRED
         assert not backend.worker_installed(child_id)
         return child_id
 
