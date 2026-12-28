@@ -31,8 +31,6 @@ from linktools.ai.persistence.codec import encode_domain
 from linktools.ai.persistence._object_cleanup import purge_unreferenced_objects
 from linktools.ai.storage import InMemoryObjectStore, ObjectRef
 
-from .test_evaluation_consumers import EVALUATION_COMPLETION_TIMEOUT_SECONDS
-
 
 NOW = datetime.now(timezone.utc)
 
@@ -187,6 +185,7 @@ async def test_public_expiry_purge_and_reopen_do_not_revive_private_evidence(bac
     from linktools.ai.evaluation.engine import _service as evaluation_runtime
     from linktools.ai.persistence import _evaluation_repository as evaluation_repository
     from linktools.ai.task import Task, TaskNodeContext
+    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
     principal = service_principal("tenant", "owner")
     guard = Offline()
@@ -218,7 +217,7 @@ async def test_public_expiry_purge_and_reopen_do_not_revive_private_evidence(bac
                 (ScorerSpec("score", tasks[1].ref, dimensions=(DimensionContract("quality", "number", "higher"),), rubric="private rubric"),),
                 policy=policy), principal, "start")
             run = await evaluations.start(request)
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, run)
             report = await run.create_report()
             repository = persistence_179.evaluation.records
             unrelated = replace(report, report_id="unrelated-report", experiment_id="unrelated-experiment",
