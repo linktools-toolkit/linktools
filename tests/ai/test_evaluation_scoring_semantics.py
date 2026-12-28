@@ -39,6 +39,7 @@ from linktools.ai.task import (
 from linktools.ai.workspace import Workspace
 
 from .test_evaluation_consumers import EVALUATION_COMPLETION_TIMEOUT_SECONDS, CONTEXT, DIMENSION, PRINCIPAL, FixtureModels, echo, rule_scorer
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 
 
 def capabilities() -> RuntimeFeatures[None]:
@@ -78,7 +79,7 @@ def completed_rescore_source(
                 run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                     (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),),
                     policy=EvaluationPolicy(external_effects="live" if live else "deny")), PRINCIPAL, "start"))
-                assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+                await assert_coordinator_completed(evaluations, run)
                 assert len(initial_scores) == 1 and target_calls == ["yes"]
                 experiment_id = run.experiment_id
             frozen[live] = source, experiment_id, target_calls
@@ -131,7 +132,7 @@ async def test_rescore_reuses_targets_in_each_reopened_runtime_environment(
             before = await persistence_85.evaluation.records.get(experiment_id, tenant_id=PRINCIPAL.tenant_id)
             request = RescoreRequest((rule_scorer(scorer),), "rescore")
             rescored = await run.rescore(request)
-            assert (await rescored.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, rescored)
             assert len(received) == 1 and received[0].target_output == "yes"
             assert (await rescored.scores()).items[0].status == "valid"
             assert target_calls == ["yes"]
@@ -183,7 +184,7 @@ async def test_agent_input_evidence_reaches_rule_and_model_scorers_without_label
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("candidate", task=target.ref),), scorers,
                 policy=EvaluationPolicy(allow_volatile=True, model_fixtures=(models.contract,))), PRINCIPAL, "start"))
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, run)
             assert len(received) == 1
             scores = (await run.scores()).items
             assert all(item.status == "valid" for item in scores)
@@ -227,7 +228,7 @@ async def test_agent_evidence_uses_the_accepted_projected_prompt(tmp_path: Path)
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("candidate", task=target.ref),), (rule_scorer(scorer),),
                 policy=EvaluationPolicy(allow_volatile=True, model_fixtures=(models.contract,))), PRINCIPAL, "start"))
-            assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, run)
             assert received == [{"kind": "agent_input", "prompt": {"kind": "text", "text": models.prompts[0]}}]
             assert models.prompts == ["Prepared question: accepted input"]
 
@@ -262,7 +263,7 @@ async def test_graph_evidence_retains_merged_task_inputs_and_dependency_values(t
         run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
             (CandidateSpec("candidate", graph_template=GraphTargetSpec(template=template, outputs={"answer": "finish"})),),
             (rule_scorer(scorer),), policy=EvaluationPolicy(allow_volatile=True)), PRINCIPAL, "start"))
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(evaluations, run)
         assert len(received) == 1
         assert received[0]["inputs"]["prepare"]["input"] == {"fixed": "template data", "question": "original"}
         assert set(received[0]["inputs"]["finish"]["dependencies"]) == {"prepared"}
@@ -639,8 +640,6 @@ async def test_new_human_decision_is_rejected_after_its_slot_times_out(tmp_path:
 async def test_comparison_usage_requirement_accounts_for_scorer_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score_only: bool, unknown_usage: bool,
 ) -> None:
-    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
-
     models = UsageModels(unknown_usage)
     target = Task("semantics.usage-target", echo, effect_policy="none")
 
