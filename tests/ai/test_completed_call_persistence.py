@@ -33,7 +33,7 @@ from linktools.ai.persistence._model_interaction import (
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._archive import PreparedArchive
 from linktools.ai.persistence._step_contracts import AgentRunRecord
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.capability import TraceCapability
 
 from ._runtime_test_helpers import _wait_for_committed

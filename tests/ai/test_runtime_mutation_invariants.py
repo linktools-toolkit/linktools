@@ -96,13 +96,13 @@ async def test_effect_unknown_commits_before_error_and_survives_reopen(tmp_path:
             arguments_digest=record.arguments_digest, binding_digest=record.binding_digest,
             replay_safe=False, owner="worker", producer_generation=1,
         )
-        await commands.commit_tool_admission(request)
+        await commands.tool_commands.commit_tool_admission(request)
         successor = await state.execution.executions.claim_next_agent_run("execution", tenant_id="tenant",
             expected_revision=1, expected_agent_run_seq=1, producer_claim_id="worker-2")
-        await commands.reconcile_tool_turn_takeover("operation", execution_id="execution",
+        await commands.tool_commands.reconcile_tool_turn_takeover("operation", execution_id="execution",
             producer_generation=successor.producer_generation, producer_claim_id=successor.producer_claim_id)
         with pytest.raises(AIError) as error:
-            await commands.commit_tool_admission(replace(request,
+            await commands.tool_commands.commit_tool_admission(replace(request,
                 owner=successor.producer_claim_id, producer_generation=successor.producer_generation))
         assert error.value.code is ErrorCode.TOOL_EFFECT_UNKNOWN
     finally:

@@ -12,6 +12,7 @@ from pydantic_ai.messages import ModelResponse, TextPart
 from sqlalchemy import event, text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from linktools.ai.persistence.commands import TerminalTraceWrite
 from linktools.ai.core import ExecutionEventType, ExecutionStatus, StopReason, UsageMetrics
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage, SqlStepStore
@@ -48,8 +49,14 @@ async def _prepare(state: Persistence, body: str, output: str) -> tuple[StateCom
 async def _publish(
     commands: StateCommands, commit: ExecutionTerminalCommit, current: ExecutionRecord, checkpoint: AgentRunCheckpoint,
 ) -> ExecutionTerminalCommitResult:
-    return await commands.commit_terminal_checkpoint(commit, expected_execution=current,
-        execution_run=AgentRunRecord("run"), execution_checkpoints=(checkpoint,))
+    return await commands.commit_terminal_checkpoint(
+        commit,
+        expected_execution=current,
+        trace=TerminalTraceWrite(
+            run=AgentRunRecord("run"),
+            checkpoints=(checkpoint,),
+        ),
+    )
 
 
 @pytest.mark.asyncio

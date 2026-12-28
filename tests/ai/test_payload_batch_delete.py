@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
-from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence._step_payload_owner import (
     payload_record_from_row, payload_store_key, payload_store_locator,
 )

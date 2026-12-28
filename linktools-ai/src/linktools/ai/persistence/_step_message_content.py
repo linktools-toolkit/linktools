@@ -79,7 +79,7 @@ class PreparedMessagePayload:
             if compression != "raw" or encoded != raw:
                 raise ValueError("attachment payload requires the original message bytes")
         else:
-            if decode_payload_bytes(encoded, codec=compression, raw_digest=identity, raw_size=len(raw)) != raw:
+            if decode_payload_bytes(encoded, codec=compression, raw_size=len(raw)) != raw:
                 raise ValueError("prepared native message payload does not match canonical bytes")
             if payload is not None:
                 raise ValueError("ordinary native message bytes must remain in the database")
@@ -849,7 +849,7 @@ class NativeMessageContent:
                         if node.content_id not in bodies:
                             encoded = await content.read_encoded(read_object)
                             bodies[node.content_id] = decode_payload_bytes(
-                                encoded, codec=content.compression, raw_digest=content.raw_digest, raw_size=content.raw_size,
+                                encoded, codec=content.compression, raw_size=content.raw_size,
                             )
                         if len(bodies[node.content_id]) != content.raw_size:
                             raise ValueError("native message size is corrupt")

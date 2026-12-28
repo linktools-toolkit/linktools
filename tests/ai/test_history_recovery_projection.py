@@ -262,7 +262,7 @@ async def test_trace_reopen_keeps_both_responses_when_native_snapshot_is_older(
             owner="replacement-claim",
             background_tasks=set(),
 
-            terminal_commands=commands,
+            terminal_commands=commands.tool_commands,
             producer_generation=2,
         )
         call = response.parts[1]
@@ -279,7 +279,7 @@ async def test_trace_reopen_keeps_both_responses_when_native_snapshot_is_older(
                 owner="replacement-claim",
                 background_tasks=set(),
 
-                terminal_commands=commands,
+                terminal_commands=commands.tool_commands,
                 producer_generation=2,
             )
             decision = await bridge.begin(

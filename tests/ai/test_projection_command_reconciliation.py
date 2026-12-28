@@ -9,7 +9,7 @@ from pydantic_ai.messages import ModelResponse, TextPart
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence._runtime_commands import StateCommands
-from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint
 
 from .test_step_archive_read_boundaries import _archive

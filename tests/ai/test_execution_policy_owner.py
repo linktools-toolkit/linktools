@@ -68,7 +68,7 @@ def test_scope_remap_preserves_typed_component_children_and_runtime_policy() -> 
     from copy import deepcopy
     from linktools.ai.persistence._archive import archive_content_scope
     from linktools.ai.persistence._archive_closure import iter_archive_content_refs, rekey_archive_roots
-    from linktools.ai.persistence.codec import _encode_persisted_domain
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
 
     scope = archive_content_scope("policy-remap", "tenant")
 

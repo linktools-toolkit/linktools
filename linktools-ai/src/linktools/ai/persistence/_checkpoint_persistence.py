@@ -8,7 +8,7 @@ from pydantic_ai_harness.step_persistence import StepStore
 
 from ..errors import AIError, ErrorCode
 from ._official_step_reader import OfficialStepReader
-from ._step_archive import StagingAgentRunStore
+from ._staging_step_archive import StagingAgentRunStore
 from ._step_contracts import AgentRunCheckpoint, AgentRunRecord
 
 

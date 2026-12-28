@@ -104,10 +104,10 @@ def test_session_process_uses_same_delivery_annotation_without_changing_status()
 
 def test_unknown_tool_effect_retains_authoritative_status() -> None:
     from datetime import datetime, timezone
-    from linktools.ai.history._projection import _trace_payload
+    from linktools.ai.history._step_event_projection import project_trace_payload
     from linktools.ai.persistence.runs import StepEvent, TOOL_ERROR_CODE_METADATA_KEY
 
-    projected = _trace_payload(StepEvent(
+    projected = project_trace_payload(StepEvent(
         "run-1", "TOOL_CALL_FAILED", 2, tool_call_id="batch-1", tool_name="read_batch",
         timestamp=datetime.now(timezone.utc), metadata={
             TOOL_ERROR_CODE_METADATA_KEY: "TOOL_EFFECT_UNKNOWN", TOOL_DELIVERY_METADATA_KEY: "1/2",

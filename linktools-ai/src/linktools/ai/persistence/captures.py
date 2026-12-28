@@ -572,7 +572,7 @@ def expand_snapshot_capture(record: StoredRecord, contents: Mapping[tuple[str, s
             if reserve is not None:
                 reserve(content.raw_size * counts[reference])
             raws[reference] = decode_payload_bytes(content.body, codec=content.compression,
-                raw_digest=content.raw_digest, raw_size=content.raw_size)
+                raw_size=content.raw_size)
         return capture_record(namespace, tenant_id, key, expand_capture_bindings(key, value, raws),
             storage_revision=record.storage_revision, source_digest=capture_record_digest(record))
     if record.kind != "task_graph_binding_capture":
@@ -593,7 +593,7 @@ def expand_snapshot_capture(record: StoredRecord, contents: Mapping[tuple[str, s
         reserve(content.raw_size)
     encoded = content.body
     raw = decode_payload_bytes(encoded, codec=content.compression,
-                               raw_digest=content.raw_digest, raw_size=content.raw_size)
+                               raw_size=content.raw_size)
     return capture_record(namespace, tenant_id, capture_record_key(record), _expand_task_binding_value(value, raw),
                           storage_revision=record.storage_revision)
 

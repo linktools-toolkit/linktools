@@ -11,7 +11,7 @@ from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import build_sql_schema_metadata
-from linktools.ai.persistence._sql import _record_insert_rows
+from linktools.ai.persistence._sql_state_rows import _record_insert_rows
 from linktools.ai.persistence.state import RecordReplacement
 from linktools.ai.storage import SQLiteDialect
 from linktools.ai.storage._dialects import column_type_matches

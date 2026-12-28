@@ -10,7 +10,7 @@ from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 
 from .test_native_text_result_runtime import _prepare, _publish
 

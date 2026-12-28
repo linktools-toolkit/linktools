@@ -89,7 +89,7 @@ async def test_pending_execution_and_trace_payloads_share_the_terminal_source_bo
             if outcome == "source_unknown":
                 from linktools.ai.errors import AIError, ErrorCode
 
-                original_commit = backend._runtime_commands.commit_pending_turn
+                original_commit = backend._runtime_commands.pending_commands.commit_pending_turn
                 original_read = execution_buffer.read_batch
 
                 async def uncertain_commit(*args, **kwargs):
@@ -102,7 +102,7 @@ async def test_pending_execution_and_trace_payloads_share_the_terminal_source_bo
                     assert not prohibit_buffer_read, "source readback must use its original sealed batch"
                     return await original_read(*args, **kwargs)
 
-                monkeypatch.setattr(backend._runtime_commands, "commit_pending_turn", uncertain_commit)
+                monkeypatch.setattr(backend._runtime_commands.pending_commands, "commit_pending_turn", uncertain_commit)
                 monkeypatch.setattr(execution_buffer, "read_batch", forbidden_read)
             transactions = []
             cleanups = []

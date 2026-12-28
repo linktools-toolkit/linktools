@@ -53,6 +53,13 @@ def binary_attachment_text(
     The metadata tag associates generated text with its binary without treating
     arbitrary neighboring user text as attachment provenance.
     """
+    return TextContent(
+        json.dumps(_binary_attachment_value(item, path=path), ensure_ascii=True, separators=(",", ":")),
+        metadata={"source": "linktools.attachment", "attachment": item.identifier},
+    )
+
+
+def _binary_attachment_value(item: BinaryContent, *, path: str | None) -> dict[str, JsonValue]:
     value: dict[str, JsonValue] = {
         "attachment": None if _is_external_reference(item.identifier) else item.identifier,
         "size": len(item.data),
@@ -60,10 +67,7 @@ def binary_attachment_text(
     }
     if path is not None:
         value["path"] = validate_workspace_path(path)
-    return TextContent(
-        json.dumps(value, ensure_ascii=True, separators=(",", ":")),
-        metadata={"source": "linktools.attachment", "attachment": item.identifier},
-    )
+    return value
 
 
 def is_binary_attachment_text(
@@ -86,7 +90,7 @@ def is_binary_attachment_text(
             return False
         if path is not None and known_path != path:
             return False
-        return metadata == json.loads(binary_attachment_text(item, path=known_path).content)
+        return metadata == _binary_attachment_value(item, path=known_path)
     except (TypeError, ValueError):
         return False
 
@@ -168,7 +172,7 @@ def input_attachment_views(
                         ErrorCode.STORAGE_INTEGRITY_ERROR,
                         safe_details={"phase": "attachment_descriptor", "reason": "workspace_attachment_descriptor_missing"},
                     ) from error
-                descriptor = _workspace_descriptor(raw)
+                descriptor = _workspace_descriptor(raw, reason="workspace_attachment_metadata_invalid")
                 result.append(
                     _accepted_occurrence(
                         descriptor,
@@ -193,29 +197,7 @@ def input_attachment_views(
     for raw in files:
         if raw.get("_prompt_occurrence") is True:
             continue
-        media_type = raw.get("media_type")
-        size = raw.get("size")
-        digest = raw.get("digest")
-        if (
-            not isinstance(media_type, str)
-            or not media_type
-            or isinstance(size, bool)
-            or not isinstance(size, int)
-            or size < 0
-            or not _is_digest(digest)
-        ):
-            raise AIError(
-                ErrorCode.STORAGE_INTEGRITY_ERROR,
-                safe_details={"phase": "attachment_descriptor", "reason": "attachment_content_metadata_invalid"},
-            )
-        descriptor: dict[str, JsonValue] = {
-            "source": "workspace",
-            "media_type": media_type,
-            "size": size,
-            "digest": cast(str, digest),
-            "content_key": cast(str, digest),
-            "input_identifier": raw.get("input_identifier"),
-        }
+        descriptor = _workspace_descriptor(raw, reason="attachment_content_metadata_invalid")
         result.append(
             _accepted_occurrence(
                 descriptor,
@@ -668,7 +650,7 @@ def _content_descriptor(item: object) -> dict[str, JsonValue] | None:
 
 
 def _workspace_descriptor(
-    raw: Mapping[str, JsonValue],
+    raw: Mapping[str, JsonValue], *, reason: str,
 ) -> dict[str, JsonValue]:
     media_type = raw.get("media_type")
     size = raw.get("size")
@@ -683,7 +665,7 @@ def _workspace_descriptor(
     ):
         raise AIError(
             ErrorCode.STORAGE_INTEGRITY_ERROR,
-            safe_details={"phase": "attachment_descriptor", "reason": "workspace_attachment_metadata_invalid"},
+            safe_details={"phase": "attachment_descriptor", "reason": reason},
         )
     return {
         "source": "workspace",

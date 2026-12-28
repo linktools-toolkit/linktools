@@ -18,7 +18,8 @@ from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence._plan import PersistenceDomain
 from linktools.ai.persistence._repository_common import decode_record_cursor, record_cursor
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
-from linktools.ai.persistence._sql import SqlStateStore, _record_from_row, _record_values
+from linktools.ai.persistence._sql_state_rows import _record_from_row, _record_values
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.codec import decode_record, encode_record
 from linktools.ai.persistence.state import (
     RELATION_KEY_MAX_BYTES, PARENT_KEY_MAX_BYTES, RECORD_KEY_MAX_BYTES, RecordQuery, StateStore, StoredRecord,

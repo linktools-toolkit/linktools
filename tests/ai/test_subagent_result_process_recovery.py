@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Recover a delegated result when the producing process dies before its parent receipt."""
+"""Retain a terminal child when its parent dies before a complete checkpoint."""
 
 import asyncio
 import os
@@ -10,7 +10,9 @@ import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 from linktools.ai.capability import AgentContext, AgentResultCapability, AgentResultContext, SessionCapability
-from linktools.ai.core import ExecutionStatus, ToolOperationStatus
+from linktools.ai.core import ExecutionStatus, IdempotencyStatus, ToolOperationStatus, canonical_sha256
+from linktools.ai.errors import AIError, ErrorCode
+from linktools.ai.model.messages import decode_model_messages
 from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.persistence.turns import SessionTurnKey
 from linktools.ai.runtime import Runtime, RuntimeFeatures
@@ -98,9 +100,79 @@ def _exit_before_parent_receipt(root_path: str) -> None:
     asyncio.run(run())
 
 
+def _exit_before_child_start(root_path: str) -> None:
+    from unittest.mock import patch
+
+    from linktools.ai.runtime._native_subagent import NativeSubagentAdmission
+
+    async def exit_at_start(*_args, **_kwargs):
+        os._exit(91)
+
+    with patch.object(NativeSubagentAdmission, "commit_start", exit_at_start):
+        _exit_before_parent_receipt(root_path)
+
+
+async def _require_incomplete_checkpoint(state: Persistence, runtime: Runtime, key: SessionTurnKey, generation: int):
+    with pytest.raises(AIError) as rejected:
+        await runtime.sessions.recover_turn(_SESSION, key.turn_id, mode="resume", principal=runtime.default_principal)
+    assert rejected.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
+    assert rejected.value.safe_details == {
+        "recovery_stage": "tool_receipts", "reason": "delegate_parent_checkpoint_incomplete",
+        "abandonable": True, "generation": generation,
+    }
+    row = await state.session_turns.get_turn(key)
+    assert (row["state"], row["generation"]) == ("accepted", generation)
+    return row
+
+
+@pytest.mark.asyncio
+async def test_reserved_child_remains_unstarted_after_parent_process_loss(tmp_path: Path) -> None:
+    await _run_until_crash(_exit_before_child_start, str(tmp_path))
+    [turn_id] = (tmp_path / "turn.log").read_text().splitlines()
+    key = SessionTurnKey(_SESSION, turn_id)
+    request_key = canonical_sha256({"kind": "subagent", "parent_execution_id": turn_id, "invocation_id": _DELEGATION})
+    storage = PersistenceStorage.from_root(tmp_path / "runtime")
+    features = _features(tmp_path, crash=False, missing=False)
+
+    async with (
+        Persistence.open(_NAMESPACE, storage=storage) as state,
+        Runtime.open(persistence=state, features=features, authorization=_HostAuthorization()) as runtime,
+    ):
+        tenant = runtime.tenant_id
+        [reserved] = await state.execution.executions.list_children(turn_id, tenant_id=tenant)
+        assert reserved.status is ExecutionStatus.PENDING_START and reserved.started_at is None
+        original = await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant)
+        assert original is not None and original.resource_id == reserved.execution_id
+        assert original.status is IdempotencyStatus.RESERVED
+        [operation] = await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant)
+        assert operation.tool_call_id == _DELEGATION and operation.result_payload is None
+        assert operation.status is not ToolOperationStatus.COMPLETED
+        await _expire(state.session_turns, key, generation=1)
+        row = await _require_incomplete_checkpoint(state, runtime, key, 2)
+        assert await state.execution.executions.list_children(turn_id, tenant_id=tenant) == (reserved,)
+        assert await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant) == original
+        assert await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant) == (operation,)
+
+    async with (
+        Persistence.open(_NAMESPACE, storage=storage) as state,
+        Runtime.open(persistence=state, features=features, authorization=_HostAuthorization()) as runtime,
+    ):
+        tenant = runtime.tenant_id
+        assert (await _send(runtime)).key == key
+        assert await state.session_turns.get_turn(key) == row
+        await _require_incomplete_checkpoint(state, runtime, key, 3)
+        assert await state.execution.executions.list_children(turn_id, tenant_id=tenant) == (reserved,)
+        assert await state.execution.idempotency.get("execution.subagent", request_key, tenant_id=tenant) == original
+        assert await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant) == (operation,)
+
+    assert (tmp_path / "models.log").read_text().splitlines() == ["parent initial"]
+    assert not (tmp_path / "effects.log").exists()
+    assert not (tmp_path / "projections.log").exists()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("missing", [False, True], ids=["saved", "missing"])
-async def test_terminal_child_projection_recovers_after_parent_process_loss(tmp_path: Path, missing: bool) -> None:
+async def test_terminal_child_projection_preserves_receipt_after_parent_process_loss(tmp_path: Path, missing: bool) -> None:
     await _run_until_crash(_exit_before_parent_receipt, str(tmp_path))
     [turn_id] = (tmp_path / "turn.log").read_text().splitlines()
     [child_id] = (tmp_path / "effects.log").read_text().splitlines()
@@ -117,27 +189,45 @@ async def test_terminal_child_projection_recovers_after_parent_process_loss(tmp_
         Runtime.open(persistence=state, features=features, authorization=_HostAuthorization()) as runtime,
     ):
         principal, tenant = runtime.default_principal, runtime.tenant_id
-        assert (await runtime.executions.result(child_id, principal=principal)).status is ExecutionStatus.SUCCEEDED
+        child_result = await runtime.executions.result(child_id, principal=principal)
+        assert child_result.status is ExecutionStatus.SUCCEEDED
+        assert child_result.output == {"text": "child output"}
         [original] = await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant)
         assert original.tool_call_id == _DELEGATION and original.status is not ToolOperationStatus.COMPLETED
         await _expire(state.session_turns, key, generation=1)
-        assert await runtime.sessions.recover_turn(_SESSION, turn_id, mode="resume", principal=principal)
-        replay = await _send(runtime)
-        assert replay.key == key and (await replay.wait_final(timeout_seconds=15)).status is ExecutionStatus.SUCCEEDED
+        row = await _require_incomplete_checkpoint(state, runtime, key, 2)
         [settled] = await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=tenant)
-        assert settled.tool_operation_id == original.tool_operation_id and settled.status is ToolOperationStatus.COMPLETED
+        assert (settled.tool_operation_id, settled.execution_id, settled.agent_run_id, settled.tool_call_id,
+                settled.tool_name, settled.binding_digest, settled.arguments_digest) == (
+                    original.tool_operation_id, original.execution_id, original.agent_run_id, original.tool_call_id,
+                    original.tool_name, original.binding_digest, original.arguments_digest,
+                )
+        assert settled.status is ToolOperationStatus.COMPLETED
+        assert settled.result_payload is not None
+        [receipt_message] = decode_model_messages(settled.result_payload.decode())
+        [receipt] = receipt_message.parts
+        assert isinstance(receipt, ToolReturnPart)
+        assert receipt.tool_call_id == settled.tool_operation_id
+        assert receipt.content["execution_id"] == child_id
+        assert receipt.content["status"] == "SUCCEEDED"
+        assert receipt.content["output"] == child_result.output
+        assert receipt.content["data"] == (None if missing else {"analysis": _RESULT + "\n"})
+        assert (await _send(runtime)).key == key
+        assert await state.session_turns.get_turn(key) == row
 
     saved.unlink(missing_ok=True)
     async with (
         Persistence.open(_NAMESPACE, storage=storage) as state,
         Runtime.open(persistence=state, features=features, authorization=_HostAuthorization()) as runtime,
     ):
-        replay = await _send(runtime)
-        assert replay.key == key and (await replay.wait_final(timeout_seconds=15)).status is ExecutionStatus.SUCCEEDED
+        principal = runtime.default_principal
+        assert (await _send(runtime)).key == key
+        assert await state.session_turns.get_turn(key) == row
         assert await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=runtime.tenant_id) == (settled,)
+        await _require_incomplete_checkpoint(state, runtime, key, 3)
+        assert await state.checkpoint.tools.list_by_execution(turn_id, tenant_id=runtime.tenant_id) == (settled,)
+        assert await runtime.executions.result(child_id, principal=principal) == child_result
 
     assert (tmp_path / "effects.log").read_text().splitlines() == [child_id]
     assert (tmp_path / "projections.log").read_text().splitlines() == [child_id, child_id]
-    assert (tmp_path / "models.log").read_text().splitlines() == [
-        "parent initial", "child", "child", "parent continued",
-    ]
+    assert (tmp_path / "models.log").read_text().splitlines() == ["parent initial", "child", "child"]

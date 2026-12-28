@@ -19,7 +19,7 @@ from linktools.ai.execution.events import ExecutionDelta, project_event_payload
 from linktools.ai.runtime._agent_executor import _event_stream_capability
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.runtime._output_preview import OutputPreview
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 
 
 class Answer(BaseModel):

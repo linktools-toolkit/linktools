@@ -153,7 +153,7 @@ def test_server_deadline_uses_native_database_clock_when_compiled() -> None:
     from sqlalchemy import select
     from sqlalchemy.dialects import mysql, postgresql, sqlite
 
-    from linktools.ai.persistence._sql import _initial_turn_deadline
+    from linktools.ai.persistence._sql_transaction import _initial_turn_deadline
     from linktools.ai.storage import MySQLDialect, PostgreSQLDialect, SQLiteDialect
 
     for adapter, dialect, expected in (

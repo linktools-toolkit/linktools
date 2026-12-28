@@ -71,6 +71,8 @@ async def test_ai_run_json_interrupt_cancels_owned_execution() -> None:
             return execution
 
     class Runtime:
+        sessions = SimpleNamespace(_uses_turn_sessions=False)
+
         @property
         def agents(self):
             return self

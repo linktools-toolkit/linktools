@@ -12,7 +12,7 @@ from linktools.ai.evaluation import CaseRef, DatasetRef
 from linktools.ai.model import StoredUserInput
 from linktools.ai.persistence._budget_records import BudgetModelReservation, BudgetToolReservation
 from linktools.ai.persistence._evaluation_records import EvaluationContentTombstone
-from linktools.ai.persistence.codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
 from linktools.ai.persistence.contracts import ModelInteractionRecord, TaskPreparedInputRecord
 from linktools.ai.storage import StoredPayload
 from linktools.ai.task import TaskRef

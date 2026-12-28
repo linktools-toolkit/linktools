@@ -11,7 +11,7 @@ from linktools.ai.core import TaskStatus
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.model import ModelClientRequest
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence import codec
+from linktools.ai.persistence import _domain_codec
 from linktools.ai.persistence._model_client import prepare_client_requests, resolve_client_requests
 from linktools.ai.persistence.contracts import ModelClientRequestRef, ModelInteractionRecord
 from linktools.ai.task import TaskNodeView
@@ -34,11 +34,11 @@ def _view() -> TaskNodeView:
 
 
 def _encode(value: object, persisted: bool):
-    return codec._encode_domain(value, codec._CURRENT_CODEC, persisted=persisted)
+    return _domain_codec._encode_domain(value, _domain_codec._CURRENT_CODEC, persisted=persisted)
 
 
 def _decode(wire, target: type, persisted: bool):
-    return codec._decode_domain(wire, target, codec._CURRENT_CODEC, persisted=persisted)
+    return _domain_codec._decode_domain(wire, target, _domain_codec._CURRENT_CODEC, persisted=persisted)
 
 
 @pytest.mark.parametrize("persisted", (False, True))

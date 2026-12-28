@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Native parent claims fence explicit approval of the original child."""
 
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
 import asyncio
 from pathlib import Path
 
@@ -122,7 +123,7 @@ async def test_native_parent_approves_exact_child_without_shadow_execution(
             await runtime.handoff()
         elif outcome == "parent-stop":
             before_resume, continue_resume = asyncio.Event(), asyncio.Event()
-            resume = LocalExecutionBackend._run_owned_action
+            resume = _RuntimeTurnLifecycle.run_owned_action
 
             async def pause_native_resume(backend, execution, generation, action, *, native_parent=None):
                 if native_parent is not None and execution.execution_id == child_id:
@@ -130,7 +131,7 @@ async def test_native_parent_approves_exact_child_without_shadow_execution(
                     await continue_resume.wait()
                 return await resume(backend, execution, generation, action, native_parent=native_parent)
 
-            monkeypatch.setattr(LocalExecutionBackend, "_run_owned_action", pause_native_resume)
+            monkeypatch.setattr(_RuntimeTurnLifecycle, "run_owned_action", pause_native_resume)
             approval_task = asyncio.create_task(runtime.approvals.decide(child_id, request))
             phase = "wait for approved child resume"
             try:

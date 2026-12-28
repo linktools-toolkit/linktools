@@ -22,10 +22,8 @@ from linktools.ai.persistence._model_interaction import (
 from linktools.ai.persistence import PersistenceDomain, Persistence
 from linktools.ai.persistence.snapshots import SnapshotLimits
 from linktools.ai.persistence._archive import PreparedArchive
-from linktools.ai.persistence.codec import (
-    _CURRENT_CODEC, _decode_domain, _decode_step_envelope,
-    _encode_persisted_domain, _encode_step_envelope,
-)
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_step_envelope, _encode_step_envelope
 from linktools.ai.persistence.contracts import ModelInteractionRecord
 from linktools.ai.persistence._step_contracts import AgentRunRecord
 from linktools.ai.storage import InMemoryObjectStore, ObjectRef

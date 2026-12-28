@@ -193,6 +193,14 @@ class AgentRunRecorder:
     def agent_run_id(self) -> str:
         return self._agent_run_id
 
+    @property
+    def execution_id(self) -> str | None:
+        return self._execution_id
+
+    @property
+    def store(self) -> AgentRunStore:
+        return self._store
+
     def stage_run_source(self, record: NativeRunRecord) -> None:
         """Pass admitted native metadata without treating it as a commit receipt."""
         if record.run_id != self._agent_run_id:
@@ -865,7 +873,7 @@ class AgentRunRecorder:
         status: str,
         error_code: str | None,
         duration_ns: int,
-        usage: object | None,
+        usage: RequestUsage | RunUsage | None,
         client_requests: tuple[ModelClientRequest, ...] | None = None,
         stream_attempts: tuple[ModelStreamAttempt, ...] | None = None,
     ) -> None:

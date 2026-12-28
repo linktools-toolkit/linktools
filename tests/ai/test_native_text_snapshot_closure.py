@@ -16,9 +16,8 @@ from linktools.ai.persistence._archive_closure import (
     iter_native_message_roots, rekey_native_message_roots,
 )
 from linktools.ai.persistence._message_root import NativeMessageRoot, NativeMessageSlice, NativeTextReference
-from linktools.ai.persistence.codec import (
-    _encode_persisted_domain, decode_envelope, encode_envelope, native_text_reference,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import decode_envelope, encode_envelope, native_text_reference
 from linktools.ai.persistence.snapshots import _expand_snapshot_native_content
 from linktools.ai.persistence.state import StoredRecord
 from linktools.ai.steps import native_store_key
@@ -89,3 +88,27 @@ def test_native_text_rekey_changes_only_declared_owner_slot() -> None:
     assert rekey_native_message_roots(opaque, {}) == opaque
     with pytest.raises(AIError):
         rekey_native_message_roots(value, {})
+
+
+def test_snapshot_native_projection_does_not_redecode_validated_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zlib
+    from linktools.ai.persistence import snapshots
+
+    record, _, reference, expected, rows, payloads = _projection()
+    body = rows[reference.root.group_id][1][0]
+    encoded = zlib.compress(body["message"])
+    body.update(message=encoded, compression="zlib")
+    payloads[reference.root.group_id][(body["store_key"], body["sha256"])] = encoded
+    original = snapshots.decode_payload_bytes
+    calls = 0
+
+    def decode_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots, "decode_payload_bytes", decode_once)
+    restored = snapshots._expand_snapshot_native_content(record, rows, payloads, namespace="test", tenant_id="tenant")
+    output = decode_envelope(restored.data).value["payload"]["fields"]["result"]["fields"]["output"]
+    assert output == _encode_persisted_domain(expected)
+    assert calls == 1

@@ -108,8 +108,20 @@ class AgentTaskRunner(Generic[AppT]):
         self.input_mode = "projected" if task.build_input is not None else "literal"
         self._planning_default = spec.planning
         self._thinking_default = spec.thinking
-        self._binding_contract = ImmutableJsonMapping(binding_contract.to_payload())
-        self._binding_digest = AgentBindingContract.from_payload(self._binding_contract).binding_digest
+        self._task_contract = ImmutableJsonMapping({
+            "version": 1,
+            "type": "agent",
+            "effect_policy": "none",
+            "output_contract": {"kind": "json"},
+            "reconcile": False,
+            "config": {
+                "agent_id": self._agent_id,
+                "agent_revision": self._agent_revision,
+                "binding_contract": binding_contract.to_payload(),
+                "input_mode": self.input_mode,
+            },
+        })
+        self._binding_digest = binding_contract.binding_digest
         self._build_input = task.build_input
         self.execution_port = port
         self._materializer = materializer
@@ -146,28 +158,13 @@ class AgentTaskRunner(Generic[AppT]):
             task_admissions=task_admissions, budgets=budgets,
             node_executor=node_executor, execution_ports=execution_ports,
         )
-        binding_contract = runner._agent_binding
-        input_mode = runner.input_mode
-        contract: dict[str, JsonValue] = {
-            "version": 1,
-            "type": "agent",
-            "effect_policy": "none",
-            "output_contract": {"kind": "json"},
-            "reconcile": False,
-            "config": {
-                "agent_id": runner._agent_id,
-                "agent_revision": runner._agent_revision,
-                "binding_contract": binding_contract.to_payload(),
-                "input_mode": input_mode,
-            },
-        }
-        if dict(task.contract) != contract:
+        if task.contract != runner._task_contract:
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
         return Task.from_runner(
             task.id,
             runner,
             revision=task.revision,
-            contract=contract,
+            contract=runner._task_contract,
         )
 
 
@@ -364,24 +361,11 @@ class AgentTaskRunner(Generic[AppT]):
     def validate_binding(self, persistence_owner: object, task: Task[AppT]) -> None:
         if persistence_owner is not self._persistence_owner:
             raise AIError(ErrorCode.RUNTIME_SERVICE_MISMATCH)
-        expected_contract: dict[str, JsonValue] = {
-            "version": 1,
-            "type": "agent",
-            "effect_policy": "none",
-            "output_contract": {"kind": "json"},
-            "reconcile": False,
-            "config": {
-                "agent_id": self._agent_id,
-                "agent_revision": self._agent_revision,
-                "binding_contract": dict(self._binding_contract),
-                "input_mode": self.input_mode,
-            },
-        }
         if (
             task.runner is not self
             or task.id != self.id
             or task.revision != self.revision
-            or dict(task.contract) != expected_contract
+            or task.contract != self._task_contract
         ):
             raise AIError(ErrorCode.REQUEST_FIELD_INVALID)
 

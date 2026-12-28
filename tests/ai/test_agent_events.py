@@ -92,7 +92,7 @@ async def test_event_stream_forwarding_uses_native_capability() -> None:
         emissions.append(emission)
 
     from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
-    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 
     recorder = AgentRunRecorder(StagingAgentRunStore(), execution_id="execution", agent_run_id="run")
     capability = _event_stream_capability(sink, recorder, 1)
@@ -159,7 +159,7 @@ async def test_stream_parts_stay_local_until_the_request_or_run_finishes(
     visible_part: TextPart | ThinkingPart,
 ) -> None:
     from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
-    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 
     staged = StagingAgentRunStore()
     published: list[tuple[object, ...]] = []
@@ -209,7 +209,7 @@ async def test_event_stream_delivers_first_delta_before_run_ends(ending: str) ->
     from pydantic_ai import Agent
     from pydantic_ai.models.function import FunctionModel
 
-    from linktools.ai.persistence._step_archive import StagingAgentRunStore
+    from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
     from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 
     first_delta = asyncio.Event()

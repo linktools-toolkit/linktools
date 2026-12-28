@@ -1,40 +1,80 @@
 # Metrics retention and replay
 
-`Metrics.prune(before=...)` removes the payload of each active observation before
-that UTC timestamp. It retains the original namespace, observation ID, payload
-digest, kind and occurrence time in the same unique row. `pruned_at` is the first
-backend pruning time; a second prune neither counts nor refreshes that receipt.
-Memory, path-backed SQLite and SQL share this contract.
+`Metrics.prune(before=...)` deletes complete metric observation rows within
+the owning namespace whose first persistence time is strictly before the supplied
+UTC cutoff,
+including historical rows whose payloads were already pruned. It does not
+leave an identity receipt or affect metric definitions. Memory, path-backed
+SQLite and SQL share this contract.
 
-Reads, pagination, scan limits and SQL aggregations omit pruned observations.
-The nullable `active_occurred_at` column is a derived query index projection, not
-an independent deletion fact. Active records require a valid payload and an
-active time matching their occurrence time. Pruned records require both fields
-to be SQL NULL. Prune validates the full active envelope and its projections
-before destroying payloads, within one transaction even when candidates are
-read in bounded pages.
+The caller owns the retention and replay boundary. Only prune records whose
+required query, investigation, hold and retry/replay windows have ended; an
+operation does not create an admission floor. Late observations are retained according to when they first enter storage, not
+when the measured event occurred. Replay of an existing identity does not refresh
+its original creation time. Existing stored observations
+continue to enforce their identity and digest contracts. Historical SQL pruning
+receipts remain valid until they expire and are removed by prune.
+
+Reads, pagination, scan limits and SQL aggregations omit historical receipts.
+The nullable `active_occurred_at` column remains a derived query index
+projection. Active records require a valid payload and a matching occurrence
+time; legacy receipts require null payload and active time. SQL prune deletes eligible rows directly by their stored creation time and scope,
+without loading or validating payloads. A deletion count is not a content-integrity
+result or an identity-specific replay receipt. Reads and replay retain their
+existing integrity checks. File reclamation is separate from row deletion.
 
 ## Bounded maintenance
 
 Pass a positive `max_rows` to limit the candidates processed by a single
 transaction, for example `await metrics.prune(before=cutoff, max_rows=256)`.
-Keep the cutoff fixed and repeat until a call returns zero. Previously pruned
-rows are not selected again; run one maintenance caller per namespace if you
-use a zero count to detect completion. Late arrivals can become eligible on
+Keep the cutoff fixed and repeat until a call returns zero. Removed rows are
+not selected again; run one maintenance caller per selected scope if you use a zero
+count to detect completion. Late arrivals can become eligible on
 subsequent passes. Omitting the limit keeps the whole-call atomic contract.
 
-A zero result covers **only the namespace of that Metrics instance**, not the
-table. For deployments with short-lived namespaces, a maintenance job that
+By default, a zero result covers **only the namespace of that Metrics instance**.
+An authorized storage maintenance caller can explicitly select
+`all_namespaces=True` to prune the whole metrics store without listing its
+namespaces. The same cutoff and `max_rows` apply to the combined scope; a zero
+result then covers the whole store at the time of that pass. Use this option
+only when the caller's approved retention policy covers every namespace in
+that store. Ordinary dataset-scoped callers retain their existing behavior.
+
+SQL pruning uses the existing `created_at` audit column and its index, with
+the surrogate row ID as the stable SQL tie-breaker. The in-memory store
+records the first successful insertion time and preserves it on matching
+replays. Equal creation-time ties have no public ordering guarantee across
+backends. Pruning does not decode observations or construct deletion receipts.
+The occurrence time remains the basis of metric queries, not retention.
+
+MySQL InnoDB secondary indexes include the primary key, so the current
+`ix_created_at` supports the time-first candidate order and bounded range
+selection without an additional schema index. Verify actual first and
+subsequent candidate query plans on the target server and representative data
+distribution. MySQL uses a single-table ordered DELETE with LIMIT; SQLite and PostgreSQL
+use a bounded ID subquery in a single DELETE. Neither returns payloads to
+the application.
+Namespace-scoped calls retain their scope filter.
+
+Existing SQL stores do not require an index migration. Verify that
+`created_at` values are UTC: the SDK SQL audit clock uses UTC on MySQL;
+raw inserts using the database's `CURRENT_TIMESTAMP` default depend on the
+writer session timezone. Mixed or unknown historical writer timezones require
+operator reconciliation before relying on that cutoff. MySQL audit timestamps
+are stored at the existing column precision. Retention compares the stored
+timestamp; no schema or runtime migration is introduced.
+
+For deployments with short-lived namespaces, a scoped maintenance job that
 only visits currently configured writers can miss old datasets. Compare its
 approved namespace list with eligible rows from a read-only replica snapshot
 or restored copy. Use disjoint, bounded primary-key ranges within the same
 snapshot; check `EXPLAIN` before widening them. This query skips JSON and
-uses the same exclusive UTC cutoff as prune:
+uses the same exclusive UTC creation-time cutoff as prune:
 
 ```sql
-SELECT namespace, COUNT(*) AS eligible_active
+SELECT namespace, COUNT(*) AS eligible_rows
 FROM ai_metric_observations
-WHERE id > :after_id AND id <= :through_id AND active_occurred_at < :cutoff
+WHERE id > :after_id AND id <= :through_id AND created_at < :cutoff
 GROUP BY namespace
 ```
 
@@ -43,7 +83,7 @@ authorization to prune it: match it to its owner and policy, including explicit
 business datasets. Check the same cutoff again on a later pass to catch late
 arrivals. The inventory does not change the retention or replay contract.
 
-Pruning removes queryable detail and is not a file-space reclamation command.
+Pruning removes complete observation rows, not database files.
 A backend may reuse freed pages without returning disk space to the OS. Before
 any physical rebuild, verify the approved retention cutoff, backups, available
 temporary disk, replication impact and operational rollback. Do not drop replay
@@ -66,8 +106,9 @@ WHERE created_at >= :start_writer_time AND created_at < :end_writer_time
 GROUP BY DATE(created_at), kind;
 ```
 
-On MySQL, `created_at` is a zone-naive `DATETIME` populated by the writer
-session's `CURRENT_TIMESTAMP` default. Confirm the writer time zone for the
+On MySQL, `created_at` is a zone-naive `DATETIME`. The SDK uses its UTC audit
+clock; raw inserts using the database default use the writer session's
+`CURRENT_TIMESTAMP`. Confirm the writer time zone for the
 entire window before interpreting or naming the buckets as UTC. Mixed or
 unknown historical writer zones do not support exact UTC-day attribution.
 A reporting session time zone does not reinterpret existing `DATETIME`
@@ -192,10 +233,11 @@ infer reclaimed disk bytes from removed JSON bytes.
 MySQL 5.7 reference: [table dictionary and space IDs](https://dev.mysql.com/doc/mysql-infoschema-excerpt/5.7/en/information-schema-innodb-sys-tables-table.html)
 and [tablespace dictionary and size fields](https://dev.mysql.com/doc/mysql-infoschema-excerpt/5.7/en/information-schema-innodb-sys-tablespaces-table.html).
 
-## Exact replay proof
+## Historical pruning receipts
 
-An original-ID replay never reactivates a receipt. Different payloads always
-raise `STORAGE_CONFLICT`. A matching payload for a validated pruned identity
+A retained historical receipt prevents reactivation of its original identity.
+Different payloads for an existing identity raise `STORAGE_CONFLICT`. A
+matching payload for a validated historical receipt
 raises:
 
 ```python
@@ -209,8 +251,8 @@ AIError(
 Only a **single-item call with the original namespace, ID and payload** can use
 that exact reason as a source-confirmed deletion proof. `get_observation() is
 None`, generic conflicts, non-retryable failures and a whole-batch pruned error
-are not per-item proofs. Explicit writes still fail; pruning is not reported as
-a newly successful write. Unknown commit/rollback outcomes must not be relabeled
+are not per-item proofs. Explicit writes to a retained receipt still fail; the
+receipt is not reported as a newly successful write. Unknown commit/rollback outcomes must not be relabeled
 as that proof. The facade may retry an unknown original write after readback;
 a later confirmed pruned error does not prove the earlier attempt rolled back.
 
@@ -221,10 +263,9 @@ contract does not impose a reliable queue on best-effort automatic metrics.
 
 A first, never-stored late observation remains admissible. Retention is not a
 permanent occurrence-time admission floor; expiration is the host's separate
-policy. Receipts occupy space proportional to retained IDs. Remove receipts
-only through an authorized maintenance process after every allowed producer
-retry, broker replay and manual redrive window has ended. Zero lag alone does
-not establish that condition. There is no automatic receipt GC.
+policy. Historical receipts occupy space proportional to retained IDs. Prune removes
+those records as well as expired active observations, under the caller’s
+approved retention and replay policy. No automatic receipt GC is introduced.
 
 ## SQL schema
 
@@ -244,8 +285,8 @@ all backends; there is no prefix index.
 
 `payload_digest` covers the complete canonical ObservationEnvelope before
 model decoding, including namespace and observation ID. Active reads and prune
-verify it against the stored payload. After pruning, it remains the content
-comparison evidence for replay: the same identity and digest produce the
+verify it against the stored payload. For historical retained receipts, it
+remains the content comparison evidence for replay: the same identity and digest produce the
 specific pruned conflict, while a different payload remains a normal conflict.
 Changing a row's namespace or observation ID changes its storage identity; a
 receipt at another key does not prove that the original key was pruned.

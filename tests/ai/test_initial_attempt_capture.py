@@ -214,8 +214,8 @@ async def test_restartable_launch_reuses_reads_but_requires_attempt_claim(
         monkeypatch.setattr(persistence.execution.executions, "get", read_checkpoint)
         for method in ("commit_agent_attempt_checkpoint", "commit_prepared_agent_attempt_checkpoint"):
             monkeypatch.setattr(
-                backend._runtime_commands, method,
-                observe_claim(getattr(backend._runtime_commands, method)),
+                backend._runtime_commands.start_commands, method,
+                observe_claim(getattr(backend._runtime_commands.start_commands, method)),
             )
         execution = await runtime.agents.get().start("question", idempotency_key="start")
         result = (await execution.wait(timeout_seconds=10)).result
@@ -228,7 +228,7 @@ async def test_restartable_launch_reuses_reads_but_requires_attempt_claim(
 async def test_confirmed_local_durable_event_reader_keeps_source_authorization(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from linktools.ai.core import AuthorizationAction, CommitPolicy, Principal
+    from linktools.ai.core import AuthorizationAction, Principal
     from linktools.ai.errors import AIError, ErrorCode
     from linktools.ai.persistence import StateTurnResources
     from linktools.ai.storage import InMemoryCacheBackend

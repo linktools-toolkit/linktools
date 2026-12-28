@@ -18,7 +18,7 @@ from ..errors import AIError, ErrorCode
 from ..execution import ExecutionResultRecord, ExecutionDriver, ExecutionRecord, ExecutionView, IdempotencyRecord, ResultRecord
 from ..storage import ObjectRef, ObjectStore
 from .contracts import ExecutionRepositories
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 from .objects import ObjectKeyFactory, put_runtime_object, read_runtime_object
 from ._object_router import runtime_object_source_reads
 

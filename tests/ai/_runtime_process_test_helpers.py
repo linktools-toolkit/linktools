@@ -18,7 +18,6 @@ from pydantic_ai.models.function import FunctionModel
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.runtime import RuntimeFeatures
 from linktools.ai.capability import TraceCapability
-from pydantic_ai_harness.step_persistence import StepPersistence
 from tests.ai._runtime_test_helpers import native_checkpoint
 from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceDomain, PersistenceStorage, PersistencePlan
@@ -116,7 +115,7 @@ def _runtime_process(
 
             if recovery_barrier is not None:
                 backend = runtime._execution_service.runtime_backend()
-                original_reconcile = backend._reconcile_handoff
+                original_reconcile = backend.terminal_handoff.reconcile
                 rendezvous = True
 
                 async def synchronized_reconcile(checkpoint):
@@ -126,12 +125,12 @@ def _runtime_process(
                         await asyncio.to_thread(recovery_barrier.wait, 15)
                     return await original_reconcile(checkpoint)
 
-                backend._reconcile_handoff = synchronized_reconcile
+                backend.terminal_handoff.reconcile = synchronized_reconcile
             if publication_order is not None:
                 role, prepared, terminal_ready, publication_finished = publication_order
                 backend = runtime._execution_service.runtime_backend()
-                original_terminal = backend._commit_reconciled_terminal
-                original_conversation = backend._resolve_handoff_conversation
+                original_terminal = backend.terminal_handoff._commit_reconciled_terminal
+                original_conversation = backend.terminal_handoff._resolve_handoff_conversation
                 waiting = True
 
                 async def ordered_conversation(checkpoint, handoff):
@@ -158,8 +157,8 @@ def _runtime_process(
 
                 # Race two readers after the retained source is sealed but before
                 # their terminal/result commits.
-                backend._resolve_handoff_conversation = ordered_conversation
-                backend._commit_reconciled_terminal = ordered_terminal
+                backend.terminal_handoff._resolve_handoff_conversation = ordered_conversation
+                backend.terminal_handoff._commit_reconciled_terminal = ordered_terminal
             if execution_id is None:
                 backend = runtime._execution_service.runtime_backend()
                 if phase == "reserved":
@@ -190,7 +189,7 @@ def _runtime_process(
                     if mode == "standalone":
                         # Exercise the reserve-before-claim protocol rather than grouped admission.
                         runtime._execution_service._runtime_bridge.prepare_reserved_start = None
-                        original_claim = backend._runtime_commands.commit_start_attempt_checkpoint
+                        original_claim = backend._runtime_commands.start_commands.commit_start_attempt_checkpoint
                     else:
                         original_claim = runtime._state.execution.executions.claim_start
 
@@ -202,11 +201,11 @@ def _runtime_process(
                         return await original_claim(claim, **kwargs)
 
                     if mode == "standalone":
-                        backend._runtime_commands.commit_start_attempt_checkpoint = pause_claim
+                        backend._runtime_commands.start_commands.commit_start_attempt_checkpoint = pause_claim
                     else:
                         runtime._state.execution.executions.claim_start = pause_claim
                 elif phase == "finalizing":
-                    original_finalizing = backend._claim_session_or_recovery_finalizing
+                    original_finalizing = backend.terminal_handoff._claim_session_or_recovery_finalizing
 
                     async def pause_finalizing(execution):
                         nonlocal execution_id
@@ -216,9 +215,9 @@ def _runtime_process(
                         await release_admission.wait()
                         return current
 
-                    backend._claim_session_or_recovery_finalizing = pause_finalizing
+                    backend.terminal_handoff._claim_session_or_recovery_finalizing = pause_finalizing
                 elif phase == "handoff":
-                    original_handoff = backend._reconcile_handoff
+                    original_handoff = backend.terminal_handoff.reconcile
 
                     async def pause_handoff(checkpoint):
                         nonlocal execution_id
@@ -227,7 +226,7 @@ def _runtime_process(
                         await release_admission.wait()
                         return await original_handoff(checkpoint)
 
-                    backend._reconcile_handoff = pause_handoff
+                    backend.terminal_handoff.reconcile = pause_handoff
 
                 async def start():
                     agent = runtime.agents.get("default")
@@ -274,12 +273,12 @@ def _runtime_process(
                     backend = runtime._execution_service.runtime_backend()
                     name = ("_commit_reconciled_terminal" if command == "recover_before_terminal"
                             else "_validate_committed_handoff")
-                    original = getattr(backend, name)
+                    original = getattr(backend.terminal_handoff, name)
 
                     async def unavailable(*args, **kwargs):
                         raise AIError(ErrorCode.STORAGE_RECOVERY_REQUIRED)
 
-                    setattr(backend, name, unavailable)
+                    setattr(backend.terminal_handoff, name, unavailable)
                     try:
                         await runtime.executions.recover(execution_id,
                             principal=runtime.default_principal, idempotency_key="owner-handoff")
@@ -288,7 +287,7 @@ def _runtime_process(
                     else:
                         raise AssertionError("unfinished publication must not be acknowledged")
                     finally:
-                        setattr(backend, name, original)
+                        setattr(backend.terminal_handoff, name, original)
                 elif command == "try_recover_keyed":
                     try:
                         await runtime.executions.recover(execution_id,

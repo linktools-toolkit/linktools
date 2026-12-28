@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Metric revision, query, percentile, and retention semantics."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -300,6 +301,8 @@ async def test_prune_is_namespace_scoped_and_preserves_definitions() -> None:
         occurred_at=old,
     )
 
+    for key, created_at in ((("retention-a", "a-old"), old), (("retention-a", "a-new"), new), (("retention-b", "b-old"), old)):
+        store._observations[key] = replace(store._observations[key], created_at=created_at)
     assert await metrics_a.prune(before=boundary) == 1
     window = MetricWindow.between(old - timedelta(seconds=1), new + timedelta(seconds=1))
     a_result = await metrics_a.query(MetricQuery(definition.name, window))

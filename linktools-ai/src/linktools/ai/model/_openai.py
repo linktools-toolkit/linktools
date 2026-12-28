@@ -17,7 +17,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionAssistantMessagePara
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.models import Model, ModelMessage, ModelRequestParameters, ModelSettings, StreamedResponse
 from pydantic_ai.tools import RunContext
-from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
+from pydantic_ai.models.openai import LenientChatCompletion, OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.native_tools import WebSearchTool
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import merge_model_settings
@@ -66,12 +66,12 @@ class _OutputOnlyOpenAIChatModel(OpenAIChatModel):
                 self.texts.append("")
             return super()._into_message_param()
 
-    def _validate_completion(self, response: ChatCompletion) -> ChatCompletion:
+    def validate_completion(self, response: ChatCompletion) -> LenientChatCompletion:
         # The SDK's documented validation hook runs before its first-choice access.
-        response = super()._validate_completion(response)
-        if not response.choices:
+        validated = super().validate_completion(response)
+        if not validated.choices:
             raise UnexpectedModelBehavior("Chat completion returned no choices")
-        return response
+        return validated
 
     def prepare_request(
         self, model_settings: ModelSettings | None, model_request_parameters: ModelRequestParameters,
@@ -96,7 +96,7 @@ class _OutputOnlyOpenAIChatModel(OpenAIChatModel):
         return _ProviderModelBinding.prepare_output_tool_settings(
             settings, parameters,
             unsupported_settings=(
-                *getattr(self, "unsupported_settings", ()),
+                *self.unsupported_settings,
                 *self.profile.get("openai_unsupported_model_settings", ()),
             ),
         ), parameters
@@ -145,7 +145,7 @@ class _OutputOnlyOpenAIResponsesModel(OpenAIResponsesModel):
         return _ProviderModelBinding.prepare_output_tool_settings(
             settings, parameters,
             unsupported_settings=(
-                *getattr(self, "unsupported_settings", ()),
+                *self.unsupported_settings,
                 *self.profile.get("openai_unsupported_model_settings", ()),
             ),
         ), parameters

@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence import _sql
+from linktools.ai.persistence import _sql_state_rows
 from linktools.ai.persistence.state import (
     FactQuery, OperationQuery, StateTransaction, StoredFact,
     StoredOperation, StoredRecord,
@@ -36,7 +36,7 @@ async def _seed(transaction: StateTransaction) -> None:
 async def test_colliding_state_identity_cannot_read_or_replace_the_existing_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str,
 ) -> None:
-    monkeypatch.setattr(_sql, "_key_locator",
+    monkeypatch.setattr(_sql_state_rows, "_key_locator",
                         lambda value: None if value is None else "b" * 64 if value == b"independent" else "a" * 64)
     async with _open_store("sql", tmp_path) as store:
         await store.mutate(_seed)
@@ -74,7 +74,7 @@ async def test_colliding_state_identity_cannot_read_or_replace_the_existing_row(
 async def test_colliding_sequence_reservation_rolls_back_without_incrementing_another_stream(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch: bool,
 ) -> None:
-    monkeypatch.setattr(_sql, "_key_locator", lambda value: None if value is None else "a" * 64)
+    monkeypatch.setattr(_sql_state_rows, "_key_locator", lambda value: None if value is None else "a" * 64)
     async with _open_store("sql", tmp_path) as store:
         await store.mutate(lambda tx: tx.next_sequence(b"first"))
         with pytest.raises(AIError, match="STORAGE_INTEGRITY_ERROR"):

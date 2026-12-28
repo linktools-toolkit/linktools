@@ -72,6 +72,22 @@ def test_declared_schema_is_immutable_and_round_trips() -> None:
     assert compiler.bind_subagent(compiler.compile(spec)).output_binding == expected_binding
 
 
+def test_agent_binding_reuses_immutable_admitted_spec_and_checks_different_specs() -> None:
+    spec = AgentSpec("agent", metadata={"owner": "team"}, output_schema=_Count.model_json_schema())
+    compiler = _compiler(spec)
+    compiled = compiler.compile(spec)
+    binding = compiler.bind(compiled)
+    assert binding.binding_contract.agent_spec is compiled.spec
+    assert AgentBindingContract.from_payload(binding.binding_contract.to_payload()) == binding.binding_contract
+    restored = compiler.restore(binding.binding_contract)
+    assert restored.compiled_agent.spec is restored.binding_contract.agent_spec
+
+    mismatch = replace(compiled, spec=replace(compiled.spec, system_prompt="different"))
+    with pytest.raises(AIError) as failure:
+        replace(binding, compiled_agent=mismatch)
+    assert failure.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+
+
 @pytest.mark.parametrize("schema", ([], False, "object", {"type": object()}))
 def test_malformed_output_declarations_fail_closed(schema: object) -> None:
     with pytest.raises(AIError) as failed:

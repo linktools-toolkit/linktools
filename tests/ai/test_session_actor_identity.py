@@ -123,7 +123,8 @@ async def test_shared_session_readers_reject_broken_execution_correlation(
     from linktools.ai.history._session_timeline import project_session_timeline
     from linktools.ai.persistence import PersistenceDomain
     from linktools.ai.persistence._snapshot_validation import validate_snapshot_references
-    from linktools.ai.persistence.codec import _encode_persisted_domain, encode_envelope
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import encode_envelope
     from .test_session_timeline import _commit_empty_turn, _execution, _session
 
     async with Persistence.open("shared-correlation", storage=PersistenceStorage.in_memory(), tenant_id="tenant") as state:

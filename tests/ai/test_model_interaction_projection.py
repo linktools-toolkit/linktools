@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-from linktools.ai.persistence import Persistence
 """Contract tests for model interaction projection primitives."""
 from ._runtime_test_helpers import configure_execution
 from ._runtime_test_helpers import _wait_for_committed, model_features
@@ -37,7 +36,6 @@ from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.model._attachment import bind_tool_return_attachments, input_attachment_views
 from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.observe.journal import MODEL_USAGE_OUTPUT_METADATA_KEY, ModelRequestJournal
-from linktools.ai.model.messages import decode_model_messages
 from linktools.ai.persistence._model_interaction import (
     StagedContextInline,
     StagedContextProjection,
@@ -48,7 +46,7 @@ from linktools.ai.persistence._model_interaction import (
     project_public_messages,
     request_envelope,
 )
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 
 
@@ -210,8 +208,17 @@ def test_request_envelope_keeps_capability_visibility_inputs() -> None:
 
 
 def test_model_identity_preserves_selection_route() -> None:
-    identity = model_identity(TestModel(), route_id="tenant-alias")
-    assert identity["route_id"] == "tenant-alias"
+    model = TestModel()
+    assert model_identity(model, route_id="tenant-alias") == {
+        "route_id": "tenant-alias",
+        "system": model.system,
+        "model_name": model.model_name,
+    }
+    assert model_identity(model) == {
+        "route_id": model.model_id,
+        "system": model.system,
+        "model_name": model.model_name,
+    }
 
 
 def test_cancelled_model_interaction_has_no_synthetic_error() -> None:
@@ -882,3 +889,19 @@ def test_inline_trace_message_reuses_the_same_encoding(monkeypatch: pytest.Monke
     assert len(projection.items) == len(messages)
     assert sum(map(len, encoded)) <= sum(map(len, interned))
     assert [message for raw in interned for message in decode_model_messages(raw)] == list(messages)
+
+
+def test_trace_usage_preserves_sdk_counters_without_coercion() -> None:
+    from pydantic_ai.usage import RequestUsage, RunUsage
+    from linktools.ai.core import UsageMetrics
+    from linktools.ai.runtime._trace_capture import _usage_metrics
+
+    assert _usage_metrics(None) is None
+    assert _usage_metrics(RequestUsage()) == UsageMetrics(model_requests=1)
+    expected = UsageMetrics(model_requests=1, input_tokens=23, output_tokens=7,
+                            cache_read_tokens=5, cache_write_tokens=3)
+    for kind in (RequestUsage, RunUsage):
+        usage = kind(input_tokens=23, output_tokens=7, cache_read_tokens=5, cache_write_tokens=3)
+        assert _usage_metrics(usage) == expected
+    with pytest.raises(ValueError):
+        _usage_metrics(RequestUsage(input_tokens=True))

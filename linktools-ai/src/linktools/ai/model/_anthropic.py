@@ -51,7 +51,7 @@ class _OutputOnlyAnthropicModel(AnthropicModel):
                 settings, wire_fields={}, request_fields=("output_config",),
             )
         return _ProviderModelBinding.prepare_output_tool_settings(
-            settings, parameters, unsupported_settings=getattr(self, "unsupported_settings", ()),
+            settings, parameters, unsupported_settings=self.unsupported_settings,
         ), parameters
 
 

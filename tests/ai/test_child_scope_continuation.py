@@ -85,7 +85,7 @@ class _Scenario:
             lambda record: record is not None and record.status is ExecutionStatus.WAITING_DEFERRED,
         )
         backend = runtime._execution_service.runtime_backend()
-        owner = backend._turn_owners.get(child_id)
+        owner = backend.turn_lifecycle.owners.get(child_id)
         if owner is not None:
             await asyncio.wait_for(owner.closed.wait(), 5)
         assert not backend.worker_installed(child_id)

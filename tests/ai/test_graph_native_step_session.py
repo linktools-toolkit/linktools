@@ -9,12 +9,12 @@ import pytest
 from pydantic_ai.messages import BinaryContent, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai_harness.step_persistence import StepPersistence
 
-from linktools.ai.core import CommitPolicy, TaskStatus, TenantAuthorizationPolicy
+from linktools.ai.core import TaskStatus, TenantAuthorizationPolicy
 from linktools.ai.history import History
 from linktools.ai.inputs import AgentTaskInput
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._attached_graph_execution import _AttachedGraphExecution
 from linktools.ai.session import CreateSessionRequest
 from linktools.ai.task import Task, TaskGraph, TaskNode
 from linktools.ai.task.engine import TaskEngine
@@ -110,7 +110,7 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
             learned = await state.session_turns.get_session(created.session_id)
             assert "remembered" in learned["config_json"]["instruction_scopes"]
             remembered_rule.write_text("CAPTURED REMEMBERED RULE", encoding="utf-8")
-            dispatch = LocalExecutionBackend._dispatch_attached_graph
+            dispatch = _AttachedGraphExecution.dispatch
 
             async def dispatch_from_capture(backend, request, execution, identity, turn, **kwargs):
                 assert turn.cwd == "package"
@@ -122,14 +122,14 @@ async def test_graph_step_reopens_exact_session_result_without_trace(
                 package_rule.unlink()
                 remembered_rule.unlink()
                 runner = kwargs["runner"]
-                restored = await backend._hydrate_attached_graph_recovery(
+                restored = await backend.hydrate_recovery(
                     execution, turn.key, turn.generation, runner=runner,
                     principal=request.principal, authorization=authorization,
                 )
                 assert restored.cwd == "package" and restored.repository_instructions == turn.repository_instructions
                 return await dispatch(backend, request, execution, identity, restored, **kwargs)
 
-            monkeypatch.setattr(LocalExecutionBackend, "_dispatch_attached_graph", dispatch_from_capture)
+            monkeypatch.setattr(_AttachedGraphExecution, "dispatch", dispatch_from_capture)
         task = Task.from_agent("native.agent", runtime.agents.get())
         engine = await stack.enter_async_context(TaskEngine.open(
             task, persistence=state, context=runtime.context, authorization=authorization,
@@ -199,7 +199,6 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
     from linktools.ai.capability import AgentCallCapability
     from linktools.ai.errors import AIError, ErrorCode
     from linktools.ai.inputs import InputCaptures
-    from linktools.ai.persistence._task_repository import TaskRepositoryImpl
 
     namespace = "graph-agent-call"
     with_file = outcome == "prepared-with-file"
@@ -212,7 +211,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
 
     authorization = Authorization()
     projected, sent, preflights, hydrated = [], [], [], []
-    start = LocalExecutionBackend._start_attached_graph
+    start = _AttachedGraphExecution.start
     original_start = None
 
     def prepare(principal, agent_id, prompt):
@@ -228,20 +227,21 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         sent.extend(part.content for message in messages for part in message.parts if isinstance(part, UserPromptPart))
         return ModelResponse(parts=[TextPart("done")])
 
-    check_lease = TaskRepositoryImpl._require_unbound_task_lease
+    from linktools.ai.persistence._task_graph_lease import _TaskGraphLeaseCommands
+    check_lease = _TaskGraphLeaseCommands.require_unbound_task_lease
 
     async def count_preflight(repository, lease):
         preflights.append(lease.node_id)
         return await check_lease(repository, lease)
 
-    monkeypatch.setattr(TaskRepositoryImpl, "_require_unbound_task_lease", count_preflight)
+    monkeypatch.setattr(_TaskGraphLeaseCommands, "require_unbound_task_lease", count_preflight)
     async def remember_start(backend, request, reservation, **kwargs):
         nonlocal original_start
         original_start = (backend, request, reservation, kwargs)
         return await start(backend, request, reservation, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_start_attached_graph", remember_start)
-    dispatch = LocalExecutionBackend._dispatch_attached_graph
+    monkeypatch.setattr(_AttachedGraphExecution, "start", remember_start)
+    dispatch = _AttachedGraphExecution.dispatch
 
     async def cold_read_before_dispatch(backend, request, execution, identity, turn, **kwargs):
         if outcome == "prepared":
@@ -252,7 +252,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
             assert replay.value.code is ErrorCode.STORAGE_RECOVERY_REQUIRED
             assert len(projected) == 1
         runner = kwargs["runner"]
-        reloaded = await backend._hydrate_attached_graph_recovery(
+        reloaded = await backend.hydrate_recovery(
             execution, turn.key, turn.generation, runner=runner, principal=request.principal,
             authorization=authorization,
         )
@@ -260,7 +260,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
         hydrated.append(reloaded.model_prompt or reloaded.prompt)
         return await dispatch(backend, request, execution, identity, reloaded, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_dispatch_attached_graph", cold_read_before_dispatch)
+    monkeypatch.setattr(_AttachedGraphExecution, "dispatch", cold_read_before_dispatch)
 
     @asynccontextmanager
     async def components():
@@ -293,8 +293,8 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
                                                  session_id=session.session_id),
         ),))
         # Instrument only SELECTs attributable to the opt-in preflight, rather than unrelated Graph polls.
-        from linktools.ai.persistence.commands import StateCommands
-        preflight = StateCommands._prepare_fresh_canonical_graph_start
+        from linktools.ai.persistence._start_commands import StartStateCommands
+        preflight = StartStateCommands._prepare_fresh_canonical_graph_start
         sql = []
         # The shielded SQLite work inherits this marker; independent Graph polls do not.
         count_preflight_sql = ContextVar("count_preflight_sql", default=False)
@@ -313,7 +313,7 @@ async def test_attached_graph_agent_call_owns_only_fresh_admitted_input(tmp_path
                 event.remove(sync_engine, "after_cursor_execute", executed)
                 count_preflight_sql.reset(token)
 
-        monkeypatch.setattr(StateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
+        monkeypatch.setattr(StartStateCommands, "_prepare_fresh_canonical_graph_start", count_sql)
         run = await engine.start(graph, principal=principal, idempotency_key="once")
         finished = (await run.wait(timeout_seconds=15)).result
         if outcome == "rejected":

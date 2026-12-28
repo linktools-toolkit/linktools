@@ -133,7 +133,7 @@ async def capture_client_requests(
                 else:
                     encoded = await history.read_payload(payload)
             return decode_payload_bytes(
-                encoded, codec=body.codec, raw_digest=body.raw_digest, raw_size=body.raw_size,
+                encoded, codec=body.codec, raw_size=body.raw_size,
             )
 
         result: list[ModelClientRequest] = []

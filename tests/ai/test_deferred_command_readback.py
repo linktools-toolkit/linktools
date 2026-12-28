@@ -49,7 +49,7 @@ async def _prepare(state: Persistence, phase: str, *, create_execution=None):
     await create_execution(initial)
 
     async def pause():
-        return await commands.commit_deferred_checkpoint(
+        return await commands.deferred_commands.commit_deferred_checkpoint(
             execution_id=initial.execution_id, tenant_id="tenant",
             expected_execution_revision=initial.revision, expected_event_seq=initial.event_seq,
             expected_agent_run_seq=initial.agent_run_seq, continuation=continuation,
@@ -62,7 +62,7 @@ async def _prepare(state: Persistence, phase: str, *, create_execution=None):
         waiting = await pause()
 
         async def operation():
-            return await commands.commit_deferred_cancel_checkpoint(
+            return await commands.deferred_commands.commit_deferred_cancel_checkpoint(
                 ExecutionCancelRequestCommit(waiting.execution_id, waiting.revision, waiting.event_seq,
                                              "cancel", now),
                 expected_pending_tools=continuation,
@@ -305,7 +305,7 @@ async def test_deferred_readback_runtime_cancel_preserves_uncommitted_error(tmp_
     from pydantic_ai.messages import ModelResponse, ToolCallPart
     from linktools.ai.capability import AgentContext
     from linktools.ai.execution import CancelExecutionRequest
-    from linktools.ai.persistence.commands import StateCommands
+    from linktools.ai.persistence._deferred_commands import DeferredStateCommands
     from ._runtime_test_helpers import _wait_for_committed
     from .test_official_runtime_recovery import _runtime
 
@@ -321,7 +321,7 @@ async def test_deferred_readback_runtime_cancel_preserves_uncommitted_error(tmp_
             lambda: state.execution.executions.get(execution.execution_id, tenant_id="default"),
             lambda current: current is not None and current.status is ExecutionStatus.WAITING_DEFERRED,
         )
-        original = StateCommands.commit_deferred_cancel_checkpoint
+        original = DeferredStateCommands.commit_deferred_cancel_checkpoint
         failure = AIError(ErrorCode.STORAGE_UNAVAILABLE)
 
         async def fail_command(self, *args, **kwargs):
@@ -329,7 +329,7 @@ async def test_deferred_readback_runtime_cancel_preserves_uncommitted_error(tmp_
             return await original(self, *args, **kwargs)
 
         with monkeypatch.context() as command:
-            command.setattr(StateCommands, "commit_deferred_cancel_checkpoint", fail_command)
+            command.setattr(DeferredStateCommands, "commit_deferred_cancel_checkpoint", fail_command)
             with pytest.raises(AIError) as caught:
                 await runtime.executions.cancel(execution.execution_id, CancelExecutionRequest(runtime.default_principal, "cancel"))
             assert caught.value is failure
@@ -351,7 +351,7 @@ async def test_deferred_readback_preserves_producer_conflict(tmp_path: Path, exp
             )
         before = await _facts(state, approvals, calls)
         with pytest.raises(AIError) as caught:
-            await commands.commit_deferred_checkpoint(
+            await commands.deferred_commands.commit_deferred_checkpoint(
                 execution_id=current.execution_id, tenant_id="tenant",
                 expected_execution_revision=current.revision, expected_event_seq=current.event_seq,
                 expected_agent_run_seq=current.agent_run_seq, continuation=continuation,
@@ -404,7 +404,7 @@ async def test_expired_source_cannot_publish_deferred_frontier(tmp_path: Path) -
                 control.c.key == fence.authority.key, control.c.store_key == store.store_key,
             ).values(turn_expiry=datetime(2000, 1, 1, tzinfo=timezone.utc)))
         with pytest.raises(AIError) as revoked:
-            await commands.commit_deferred_checkpoint(
+            await commands.deferred_commands.commit_deferred_checkpoint(
                 execution_id=initial.execution_id, tenant_id=scope.tenant_id,
                 expected_execution_revision=initial.revision, expected_event_seq=initial.event_seq,
                 expected_agent_run_seq=initial.agent_run_seq, continuation=continuation,

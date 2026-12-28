@@ -600,67 +600,43 @@ class SqlMetricStore:
         return Page(tuple(values), next_cursor)
 
     async def prune_observations(
-        self, namespace: str, *, before: datetime, max_rows: int | None = None,
+        self, namespace: str | None, *, before: datetime, max_rows: int | None = None,
     ) -> int:
-        from sqlalchemy import and_, or_, select, update
+        from sqlalchemy import Delete, TextClause, bindparam, delete, select, text
 
         await self._initialize()
 
-        async def prune_rows(session: "AsyncSession") -> int:
-            if not self._context.dialect.single_writer:
-                await self._context.dialect.begin_consistent_read(session)
-            pruned_at = await self._context.dialect.database_now(session)
-            columns = self._observations.c
-            after: tuple[datetime, str] | None = None
-            count = 0
-            remaining = max_rows
-            while remaining is None or remaining > 0:
-                candidates = select(columns.id, columns.active_occurred_at, columns.observation_id).where(
-                    columns.namespace == namespace,
-                    columns.pruned_at.is_(None),
-                    columns.active_occurred_at < before,
-                )
-                if after is not None:
-                    candidates = candidates.where(or_(
-                        columns.active_occurred_at > after[0],
-                        and_(columns.active_occurred_at == after[0],
-                             columns.observation_id > after[1]),
-                    ))
-                # A timestamp tie can exceed the page. Sort identities before
-                # fetching JSON, so losing candidates never load their payload.
-                page = candidates.order_by(
-                    columns.active_occurred_at, columns.observation_id,
-                ).limit(256 if remaining is None else min(256, remaining)).subquery()
-                statement = self._select_observations().join(
-                    page, columns.id == page.c.id,
-                ).order_by(page.c.active_occurred_at, page.c.observation_id)
-                rows = (await self._context.run_statement(
-                    session.execute(statement)
-                )).mappings().all()
-                if not rows:
-                    return count
-                for row in rows:
-                    _decode_observation_record(namespace, row)
-                identities = tuple(row["observation_id"] for row in rows)
-                result = await self._context.run_statement(session.execute(
-                    update(self._observations).where(
-                        columns.namespace == namespace,
-                        columns.observation_id.in_(identities),
-                        columns.pruned_at.is_(None),
-                    ).values(
-                        pruned_at=pruned_at, payload_json=None,
-                        active_occurred_at=None, updated_at=sql_audit_now(),
-                    )
-                ))
-                count += int(result.rowcount or 0)
-                if remaining is not None:
-                    remaining -= len(rows)
-                last = rows[-1]
-                after = (last["active_occurred_at"], last["observation_id"])
-            return count
+        columns = self._observations.c
+        scope = (columns.created_at < before,)
+        if namespace is not None:
+            scope += (columns.namespace == namespace,)
+        statement: Delete | TextClause
+        if max_rows is None:
+            statement = delete(self._observations).where(*scope)
+        elif self._context.dialect.name == "mysql":
+            # Single-table DELETE can walk the creation-time index directly,
+            # avoiding MySQL's self-referencing LIMIT subquery restrictions.
+            bindings = [
+                bindparam("before", before.astimezone(timezone.utc).replace(tzinfo=None), type_=columns.created_at.type),
+                bindparam("max_rows", max_rows),
+            ]
+            sql = "DELETE FROM ai_metric_observations WHERE created_at < :before"
+            if namespace is not None:
+                sql += " AND namespace = :namespace"
+                bindings.append(bindparam("namespace", namespace, type_=columns.namespace.type))
+            statement = text(sql + " ORDER BY created_at, id LIMIT :max_rows").bindparams(*bindings)
+        else:
+            candidates = (
+                select(columns.id).where(*scope)
+                .order_by(columns.created_at, columns.id).limit(max_rows)
+            )
+            statement = delete(self._observations).where(*scope, columns.id.in_(candidates))
+
+        async def prune_rows(session: AsyncSession) -> int:
+            result = await self._context.run_statement(session.execute(statement))
+            return int(result.rowcount or 0)
 
         return await self._context.run_mutation(prune_rows, domain="metrics.prune")
-
 
 
 class _SqliteFunctionConnection(Protocol):

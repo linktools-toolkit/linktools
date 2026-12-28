@@ -6,15 +6,16 @@ import asyncio
 from base64 import urlsafe_b64encode
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from linktools.core import environ
 
 from ..agent import AgentBinding, AgentBindingContract, AgentCatalog, AgentCompiler
 from ..capability import (
-    SubagentCapability, SubagentDelegate, ToolCallFailed,
+    AgentResultCapability, AgentResultContext, SubagentCapability, SubagentDelegate, ToolCallFailed,
 )
 from ..core import (
+    AuthorizationAction,
     ExecutionLineageKind,
     ExecutionMode,
     ExecutionStatus,
@@ -34,6 +35,10 @@ from ._handoff import execution_handoff_scope
 from ._native_subagent import NativeSubagentAdmission
 from ._tool_boundary import _ClaimedLeaf
 from ..execution import CancelExecutionRequest, ExecutionRecord, ExecutionRequest, ExecutionResult
+
+if TYPE_CHECKING:
+    from ._agent_binding_resolver import _AgentBindingResolver
+    from ._live_runtime_features import _LiveRuntimeFeatures
 
 _logger = environ.get_logger("ai.runtime.subagent")
 
@@ -104,6 +109,69 @@ class _ReadRecordedData(Protocol):
         root_execution_id: str | None, binding: AgentBindingContract | None,
         child_record: ExecutionRecord | None,
     ) -> dict[str, JsonValue] | None: ...
+
+
+class _SubagentResultReader:
+    """Project a child's committed result through its selected binding."""
+
+    def __init__(
+        self, execution: DefaultExecutionService, binding_resolver: "_AgentBindingResolver",
+        live_features: "_LiveRuntimeFeatures",
+    ) -> None:
+        self._execution = execution
+        self._binding_resolver = binding_resolver
+        self._live_features = live_features
+
+    async def __call__(
+        self, *, principal: Principal, parent_execution_id: str, invocation_id: str,
+        execution_id: str, execution_status: ExecutionStatus, root_execution_id: str | None,
+        binding: AgentBindingContract | None = None, child_record: ExecutionRecord | None = None,
+    ) -> dict[str, JsonValue] | None:
+        if binding is None:
+            return None
+        fields = [name for name, rule in binding.agent_spec.record.items()
+                  if execution_status.value.lower() in rule.return_on]
+        projectors = (
+            self._live_features.source.agent_result_capabilities(binding.selected)
+            if self._live_features.source is not None and binding.selected else ()
+        )
+        if not fields and projectors == ():
+            return None
+        try:
+            child = child_record
+            if child is None:
+                child = await self._execution.load_authorized(execution_id, principal, AuthorizationAction.EXECUTION_READ)
+            if (
+                child.execution_id != execution_id or child.status is not execution_status
+                or child.lineage_kind is not ExecutionLineageKind.SUBAGENT
+                or child.parent_execution_id != parent_execution_id or child.parent_invocation_id != invocation_id
+                or child.root_execution_id != root_execution_id
+                or (child.principal_id, child.principal_kind) != (principal.principal_id, principal.kind)
+                or child.binding_digest != binding.binding_digest
+            ):
+                return {"data": None}
+            data = None
+            if fields:
+                values = child.recorded_data
+                if values is None:
+                    restored = await self._binding_resolver.restore(binding)
+                    if restored.recording is not None:
+                        values = restored.recording.initial()
+                if values is not None:
+                    data = {name: values[name] for name in fields}
+        except AIError:
+            return {"data": None}
+        try:
+            if projectors is None:
+                raise AIError(ErrorCode.AGENT_BINDING_UNAVAILABLE)
+            if projectors:
+                data = await AgentResultCapability.project(
+                    projectors, AgentResultContext(execution_id, principal.tenant_id, execution_status, data),
+                )
+            return {"data": data if data is not None and len(canonical_json_bytes(data)) <= 16_384 else None}
+        except AIError as error:
+            _logger.warning("Agent result data unavailable: execution=%s code=%s", execution_id, error.code.value)
+            return {"data": None}
 
 
 class SubagentDispatcher:

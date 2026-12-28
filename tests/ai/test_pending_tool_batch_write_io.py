@@ -58,7 +58,7 @@ async def test_pending_terminal_batches_tool_receipt_inserts(
                 async def reserve_many_in_transaction(self, transaction, records):
                     raise AssertionError("native batching must not bypass custom reserve")
 
-            state.commands._tools = CustomTools(state.storage.checkpoint.tools.state_store,
+            state.commands.pending_commands._tools = CustomTools(state.storage.checkpoint.tools.state_store,
                 namespace="pending-turn", tenant_id="tenant")
         inserts = []
 

@@ -1160,7 +1160,7 @@ class SqlStepStore:
                     None if self._message_archive is None else self._message_archive.read_payload_object,
                 )
                 raw = decode_payload_bytes(encoded, codec=content.compression,
-                                           raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                           raw_size=content.raw_size)
                 decode_model_message_payloads((raw,))
                 payloads[(self._store_key, row["sha256"])] = raw
         self.validate_backup_payloads(backup, closure, payloads)

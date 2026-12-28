@@ -16,7 +16,7 @@ from linktools.core import environ
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, RunRecord, StepStore, StepEvent as NativeStepEvent
 
-from ..core import ExecutionStatus, canonical_json_bytes
+from ..core import canonical_json_bytes
 from ..errors import AIError, ErrorCode
 from ..model.messages import decode_model_messages
 from ._transcript_staging import MessageArchive, StagedTranscript
@@ -42,7 +42,7 @@ from .contracts import (
     TranscriptOrigin,
     TranscriptSpanRef,
 )
-from ._execution_repositories import ExecutionRepositoryImpl
+from ._execution_repository import ExecutionRepositoryImpl
 from .durability import (
     CommitObservation,
     DurableCommitState,
@@ -54,22 +54,22 @@ from ._run_registration import RunRegistrationStore
 from ._plan import PersistenceDomain
 from ._archive import PreparedArchive
 from ._message_root import NativeMessageRoot
-from ._step_archive import (
+from ._step_projection_contracts import (
     CapturedExecutionProjection,
     ExecutionProjectionBatch,
     ExecutionTerminalSealPlan,
-    InMemoryStepArchive,
-    LockOrderError,
     PreparedExecutionProjection,
     PreparedAgentRunCheckpoint,
     PreparedAgentRunCheckpointBatch,
-    StagingAgentRunStore,
+    _ProjectionOffset,
+)
+from ._staging_step_archive import InMemoryStepArchive, StagingAgentRunStore
+from ._step_archive_lock import LockOrderError, _AgentRunHistoryLock
+from ._step_archive import (
     StateStepArchive,
     _LocalExecutionTerminalSeal,
-    _ProjectionOffset,
     _AgentRunDurabilityFlight,
     _AgentRunDurabilityKind,
-    _AgentRunHistoryLock,
     _AgentRunProjectionFlight,
     _StepArchiveBatch,
     _materialize_checkpoint,
@@ -2016,7 +2016,7 @@ class RuntimeAgentRunStore(AgentRunStore):
         flight: _AgentRunProjectionFlight,
         *,
         execution_id: str,
-        write: Callable[[StateGroupTransaction, Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+        write: Callable[[StateGroupTransaction, Callable[[StepWriteReceipt | None], Awaitable[None]]], Awaitable[None]] | None = None,
         readback_write: Callable[[], Awaitable[CommitObservation[None]]] | None = None,
         stores: Sequence[StateStore] = (),
     ) -> None:
@@ -2040,7 +2040,7 @@ class RuntimeAgentRunStore(AgentRunStore):
 
     async def _commit_captured_execution_projection(
         self, captured: CapturedExecutionProjection, flight: _AgentRunProjectionFlight, *, execution_id: str,
-        write: Callable[[StateGroupTransaction, Callable[[], Awaitable[None]]], Awaitable[None]] | None = None,
+        write: Callable[[StateGroupTransaction, Callable[[StepWriteReceipt | None], Awaitable[None]]], Awaitable[None]] | None = None,
         readback_write: Callable[[], Awaitable[CommitObservation[None]]] | None = None,
         stores: Sequence[StateStore] = (),
     ) -> None:
@@ -2185,12 +2185,12 @@ class RuntimeAgentRunStore(AgentRunStore):
 
         async def operation() -> ExecutionRunSealHead:
             async def commit(group: StateGroupTransaction) -> ExecutionRunSealHead:
-                async def publish_projection() -> None:
+                async def publish_projection(native_receipt: StepWriteReceipt | None) -> None:
                     await archive.sync_prepared_projection(
                         captured.run, events=captured.events, checkpoints=prepared.checkpoints,
                         interactions=interactions, observation=observation,
                         producer_generation=captured.producer_generation, execution_id=execution_id,
-                        archive=interaction_archive,
+                        archive=interaction_archive, native_receipt=native_receipt,
                     )
                 nonlocal projection_receipt
                 projection_receipt = None
@@ -2205,7 +2205,7 @@ class RuntimeAgentRunStore(AgentRunStore):
                         core = group.transaction(repository.state_store)
                         key = repository.execution_record_key(execution_id)
                         before = await core.get_record(key)
-                    await publish_projection()
+                    await publish_projection(None)
                     if before is not None:
                         after = await core.get_record(key)
                         if (after is not None and after.storage_revision > before.storage_revision

@@ -25,6 +25,7 @@ from pydantic_ai_harness.step_persistence import (
 )
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from linktools.ai.runtime._agent_run_recorder import AgentRunRecorder
 from linktools.ai.capability.steps import AtomicStepPersistence, StepBoundaryCapabilities
 from linktools.ai.persistence import SqlStepStore
 from linktools.ai.runtime._step_store import RuntimeStepStore
@@ -441,11 +442,10 @@ async def test_runtime_adaptation_preserves_all_native_capability_configuration(
     try:
         values, _ = await compose_platform_capabilities(
             agent_id="agent",
-            agent_run_id="run",
+            recorder=AgentRunRecorder(StagingAgentRunStore(), execution_id=None, agent_run_id="run"),
             agent_run_seq=1,
             history_id=None,
             memory_scope=None,
-            run_store=StagingAgentRunStore(),
             tool_policy=(),
             compaction_policy=CompactionPolicy(),
             limits=PromptLimits(),

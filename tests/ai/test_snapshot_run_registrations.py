@@ -6,13 +6,14 @@ from dataclasses import replace
 
 import pytest
 
-from linktools.ai.errors import AIError
+from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._official_step_reader import OfficialStepReader
 from linktools.ai.persistence._run_registration import RunRegistrationReference
-from linktools.ai.persistence.snapshots import (
-    _decode_checkpoint_registration_refs, _decode_run_registrations,
-    _encode_checkpoint_registration_refs, _expand_run_reference, _run_json,
+from linktools.ai.persistence._snapshot_run_registration import (
+    decode_checkpoint_registration_refs, decode_run_registrations,
+    encode_checkpoint_registration_refs, encode_run_registration, expand_run_reference,
+    retain_run_registration, run_registration_from_native_row,
 )
 from linktools.ai.persistence.state import StoredRecord, record_key
 
@@ -22,24 +23,24 @@ from .test_native_backup_projection import _inventory
 def test_native_backup_reuses_single_canonical_registration_body() -> None:
     run, _, backup = _inventory()
     owners = {run.run_id: run}
-    wire = _encode_checkpoint_registration_refs(backup, owners)
+    wire = encode_checkpoint_registration_refs(backup, owners)
     assert "runs" not in wire
     assert wire["run_refs"] == [{"run_id": run.run_id, "managed_start_key": "c3RhcnQ="}]
-    assert _decode_checkpoint_registration_refs(wire, owners) == backup
+    assert decode_checkpoint_registration_refs(wire, owners) == backup
     with pytest.raises(AIError):
-        _decode_checkpoint_registration_refs(wire, {})
+        decode_checkpoint_registration_refs(wire, {})
     with pytest.raises(AIError):
-        _decode_checkpoint_registration_refs(dict(wire, run_refs=wire["run_refs"] * 2), owners)
+        decode_checkpoint_registration_refs(dict(wire, run_refs=wire["run_refs"] * 2), owners)
     with pytest.raises(AIError):
-        _encode_checkpoint_registration_refs(backup, {run.run_id: replace(run, registration_id="other")})
+        encode_checkpoint_registration_refs(backup, {run.run_id: replace(run, registration_id="other")})
 
 
 def test_run_inventory_rejects_duplicate_identity_and_preserves_metadata() -> None:
     run, _, _ = _inventory()
-    wire = _run_json(run)
-    assert _decode_run_registrations([wire]) == {run.run_id: run}
+    wire = encode_run_registration(run)
+    assert decode_run_registrations([wire]) == {run.run_id: run}
     with pytest.raises(AIError):
-        _decode_run_registrations([wire, wire])
+        decode_run_registrations([wire, wire])
 
 
 def test_domain_deltas_share_registration_and_fail_closed_without_owner() -> None:
@@ -49,11 +50,11 @@ def test_domain_deltas_share_registration_and_fail_closed_without_owner() -> Non
     record = StoredRecord(record_key("portable", "tenant", "trace", "agent_run", (run.run_id,)),
                           None, None, "agent_run", b"run", None, 1, None, 0, None, reference)
     from linktools.ai.persistence.codec import _decode_step_envelope
-    assert _decode_step_envelope(_expand_run_reference(record, {run.run_id: run}, PersistenceDomain.TRACE).data) == projection
+    assert _decode_step_envelope(expand_run_reference(record, {run.run_id: run}, PersistenceDomain.TRACE).data) == projection
     with pytest.raises(AIError):
-        _expand_run_reference(record, {}, PersistenceDomain.TRACE)
+        expand_run_reference(record, {}, PersistenceDomain.TRACE)
     with pytest.raises(AIError):
-        _expand_run_reference(record, {run.run_id: replace(run, registration_id="other")}, PersistenceDomain.TRACE)
+        expand_run_reference(record, {run.run_id: replace(run, registration_id="other")}, PersistenceDomain.TRACE)
 
 
 @pytest.mark.asyncio
@@ -103,10 +104,40 @@ def test_portable_run_ref_preserves_start_identity_and_checks_its_event(key) -> 
                    fields_sha256=hashlib.sha256(SqlStepStore._started_fields_body(event).encode()).hexdigest())
         backup = replace(backup, runs=(dict(backup.runs[0], managed_start_key=b""),), events=(raw,))
     owners = {run.run_id: run}
-    restored = _decode_checkpoint_registration_refs(_encode_checkpoint_registration_refs(backup, owners), owners)
+    restored = decode_checkpoint_registration_refs(encode_checkpoint_registration_refs(backup, owners), owners)
     assert restored == backup
     assert NativeStepBackup.from_json(backup.to_json()) == backup
     SqlStepStore.validate_backup(restored)
     if key is not None:
         with pytest.raises(ValueError, match="missing.*managed start"):
             SqlStepStore.validate_backup(replace(restored, events=()))
+
+
+def test_snapshot_run_registration_rejects_noncanonical_inventory_fields() -> None:
+    run, _, _ = _inventory()
+    with pytest.raises(AIError) as raised:
+        decode_run_registrations([dict(encode_run_registration(run), extra="unexpected")])
+    assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details["reason"] == "run_registration_decode_failed"
+
+
+def test_snapshot_registration_reuses_only_equal_captured_owners() -> None:
+    run, _, _ = _inventory()
+    owners = {}
+    retain_run_registration(owners, run)
+    retain_run_registration(owners, replace(run))
+    assert owners == {run.run_id: run}
+    with pytest.raises(AIError) as raised:
+        retain_run_registration(owners, replace(run, metadata={"native": "different"}))
+    assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details["reason"] == "duplicate_run_registration_has_different_data"
+    assert owners == {run.run_id: run}
+
+
+def test_snapshot_run_registration_rejects_malformed_native_metadata() -> None:
+    run, _, backup = _inventory()
+    assert run_registration_from_native_row(backup.runs[0]) == run
+    with pytest.raises(AIError) as raised:
+        run_registration_from_native_row(dict(backup.runs[0], metadata="{"))
+    assert raised.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
+    assert raised.value.safe_details["reason"] == "native_run_row_decode_failed"

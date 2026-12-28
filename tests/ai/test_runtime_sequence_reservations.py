@@ -17,7 +17,8 @@ from linktools.ai.migrate import provision_database
 from linktools.ai.persistence._memory import InMemoryStateStore
 from linktools.ai.persistence import PersistenceDomain
 from linktools.ai.persistence._schema import build_runtime_sql_metadata
-from linktools.ai.persistence._sql import SqlStateStore, _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
+from linktools.ai.persistence._sql import SqlStateStore
 from linktools.ai.persistence.state import StateStore, StateTransaction
 from linktools.ai.storage import MySQLDialect, SqlStorageContext
 

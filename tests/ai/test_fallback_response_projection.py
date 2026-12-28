@@ -188,8 +188,6 @@ async def test_native_fallback_preserves_prepared_stream_first_event(fallback: b
 async def test_prepared_stream_preserves_request_deadline(
     fallback: bool, setting: str, before_first: bool,
 ) -> None:
-    if setting not in ModelSettings.__annotations__:
-        pytest.skip("installed SDK does not expose this deadline setting")
     async def stream(messages, info):
         if not before_first:
             yield "first "

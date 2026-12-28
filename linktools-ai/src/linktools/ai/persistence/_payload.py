@@ -21,7 +21,7 @@ def encode_payload_bytes(raw: bytes) -> tuple[str, bytes]:
 
 
 def decode_payload_bytes(
-    content: bytes, *, codec: str, raw_digest: str, raw_size: int,
+    content: bytes, *, codec: str, raw_size: int,
 ) -> bytes:
     if type(raw_size) is not int or raw_size < 0:
         raise AIError(

@@ -1,7 +1,7 @@
 # Model protocols and readable traces
 
-Use Python >= 3.11 with `pydantic-ai-slim>=2.66.0` and
-`pydantic-ai-harness>=0.66.0`; Harness requires its matching SDK version.
+Use Python >= 3.11 with `pydantic-ai-slim>=2.84.0` and
+`pydantic-ai-harness>=1.0.0,<2.0`; Harness requires its matching SDK version.
 These minimum versions provide the native Thinking semantics used here, including
 `"max"`; no LinkTools provider capability table substitutes for SDK behavior.
 The `evaluation` extra uses the SDK's `evals` extra to select the matching evaluation package.
@@ -189,8 +189,8 @@ features.agent("classifier", model="decision", allow_tools=())
 
 Install the chosen SDK adapter's own optional dependency only when needed. The
 base LinkTools package neither imports a decision vendor nor adds one as a
-mandatory dependency. Use an SDK version that provides the chosen native model;
-older supported SDKs without decision models retain their existing functionality.
+mandatory dependency. The required PydanticAI SDK provides the native decision
+model interface.
 A loader is evaluated once per agent run/admission, not once per tool round or
 individual model request; all requests inside that run share the captured binding.
 

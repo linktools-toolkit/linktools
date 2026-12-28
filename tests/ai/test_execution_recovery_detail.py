@@ -48,15 +48,15 @@ async def test_attempt_and_source_are_distinct_execution_details(tmp_path: Path,
             repository, namespace="recovery-detail", events=state.execution.events,
             background_tasks=set(),
         )
-        first = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        first = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", 0, 0, ExecutionRecoveryState.ADMITTED,
         ))
         first = first.value
-        second = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        second = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", first.revision, 1, ExecutionRecoveryState.ACTIVE,
         ), source_agent_run_id=first.recovery.agent_run_id)
         second = second.value
-        third = await commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        third = await commands.start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", second.revision, 2, ExecutionRecoveryState.ACTIVE,
         ), source_agent_run_id=first.recovery.agent_run_id)
         third = third.value
@@ -88,7 +88,7 @@ async def test_deferred_wait_and_cancel_update_the_same_execution(tmp_path: Path
             deferred_resource_id("approval-v1", "tenant", "execution", "run", "call"),
             "execution", ApprovalStatus.PENDING, None, None, None, None, now, None,
         )
-        waiting = await _commands(state).commit_deferred_checkpoint(
+        waiting = await _commands(state).deferred_commands.commit_deferred_checkpoint(
             execution_id="execution", tenant_id="tenant", expected_execution_revision=0,
             expected_event_seq=0, expected_agent_run_seq=1, continuation=continuation,
             approval_records=(approval,), occurred_at=now, producer_generation=1,
@@ -96,7 +96,7 @@ async def test_deferred_wait_and_cancel_update_the_same_execution(tmp_path: Path
         assert waiting.status is ExecutionStatus.WAITING_DEFERRED
         assert waiting.recovery.pending_tools == continuation
         assert waiting.recovery_state is ExecutionRecoveryState.WAITING
-        cancelled = await _commands(state).commit_deferred_cancel_checkpoint(
+        cancelled = await _commands(state).deferred_commands.commit_deferred_cancel_checkpoint(
             ExecutionCancelRequestCommit("execution", waiting.revision, waiting.event_seq, "cancel", now),
             expected_pending_tools=continuation,
         )
@@ -160,7 +160,8 @@ async def test_observed_boundary_is_select_free_and_rejects_stale_cancellation(t
 
 def test_deferred_argument_objects_keep_checkpoint_source_after_control_merge() -> None:
     from linktools.ai.core import PersistenceDomain
-    from linktools.ai.persistence.codec import _encode_persisted_domain, iter_runtime_object_refs
+    from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+    from linktools.ai.persistence.codec import iter_runtime_object_refs
     from linktools.ai.storage import ObjectRef
     reference = ObjectRef("runtime", "deferred-arguments", "a" * 64, 123)
     continuation = PendingToolContinuation("run", approvals=(PendingDeferredCall(
@@ -213,7 +214,7 @@ async def test_activation_returns_real_physical_receipt_after_independent_guard(
         await repository.state_store.mutate(lambda tx: tx.guard_record_revision(
             repository.execution_record_key("execution"), expected_storage_revision=before.storage_revision,
         ))
-        receipt = await _commands(state).commit_agent_attempt_checkpoint(AgentAttemptClaim(
+        receipt = await _commands(state).start_commands.commit_agent_attempt_checkpoint(AgentAttemptClaim(
             "execution", initial.revision, 0, ExecutionRecoveryState.ADMITTED,
         ))
         assert receipt.storage_revision == before.storage_revision + 2

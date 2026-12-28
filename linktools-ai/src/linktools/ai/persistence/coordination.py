@@ -147,7 +147,7 @@ class PendingTurnCoordination:
         self, commands: StateCommands, reservation: ExecutionStartReservation, session: SessionRecord,
     ) -> bool:
         authority = self._state_authority
-        return authority is not None and commands.can_claim_and_reserve_start(authority, reservation, session)
+        return authority is not None and commands.start_commands.can_claim_and_reserve_start(authority, reservation, session)
 
     def enter_grouped_start(
         self, commands: StateCommands, reservation: ExecutionStartReservation, session: SessionRecord, *,
@@ -162,7 +162,7 @@ class PendingTurnCoordination:
                               request_digest=digest, execution_id=execution_id, owner_id=owner_id)
 
         async def claim(duration: float) -> TurnCoordination | None:
-            result = await commands.claim_and_reserve_start(
+            result = await commands.start_commands.claim_and_reserve_start(
                 authority, self._scope, reservation, expected_session=session, session_key=session_key,
                 request_key=request_key, owner_id=owner_id, lease_seconds=duration,
             )

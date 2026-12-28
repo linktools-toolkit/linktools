@@ -81,15 +81,9 @@ async def test_installed_adapter_projects_native_transport_errors(
             await model.request([ModelRequest(parts=[UserPromptPart("hello")])], None, ModelRequestParameters())
     mapped = model_binding_error(caught.value)
     assert mapped is not None
-    connection_error = getattr(sdk_errors, "ModelConnectionError", None)
-    if connection_error is None:
-        assert type(caught.value) is ModelAPIError
-        assert mapped.code is ErrorCode.MODEL_API_ERROR
-        assert mapped.retryable is False
-    else:
-        assert isinstance(caught.value, connection_error)
-        assert mapped.code is ErrorCode.MODEL_UNAVAILABLE
-        assert mapped.retryable is True
+    assert isinstance(caught.value, sdk_errors.ModelConnectionError)
+    assert mapped.code is ErrorCode.MODEL_UNAVAILABLE
+    assert mapped.retryable is True
     sdk = importlib.import_module(provider)
     native = sdk.APIConnectionError(request=httpx2.Request("POST", "https://model.invalid"))
     assert model_binding_error(native).code == ErrorCode.MODEL_UNAVAILABLE

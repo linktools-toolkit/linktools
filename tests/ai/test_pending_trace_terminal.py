@@ -11,7 +11,7 @@ from pydantic_ai_harness.step_persistence import RunRecord
 from linktools.ai.core import ExecutionStatus, agent_run_id
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._step_archive import PreparedExecutionProjection
+from linktools.ai.persistence._step_projection_contracts import PreparedExecutionProjection
 
 
 from .test_pending_turn_source_confirmation import _SOURCE_CASES, _source_state
@@ -52,7 +52,7 @@ async def _trace_turn(state, status, *, sequence=1, sessionless=False):
 async def _publish(state, turn, projections):
     successful = turn.commit.execution.status is ExecutionStatus.SUCCEEDED
     sessionless = turn.reservation.execution.session_id is None
-    return await state.commands.commit_pending_turn(
+    return await state.commands.pending_commands.commit_pending_turn(
         turn.reservation, turn.commit, expected_session=None if sessionless else state.session,
         next_cursor=turn.cursor if successful and not sessionless else None,
         conversation_agent_run=turn.run if successful and not sessionless else None,
@@ -78,7 +78,7 @@ async def test_pending_trace_seals_the_atomic_terminal(tmp_path: Path, backend, 
         assert seal.run_heads[0].agent_run_id == turn.run.agent_run_id
         assert await archive.verify_execution_projection_head(projections[0])
         before = await _snapshot(state)
-        assert await state.commands.read_pending_turn(
+        assert await state.commands.pending_commands.read_pending_turn(
             turn.reservation, expected_session=None if sessionless else state.session,
         ) == result
         assert await _publish(state, turn, projections) == result
@@ -96,7 +96,7 @@ async def test_pending_trace_failure_before_agent_has_empty_seal(tmp_path: Path,
         result = await _publish(state, turn, ())
         seal = await state.storage.execution.executions.get_history_seal("execution", tenant_id="tenant")
         assert seal.run_heads == ()
-        assert await state.commands.read_pending_turn(turn.reservation, expected_session=state.session) == result
+        assert await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=state.session) == result
 
 
 @pytest.mark.parametrize("invalid", ("missing", "baseline", "generation", "target", "run", "run_metadata"))
@@ -202,7 +202,7 @@ async def test_pending_trace_readback_rejects_partial_source_without_repair(tmp_
         await store.mutate(lambda transaction: transaction.delete_record(key))
         before = await _snapshot(state)
         with pytest.raises(AIError) as error:
-            await state.commands.read_pending_turn(turn.reservation, expected_session=state.session)
+            await state.commands.pending_commands.read_pending_turn(turn.reservation, expected_session=state.session)
         assert error.value.code is ErrorCode.STORAGE_INTEGRITY_ERROR
         assert await _snapshot(state) == before
 
@@ -211,7 +211,7 @@ async def test_pending_trace_requires_same_group_before_source_writes(tmp_path: 
     async with _turn_state("memory", tmp_path / "first") as state:
         async with _turn_state("memory", tmp_path / "second") as foreign:
             turn, projections = await _trace_turn(state, ExecutionStatus.SUCCEEDED)
-            state.commands._execution_run_store = foreign.storage.run_store.read_store(PersistenceDomain.TRACE)
+            state.commands.pending_commands._execution_run_store = foreign.storage.run_store.read_store(PersistenceDomain.TRACE)
             before = (await _snapshot(state), await _snapshot(foreign))
             with pytest.raises(AIError) as error:
                 await _publish(state, turn, projections)

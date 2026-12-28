@@ -380,6 +380,8 @@ class _ResultAgent:
 
 
 class _ResultRuntime:
+    sessions = SimpleNamespace(_uses_turn_sessions=False)
+
     def __init__(self, result: ExecutionResult) -> None:
         self._agent = _ResultAgent(result)
 
@@ -454,6 +456,8 @@ class _StreamingAgent:
 
 
 class _StreamingRuntime:
+    sessions = SimpleNamespace(_uses_turn_sessions=False)
+
     @property
     def agents(self) -> "_StreamingRuntime":
         return self

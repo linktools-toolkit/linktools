@@ -116,7 +116,7 @@ async def test_recovered_native_start_requires_retained_receipt_and_pristine_chi
 
         await turns._context.run_mutation(expire, domain="test.expire_parent")
         assert await turns.take_over(key, generation=1, lease_seconds=60)
-        start = commands.commit_recovered_native_subagent_start
+        start = commands.start_commands.commit_recovered_native_subagent_start
 
         with pytest.raises(AIError) as stale_generation:
             await start(turns, key, generation=1, principal=principal, original=original, claim=claim, tool_name="delegate_task")

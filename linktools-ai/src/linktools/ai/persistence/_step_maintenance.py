@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 """Offline reclamation of native content after its snapshot roots retire."""
 
-import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -17,7 +16,6 @@ from ._archive_closure import (
 )
 from ._capability_marker import has_capability_partition_marker
 from ._message_root import NativeMessageRoot
-from ._payload import decode_payload_bytes
 from .state import FactScanCursor, OperationScanCursor, RecordScanCursor, StateStorageGroup
 
 if TYPE_CHECKING:
@@ -387,14 +385,7 @@ async def purge_step_content(
                 if content.payload is not None:
                     if read_object is None:
                         raise AIError(ErrorCode.STORAGE_CAPABILITY_MISSING)
-                    encoded = await read_attachment_payload(content.payload, read_object=read_object)
-                    if len(encoded) != content.payload.size or hashlib.sha256(encoded).hexdigest() != content.payload.digest:
-                        raise AIError(
-                            ErrorCode.STORAGE_INTEGRITY_ERROR,
-                            safe_details={"phase": "step_maintenance", "reason": "message_body_bytes_mismatch"},
-                        )
-                    decode_payload_bytes(encoded, codec=content.compression,
-                                         raw_digest=content.raw_digest, raw_size=content.raw_size)
+                    await read_attachment_payload(content.payload, read_object=read_object)
         unused_nodes = sorted({row["sha256"] for row in rows}.difference(retained_nodes))
         unused_messages = sorted(body_ids.difference(retained_messages))
         for table, identities in ((sequences, unused_nodes), (messages, unused_messages)):

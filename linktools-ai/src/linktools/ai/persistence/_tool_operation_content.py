@@ -22,9 +22,20 @@ from ._native_tool_result import restore_native_tool_result_payload
 from ._native_tool_arguments import restore_native_tool_arguments_payload
 from ._step_store import SqlStepStore
 from ..steps import native_store_key
-from .codec import (TOOL_PAYLOAD_CODEC, decode_envelope, encode_envelope,
-                    tool_payload_slots, tool_payload_reference, map_tool_payload_slots, native_tool_result_reference, native_tool_arguments_reference, native_tool_error_reference,
-                    decode_domain, encode_domain, _encode_persisted_domain)
+from ._domain_codec import _encode_persisted_domain
+from .codec import (
+    TOOL_PAYLOAD_CODEC,
+    decode_envelope,
+    encode_envelope,
+    tool_payload_slots,
+    tool_payload_reference,
+    map_tool_payload_slots,
+    native_tool_result_reference,
+    native_tool_arguments_reference,
+    native_tool_error_reference,
+    decode_domain,
+    encode_domain,
+)
 from .state import RecordQuery, StateStore, StoredRecord, active_state_scope
 
 class ToolContentReadRequired(AIError):
@@ -90,7 +101,7 @@ def expand_tool_content(record: StoredRecord, contents: Mapping[tuple[str, str, 
         if reserve is not None:
             reserve(content.raw_size)
         raw = decode_payload_bytes(content.body, codec=content.compression,
-                                   raw_digest=content.raw_digest, raw_size=content.raw_size)
+                                   raw_size=content.raw_size)
         return _decode(raw)
     return _map_record(record, expand)
 
@@ -183,13 +194,14 @@ class ToolOperationContent:
         self, record: StoredRecord, *, previous: StoredRecord | None = None,
         error_source: NativeToolErrorReference | None = None,
     ) -> StoredRecord:
-        native_retained = {} if previous is None else {name: reference
-            for name, payload in tool_payload_slots(decode_envelope(previous.data).value["payload"])
+        previous_value = None if previous is None else decode_envelope(previous.data).value["payload"]
+        previous_slots = () if previous_value is None else tuple(tool_payload_slots(previous_value))
+        native_retained = {name: reference for name, payload in previous_slots
             if (reference := (native_tool_arguments_reference(payload) or native_tool_result_reference(payload))) is not None}
-        value = decode_envelope(record.data).value["payload"]
+        envelope = decode_envelope(record.data)
+        value = envelope.value["payload"]
         if error_source is None and previous is not None:
-            error_source = next((reference for name, payload in tool_payload_slots(
-                decode_envelope(previous.data).value["payload"])
+            error_source = next((reference for name, payload in previous_slots
                 if name == "error_payload" and (reference := native_tool_error_reference(payload)) is not None), None)
         error_events = {} if error_source is None else await self.capture_error_sources((error_source,))
         attached_previous = (await self.read_native_payloads((previous,)) if previous is not None and any(
@@ -197,7 +209,7 @@ class ToolOperationContent:
             for reference in native_retained.values()) else {})
         retained_fields = {}
         selected = {}
-        for name, payload in tool_payload_slots(decode_envelope(record.data).value["payload"]):
+        for name, payload in tool_payload_slots(value):
             fields = payload.get("fields", {})
             if name == "error_payload" and error_source is not None:
                 owner = value["fields"]
@@ -210,25 +222,26 @@ class ToolOperationContent:
                                              "fields": {"content": selected_error.to_json()}}
                     continue
             reference = native_retained.get(name)
-            if (reference in attached_previous and canonical_json_bytes(encode_domain(decode_domain(payload, StoredPayload)))
-                    == canonical_json_bytes(encode_domain(attached_previous[reference]))):
-                retained_fields[name] = {"$dataclass": "stored_payload", "schema": 1,
-                                         "fields": {"content": reference.to_json()}}
-                continue
+            raw = None
+            if reference in attached_previous:
+                raw = canonical_json_bytes(encode_domain(decode_domain(payload, StoredPayload)))
+                if raw == canonical_json_bytes(encode_domain(attached_previous[reference])):
+                    retained_fields[name] = {"$dataclass": "stored_payload", "schema": 1,
+                                             "fields": {"content": reference.to_json()}}
+                    continue
             if (reference is not None
                     and (not isinstance(reference, NativeToolResultReference) or reference.attachment_format is None)
                     and fields.get("kind") == "inline" and fields.get("encoding") == "base64"
-                    and (fields.get("digest") == decode_envelope(previous.data).value["payload"]["fields"]["arguments_digest"]
+                    and (fields.get("digest") == previous_value["fields"]["arguments_digest"]
                          if isinstance(reference, NativeToolArgumentsReference)
                          else (fields.get("digest"), fields.get("size")) == (reference.digest, reference.size))):
                 retained_fields[name] = {"$dataclass": "stored_payload", "schema": 1,
                                          "fields": {"content": reference.to_json()}}
                 continue
-            selected[name] = canonical_json_bytes(encode_domain(decode_domain(payload, StoredPayload)))
+            selected[name] = raw if raw is not None else canonical_json_bytes(encode_domain(decode_domain(payload, StoredPayload)))
         if selected:
             archive = await self._archive()
-            retained = set() if previous is None else {tool_payload_reference(payload)
-                for _, payload in tool_payload_slots(decode_envelope(previous.data).value["payload"])}
+            retained = {tool_payload_reference(payload) for _, payload in previous_slots}
             if any(reference is not None and reference[:2] != (archive.scope_id, archive.content_scope)
                    for reference in retained):
                 raise AIError(
@@ -251,8 +264,6 @@ class ToolOperationContent:
                 await archive.store.mutate(lambda transaction: archive.publish(transaction, prepared))
         if not retained_fields:
             return record
-        envelope = decode_envelope(record.data)
-        value = envelope.value["payload"]
         return replace(record, data=encode_envelope({**envelope.value, "payload": {
             **value, "fields": {**value["fields"], **retained_fields}}}))
 

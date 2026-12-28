@@ -31,11 +31,8 @@ from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.persistence import Persistence
 from linktools.ai.runtime._agent_executor import _execution_error
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge, ToolOperationRecord
-from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    encode_envelope,
-)
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
+from linktools.ai.persistence.codec import _decode_enveloped_domain, encode_envelope
 from linktools.ai.persistence.contracts import (
     ExecutionRecord,
     ExecutionTerminalCommit,

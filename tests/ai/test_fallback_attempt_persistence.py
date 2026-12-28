@@ -5,6 +5,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from pydantic_ai import RequestUsage
@@ -13,7 +14,7 @@ from pydantic_ai.messages import ModelRequestAttempt, ModelResponse, TextPart
 from linktools.ai.core import canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.model import project_model_response_attempts
-from linktools.ai.model.messages import decode_model_messages, encode_model_messages, model_attempts_usage, model_response_usage
+from linktools.ai.model.messages import decode_model_messages, encode_model_messages, model_attempts_details, model_attempts_usage, model_response_usage
 
 
 def _attempt(*, error: str | None = None, usage: RequestUsage | None = None) -> object:
@@ -132,6 +133,14 @@ def test_explicit_empty_attempt_observation_is_distinct_from_unavailable() -> No
 
     assert json.loads(wire)[0]["failed_attempts"] == []
     assert decode_model_messages(wire)[0].failed_attempts == []
+
+
+def test_attempt_authoring_rejects_non_native_diagnostics() -> None:
+    attempt = SimpleNamespace(**vars(_attempt()))
+    with pytest.raises(TypeError, match="model request attempt is invalid"):
+        encode_model_messages((ModelResponse(parts=[], failed_attempts=[attempt]),))
+    with pytest.raises(TypeError, match="model request attempt is invalid"):
+        model_attempts_details([attempt])
 
 
 @pytest.mark.parametrize(("field", "value"), [

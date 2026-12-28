@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSessionTransaction
 
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import _memory_transaction
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence.state import RecordLeaseTransition, StateTransactionNestingError
 from linktools.ai.storage import SqlTransactionDisposition, SqlTransactionPhase
 

@@ -230,7 +230,7 @@ async def test_replayed_model_calls_reuse_effects_and_keep_new_raw_part_indexes(
                 namespace=namespace, tenant_id="tenant", execution_id="execution",
                 agent_run_id=run_id, binding_digest=execution.binding_digest,
                 owner=owner, background_tasks=set(),
-                terminal_commands=commands, producer_generation=producer_generation,
+                terminal_commands=commands.tool_commands, producer_generation=producer_generation,
             )
 
         def recorder_for(store):

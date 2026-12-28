@@ -10,7 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -229,8 +229,6 @@ def test_result_object_snapshot_is_plain_data_not_a_reference_input_carrier(wrap
 
 def test_terminal_model_failure_keeps_retry_metadata_without_retained_error_text() -> None:
     timing = {"kind": "retry", "retry_after": 1.25}
-    if not timing.keys() <= {field.name for field in fields(ModelRequestAttempt)}:
-        pytest.skip("SDK does not report retry kind and delay")
     failure = ModelHTTPError(503, "fixture", body="synthetic-private-error")
     group = FallbackExceptionGroup("models unavailable", [failure])
     group.attempts = (ModelRequestAttempt(

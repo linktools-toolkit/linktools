@@ -244,23 +244,23 @@ async def test_web_recovery_first_starts_only_the_original_reserved_child(
         unknown_settlement = outcome == "unknown-settlement-no-handoff"
         commands = runtime._execution_service.runtime_backend()._runtime_commands
         if unknown_start:
-            commit = commands.commit_recovered_native_subagent_start
+            commit = commands.start_commands.commit_recovered_native_subagent_start
 
             async def lose_start_ack(*args, **kwargs):
                 started = await commit(*args, **kwargs)
                 assert started.execution_id == reserved.execution_id
                 raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
-            monkeypatch.setattr(commands, "commit_recovered_native_subagent_start", lose_start_ack)
+            monkeypatch.setattr(commands.start_commands, "commit_recovered_native_subagent_start", lose_start_ack)
         if unknown_settlement:
-            settle = commands.settle_native_subagent_result
+            settle = commands.start_commands.settle_native_subagent_result
 
             async def lose_settlement_ack(*args, **kwargs):
                 completed = await settle(*args, **kwargs)
                 assert completed.status is ToolOperationStatus.COMPLETED
                 raise AIError(ErrorCode.STORAGE_COMMIT_UNKNOWN, safe_details={"phase": "fault_injection"})
 
-            monkeypatch.setattr(commands, "settle_native_subagent_result", lose_settlement_ack)
+            monkeypatch.setattr(commands.start_commands, "settle_native_subagent_result", lose_settlement_ack)
 
         with caplog.at_level(logging.INFO, logger=turn_diagnostics._logger.name):
             recovered = await http.post(

@@ -20,7 +20,7 @@ from linktools.ai.execution import ResultRecord
 from linktools.ai.persistence import Persistence, PersistencePlan, PersistenceStorage
 from linktools.ai.persistence.contracts import ExecutionTerminalPublication
 from linktools.ai.runtime import Runtime
-from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._terminal_handoff import _TerminalHandoffCoordinator
 from linktools.ai.storage import StorageRoute
 
 from ._runtime_test_helpers import _Models, _UsageFunctionModel, model_features
@@ -49,7 +49,7 @@ async def test_sessionless_split_handoff_does_not_retain_precompletion_observati
         publications = []
         handoffs = []
         original_confirm = state.retention.confirm_terminal_publication
-        original_complete = LocalExecutionBackend._complete_handoff
+        original_complete = _TerminalHandoffCoordinator.complete
 
         async def complete(backend, checkpoint):
             handoffs.append(checkpoint)
@@ -62,7 +62,7 @@ async def test_sessionless_split_handoff_does_not_retain_precompletion_observati
             original_confirm(publication)
 
         monkeypatch.setattr(state.retention, "confirm_terminal_publication", confirm)
-        monkeypatch.setattr(LocalExecutionBackend, "_complete_handoff", complete)
+        monkeypatch.setattr(_TerminalHandoffCoordinator, "complete", complete)
         async with Runtime.open(persistence=state, features=model_features(_models(), _features())) as runtime:
             handle = await runtime.agents.get().start("standalone split conversation")
             result = (await handle.wait(timeout_seconds=5)).result

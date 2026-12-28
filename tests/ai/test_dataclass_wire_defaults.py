@@ -9,7 +9,7 @@ import pytest
 
 from linktools.ai.core import BudgetUsage, ResourceKind, ResourceRef, RunBudget
 from linktools.ai.errors import AIError, ErrorCode
-from linktools.ai.persistence.codec import _CURRENT_CODEC, _decode_domain, _encode_domain, _encode_persisted_domain
+from linktools.ai.persistence._domain_codec import _CURRENT_CODEC, _decode_domain, _encode_domain, _encode_persisted_domain
 from linktools.ai.persistence.contracts import ExecutionRecoveryDetail, RecoveryHandoffPhase
 
 

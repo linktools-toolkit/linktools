@@ -85,19 +85,6 @@ def _binding(
     return FallbackBinding(*leaves, fallback_on=fallback_on), primary
 
 
-async def _native_checks_continuation_responses() -> bool:
-    seen: list[str] = []
-    def accept(response: ModelResponse) -> bool:
-        seen.append(response.state)
-        return False
-    candidate = _Candidate("primary", [], [], outcome="success")
-    native = FallbackModel(candidate, fallback_on=accept)
-    messages = [ModelRequest([UserPromptPart("synthetic")])]
-    initial = await native.request(messages, None, ModelRequestParameters())
-    await native.request([*messages, initial], None, ModelRequestParameters())
-    return len(seen) == 2
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ("request", "stream", "runtime"))
 @pytest.mark.parametrize("retries", (0, 2))
@@ -174,24 +161,19 @@ def _response_policy(kind: str, seen: list[str]) -> object:
 @pytest.mark.parametrize("kind", ("partial", "async", "instance"))
 @pytest.mark.parametrize("same_id", (False, True))
 async def test_native_response_rejection_is_terminal_without_rebilling_partial(kind: str, same_id: bool) -> None:
-    checks_continuations = await _native_checks_continuation_responses()
     calls: list[str] = []
     seen: list[str] = []
     binding, _ = _binding(calls, [], outcome="success", same_id=same_id, fallback_on=_response_policy(kind, seen))
     usage = RunUsage()
     async with Agent(binding.materialize()) as agent:
-        if not checks_continuations:
-            assert (await agent.run("synthetic", usage=usage)).output
-            assert seen == ["suspended"]
-        else:
-            with pytest.raises(FallbackExceptionGroup) as failed:
-                await agent.run("synthetic", usage=usage)
-            attempt = failed.value.attempts[0]
-            assert attempt.outcome == "rejected"
-            assert attempt.timestamp is not None and attempt.duration.total_seconds() > 0
-            assert attempt.usage.input_tokens == (3 if same_id else 8)
-            assert attempt.usage.cost == (Decimal(".003") if same_id else Decimal(".008"))
-            assert seen == ["suspended", "complete"]
+        with pytest.raises(FallbackExceptionGroup) as failed:
+            await agent.run("synthetic", usage=usage)
+        attempt = failed.value.attempts[0]
+        assert attempt.outcome == "rejected"
+        assert attempt.timestamp is not None and attempt.duration.total_seconds() > 0
+        assert attempt.usage.input_tokens == (3 if same_id else 8)
+        assert attempt.usage.cost == (Decimal(".003") if same_id else Decimal(".008"))
+        assert seen == ["suspended", "complete"]
     assert calls == ["primary", "primary"]
     assert usage.input_tokens == (8 if same_id else 13)
     assert usage.output_tokens == (4 if same_id else 6)
@@ -202,8 +184,6 @@ async def test_native_response_rejection_is_terminal_without_rebilling_partial(k
 @pytest.mark.parametrize("same_id", (False, True))
 @pytest.mark.parametrize("limit", ("tokens", "cost"))
 async def test_rejected_continuation_preserves_native_usage_limits(same_id: bool, limit: str) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     binding, _ = _binding([], [], outcome="success", same_id=same_id, fallback_on=_ResponsePolicy([]))
     limits = UsageLimits(input_tokens_limit=10) if limit == "tokens" else UsageLimits(cost_limit=Decimal(".010"))
     usage = RunUsage()
@@ -218,8 +198,6 @@ async def test_rejected_continuation_preserves_native_usage_limits(same_id: bool
 @pytest.mark.asyncio
 @pytest.mark.parametrize("same_id", (False, True))
 async def test_rejected_new_job_cancels_only_its_pinned_candidate(same_id: bool) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     calls: list[str] = []
     cancelled: list[tuple[str, str | None]] = []
     binding, _ = _binding(calls, cancelled, outcome="suspended", same_id=same_id, fallback_on=_ResponsePolicy([]))
@@ -276,8 +254,6 @@ async def test_concurrent_fresh_request_does_not_inherit_continuation_policy() -
 async def test_runtime_rejected_continuation_retains_usage_and_diagnostics_after_reopen(
     tmp_path: Path, same_id: bool,
 ) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     calls: list[str] = []
     binding, _ = _binding(calls, [], outcome="success", same_id=same_id, fallback_on=_ResponsePolicy([]))
     # Runtime observes streams; this adapter exercises native nonstream policy
@@ -344,8 +320,6 @@ async def test_nonfirst_candidate_continuation_does_not_rewind(success: bool) ->
 
 @pytest.mark.asyncio
 async def test_rejected_native_response_metadata_cannot_redirect_new_job_cleanup() -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     calls: list[str] = []
     cancelled: list[tuple[str, str | None]] = []
     returned: list[ModelResponse] = []
@@ -431,8 +405,6 @@ async def test_cancelled_continuation_backoff_does_not_replay_or_poison_next_req
 async def test_runtime_decreasing_cumulative_usage_is_invalid_but_new_job_usage_is_additive(
     tmp_path: Path, same_id: bool, decrease: str,
 ) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     calls: list[str] = []
     responses: list[ModelResponse] = []
 
@@ -481,8 +453,6 @@ async def test_runtime_decreasing_cumulative_usage_is_invalid_but_new_job_usage_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unknown", ("neither", "previous", "current"))
 async def test_cumulative_unknown_usage_and_decreasing_details_do_not_invent_invalid_counters(unknown: str) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     observed: list[ModelResponse] = []
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -524,8 +494,6 @@ async def test_cumulative_unknown_usage_and_decreasing_details_do_not_invent_inv
 async def test_runtime_unknown_continuation_increment_remains_unknown_after_reopen(
     tmp_path: Path, unknown: str,
 ) -> None:
-    if not await _native_checks_continuation_responses():
-        pytest.skip("installed SDK does not apply response handlers to pinned continuations")
     calls: list[str] = []
 
     def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:

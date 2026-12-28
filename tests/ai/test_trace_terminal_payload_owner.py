@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from linktools.ai.persistence.commands import TerminalTraceWrite
 from linktools.ai.core import ExecutionEventType, ExecutionStatus, StopReason, UsageMetrics
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
@@ -47,8 +48,12 @@ async def _terminal_command(state, status=ExecutionStatus.FAILED):
 async def _commit_terminal(state, plan, status=ExecutionStatus.FAILED):
     commands, commit, current = await _terminal_command(state, status)
     return await commands.commit_terminal_checkpoint(
-        commit, expected_execution=current,
-        execution_run=plan.projections[0].run if plan.projections else None, execution_projections=plan.projections,
+        commit,
+        expected_execution=current,
+        trace=TerminalTraceWrite(
+            run=plan.projections[0].run if plan.projections else None,
+            projections=plan.projections,
+        ),
     )
 
 
@@ -252,8 +257,12 @@ async def test_terminal_payload_unknown_source_keeps_same_plan_until_exact_readb
         monkeypatch.setattr(state.execution.executions, "get", unavailable)
         with pytest.raises(AIError) as unknown:
             await commands.commit_terminal_checkpoint(
-                commit, expected_execution=current,
-                execution_run=plan.projections[0].run if plan.projections else None, execution_projections=plan.projections,
+                commit,
+                expected_execution=current,
+                trace=TerminalTraceWrite(
+                    run=plan.projections[0].run if plan.projections else None,
+                    projections=plan.projections,
+                ),
             )
         assert unknown.value.code is ErrorCode.STORAGE_COMMIT_UNKNOWN
         assert await backend.read_batch(buffer.id, limit=100) == queued
@@ -263,8 +272,12 @@ async def test_terminal_payload_unknown_source_keeps_same_plan_until_exact_readb
         monkeypatch.setattr(group, "mutate", mutate)
         monkeypatch.setattr(state.execution.executions, "get", get)
         confirmed = await commands.commit_terminal_checkpoint(
-            commit, expected_execution=current,
-            execution_run=plan.projections[0].run if plan.projections else None, execution_projections=plan.projections,
+            commit,
+            expected_execution=current,
+            trace=TerminalTraceWrite(
+                run=plan.projections[0].run if plan.projections else None,
+                projections=plan.projections,
+            ),
         )
         assert confirmed.execution.status is ExecutionStatus.FAILED
         await store.reconcile_execution_terminal_seal(plan)

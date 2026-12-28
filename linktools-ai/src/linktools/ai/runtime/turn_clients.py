@@ -60,7 +60,7 @@ async def start_bound_execution(
 
 def uses_turn_sessions(runtime: "Runtime") -> bool:
     """Select the configured topology, not the requesting principal's permission."""
-    return getattr(getattr(runtime, "sessions", None), "_uses_turn_sessions", False) is True
+    return runtime.sessions._uses_turn_sessions
 
 
 class TurnObserver:

@@ -44,7 +44,7 @@ def fallback_error(error: BaseException) -> FallbackExceptionGroup | None:
 
 def failed_attempt_usage(error: BaseException | None) -> RequestUsage | None:
     group = fallback_error(error) if error is not None else None
-    return model_attempts_usage(getattr(group, "attempts", None)) if group is not None else None
+    return model_attempts_usage(group.attempts) if group is not None else None
 
 
 def model_request_error(
@@ -58,7 +58,7 @@ def model_request_error(
     if content_omission_reason is None and group is None and not stream_attempts:
         return error
     details: dict[str, JsonValue] = {}
-    attempts = getattr(group, "attempts", None)
+    attempts = None if group is None else group.attempts
     if attempts is not None:
         details["failed_attempts"] = model_attempts_details(
             attempts, content_omission_reason=content_omission_reason,

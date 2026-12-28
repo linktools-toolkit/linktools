@@ -101,7 +101,7 @@ def test_explicit_append_requires_frozen_prefix_and_freezes_mutable_delta(eager_
 async def test_owned_checkpoint_batch_reaches_native_publication_without_refreezing(tmp_path, monkeypatch) -> None:
     from linktools.ai.persistence import Persistence, PersistenceDomain, PersistenceStorage, SqlStepStore
     from linktools.ai.persistence._archive import PreparedArchive
-    from linktools.ai.persistence._step_archive import _ProjectionOffset
+    from linktools.ai.persistence._step_projection_contracts import _ProjectionOffset
     from linktools.ai.persistence.runs import AgentRunCheckpoint, AgentRunRecord
 
     encoded_messages = 0
@@ -187,7 +187,8 @@ async def test_custom_checkpoint_store_and_callback_receive_sdk_lists(use_callba
 @pytest.mark.asyncio
 async def test_custom_archive_batch_receives_materialized_checkpoint_lists() -> None:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
-    from linktools.ai.persistence._step_archive import _ProjectionOffset, _materialize_checkpoint, _sync_projection
+    from linktools.ai.persistence._step_projection_contracts import _ProjectionOffset
+    from linktools.ai.persistence._step_archive import _materialize_checkpoint, _sync_projection
     from linktools.ai.persistence.runs import AgentRunCheckpoint, AgentRunRecord
 
     received = []

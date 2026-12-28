@@ -177,9 +177,10 @@ async def test_native_cleanup_failure_never_deletes_objects_and_expires_write_pr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ("missing", "corrupt"))
+@pytest.mark.parametrize("damage", ("missing", "corrupt", "same-size"))
+@pytest.mark.parametrize("cleanup", ("objects", "native"))
 async def test_retained_attachment_damage_aborts_before_native_or_object_deletion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, cleanup: str,
 ) -> None:
     import hashlib
     from linktools.ai.storage import ObjectRef
@@ -204,12 +205,17 @@ async def test_retained_attachment_damage_aborts_before_native_or_object_deletio
             original = objects.open
             async def corrupt(key):
                 if key == reference.key:
-                    yield b"corrupt"
+                    yield b"x" * reference.size if damage == "same-size" else b"corrupt"
                 else:
                     async for chunk in original(key):
                         yield chunk
             monkeypatch.setattr(objects, "open", corrupt)
-        with pytest.raises(AIError):
-            await state.purge_unreferenced_objects(((PersistenceDomain.TRACE, orphan),), exclusive=_Offline())
+        with pytest.raises(AIError) as failure:
+            if cleanup == "objects":
+                await state.purge_unreferenced_objects(((PersistenceDomain.TRACE, orphan),), exclusive=_Offline())
+            else:
+                await native.purge_unreferenced_content(exclusive=_Offline())
+        expected = ErrorCode.STORAGE_NOT_FOUND if cleanup == "native" and damage == "missing" else ErrorCode.STORAGE_INTEGRITY_ERROR
+        assert failure.value.code is expected
         assert await _bodies(native) == bodies
         assert await objects.stat(orphan.key) is not None

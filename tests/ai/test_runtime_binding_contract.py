@@ -546,6 +546,22 @@ def test_contribution_rejects_unsupported_contract_version() -> None:
     assert raised.value.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
 
 
+def test_frozen_contribution_revision_reads_only_identity_fields(monkeypatch) -> None:
+    from linktools.ai.core import ImmutableJsonMapping
+
+    contribution = _configured_contribution("tool", "sample", 3, "large description")
+    keys = []
+    getitem = ImmutableJsonMapping.__getitem__
+
+    def record_access(mapping, key):
+        keys.append(key)
+        return getitem(mapping, key)
+
+    monkeypatch.setattr(ImmutableJsonMapping, "__getitem__", record_access)
+    assert contribution.revision == 3
+    assert set(keys) == {"version", "revision"}
+
+
 def test_execution_binding_digest_is_derived_from_binding_contract() -> None:
     value = _execution(planning=True, thinking=True)
     assert value.binding_digest == value.binding.binding_digest

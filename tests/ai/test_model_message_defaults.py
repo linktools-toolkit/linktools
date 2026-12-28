@@ -35,10 +35,10 @@ def _fixtures():
         sdk.ToolAvailabilityDeltaPart(tools_added=['tool']),
         sdk.InstructionDeltaPart(id=None, content='content'),
     ]
-    if getattr(sdk, 'RetryFeedbackPart', None) is not None:
-        request_parts.append(sdk.RetryFeedbackPart('retry', retry=sdk.RetryInfo(cause='model_retry'), timestamp=_STAMP))
-    if getattr(sdk, 'ModelSettingsDeltaPart', None) is not None:
-        request_parts.append(sdk.ModelSettingsDeltaPart(settings={'thinking': 'medium'}, top_level=True))
+    request_parts.extend((
+        sdk.RetryFeedbackPart('retry', retry=sdk.RetryInfo(cause='model_retry'), timestamp=_STAMP),
+        sdk.ModelSettingsDeltaPart(settings={'thinking': 'medium'}, top_level=True),
+    ))
     response_parts = [
         sdk.TextPart('text'), sdk.ThinkingPart('thinking'), sdk.CompactionPart(),
         sdk.FilePart(sdk.BinaryContent(b'body', media_type='image/png')),
@@ -53,8 +53,7 @@ def _fixtures():
         yield sdk.ModelResponse(parts=[part], timestamp=_STAMP), ('parts', 0), type(part)
     for block in (sdk.InstructionPart('instruction'), sdk.InstructionDigest(content_hash='a' * 64)):
         yield sdk.ModelRequest(parts=[sdk.InstructionBaselinePart(instructions=[block])]), ('parts', 0, 'instructions', 0), type(block)
-    if getattr(sdk, 'RetryInfo', None) is not None:
-        yield sdk.ModelRequest(parts=[sdk.RetryFeedbackPart('retry', retry=sdk.RetryInfo(cause='model_retry'))]), ('parts', 0, 'retry'), sdk.RetryInfo
+    yield sdk.ModelRequest(parts=[sdk.RetryFeedbackPart('retry', retry=sdk.RetryInfo(cause='model_retry'))]), ('parts', 0, 'retry'), sdk.RetryInfo
     yield sdk.ModelResponse(parts=[], usage=RequestUsage(), timestamp=_STAMP), ('usage',), RequestUsage
     attempt = sdk.ModelRequestAttempt(model_name='model', outcome='error', timestamp=_STAMP, duration=timedelta())
     yield sdk.ModelResponse(parts=[], timestamp=_STAMP, failed_attempts=[attempt]), ('failed_attempts', 0), sdk.ModelRequestAttempt
@@ -191,8 +190,6 @@ def test_tool_parts_reject_invalid_kind_types_or_required_fields(part: dict) -> 
 
 @pytest.mark.parametrize('name', ['model_id', 'canonical_system'])
 def test_response_optional_sdk_identity_survives_durable_round_trip(name: str) -> None:
-    if name not in {field.name for field in fields(sdk.ModelResponse)}:
-        pytest.skip('installed SDK does not expose this response identity')
     response = sdk.ModelResponse(parts=[sdk.TextPart('answer')], timestamp=_STAMP, **{name: 'provider:model'})
     restored = codec.decode_model_messages(codec.encode_model_messages((response,)))
     assert restored == (response,)

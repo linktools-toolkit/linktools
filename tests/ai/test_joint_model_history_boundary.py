@@ -251,6 +251,12 @@ async def test_joint_boundary_settles_preparation_rollback_and_lost_ack(tmp_path
                 interactions = await archive.list_model_interactions(agent_run_id=source.run_id)
                 assert len(interactions) == 1
                 assert interactions[0].status == expected.value.upper()
+                if fault in {"prepare", "trace_rollback"}:
+                    terminal = [event for event in await native.list_events(run_id=source.run_id)
+                                if event.kind in {"run_completed", "run_failed"}]
+                    assert len(terminal) == 1 and terminal[0].kind == "run_failed"
+                    projected = await archive.list_events(agent_run_id=source.run_id)
+                    assert len([event for event in projected if event.event_type == "AGENT_RUN_FAILED"]) == 1
     finally:
         await native.close()
         await engine.dispose()

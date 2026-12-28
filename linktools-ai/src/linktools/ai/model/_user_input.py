@@ -217,25 +217,18 @@ def capture_plain_text_input(content: str | Sequence[str]) -> StoredUserInput:
 
 def plain_text_input_content(value: StoredUserInput) -> str | list[str] | None:
     """Select only a complete canonical capture, never infer attachment provenance."""
-    if (not isinstance(value, StoredUserInput) or value.payload.kind != "inline"
-            or value.payload.encoding not in {"utf-8", "json"}):
+    if not isinstance(value, StoredUserInput) or value.payload.kind != "inline":
+        return None
+    if value.codec == "text" and value.payload.encoding == "utf-8" and value.view is None:
+        return value.payload.decode()
+    if value.codec != "user-content-v1" or value.payload.encoding != "json" or value.view is None:
         return None
     decoded = value.payload.decode()
-    if value.codec == "text":
-        content = decoded if isinstance(decoded, str) else None
-    elif (value.codec == "user-content-v1" and isinstance(decoded, Mapping)
-          and set(decoded) == {"items"} and isinstance(decoded["items"], (list, tuple))):
-        items = decoded["items"]
-        if not items or any(not isinstance(item, Mapping) or set(item) != {"kind", "text"}
-                            or item["kind"] != "text" or not isinstance(item["text"], str) for item in items):
-            return None
-        content = [item["text"] for item in items]
-    else:
+    if not isinstance(decoded, Mapping) or set(decoded) != {"items"} or not isinstance(items := decoded["items"], list):
         return None
-    if content is None:
+    if not items or any(not isinstance(item, Mapping) or set(item) != {"kind", "text"}
+                        or item["kind"] != "text" or not isinstance(item["text"], str) for item in items):
         return None
-    expected = capture_plain_text_input(content)
-    def wire(item: StoredUserInput) -> bytes:
-        return canonical_json_bytes(normalize_json_value(
-            {"codec": item.codec, "payload": item.payload.to_json(), "view": None if item.view is None else dict(item.view)}))
-    return content if wire(value) == wire(expected) else None
+    expected_view = {"version": 1, "prompt": {"kind": "items", "items": items}, "files": [], "attachments": []}
+    # StoredPayload already owns canonical bytes; only the independently retained view can differ.
+    return [item["text"] for item in items] if canonical_json_bytes(value.view) == canonical_json_bytes(expected_view) else None

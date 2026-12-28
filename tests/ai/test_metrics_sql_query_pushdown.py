@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """Metrics SQL query pushdown must preserve query semantics and bound I/O."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -166,6 +167,63 @@ async def test_sql_pushdown_matches_memory_for_count_ratio_filters_groups_and_bu
         )
         for query in queries:
             assert await sql.query(query) == await memory.query(query)
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sql_pushdown_matches_sparse_partition_layout_and_truncated_final_bucket(tmp_path: Path) -> None:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'sparse-partitions.db'}")
+    memory = Metrics.in_memory(namespace="memory-sparse")
+    sql = Metrics.sql(engine, namespace="sql-sparse")
+    start = datetime(2026, 9, 7, tzinfo=timezone.utc)
+    second = timedelta(seconds=1)
+    end = start + timedelta(seconds=2, microseconds=500_000)
+    observations = (
+        _observation("z", start + second, route="zeta", status="SUCCEEDED", correlation_value=1, latency=10),
+        _observation("a", start + 2 * second, route="alpha", status="SUCCEEDED", correlation_value=1, latency=20),
+        replace(_observation("missing", start, route="ignored", status="SUCCEEDED", correlation_value=1,
+                             latency=5), dimensions={}),
+    )
+    try:
+        await provision_metrics_database(engine)
+        await _seed(memory, sql, observations)
+        window = MetricWindow.between(start, end)
+        rate = MetricQuery("business.request.count", window, aggregation=MetricAggregation.RATE,
+                           group_by=("route",), bucket=second)
+        mean = MetricQuery("business.request.latency", window, aggregation=MetricAggregation.MEAN,
+                           group_by=("route",), bucket=second)
+        for query, values in (
+            (rate, [1, 0, 0, 0, 0, 2, 0, 1, 0]),
+            (mean, [5, None, None, None, None, 20, None, 10, None]),
+        ):
+            result = await sql.query(query)
+            assert result == await memory.query(query)
+            assert [point.dimensions for point in result.points] == [
+                (("route", route),) for route in (None, "alpha", "zeta") for _ in range(3)
+            ]
+            assert [(point.bucket_start, point.bucket_end) for point in result.points] == [
+                (start, start + second), (start + second, start + 2 * second), (start + 2 * second, end),
+            ] * 3
+            assert [point.sample_count for point in result.points] == [1, 0, 0, 0, 0, 1, 0, 1, 0]
+            assert [point.value for point in result.points] == values
+
+        unbucketed = replace(rate, bucket=None)
+        actual = await sql.query(unbucketed)
+        assert actual == await memory.query(unbucketed)
+        assert [(point.bucket_start, point.bucket_end, point.sample_count, point.value) for point in actual.points] == [
+            (None, None, 1, 0.4),
+        ] * 3
+        empty_window = MetricWindow.between(start - timedelta(seconds=3), start - timedelta(microseconds=500_000))
+        empty_grouped = replace(rate, window=empty_window)
+        assert (await sql.query(empty_grouped)).points == (await memory.query(empty_grouped)).points == ()
+        for query, empty_value in ((rate, 0), (mean, None)):
+            empty = replace(query, window=empty_window, group_by=())
+            result = await sql.query(empty)
+            assert result == await memory.query(empty)
+            assert [(point.dimensions, point.sample_count, point.value) for point in result.points] == [
+                ((), 0, empty_value),
+            ] * 3
     finally:
         await engine.dispose()
 

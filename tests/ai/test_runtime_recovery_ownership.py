@@ -298,7 +298,7 @@ async def test_superseded_live_producer_hands_wait_and_watch_to_winner(
                     execution_id=execution.execution_id,
                 )
                 assert original_generation is not None
-                original_pending = tuple(backend._pending_audit_events.get(execution.execution_id, ()))
+                original_pending = tuple(backend.publication.pending_events.get(execution.execution_id, ()))
                 if cancel_through_original:
                     assert original_pending, "The original producer must have an uncommitted audit prefix"
                 await winner.executions.recover(

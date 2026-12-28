@@ -320,7 +320,7 @@ async def test_recovery_requests_bound_maximum_execution_identity_in_both_launch
             expected_revision=None, recovery_operation=None, resolved_binding=None)
         first = port.launch.call_args.args[0].idempotency_key
         decision = SimpleNamespace(execution=execution, binding=None)
-        local = SimpleNamespace(_tenant_id="tenant", _turn_owners={}, _recovery_coordinator=SimpleNamespace(
+        local = SimpleNamespace(_tenant_id="tenant", turn_lifecycle=SimpleNamespace(owners={}), _recovery_coordinator=SimpleNamespace(
             reconcile_deferred=AsyncMock(return_value=decision)), restore_user_input=port.restore_user_input,
             _prepare_recovery_relaunch=lambda value: True, launch=AsyncMock())
         await LocalExecutionBackend._reconcile_deferred_owned(local, identity, tenant_id="tenant")

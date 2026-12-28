@@ -28,7 +28,7 @@ from linktools.ai.runtime import Runtime
 from linktools.ai.persistence import PersistenceStorage
 from linktools.ai.runtime._metric_capability import ModelObservationCapability
 from linktools.ai.persistence import PersistenceDomain
-from linktools.ai.persistence._step_archive import StagingAgentRunStore
+from linktools.ai.persistence._staging_step_archive import StagingAgentRunStore
 from linktools.ai.capability import TraceCapability
 
 from .test_model_client_request_capture import _agents, _model, _binding, _response
@@ -130,8 +130,8 @@ async def test_runtime_records_compaction_and_agent_dispatches_separately(
     history = []
     for index in range(20):
         history.extend((
-            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (240 if index <= 10 else 360))]),
-            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (240 if index <= 10 else 360))]),
+            ModelRequest(parts=[UserPromptPart(f"user-{index} " + "x" * (100 if index <= 10 else 520))]),
+            ModelResponse(parts=[TextPart(f"answer-{index} " + "y" * (100 if index <= 10 else 520))]),
         ))
     storage = PersistenceStorage.in_memory()
     features = _agents()

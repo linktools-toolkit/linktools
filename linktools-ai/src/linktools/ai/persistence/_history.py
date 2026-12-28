@@ -19,12 +19,8 @@ from ..model.messages import combine_model_message_payloads, decode_model_messag
 from ._archive import ArchiveRoot, ContentArchive, PreparedArchive
 from ._transcript_staging import MessageArchive
 from ._message_root import NativeMessageRoot
-from .codec import (
-    _decode_enveloped_domain,
-    _encode_persisted_domain,
-    decode_envelope,
-    encode_envelope,
-)
+from ._domain_codec import _encode_persisted_domain
+from .codec import _decode_enveloped_domain, decode_envelope, encode_envelope
 from .contracts import (
     ContextProjection,
     ConversationHistoryRecord,
@@ -1418,7 +1414,7 @@ class TranscriptRepository:
                         safe_details={"phase": "transcript_history", "reason": "archived_message_range_count_mismatch"},
                     )
                 if whole_chunk:
-                    decode_payload_bytes(raw, codec=chunk.codec, raw_digest=chunk.raw_digest, raw_size=chunk.raw_size)
+                    decode_payload_bytes(raw, codec=chunk.codec, raw_size=chunk.raw_size)
                 results.append(messages)
             return tuple(results)
 

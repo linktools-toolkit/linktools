@@ -10,9 +10,13 @@ import pytest
 from linktools.ai.core import ExecutionEventType, ExecutionStatus, StopReason, UsageMetrics, canonical_json_bytes
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.persistence import PersistenceDomain
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
 from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain, _encode_persisted_domain, decode_domain, encode_domain,
-    encode_envelope, iter_runtime_object_refs,
+    _decode_enveloped_domain,
+    decode_domain,
+    encode_domain,
+    encode_envelope,
+    iter_runtime_object_refs,
 )
 from linktools.ai.persistence.contracts import (
     ExecutionRecord, ExecutionRecoveryDetail, RecoveryHandoffPhase,

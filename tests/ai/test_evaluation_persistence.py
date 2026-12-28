@@ -22,8 +22,12 @@ from linktools.ai.evaluation.engine._service import Evaluations
 from linktools.ai.persistence import PersistenceStorage, PersistencePlan
 from linktools.ai.storage import StorageRoute
 from linktools.ai.persistence.contracts import IdempotencyRecord
+from linktools.ai.persistence._domain_codec import _encode_persisted_domain
 from linktools.ai.persistence.codec import (
-    _decode_enveloped_domain, _encode_persisted_domain, decode_domain, encode_domain, encode_envelope,
+    _decode_enveloped_domain,
+    decode_domain,
+    encode_domain,
+    encode_envelope,
 )
 from linktools.ai.persistence._evaluation_records import (
     EvaluationCleanupRecord, EvaluationLaunchIntent, EvaluationRecord, EvaluationSlotDisposition,

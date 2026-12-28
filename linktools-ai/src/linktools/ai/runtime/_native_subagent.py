@@ -60,11 +60,11 @@ class NativeSubagentAdmission:
 
     async def commit_start(self, commands: StateCommands, claim: ExecutionStartClaim) -> ExecutionRecord:
         if self.original is not None:
-            return await commands.commit_recovered_native_subagent_start(
+            return await commands.start_commands.commit_recovered_native_subagent_start(
                 self.turns, self.key, generation=self.generation, principal=self.principal,
                 original=self.original, claim=claim, tool_name=self.tool_name,
             )
-        return await commands.commit_native_subagent_start(
+        return await commands.start_commands.commit_native_subagent_start(
             claim, turns=self.turns, key=self.key, generation=self.generation, tools=self.tools,
             operation_id=self.decision.operation_id, owner=self.decision.owner, fence=self.decision.fence,
             invocation_id=self.invocation_id, tool_name=self.tool_name, principal=self.principal,

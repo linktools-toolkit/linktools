@@ -368,27 +368,19 @@ def _expand_mcp_environment(value: str, *, server_id: str, field: str) -> str:
 
 
 def _decode_agent_mapping(raw: Mapping[str, object]) -> AgentSpec:
-    payload: dict[str, object] = {
-        "version": raw.get("version", 1),
-        "id": raw.get("id"),
-        "revision": raw.get("revision", 1),
-        "model": raw.get("model", "default"),
-        "system_prompt": raw.get("system_prompt", ""),
-        "instructions": raw.get("instructions", []),
-        "allow_tools": raw.get("allow_tools", ["*"]),
-        "allow_skills": raw.get("allow_skills", ["*"]),
-        "preload_skills": raw.get("preload_skills", []),
-        "allow_subagents": raw.get("allow_subagents", ["*"]),
-        "allow_capabilities": raw.get("allow_capabilities", ["*"]),
-        "input_schema": raw.get("input_schema"),
-        "output_schema": raw.get("output_schema"),
-        "output_retries": raw.get("output_retries"),
-        "record": raw.get("record", {}),
+    # Authoring exposes stable declaration fields, not runtime execution options.
+    # Defaults and semantic validation belong to the codec and AgentSpec.
+    payload = {
+        name: raw[name]
+        for name in (
+            "version", "id", "revision", "model", "system_prompt", "instructions",
+            "allow_tools", "allow_skills", "preload_skills", "allow_subagents",
+            "allow_capabilities", "input_schema", "output_schema", "output_retries",
+            "record", "description", "metadata",
+        )
+        if name in raw
     }
-    if "description" in raw:
-        payload["description"] = raw["description"]
-    if "metadata" in raw:
-        payload["metadata"] = raw["metadata"]
+    payload.setdefault("version", 1)
     return AgentSpecCodec().from_payload(payload)
 
 
@@ -402,12 +394,8 @@ def _validated_agent_defaults(
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     try:
         normalized = _canonicalize_agent_fields(defaults)
-    except AIError:
-        raise
     except (TypeError, ValueError) as error:
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID) from error
-    if not isinstance(normalized, dict):
-        raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     if {"id", "version", "system_prompt"}.intersection(normalized):
         raise AIError(ErrorCode.OUTPUT_CONTRACT_INVALID)
     _decode_agent_mapping(

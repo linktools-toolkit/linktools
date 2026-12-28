@@ -22,6 +22,7 @@ from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import Persistence, PersistenceStorage, SqlStepStore
 from linktools.ai.runtime import Runtime, RuntimeFeatures
 from linktools.ai.runtime._local import LocalExecutionBackend
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
 from linktools.ai.runtime._tool import RuntimeToolOperationBridge
 from linktools.ai.storage import InMemoryObjectStore
 
@@ -224,12 +225,12 @@ async def test_native_success_reuses_control_receipt_but_source_cancel_wins(
         calls.append("model")
         return ModelResponse(parts=[TextPart("done")])
 
-    success = LocalExecutionBackend._commit_success
+    success = _RuntimeTerminalOutcome.commit_success
     load = LocalExecutionBackend.load_execution
 
     async def pause_success(backend, *args, **kwargs):
         nonlocal success_task
-        owner = backend._turn_owners[args[0].execution_id]
+        owner = backend._backend.turn_lifecycle.owners[args[0].execution_id]
         assert owner.tool_admission is not None and owner.observed is not None
         committed_receipts.append(owner.observed)
         success_task = asyncio.current_task()
@@ -242,7 +243,7 @@ async def test_native_success_reuses_control_receipt_but_source_cancel_wins(
             control_reads.append(args[0])
         return await load(backend, *args, **kwargs)
 
-    monkeypatch.setattr(LocalExecutionBackend, "_commit_success", pause_success)
+    monkeypatch.setattr(_RuntimeTerminalOutcome, "commit_success", pause_success)
     monkeypatch.setattr(LocalExecutionBackend, "load_execution", observe_load)
     binding = model_features(_Models(_UsageFunctionModel(provider)), features)
     try:

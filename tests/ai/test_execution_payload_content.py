@@ -268,7 +268,7 @@ async def test_control_cas_rejects_malformed_stored_revision(tmp_path: Path, mal
 
 @pytest.mark.asyncio
 async def test_offline_collection_retains_execution_payloads_in_other_physical_store_scopes(tmp_path: Path) -> None:
-    from linktools.ai.persistence._execution_repositories import ExecutionRepositoryImpl
+    from linktools.ai.persistence._execution_repository import ExecutionRepositoryImpl
     from linktools.ai.persistence import PersistenceDomain
     from .test_evaluation_retention import Offline
     from .test_runtime_persistence_evidence import _execution as standalone_execution

@@ -75,7 +75,7 @@ async def test_trace_checkpoint_proof_uses_one_bounded_read(tmp_path: Path) -> N
 async def test_trace_checkpoint_proof_rejects_history_lock_before_storage_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from linktools.ai.persistence.runs import _AgentRunHistoryLock
+    from linktools.ai.persistence._step_archive_lock import _AgentRunHistoryLock
     from linktools.ai.persistence.state import StateLockOrderError
 
     state = Persistence(_storage("memory", tmp_path))

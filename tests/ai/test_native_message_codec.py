@@ -4,7 +4,7 @@
 
 import hashlib
 import json
-from dataclasses import fields, replace
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -33,9 +33,7 @@ def _response() -> sdk.ModelResponse:
 
 
 def test_native_response_fields_and_provider_usage_are_preserved() -> None:
-    identity = {key: value for key, value in {
-        "model_id": "configured:secondary", "canonical_system": "azure",
-    }.items() if key in {field.name for field in fields(sdk.ModelResponse)}}
+    identity = {"model_id": "configured:secondary", "canonical_system": "azure"}
     response = replace(
         _response(), **identity, model_name="provider-model", history_digest="d" * 64,
         workspace_ref=sdk.WorkspaceRef(provider="test", id="workspace-fixed"),
@@ -57,8 +55,8 @@ def test_metadata_does_not_supply_model_identity_or_workspace_authority() -> Non
         "workspace_ref": {"provider": "spoof", "id": "spoof"},
     })
     restored, = decode_model_messages(encode_model_messages((response,)))
-    assert getattr(restored, "model_id", None) is None
-    assert getattr(restored, "canonical_system", None) is None
+    assert restored.model_id is None
+    assert restored.canonical_system is None
     assert restored.workspace_ref is None
     assert restored.metadata == response.metadata
 
@@ -226,13 +224,8 @@ def test_message_readback_does_not_erase_private_tool_visibility() -> None:
     response = replace(_response(), parts=[sdk.ToolCallPart("tool", tool_call_id="call-fixed")])
     wire = json.loads(encode_model_messages((response,)))
     wire[0]["parts"][0]["ui_visibility"] = "private"
-    if "ui_visibility" not in {field.name for field in fields(sdk.ToolCallPart)}:
-        with pytest.raises(AIError) as caught:
-            decode_model_messages(canonical_json_bytes(wire))
-        assert caught.value.code is ErrorCode.STORAGE_VERSION_UNSUPPORTED
-    else:
-        restored, = decode_model_messages(canonical_json_bytes(wire))
-        assert restored.parts[0].ui_visibility == "private"
+    restored, = decode_model_messages(canonical_json_bytes(wire))
+    assert restored.parts[0].ui_visibility == "private"
 
 
 def test_native_authoring_default_does_not_replace_missing_durable_tool_identity() -> None:
@@ -283,39 +276,16 @@ def test_native_codec_validation_does_not_echo_message_values() -> None:
 
 
 
-def test_retry_round_trip_does_not_require_optional_recorded_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The declared 2.61 lower bound has retry feedback but no recorded-settings part.
-    import builtins
-    import importlib.util
-    import sys
-    from linktools.ai.model import messages as codec
-
-    original_import = builtins.__import__
-    def without_recorded_settings(name, globals=None, locals=None, fromlist=(), level=0):
-        if name == "pydantic_ai.messages" and "ModelSettingsDeltaPart" in fromlist:
-            raise ImportError("optional recorded settings are unavailable")
-        return original_import(name, globals, locals, fromlist, level)
-
-    module_name = "linktools.ai.model.retry_without_settings_codec"
-    spec = importlib.util.spec_from_file_location(module_name, codec.__file__)
-    isolated = importlib.util.module_from_spec(spec)
-    with monkeypatch.context() as imports:
-        imports.setitem(sys.modules, module_name, isolated)
-        imports.setattr(builtins, "__import__", without_recorded_settings)
-        spec.loader.exec_module(isolated)
-        request = sdk.ModelRequest([sdk.RetryFeedbackPart(
-            "retry", retry=sdk.RetryInfo(cause="model_retry", attempt=1, max_retries=2), timestamp=_STAMP,
-        )], timestamp=_STAMP)
-        assert isolated.decode_model_messages(isolated.encode_model_messages([request])) == (request,)
-
+def test_retry_round_trip_preserves_native_feedback() -> None:
+    request = sdk.ModelRequest([sdk.RetryFeedbackPart(
+        "retry", retry=sdk.RetryInfo(cause="model_retry", attempt=1, max_retries=2), timestamp=_STAMP,
+    )], timestamp=_STAMP)
+    assert decode_model_messages(encode_model_messages([request])) == (request,)
 
 
 def test_unaddressable_instruction_source_is_rejected_before_writing() -> None:
-    source_type = getattr(sdk, "RunInstructionSource", None)
-    if source_type is None:
-        pytest.skip("installed SDK has no run instruction source")
     # This native serializer emits bare 'run', but its reader only addresses 'run:name'.
-    identity = sdk.InstructionId(source_type())
+    identity = sdk.InstructionId(sdk.RunInstructionSource())
     request = sdk.ModelRequest([sdk.InstructionDeltaPart(id=identity, content="instruction")])
     with pytest.raises(AIError) as error:
         encode_model_messages([request])
@@ -330,8 +300,6 @@ def test_namespaced_tool_kind_survives_registered_and_fresh_reader(tmp_path: Pat
     import sys
     from typing_extensions import TypedDict
 
-    if not hasattr(sdk, "ToolKind"):
-        pytest.skip("installed native SDK predates namespaced tool kinds")
 
     class LookupArgs(TypedDict):
         key: str
@@ -399,8 +367,6 @@ print("registered writer -> unregistered reader -> registered typed reader: pres
 @pytest.mark.parametrize("native", (False, True))
 @pytest.mark.parametrize("registration", ("none", "unregistered", "registered"))
 def test_tool_kind_preserves_owned_multimodal_content(native: bool, registration: str) -> None:
-    if registration == "registered" and not hasattr(sdk, "ToolKind"):
-        pytest.skip("installed native SDK predates namespaced tool kinds")
     owner = sdk.NativeToolReturnPart if native else sdk.ToolReturnPart
     kind_id = None if registration == "none" else f"codec_content.{registration}"
     typed = None

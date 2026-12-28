@@ -117,7 +117,7 @@ class SQLiteMetricStore:
 
     async def prune_observations(
         self,
-        namespace: str,
+        namespace: str | None,
         *,
         before: datetime,
         max_rows: int | None = None,

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai.exceptions import ApprovalRequired, CallDeferred
-from pydantic_ai.messages import ModelResponse, RetryPromptPart, TextPart, ToolCallPart, ToolReturnPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 
 from linktools.ai.capability import AgentContext
 from linktools.ai.core import ApprovalDecision, ApprovalStatus, ExternalCallStatus, ExecutionStatus, Principal, TenantAuthorizationPolicy, ToolOperationStatus
@@ -42,7 +42,7 @@ async def test_canonical_deferred_outcome_uses_original_turn_and_pending_leaf(
     async def model(messages, _info):
         answers = [
             part.content for message in messages for part in message.parts
-            if isinstance(part, (ToolReturnPart, RetryPromptPart)) and part.tool_call_id == "original-call"
+            if isinstance(part, ToolReturnPart) and part.tool_call_id == "original-call"
         ]
         if answers:
             returned.extend(answers)

@@ -194,6 +194,34 @@ async def test_only_explicit_synthesized_interruptions_allow_a_later_result(
 
 
 @pytest.mark.asyncio
+async def test_unavailable_tool_retry_cannot_replace_recorded_success() -> None:
+    from pydantic_ai.messages import RetryInfo
+
+    store = StagingAgentRunStore()
+    run = AgentRunRecord("run")
+    recorder = AgentRunRecorder(store, execution_id=None, agent_run_id="run")
+    await recorder.register_agent_run(run)
+    call = ToolCallPart("echo", {}, tool_call_id="call")
+    recorder.append_transcript_message(ModelResponse(parts=[call]))
+    original = ToolReturnPart("echo", {"text": "completed"}, tool_call_id="call")
+    await recorder.record_tool_result_boundary(original, 1)
+    recorder.append_transcript_message(ModelRequest(parts=[original]))
+    restored = AgentRunRecorder(store, execution_id=None, agent_run_id="run")
+    await restored.register_agent_run(run)
+    before = restored.transcript_messages()
+    events_before = await store.list_events(agent_run_id="run")
+    retry = ToolReturnPart(
+        "echo", "tool unavailable", tool_call_id="call", outcome="retried",
+        retry=RetryInfo(cause="unavailable_tool"),
+    )
+    with pytest.raises(AIError) as rejected:
+        await restored.record_tool_result_boundary(retry, 1)
+    assert rejected.value.code is ErrorCode.STORAGE_CONFLICT
+    assert restored.transcript_messages() == before
+    assert await store.list_events(agent_run_id="run") == events_before
+
+
+@pytest.mark.asyncio
 async def test_request_append_keeps_pending_interruption_before_actual_result() -> None:
     store = StagingAgentRunStore()
     recorder = AgentRunRecorder(store, execution_id=None, agent_run_id="run")

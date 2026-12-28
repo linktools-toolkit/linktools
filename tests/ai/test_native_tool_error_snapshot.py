@@ -40,7 +40,7 @@ async def test_fixed_error_survives_readonly_snapshot_and_gc(tmp_path: Path) -> 
     prepared=await native.prepare_step(events=(event,), fixed_error_sources=True)
     async def write(group: object) -> None:
      await native.write_prepared_step(group.transaction(tools.state_store),prepared)
-    settled=await _commands(state).commit_tool_terminal_boundary('operation',tenant_id='tenant',owner='worker',fence=1,execution=receipt.execution,observed=receipt.operation,error_code=ErrorCode.TOOL_EXECUTION_FAILED.value,error_payload=payload,error_source=ref,write=write,stores=(tools.state_store,))
+    settled=await _commands(state).tool_commands.commit_tool_terminal_boundary('operation',tenant_id='tenant',owner='worker',fence=1,execution=receipt.execution,observed=receipt.operation,error_code=ErrorCode.TOOL_EXECUTION_FAILED.value,error_payload=payload,error_source=ref,write=write,stores=(tools.state_store,))
    records=await tools.state_store.read(lambda tx:tx.scan_records())
    raw=next(r for r in records if r.kind=='tool_operation')
    assert native_tool_error_reference(decode_envelope(raw.data).value['payload']['fields']['error_payload'])==ref

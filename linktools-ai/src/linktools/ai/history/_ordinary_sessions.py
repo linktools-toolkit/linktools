@@ -29,7 +29,8 @@ from ..persistence.codec import decode_domain
 from ..persistence.contracts import ModelInteractionRecord
 from ..persistence.runs import ModelInteractionStateStepArchive
 from ..persistence.turns import SessionTurnKey, SessionTurnSegment, SqlSessionTurnReader, decode_session_lineage
-from ._projection import StepExecutionHistoryReader, _trace_payload
+from ._projection import StepExecutionHistoryReader
+from ._step_event_projection import project_trace_payload
 from ..session import SessionTurnItem
 from ._session_timeline import _project_turn_tool_process
 
@@ -479,7 +480,7 @@ class _OrdinarySessionHistory:
         for ordinal, event in events[:limit]:
             if event.agent_run_id != turn_id or event.agent_conversation_id != session_id:
                 raise AIError(ErrorCode.STORAGE_OWNER_MISMATCH)
-            payload = _trace_payload(event, agent_run_seq=1, depth=0)
+            payload = project_trace_payload(event, agent_run_seq=1, depth=0)
             if payload is None:
                 raise AIError(
                     ErrorCode.STORAGE_INTEGRITY_ERROR,

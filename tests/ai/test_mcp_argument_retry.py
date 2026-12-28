@@ -214,7 +214,7 @@ async def test_mcp_schema_feedback_precedes_dispatch_and_obeys_retry_budget(
         dispatched.append(kwargs["arguments"])
         return SimpleNamespace(
             content=[TextContent(type="text", text="effect complete")],
-            structured_content=None, is_error=False,
+            structured_content=None, is_error=False, meta=None,
         )
 
     async def get_tools(ctx: Any) -> dict[str, Any]:
@@ -356,7 +356,7 @@ async def test_registered_mcp_feedback_locates_nested_arguments_without_disclosi
 
     async def call_tool(**kwargs: Any) -> object:
         dispatched.append(kwargs["arguments"])
-        return SimpleNamespace(content=[TextContent(type="text", text="done")], structured_content=None, is_error=False)
+        return SimpleNamespace(content=[TextContent(type="text", text="done")], structured_content=None, is_error=False, meta=None)
 
     async def get_tools(ctx: Any) -> dict[str, Any]:
         definition = ToolDefinition(name="mutate", parameters_json_schema=schema)

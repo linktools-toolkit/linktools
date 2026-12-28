@@ -2,6 +2,10 @@
 # -*- coding: utf-8 -*-
 """Durable Execution correlation and recovery-owner regressions."""
 
+from linktools.ai.runtime._runtime_pending_execution import _RuntimePendingExecution
+from linktools.ai.runtime._runtime_terminal_outcome import _RuntimeTerminalOutcome
+from linktools.ai.runtime._turn_lifecycle import _RuntimeTurnLifecycle
+from linktools.ai.runtime._terminal_checkpoint_publisher import _TerminalCheckpointPublisher
 from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -65,6 +69,10 @@ def _execution(*, correlation: dict[str, str | int]) -> ExecutionRecord:
 
 def _backend(execution: ExecutionRecord) -> LocalExecutionBackend:
     backend = object.__new__(LocalExecutionBackend)
+    backend.pending_execution_ops = _RuntimePendingExecution(backend)
+    backend.terminal_outcomes = _RuntimeTerminalOutcome(backend)
+    backend.turn_lifecycle = _RuntimeTurnLifecycle(backend)
+    backend.terminal_checkpoints = _TerminalCheckpointPublisher(backend)
     backend._accepting = True
     backend._tenant_id = "tenant"
     backend._execution_trace_atomic = True

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from linktools.ai.errors import AIError, ErrorCode
 from linktools.ai.migrate import provision_database
 from linktools.ai.persistence import PersistenceStorage
-from linktools.ai.persistence._sql import _SqlTransaction
+from linktools.ai.persistence._sql_transaction import _SqlTransaction
 from linktools.ai.persistence._step_contracts import AgentRunCheckpoint, AgentRunRecord
 from linktools.ai.persistence.state import FactQuery, StoredFact, StoredRecord
 from .test_checkpoint_metadata_snapshot_io import _trace_archive
