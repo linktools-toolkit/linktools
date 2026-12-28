@@ -565,13 +565,16 @@ class _ManifestGroups:
 
     def pytest_collection_modifyitems(self, config: pytest.Config, items: "typing.List[pytest.Item]") -> None:
         tier = config.getoption("--test-tier")
+        excluded_paths: typing.Dict[Path, bool] = {}
         selected = []
         deselected = []
         for item in items:
             path = getattr(item, "path", None)
             if path is None:
                 path = Path(str(item.fspath))
-            excluded = self._excludes(path) or (
+            if path not in excluded_paths:
+                excluded_paths[path] = self._excludes(path)
+            excluded = excluded_paths[path] or (
                 tier != "all" and item.get_closest_marker("manual") is not None
             ) or (
                 tier == "daily" and item.get_closest_marker("merge") is not None
