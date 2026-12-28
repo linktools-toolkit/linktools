@@ -196,6 +196,8 @@ async def test_native_graph_named_outputs_preserve_dependencies_and_successful_n
 @pytest.mark.asyncio
 @pytest.mark.parametrize("projected", (False, True), ids=("literal", "projected"))
 async def test_model_judge_receives_fixed_scoring_data_and_structured_output(tmp_path: Path, projected: bool) -> None:
+    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
+
     models = FixtureModels()
     group = RuntimeFeatures[None]("consumer-judge")
     group.agent("default", model="default", allow_tools=(), allow_skills=(), allow_subagents=())
@@ -226,7 +228,7 @@ async def test_model_judge_receives_fixed_scoring_data_and_structured_output(tmp
             run = await evaluations.start(StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("current", task=target.ref),), (scorer,), policy=EvaluationPolicy(model_fixtures=(models.contract,))),
                 PRINCIPAL, "start-judge"))
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
+            view = await assert_coordinator_completed(evaluations, run)
             assert view.completion == "complete", view.needs_attention
             scores = (await run.scores()).items
             assert len(scores) == 1 and scores[0].status == "valid"
@@ -367,6 +369,8 @@ async def test_target_failure_invalid_score_and_na_remain_in_the_report_denomina
 
 @pytest.mark.asyncio
 async def test_new_evaluation_actions_default_deny_and_reject_other_tenants_and_owners(tmp_path: Path) -> None:
+    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
+
     spec = DatasetSpec(DatasetRef("private", 1), cases=(CaseSpec.task(CaseRef("private", "one", 1), input={"answer": "private"}, expected="private"),))
     target = Task("consumer.private", echo, effect_policy="none")
     scorer = Task("consumer.private-score", exact, effect_policy="none")
@@ -386,7 +390,7 @@ async def test_new_evaluation_actions_default_deny_and_reject_other_tenants_and_
             request = StartEvaluationRequest(EvaluationSpec(dataset,
                 (CandidateSpec("current", task=target.ref),), (rule_scorer(scorer),)), PRINCIPAL, "start-private")
             run = await evaluations.start(request)
-            await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)
+            await assert_coordinator_completed(evaluations, run)
             evidence = (await run.trials()).items[0].evidence_ref
             for principal in (runtime.default_principal, service_principal("other-tenant", PRINCIPAL.principal_id), service_principal(TENANT, "other-owner")):
                 with pytest.raises(AIError) as raised:
@@ -601,6 +605,8 @@ async def test_trial_deadline_cancels_slow_target_and_next_target_gets_its_own_d
 
 @pytest.mark.asyncio
 async def test_binary_agent_input_reaches_scorer_as_authorized_retained_evidence(tmp_path: Path) -> None:
+    from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
+
     models = FixtureModels()
     body = b"A fixed original attachment\x00with bytes."
     group = RuntimeFeatures[None]("attachment-consumer")
@@ -633,7 +639,7 @@ async def test_binary_agent_input_reaches_scorer_as_authorized_retained_evidence
                 (CandidateSpec("current", task=target.ref),),
                 (replace(rule_scorer(scorer), evidence_policy=EvidencePolicy(include_attachments=True)),),
                 policy=EvaluationPolicy(model_fixtures=(models.contract,))), PRINCIPAL, "start-attachment"))
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
+            view = await assert_coordinator_completed(evaluations, run)
             assert view.completion == "complete", view.needs_attention
             assert (await run.create_report()).scores[0].valid == 1
             assert received == models.attachments == [body]
