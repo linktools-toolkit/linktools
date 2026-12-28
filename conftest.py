@@ -541,8 +541,7 @@ class _ManifestGroups:
             index, total = self.shard
             # Keep file ownership independent of collection order, machine paths and Python hash seeds.
             relative = path.relative_to(Path(__file__).resolve().parent).as_posix()
-            # A fixed namespace balances whole-file workloads while retaining deterministic ownership.
-            owner = int.from_bytes(hashlib.sha256(("balance-742:" + relative).encode("utf-8")).digest(), "big") % total
+            owner = int.from_bytes(hashlib.sha256(relative.encode("utf-8")).digest(), "big") % total
             return owner != index
         return False
 
