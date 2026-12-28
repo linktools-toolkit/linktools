@@ -142,18 +142,6 @@ def test_skip():
     assert "FAILED test_runtime_output.py::test_fail" in failures
 
 
-def test_ai_runtime_shards_use_six_workers_without_changing_coverage() -> None:
-    plan = package_checks(manage.get_modules())
-    ai = [row for row in plan if row["package"] == "linktools-ai"]
-    assert [row["shard"] for row in ai] == ["%d/5" % i for i in range(1, 6)]
-    for row in ai:
-        assert row["group"] == "runtime-evaluation"
-        assert row["pytest-args"].startswith("-n 6 --dist=loadfile ")
-        assert "--test-shard=" + row["shard"] in row["pytest-args"]
-    assert all(row["pytest-args"].startswith("-n 4 --dist=loadfile ")
-               for row in plan if row["package"] != "linktools-ai")
-
-
 def test_ci_pip_cache_distinguishes_installation_sets(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[2]
     workflow = yaml.safe_load((root / ".github/workflows/python-check.yml").read_text())

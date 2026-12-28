@@ -33,7 +33,6 @@ def package_checks(packages: "typing.Iterable[str]") -> "typing.List[typing.Dict
             for index in range(1, count + 1):
                 shard = "%d/%d" % (index, count) if count > 1 else ""
                 label = "%s shard %s" % (group, shard) if shard else group
-                workers = 6 if package == "linktools-ai" and shard else 4
                 checks.append({
                     "package": package,
                     "packages": " ".join(bundle),
@@ -44,8 +43,8 @@ def package_checks(packages: "typing.Iterable[str]") -> "typing.List[typing.Dict
                     "name": "%s checks%s" % (
                         " + ".join(bundle), " (%s)" % label if label != "all" else "",
                     ),
-                    "pytest-args": "-n %d --dist=loadfile --capture=fd -r%s --test-group=%s%s%s%s" % (
-                        workers, "a" if group != "all" else "s", group,
+                    "pytest-args": "-n 4 --dist=loadfile --capture=fd -r%s --test-group=%s%s%s%s" % (
+                        "a" if group != "all" else "s", group,
                         " --test-shard=" + shard if shard else "",
                         " --durations=50",
                         " --tb=long -o verbosity_assertions=2 -o faulthandler_timeout=90" if group != "all" else "",
