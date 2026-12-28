@@ -2,15 +2,17 @@
 # -*- coding: utf-8 -*-
 """Dataset retention reads are bounded without dropping case validation."""
 
-from linktools.ai.persistence import Persistence
+from linktools.ai.persistence import Persistence, PersistenceStorage
 from linktools.ai.task.engine import TaskEngine
 from linktools.ai.evaluation.engine import Evaluations
 
 from linktools.ai.core import ExecutionContext
 
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 from sqlalchemy import event
@@ -23,13 +25,35 @@ from linktools.ai.persistence._sql import SqlStateStore
 from .test_evaluation_persistence import NOW, storage_for
 
 
+@pytest.fixture(scope="module")
+def dataset_storage(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, Path], Awaitable[PersistenceStorage]]:
+    seeds: dict[str, Path] = {}
+
+    async def prepare(backend: str, path: Path) -> PersistenceStorage:
+        if backend != "memory":
+            filename = "runtime.db" if backend == "local_sqlite" else "state.sqlite"
+            if backend not in seeds:
+                root = tmp_path_factory.mktemp(f"dataset-schema-{backend}")
+                # Share only an empty, closed database created by the real backend.
+                # Each test still opens its own Runtime and persists its own cases.
+                async with Persistence.open("dataset-schema", storage=storage_for(backend, root),
+                                            tenant_id="tenant"):
+                    pass
+                seeds[backend] = root / filename
+            copyfile(seeds[backend], path / filename)
+        return storage_for(backend, path)
+
+    return prepare
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ("memory", "local_sqlite", "sqlite"))
 @pytest.mark.parametrize("fault", (None, "missing", "wrong_type"))
 async def test_dataset_expiry_preserves_all_case_deadlines_and_integrity(
     tmp_path: Path, backend: str, fault: str | None,
+    dataset_storage: Callable[[str, Path], Awaitable[PersistenceStorage]],
 ) -> None:
-    storage = storage_for(backend, tmp_path)
+    storage = await dataset_storage(backend, tmp_path)
     storage = Persistence(storage)
     await storage.initialize(namespace="dataset-reads", tenant_id="tenant")
     try:
@@ -82,13 +106,15 @@ async def test_dataset_expiry_preserves_all_case_deadlines_and_integrity(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("backend", ("memory", "local_sqlite", "sqlite"))
-async def test_case_pages_batch_only_selected_content_in_original_order(tmp_path: Path, backend: str) -> None:
+async def test_case_pages_batch_only_selected_content_in_original_order(
+    tmp_path: Path, backend: str, dataset_storage: Callable[[str, Path], Awaitable[PersistenceStorage]],
+) -> None:
     from linktools.ai.core import service_principal
     from linktools.ai.evaluation import CaseSpec, DatasetSpec
 
 
     principal = service_principal("tenant", "owner")
-    storage = storage_for(backend, tmp_path)
+    storage = await dataset_storage(backend, tmp_path)
     async with (
         Persistence.open('case-pages', storage=storage, tenant_id='tenant') as persistence_91,
         TaskEngine.open(persistence=persistence_91, context=ExecutionContext(None)) as engine,
@@ -140,10 +166,11 @@ async def test_case_pages_batch_only_selected_content_in_original_order(tmp_path
 @pytest.mark.parametrize("fault", ("missing", "tombstone", "expired", "wrong_type"))
 async def test_required_case_batch_preserves_first_unavailable_position(
     tmp_path: Path, backend: str, fault: str,
+    dataset_storage: Callable[[str, Path], Awaitable[PersistenceStorage]],
 ) -> None:
     from linktools.ai.persistence._evaluation_records import EvaluationContentTombstone
 
-    storage = storage_for(backend, tmp_path)
+    storage = await dataset_storage(backend, tmp_path)
     storage = Persistence(storage)
     await storage.initialize(namespace="case-errors", tenant_id="tenant")
     try:
@@ -174,7 +201,9 @@ async def test_required_case_batch_preserves_first_unavailable_position(
 
 
 @pytest.mark.asyncio
-async def test_evaluation_consumers_bound_case_queries_and_reload_missing_content(tmp_path: Path) -> None:
+async def test_evaluation_consumers_bound_case_queries_and_reload_missing_content(
+    tmp_path: Path, dataset_storage: Callable[[str, Path], Awaitable[PersistenceStorage]],
+) -> None:
     from linktools.ai.evaluation import (
         CandidateSlotRef, CandidateSpec, CaseSpec, ComparisonSpec, DatasetSpec, EvaluationSpec,
         ScoreComparisonSelection, ScoreSelection, StartEvaluationRequest,
@@ -185,7 +214,7 @@ async def test_evaluation_consumers_bound_case_queries_and_reload_missing_conten
     from linktools.ai.task import Task
     from .test_evaluation_consumers import CONTEXT, PRINCIPAL, echo, exact, rule_scorer
 
-    storage = storage_for("sqlite", tmp_path)
+    storage = await dataset_storage("sqlite", tmp_path)
     target = Task("case-reads.target", echo, effect_policy="none")
     scorer = Task("case-reads.scorer", exact, effect_policy="none")
     async with (
