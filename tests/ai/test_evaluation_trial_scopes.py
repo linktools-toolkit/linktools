@@ -60,6 +60,7 @@ from linktools.ai.task import (
 from linktools.ai.workspace import Workspace
 
 from .test_evaluation_consumers import EVALUATION_COMPLETION_TIMEOUT_SECONDS, FixtureModels
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 from ._runtime_test_helpers import _wait_for_committed
 
 
@@ -265,7 +266,7 @@ async def test_scoped_targets_and_rescores_share_durable_facts_but_own_local_wor
             scopes = Scopes(tmp_path / "workspaces", engine.persistence, make_storage, tasks)
             request = await _request(evaluations, tasks)
             run = await evaluations.start(request, trial_scope=scopes)
-            view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
+            view = await assert_coordinator_completed(evaluations, run)
             assert view.completion == "complete", view.needs_attention
             await _until(lambda: len(scopes.closed) == 2)
             assert len(calls) == 1
@@ -281,7 +282,7 @@ async def test_scoped_targets_and_rescores_share_durable_facts_but_own_local_wor
 
             rescored = await run.rescore(RescoreRequest((_scorer(tasks[1]),), "rescore"),
                 trial_scope=scopes)
-            assert (await rescored.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+            await assert_coordinator_completed(evaluations, rescored)
             await _until(lambda: len(scopes.closed) == 3)
             assert len(calls) == 1
             assert scopes.opened[-1].scorer_slot_id == "quality"
@@ -362,7 +363,7 @@ async def test_child_agent_reads_captured_input_with_its_own_model_and_runtime_b
             (CandidateSpec("target", task=target.ref),), (ScorerSpec("quality", scorer.ref, (DIMENSION,)),),
             policy=EvaluationPolicy(model_fixtures=(planning_models.contract,))), PRINCIPAL, "start-agent"),
             trial_scope=scope)
-        view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
+        view = await assert_coordinator_completed(evaluations, run)
         assert view.completion == "complete", view.needs_attention
         await _until(lambda: len(closed) == 2)
         assert planning_models.prompts == planning_models.attachments == []
@@ -1111,7 +1112,7 @@ async def test_explicit_live_effects_run_in_each_trial_runtime_environment(
     ):
         request = await _request(evaluations, tasks, policy=EvaluationPolicy(external_effects="live"))
         run = await evaluations.start(request, trial_scope=scope)
-        view = (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result
+        view = await assert_coordinator_completed(evaluations, run)
         await _until(lambda: bool(opened) and closed == opened)
         assert all(not child_storage.ready for child_storage in child_stores)
         assert engine.persistence.ready
@@ -1660,7 +1661,7 @@ async def test_retention_never_deletes_application_owned_trial_workspaces(tmp_pa
         policy = EvaluationPolicy(content_retention_seconds=60, metadata_retention_seconds=60)
         run = await evaluations.start(await _request(evaluations, tasks, policy=policy),
             trial_scope=scopes)
-        assert (await run.wait(timeout_seconds=EVALUATION_COMPLETION_TIMEOUT_SECONDS)).result.completion == "complete"
+        await assert_coordinator_completed(evaluations, run)
         await _until(lambda: len(scopes.closed) == 2)
         record = await engine.persistence.evaluation.records.get(run.experiment_id, tenant_id=PRINCIPAL.tenant_id)
         purged = await evaluations.purge_expired(principal=PRINCIPAL,
