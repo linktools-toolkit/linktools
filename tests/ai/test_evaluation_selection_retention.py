@@ -38,6 +38,7 @@ from .test_evaluation_consumers import (
     echo,
     rule_scorer,
 )
+from .test_evaluation_evidence_read_reuse import assert_coordinator_completed
 from .test_evaluation_retention import Offline
 from .test_evaluation_scoring_semantics import UsageModels, capabilities
 
@@ -418,8 +419,10 @@ async def test_expired_launched_scoring_reaches_a_terminal_disposition_without_e
 
         monkeypatch.setattr(evaluations, "read_evidence", no_expired_evidence)
         try:
-            view = (await run.wait(timeout_seconds=1)).result
-            assert view.completion == ("complete" if state == "terminal" else "cancelled")
+            view = await assert_coordinator_completed(
+                evaluations, run, timeout_seconds=1,
+                completion="complete" if state == "terminal" else "cancelled",
+            )
             assert view.progress.terminal_scores == view.progress.planned_scores == 1
             if state != "terminal":
                 assert (await graph.state()).status is TaskStatus.CANCELLED
