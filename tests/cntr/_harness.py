@@ -154,8 +154,9 @@ def make_manager(data_path, temp_path, name: str = "aio"):
                 "NGINX_ROOT_DOMAIN", "NGINX_HTTP_PORT", "NGINX_HTTPS_ENABLED", "ACME_DNS_API",
                 "LLDAP_ADMIN_PASSWORD"):
         manager.config.get(key)
-    for field in manager.containers["nginx"].extra_fields.values():
-        manager.containers["nginx"].get_config(field)
+    nginx = manager.containers["nginx"]
+    for key in nginx.dnsapi[manager.config.get("ACME_DNS_API")].get("env", {}):
+        nginx.get_config(key)
     return manager
 
 

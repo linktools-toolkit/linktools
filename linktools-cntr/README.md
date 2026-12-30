@@ -362,3 +362,13 @@ Old names are not runtime aliases. Service declarations retain
 parameters use `Nginx.Auth(enabled=..., bypass=..., headers=...)` or
 `Nginx.Waf(enabled=..., bypass=...)`. The policy objects default to inheritance (None); only explicitly request True/False when needed.
 Existing native application environment variable names are unaffected.
+
+`fields` and `extra_fields` declare configuration metadata without resolving
+providers. Optional ACME provider credentials remain in `extra_fields` and are
+only loaded for the selected provider when needed by an operation. A command
+freezes its DNS credential payload together with the generated build digest.
+`config list` and `config explain` inspect available explicit/static values;
+`config get` resolves the requested value. `config validate` checks stored
+values, irrespective of a higher-priority runtime override.
+Invocation environment overrides runtime settings, then persisted values,
+then the process profile defaults (bootstrap storage paths remain separate).

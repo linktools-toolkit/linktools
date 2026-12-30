@@ -170,7 +170,6 @@ class Container(BaseContainer):
                 LazyProvider(lambda r: self._prompt_acme_dns_api(r), cached=True),
                 cast=str, default="",
             ),
-            **self.dns_fields,
         )
 
     def _prompt_acme_dns_api(self, r):
@@ -185,7 +184,7 @@ class Container(BaseContainer):
         return choose("ACME_DNS_API", list(self.dnsapi.keys()))
 
     @cached_property
-    def dns_fields(self) -> "dict[str, Any]":
+    def extra_fields(self) -> "dict[str, Any]":
         # Vendor metadata is static and must not select a provider or resolve credentials.
         fields = {}
         for provider in self.dnsapi.values():
@@ -197,7 +196,7 @@ class Container(BaseContainer):
                 )
         return fields
 
-    @property
+    @cached_property
     def acme_dns_environment(self) -> str:
         if not self.get_config("NGINX_HTTPS_ENABLED"):
             return ""
@@ -208,7 +207,7 @@ class Container(BaseContainer):
         for key in sorted(self.dnsapi[dns_api].get("env", {})):
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
                 raise ContainerError("Invalid DNS environment variable name: " + key)
-            value = str(self.get_config(self.dns_fields[key]))
+            value = str(self.get_config(key))
             if "\n" in value or "\r" in value:
                 raise ContainerError("DNS credentials must be single-line values")
             values.append("export {}={}\n".format(key, shlex.quote(value)))

@@ -151,4 +151,6 @@ def test_third_party_nginx_domain_provider_uses_builtin_schema(tmp_path, capsys,
     from linktools.cntr.commands.config import ConfigCommand
     monkeypatch.setattr(shared, "manager", manager)
     ConfigCommand().on_command_list(names=["repo"], show_secret=True)
+    assert "AIONUI_DOMAIN=" not in capsys.readouterr().out
+    ConfigCommand().on_command_get(keys=["AIONUI_DOMAIN"], show_secret=True)
     assert "AIONUI_DOMAIN=_" in capsys.readouterr().out

@@ -100,7 +100,7 @@ def test_nginx_consumer_checks_compatible_certificates_without_reading_dns_secre
 
 def test_nginx_explicit_selection_keeps_dns_and_account_preparation(tmp_path, monkeypatch):
     container = _container("100-nginx", monkeypatch)
-    container.__dict__.update(dnsapi={"test": {"env": {"DNS_TOKEN": {}}}}, dns_fields={"DNS_TOKEN": "DNS_TOKEN"},
+    container.__dict__.update(dnsapi={"test": {"env": {"DNS_TOKEN": {}}}}, extra_fields={"DNS_TOKEN": "DNS_TOKEN"},
                               _rendered_site_files=({}, False))
     monkeypatch.setattr(container, "get_app_path", lambda *parts: tmp_path.joinpath(*parts))
     monkeypatch.setattr(container, "get_config", lambda key, **kwargs: {

@@ -306,12 +306,13 @@ class ContainerManager:
 
     def register_config_field(self, owner: str, field: ConfigField) -> None:
         previous_owner = self._config_field_owners.get(field.name)
-        previous = self.config.schema.get(field.name)
-        if previous_owner is not None and previous_owner != owner:
-            if vars(previous) != vars(field):
+        if previous_owner is not None:
+            previous = self.config.schema.get(field.name)
+            if vars(previous) == vars(field):
+                return
+            if previous_owner != owner:
                 raise ContainerError("Conflicting config field %s declared by %s and %s" %
                                      (field.name, previous_owner, owner))
-            return
         self.config.define(field)
         self._config_field_owners[field.name] = owner
 

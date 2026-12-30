@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from linktools import utils
 from linktools.cli import subcommand, subcommand_argument
 from linktools.cli.argparse import BooleanOptionalAction
-from linktools.core import ConfigField
+from linktools.core import Config, ConfigField
 from linktools.decorator import cached_property
 from linktools.rich import choose
 from linktools.types import MISSING
@@ -338,9 +338,12 @@ class BaseContainer(metaclass=AbstractMetaClass):
         return _actions.umount(self, service_name=service_name)
 
     def register_fields(self) -> None:
-        """Register this container's own ``fields`` onto its Config."""
-        for key, spec in self.fields.items():
-            self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
+        """Register static and optional declarations without evaluating providers."""
+        with Config.read_only_resolution():
+            for key, spec in self.fields.items():
+                self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
+            for key, spec in self.extra_fields.items():
+                self.manager.register_config_field("container:" + self.name, ConfigField.coerce(key, spec))
 
     def register_dynamic_config_field(self, field: "ConfigField") -> str:
         """Register a single ad-hoc ``ConfigField`` this container defines

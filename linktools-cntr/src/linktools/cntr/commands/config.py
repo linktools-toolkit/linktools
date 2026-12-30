@@ -61,13 +61,7 @@ class ConfigCommand(BaseCommandGroup):
         for container in target_containers:
             keys.update(container.fields)
             with Config.read_only_resolution():
-                try:
-                    extra = container.extra_fields
-                except ConfigNotFoundError:
-                    continue
-                for key, spec in extra.items():
-                    manager.register_config_field("container:" + container.name, ConfigField.coerce(key, spec))
-                    keys.add(key)
+                keys.update(container.extra_fields)
         if not names:
             keys.update(manager.fields)
             # Unconfigured manager fields may prompt, so only include persisted extras.

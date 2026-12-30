@@ -719,12 +719,12 @@ def test_dns_metadata_discovery_is_pure_and_provider_selection_is_current(fresh_
     container = fresh_manager.containers["nginx"]
     monkeypatch.setattr(container, "get_config", lambda *args, **kwargs: pytest.fail("metadata evaluated config"))
     container.__dict__.pop("fields", None)
-    container.__dict__.pop("dns_fields", None)
+    container.__dict__.pop("extra_fields", None)
     container.__dict__["dnsapi"] = {
         "first": {"env": {"FIRST_KEY": {"required": True}}},
         "second": {"env": {"SECOND_KEY": {"required": True}}},
     }
-    assert container.fields["FIRST_KEY"].secret and container.fields["SECOND_KEY"].secret
+    assert container.extra_fields["FIRST_KEY"].secret and container.extra_fields["SECOND_KEY"].secret
     reads = []
     values = {"NGINX_HTTPS_ENABLED": True, "ACME_DNS_API": "first", "FIRST_KEY": "first", "SECOND_KEY": "second"}
     def resolve(key, **kwargs):
@@ -734,6 +734,8 @@ def test_dns_metadata_discovery_is_pure_and_provider_selection_is_current(fresh_
     monkeypatch.setattr(container, "get_config", resolve)
     assert container.acme_dns_environment == "export FIRST_KEY=first\n"
     values["ACME_DNS_API"] = "second"
+    # A new command has a fresh immutable credential payload.
+    container.__dict__.pop("acme_dns_environment")
     reads.clear()
     assert container.acme_dns_environment == "export SECOND_KEY=second\n"
     assert "FIRST_KEY" not in reads
