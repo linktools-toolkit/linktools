@@ -222,12 +222,12 @@ def test_get_stays_single_target_for_plain_manager_key_with_multiple_repos(monke
     from linktools.cntr.commands.config import ConfigCommand
 
     manager = _install_two_plain_repos(tmp_path)
-    manager.config.persist("HOST", "10.0.0.5")
+    manager.config.persist("CNTR_HOST", "10.0.0.5")
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_get(keys=["HOST"], show_secret=True)
+    ConfigCommand().on_command_get(keys=["CNTR_HOST"], show_secret=True)
     out = capsys.readouterr().out.strip().splitlines()
-    assert out == ["HOST=10.0.0.5"]
+    assert out == ["CNTR_HOST=10.0.0.5"]
 
 
 def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(monkeypatch, tmp_path, capsys):
@@ -237,10 +237,10 @@ def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(m
     from linktools.cntr.commands.config import ConfigCommand
 
     manager = _install_two_plain_repos(tmp_path)
-    manager.config.persist("HOST", "10.0.0.5")
+    manager.config.persist("CNTR_HOST", "10.0.0.5")
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_explain(key="HOST", as_json=True)
+    ConfigCommand().on_command_explain(key="CNTR_HOST", as_json=True)
     info = json.loads(capsys.readouterr().out)
     assert "targets" not in info
     assert info["resolved_value"] == "10.0.0.5"
@@ -249,7 +249,7 @@ def test_explain_stays_single_target_for_plain_manager_key_with_multiple_repos(m
 def test_set_get_explain_validate_work_before_any_container_is_installed(monkeypatch, tmp_path, capsys):
     """`prepare_installed_containers()` raises when nothing is installed
     yet -- set/get/explain/validate must still work against Manager Config
-    alone (e.g. setting HOST as one of the very first commands run on a
+    alone (e.g. setting CNTR_HOST as one of the very first commands run on a
     fresh install, before any repository/container has ever been added)."""
     import json
 
@@ -259,12 +259,12 @@ def test_set_get_explain_validate_work_before_any_container_is_installed(monkeyp
     manager = _fresh_standalone_manager(tmp_path)
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
-    ConfigCommand().on_command_set(configs={"HOST": "10.0.0.5"})
-    ConfigCommand().on_command_get(keys=["HOST"], show_secret=True)
+    ConfigCommand().on_command_set(configs={"CNTR_HOST": "10.0.0.5"})
+    ConfigCommand().on_command_get(keys=["CNTR_HOST"], show_secret=True)
     out = capsys.readouterr().out.strip().splitlines()
-    assert out == ["HOST=10.0.0.5"]
+    assert out == ["CNTR_HOST=10.0.0.5"]
 
-    ConfigCommand().on_command_explain(key="HOST", as_json=True)
+    ConfigCommand().on_command_explain(key="CNTR_HOST", as_json=True)
     info = json.loads(capsys.readouterr().out)
     assert info["resolved_value"] == "10.0.0.5"
 

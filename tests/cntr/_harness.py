@@ -150,7 +150,7 @@ def make_manager(data_path, temp_path, name: str = "aio"):
     manager.prepare_installed_containers()
     # Read-only plans require configured inputs; preparation does not render
     # Dockerfiles or freeze integration snapshots just to populate defaults.
-    for key in ("DOCKER_USER", "DOCKER_TYPE", "DOCKER_APP_PATH", "DOCKER_USER_DATA_PATH",
+    for key in ("DOCKER_USER", "DOCKER_SUDO_ENABLED", "DOCKER_APP_PATH", "DOCKER_USER_DATA_PATH",
                 "NGINX_ROOT_DOMAIN", "NGINX_HTTP_PORT", "NGINX_HTTPS_ENABLED", "ACME_DNS_API",
                 "LLDAP_ADMIN_PASSWORD"):
         manager.config.get(key)
@@ -198,7 +198,7 @@ def configure_builtin_snapshot(manager: "ContainerManager") -> None:
 def configure_builtin_inputs(manager: "ContainerManager") -> None:
     """Configure installed consumers before read-only model construction."""
     configure_builtin_snapshot(manager)
-    manager.config.set("HOST", "host.example.test")
+    manager.config.set("CNTR_HOST", "host.example.test")
 
 
 def normalize_compose(data, manager) -> str:

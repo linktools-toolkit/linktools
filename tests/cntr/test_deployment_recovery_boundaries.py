@@ -50,7 +50,7 @@ def test_inspection_cannot_overwrite_migration_recovery_input(tmp_path, saved_sn
     owner.get_docker_compose_file = lambda: write_docker_compose_file(owner)
     manager.docker_compose_names = ("compose.yml",)
     manager.config = SimpleNamespace(get=lambda *args, **kwargs: None)
-    manager.container_type = "docker-rootless"
+    manager.docker_sudo_enabled = False
     manager.runtime = RuntimeProcessFactory(manager)
     manager.runtime.create_process = lambda *args, **kwargs: SimpleNamespace(args=args)
     actual = manager.docker_inspector.get_project_state(None)

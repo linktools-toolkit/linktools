@@ -118,18 +118,13 @@ class Doctor:
 
     def check_runtime(self) -> "list[Finding]":
         findings: "list[Finding]" = []
-        container_type = self.manager.container_type
-        runtimes = {
-            "docker": shutil.which("docker"),
-            "docker-rootless": shutil.which("docker"),
-        }
-        wanted = runtimes.get(container_type)
+        wanted = shutil.which("docker")
         if not wanted:
             findings.append(Finding(
-                WARN, f"container type is `{container_type}` but its runtime binary was not found on PATH.",
-                code=RUNTIME_BINARY_MISSING, component=container_type))
+                WARN, "Docker runtime binary was not found on PATH.",
+                code=RUNTIME_BINARY_MISSING, component="docker"))
         else:
-            findings.append(Finding(OK, f"runtime binary for `{container_type}` found.", component=container_type))
+            findings.append(Finding(OK, "Docker runtime binary found.", component="docker"))
 
         host = self.manager.container_host
         if host and ("docker.sock" in host or host.endswith(".sock")):
@@ -154,7 +149,7 @@ class Doctor:
         else:
             findings.append(Finding(
                 WARN, "docker engine version could not be determined. "
-                      "Check sudo policy, or use docker-rootless.",
+                      "Check Docker access or DOCKER_SUDO_ENABLED.",
                 code=RUNTIME_ACCESS_DENIED, component="docker"))
 
         compose_version = self.manager.docker_inspector.get_compose_version()
@@ -163,7 +158,7 @@ class Doctor:
         else:
             findings.append(Finding(
                 WARN, "docker compose version could not be determined. "
-                      "Check sudo policy, or use docker-rootless.",
+                      "Check Docker access or DOCKER_SUDO_ENABLED.",
                 code=RUNTIME_ACCESS_DENIED, component="docker-compose"))
         return findings
 

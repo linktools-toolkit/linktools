@@ -6,14 +6,18 @@ import os
 from typing import TYPE_CHECKING
 
 from linktools.core import Config, backup_legacy_path
+from linktools.errors import ConfigError
 
 if TYPE_CHECKING:
+    from typing import Any
     from linktools.core import ConfigStore
     from .container import ContainerManager
 
 
 # The migration moves values only; old names never participate in resolution.
 CONFIG_KEY_RENAMES = {
+    "HOST": "CNTR_HOST",
+    "SERVICE_RESTART_POLICY": "COMPOSE_RESTART",
     "NGINX_WILDCARD_DOMAIN": "NGINX_WILDCARD_DOMAIN_ENABLED",
     "NGINX_HTTPS_ENABLE": "NGINX_HTTPS_ENABLED",
     "NGINX_WAF_ENABLE": "NGINX_WAF_ENABLED",
@@ -28,6 +32,41 @@ CONFIG_KEY_RENAMES = {
     "WAF_ENABLE": "NGINX_WAF_ENABLED",
     "AUTH_ENABLE": "NGINX_AUTH_ENABLED",
 }
+
+
+CONFIG_CHANGED_KEYS = (*CONFIG_KEY_RENAMES, "DOCKER_TYPE", "CONTAINER_TYPE",
+                       "SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE")
+
+
+def migrate_config_values(config: Config) -> "dict[str, str]":
+    """Move old persisted settings into the canonical schema without resolving providers."""
+    moved = {}
+    with config.edit_persisted() as values:
+        def move(old: str, new: str, value: "Any") -> None:
+            if new in values and values[new] != value:
+                raise ConfigError("conflicting config keys %r and %r" % (old, new))
+            values[new] = value
+            del values[old]
+            moved[old] = new
+
+        for old, new in CONFIG_KEY_RENAMES.items():
+            if old in values:
+                move(old, new, values[old])
+
+        for old in ("DOCKER_TYPE", "CONTAINER_TYPE"):
+            if old in values:
+                value = values[old]
+                if value not in ("docker", "docker-rootless"):
+                    raise ConfigError("invalid legacy Docker privilege setting: %s" % old)
+                move(old, "DOCKER_SUDO_ENABLED", value == "docker")
+
+        logging_keys = [key for key in ("SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE") if key in values]
+        if logging_keys:
+            logging = {"driver": values.get("SERVICE_LOG_DRIVER", "json-file"),
+                       "options": {"max-size": values.get("SERVICE_LOG_MAX_SIZE", "10m")}}
+            for key in logging_keys:
+                move(key, "COMPOSE_LOGGING", logging)
+    return moved
 
 
 def migrate_legacy_settings(manager: "ContainerManager", new_store: "ConfigStore") -> "ConfigStore":

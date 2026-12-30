@@ -151,9 +151,8 @@ def test_compose_only_resolves_omitted_service_defaults(fresh_manager, tmp_path,
     lines.extend("    " + value for value in (restart, logging) if value is not None)
     container = _make_container(fresh_manager, tmp_path, "\n".join(lines))
     defaults = {
-        "SERVICE_RESTART_POLICY": "always",
-        "SERVICE_LOG_DRIVER": "json-file",
-        "SERVICE_LOG_MAX_SIZE": "10m",
+        "COMPOSE_RESTART": "always",
+        "COMPOSE_LOGGING": {"driver": "json-file", "options": {"max-size": "10m"}},
     }
     calls = []
     get_config = container.get_config
@@ -168,12 +167,12 @@ def test_compose_only_resolves_omitted_service_defaults(fresh_manager, tmp_path,
     service = container.docker_compose["services"]["app"]
     expected = []
     if restart is None:
-        expected.append("SERVICE_RESTART_POLICY")
+        expected.append("COMPOSE_RESTART")
         assert service["restart"] == "always"
     else:
         assert service["restart"] == ("no" if restart == 'restart: "no"' else None)
     if logging is None:
-        expected.extend(["SERVICE_LOG_DRIVER", "SERVICE_LOG_MAX_SIZE"])
+        expected.append("COMPOSE_LOGGING")
         assert service["logging"] == {"driver": "json-file", "options": {"max-size": "10m"}}
     else:
         assert service["logging"] == ({"driver": "none"} if logging == "logging: {driver: none}" else None)

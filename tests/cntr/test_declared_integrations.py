@@ -278,7 +278,7 @@ def test_builtin_navigation_matches_complete_output_baseline(fresh_manager):
     from pathlib import Path
 
     for key, value in {
-        "HOST": "host.example.test", "NGINX_ROOT_DOMAIN": "example.test",
+        "CNTR_HOST": "host.example.test", "NGINX_ROOT_DOMAIN": "example.test",
         "NGINX_WILDCARD_DOMAIN_ENABLED": True, "NGINX_HTTPS_ENABLED": True,
         "NGINX_HTTPS_PORT": 9443, "LLDAP_WEB_PORT": 17170,
         "SAFELINE_PORT": 9200, "PORTAINER_PORT": 9000, "FLARE_PORT": 5000,

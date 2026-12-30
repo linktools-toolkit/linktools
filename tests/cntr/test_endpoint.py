@@ -98,7 +98,7 @@ def test_endpoint_optional_leaves_are_explicit(direct: bool, callbacks: bool, co
 
 def test_endpoint_resolves_public_direct_and_oidc_paths_independently() -> None:
     reads = []
-    values = {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 9443, "APP_PORT": 8080, "HOST": "host.test"}
+    values = {"NGINX_HTTPS_ENABLED": True, "NGINX_HTTPS_PORT": 9443, "APP_PORT": 8080, "CNTR_HOST": "host.test"}
 
     def config(key: str, **kwargs: object) -> "int | str":
         reads.append(key)
@@ -118,10 +118,10 @@ def test_endpoint_resolves_public_direct_and_oidc_paths_independently() -> None:
                                       containers={"nginx": SimpleNamespace(sites={declarations[0]: site})})
     assert reads == []
     assert declarations[2].resolve_url(producer.config) == "http://host.test:8080/ui"
-    assert reads == ["APP_PORT", "HOST"]
+    assert reads == ["APP_PORT", "CNTR_HOST"]
     assert declarations[1].resolve_url(producer.config) == "https://app.test:9443/ui"
     assert declarations[3].resolve_redirect_uris(producer.config) == ("https://app.test:9443/callback", "https://app.test:9443/return")
-    assert reads == ["APP_PORT", "HOST", "NGINX_HTTPS_ENABLED"] + ["NGINX_HTTPS_PORT"] * 4
+    assert reads == ["APP_PORT", "CNTR_HOST", "NGINX_HTTPS_ENABLED"] + ["NGINX_HTTPS_PORT"] * 4
     assert declarations[0] is site._declaration
 
 

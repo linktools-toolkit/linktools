@@ -342,7 +342,7 @@ class DockerInspector:
         if selected == ():
             # An empty requested scope needs no runtime observation.
             return ProjectRuntimeState(
-                project=self.manager.project_name, services=(), backend=self.manager.container_type,
+                project=self.manager.project_name, services=(), backend="docker",
             )
 
         service_owners: "dict[str, list[str]]" = {}
@@ -362,7 +362,7 @@ class DockerInspector:
 
         if not container_ids:
             return ProjectRuntimeState(
-                project=self.manager.project_name, services=(), backend=self.manager.container_type,
+                project=self.manager.project_name, services=(), backend="docker",
             )
 
         try:
@@ -424,7 +424,7 @@ class DockerInspector:
         return ProjectRuntimeState(
             project=self.manager.project_name,
             services=tuple(services),
-            backend=self.manager.container_type,
+            backend="docker",
         )
 
     def validate_compose(self, containers: "Iterable[BaseContainer]") -> "CommandResult":

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from linktools import utils
 from linktools.system import get_gid, get_lan_ip, get_machine, get_system, get_uid, get_user
-from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider
+from linktools.core import AliasProvider, ConfigField, LazyProvider, PromptProvider, ConfirmProvider
 from linktools.decorator import cached_property
 from linktools.errors import ConfigNotFoundError
 
@@ -45,7 +45,7 @@ class ContainerManager:
         self.name = name or environ.name
         self.logger = environ.get_logger("container")
 
-        self.config = self.environ.build_config("container", "")
+        self.config = self.environ.build_config("container", "", profile_defaults=True)
         self._config_field_owners = {}
         for key, spec in self.fields.items():
             self.register_config_field("manager", ConfigField.coerce(key, spec))
@@ -79,16 +79,16 @@ class ContainerManager:
     @property
     def fields(self) -> "dict[str, Any]":
         return dict(
-            HOST=ConfigField.chain(
+            CNTR_HOST=ConfigField.chain(
                 PromptProvider(),
                 LazyProvider(lambda r: get_lan_ip()),
             ),
             DOCKER_HOST=DEFAULT_DOCKER_HOST,
 
             COMPOSE_PROJECT_NAME=self.name,
-            SERVICE_RESTART_POLICY="unless-stopped",
-            SERVICE_LOG_DRIVER="json-file",
-            SERVICE_LOG_MAX_SIZE="10m",
+            COMPOSE_RESTART="unless-stopped",
+            COMPOSE_LOGGING=ConfigField(cast="json", default={"driver": "json-file", "options": {"max-size": "10m"}},
+                                        validator=lambda value: isinstance(value, dict)),
 
             DOCKER_USER=ConfigField.chain(
                 PromptProvider(cached=True),
@@ -100,11 +100,9 @@ class ContainerManager:
             DOCKER_GID=ConfigField(provider=LazyProvider(
                 lambda r: get_gid(r.get("DOCKER_USER", type=str)),
             )),
-            DOCKER_TYPE=ConfigField.chain(
-                AliasProvider("CONTAINER_TYPE"),
-                PromptProvider(choices=["docker", "docker-rootless"], cached=True),
-                default="docker",
-            ) if self.system == "linux" and os.getuid() != 0 else ConfigField(default="docker"),
+            DOCKER_SUDO_ENABLED=ConfigField.chain(
+                ConfirmProvider(cached=True), cast=bool, default=True,
+            ) if self.system == "linux" and os.getuid() != 0 else ConfigField(cast=bool, default=True),
 
             DOCKER_APP_PATH=ConfigField.chain(
                 PromptProvider(cached=True), cast="path", default=str(self.data_path.joinpath("app")),
@@ -132,8 +130,8 @@ class ContainerManager:
     # within the same process keep returning a stale value forever, since
     # nothing ever invalidates a manager-level cached_property.
     @property
-    def container_type(self) -> str:
-        return self.config.get("DOCKER_TYPE", type=str)
+    def docker_sudo_enabled(self) -> bool:
+        return self.config.get("DOCKER_SUDO_ENABLED", type=bool)
 
     @property
     def container_host(self) -> str:
@@ -145,7 +143,7 @@ class ContainerManager:
 
     @property
     def host(self) -> str:
-        return self.config.get("HOST", type=str)
+        return self.config.get("CNTR_HOST", type=str)
 
     @property
     def project_name(self) -> str:
@@ -326,9 +324,13 @@ class ContainerManager:
         Returns ``[]`` when nothing is installed instead of raising -- see
         ``prepare_installed_containers`` for the variant that rejects an empty installed project.
         """
-        from ._migrate import CONFIG_KEY_RENAMES
+        from ._migrate import CONFIG_CHANGED_KEYS
         legacy = []
-        for key in CONFIG_KEY_RENAMES:
+        for key in CONFIG_CHANGED_KEYS:
+            # HOST may be an unrelated ambient shell variable. Migrate an
+            # explicitly persisted value, not an arbitrary process value.
+            if key == "HOST" and key not in self.config.persisted_keys():
+                continue
             try:
                 self.config.peek(key)
             except ConfigNotFoundError:
@@ -338,6 +340,14 @@ class ContainerManager:
             raise ContainerError(
                 "Renamed configuration keys: %s. Run ct-cntr config migrate for persisted keys "
                 "and update environment/profile keys." % ", ".join(legacy))
+        for key in ("NGINX_DEFAULT_SCHEME", "NGINX_DEFAULT_PORT"):
+            try:
+                self.config.peek(key)
+            except ConfigNotFoundError:
+                continue
+            raise ContainerError(
+                "%s is no longer an independent setting; configure NGINX_INDEX_URL if needed "
+                "and remove the old key." % key)
         all_containers = self.containers
         containers = self.installed_state.get(resolve=True)
         for container in all_containers.values():

@@ -430,7 +430,7 @@ class BaseEnviron(abc.ABC):
         """Build the process-wide, ConfigSchema-backed main Config.
 
         Source precedence: EnvironmentSource > RuntimeOverrideSource
-        > PersistentSource > profile defaults > global-config > DefaultSource.
+        > PersistentSource > global-config > DefaultSource.
         """
         return self.build_config("main", self.name.upper() + "_")
 
@@ -439,11 +439,13 @@ class BaseEnviron(abc.ABC):
         """The process-wide, ConfigSchema-backed main Config."""
         return self._create_config()
 
-    def build_config(self, namespace: str, env_prefix: str = "") -> "Config":
-        """Build a Config for ``namespace``.
+    def build_config(self, namespace: str, env_prefix: str = "", *,
+                     profile_defaults: bool = False) -> "Config":
+        """Build a Config for `namespace`.
 
-        Source precedence: EnvironmentSource > RuntimeOverrideSource >
-        PersistentSource > profile defaults > global-config > DefaultSource.
+        The default profile/environment layer preserves existing CLI behavior.
+        For configurations where profiles supply defaults, invocation env,
+        runtime overrides and persisted answers outrank the profile.
         """
         from ._config import (
             ConfigSchema, EnvironmentSource, RuntimeOverrideSource, PersistentSource,
@@ -452,21 +454,19 @@ class BaseEnviron(abc.ABC):
 
         schema = ConfigSchema()
         profile = self.profile
-        profile_values = {key[len(env_prefix):]: value for key, value in profile.get("env", {}).items()
-                          if key.startswith(env_prefix)}
-        profile_values.update(profile.get("config", {}))
-        return NewConfig(
-            self,
-            schema,
-            sources=[
-                EnvironmentSource((os.environ, env_prefix)),
-                RuntimeOverrideSource(),
-                PersistentSource(self._config_store, namespace),
-                FileSource(profile_values, name="profile"),
-                DictSource(self.global_config, name="global-config"),
-                DefaultSource(schema),
-            ],
+        environment = EnvironmentSource(
+            None if profile_defaults else (profile.get("config", {}), ""),
+            None if profile_defaults else (profile.get("env", {}), env_prefix),
+            (os.environ, env_prefix),
         )
+        sources = [environment, RuntimeOverrideSource(), PersistentSource(self._config_store, namespace)]
+        if profile_defaults:
+            profile_values = {key[len(env_prefix):]: value for key, value in profile.get("env", {}).items()
+                              if key.startswith(env_prefix)}
+            profile_values.update(profile.get("config", {}))
+            sources.append(FileSource(profile_values, name="profile"))
+        sources.extend([DictSource(self.global_config, name="global-config"), DefaultSource(schema)])
+        return NewConfig(self, schema, sources=sources)
 
     def get_config(self, key: str, type: "type[T] | None" = None, default: "Any" = MISSING) -> "T":
         """Return a configuration value.

@@ -299,14 +299,18 @@ def test_two_namespaces_of_the_same_store_can_nest_transactions(store):
     assert b.get("k") == "b-value"
 
 
-def test_rename_keys_is_atomic_and_does_not_overwrite(store):
-    store.save(old=False, unrelated={"value": "unchanged"}, conflict="old", new_conflict="new")
-    with pytest.raises(ConfigError, match="conflicting config keys"):
-        store.rename_keys({"old": "new", "conflict": "new_conflict"})
+def test_edit_values_is_atomic_and_rolls_back_on_failure(store):
+    store.save(old=False, unrelated={"value": "unchanged"})
+    with pytest.raises(ValueError):
+        with store.edit_values() as values:
+            values["new"] = values.pop("old")
+            raise ValueError("failed migration")
     assert store.get("old") is False and "new" not in store
-    assert store.rename_keys({"old": "new"}) == ["old"]
+    with store.edit_values() as values:
+        values["new"] = values.pop("old")
     assert store.get("new") is False and "old" not in store
     assert store.get("unrelated") == {"value": "unchanged"}
     revision = store.revision
-    assert store.rename_keys({"old": "new"}) == []
+    with store.edit_values():
+        pass
     assert store.revision == revision

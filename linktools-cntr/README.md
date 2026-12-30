@@ -77,7 +77,7 @@ linktools-cntr 内置了常用容器定义，开箱即用：
 | `DOCKER_HOST` | str | `/var/run/docker.sock` | Docker Daemon 地址 |
 | `DOCKER_APP_PATH` | str | `~/.linktools/data/container/app` | 容器数据持久化目录（建议置于 SSD） |
 | `DOCKER_APP_DATA_PATH` | str | 默认同`DOCKER_APP_PATH` | 不频繁读写的持久化目录（可置于 HDD） |
-| `HOST` | str | 当前局域网 IP | 宿主机 IP 地址 |
+| `CNTR_HOST` | str | 当前局域网 IP | 宿主机 IP 地址 |
 
 ## 常用命令
 
@@ -357,7 +357,7 @@ The canonical boolean keys are `NGINX_HTTPS_ENABLED`, `NGINX_AUTH_ENABLED`,
 `NGINX_WAF_ENABLED`, `NGINX_WILDCARD_DOMAIN_ENABLED`,
 `AUTHELIA_ADMIN_AUTH_ENABLED`, `SAFELINE_AUTH_ENABLED`,
 `PORTAINER_AUTH_ENABLED`, `FLARE_AUTH_ENABLED` and `FLARE_LOGIN_ENABLED`.
-Old names are not runtime aliases. Service declarations retain
+The advertised direct-access host is `CNTR_HOST`, distinct from native `DOCKER_HOST`. Old names are not runtime aliases. Service declarations retain
 `auth=True/False/None` and `waf=True/False/None`; for additional policy
 parameters use `Nginx.Auth(enabled=..., bypass=..., headers=...)` or
 `Nginx.Waf(enabled=..., bypass=...)`. The policy objects default to inheritance (None); only explicitly request True/False when needed.
@@ -372,3 +372,20 @@ freezes its DNS credential payload together with the generated build digest.
 values, irrespective of a higher-priority runtime override.
 Invocation environment overrides runtime settings, then persisted values,
 then the process profile defaults (bootstrap storage paths remain separate).
+
+
+The redundant derived Nginx scheme/port defaults have been removed. Consumers
+use the resolved endpoint URL; the root index URL derives from actual HTTPS
+policy and listener ports. If an old deployment explicitly overrode
+`NGINX_DEFAULT_SCHEME` or `NGINX_DEFAULT_PORT`, migrate the intended root
+index destination to `NGINX_INDEX_URL` and remove the old keys from storage,
+profile and environment. Normal derived defaults need no migration.
+
+
+`DOCKER_SUDO_ENABLED` determines whether Docker requests privilege on platforms
+where sudo is needed; it does not describe the daemon's rootless mode. The
+runtime backend is always Docker and its status identifies it as such.
+`COMPOSE_RESTART` and `COMPOSE_LOGGING` use the native Compose value shape;
+an explicitly supplied service restart or logging configuration wins.
+`config migrate` converts the previous `DOCKER_TYPE`/`CONTAINER_TYPE` choice
+and service-default logging fields atomically, preserving configured values.

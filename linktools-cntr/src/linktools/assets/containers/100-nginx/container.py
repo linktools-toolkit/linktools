@@ -144,12 +144,6 @@ class Container(BaseContainer):
             NGINX_HTTPS_PORT=ConfigField(cast=int, default=0, provider=LazyProvider(
                 lambda r: 443 if r.get("NGINX_HTTPS_ENABLED") else 0
             )),
-            NGINX_DEFAULT_SCHEME=ConfigField(provider=LazyProvider(
-                lambda r: "https" if r.get("NGINX_HTTPS_ENABLED") else "http"
-            )),
-            NGINX_DEFAULT_PORT=ConfigField(provider=LazyProvider(
-                lambda r: r.get("NGINX_HTTPS_PORT") if r.get("NGINX_HTTPS_ENABLED") else r.get("NGINX_HTTP_PORT")
-            )),
             NGINX_INDEX_URL=ConfigField(provider=LazyProvider(
                 lambda r: self._get_default_index_url()
             )),
@@ -256,10 +250,11 @@ class Container(BaseContainer):
 
     def _get_default_index_url(self):
         root = self.get_config("NGINX_ROOT_DOMAIN")
+        https = self.get_config("NGINX_HTTPS_ENABLED", type=bool)
         return utils.make_url(
-            self.get_config("NGINX_DEFAULT_SCHEME"),
+            "https" if https else "http",
             "www.google.com" if root in ("", "_", "localhost") else root,
-            self.get_config("NGINX_DEFAULT_PORT")
+            self.get_config("NGINX_HTTPS_PORT" if https else "NGINX_HTTP_PORT")
         )
 
     def on_check(self, context: "OperationContext") -> None:

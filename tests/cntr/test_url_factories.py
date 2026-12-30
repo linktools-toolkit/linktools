@@ -24,7 +24,7 @@ class Container:
 
     def get_config(self, key, **kwargs):
         self.reads.append((key, kwargs))
-        return "host.test" if key == "HOST" else self.value
+        return "host.test" if key == "CNTR_HOST" else self.value
 
 
 def test_config_factory_is_lazy_and_preserves_path_queries():
@@ -59,7 +59,7 @@ def test_valid_port_resolves_host_lazily_and_preserves_boundaries(port):
     assert container.reads == []
     expected_port = "" if port == 443 else ":%s" % port
     assert container.config.resolve(url) == "https://host.test%s/ui?q=a+b" % expected_port
-    assert container.reads == [("PORT", {"type": int, "default": 0}), ("HOST", {"type": str})]
+    assert container.reads == [("PORT", {"type": int, "default": 0}), ("CNTR_HOST", {"type": str})]
 
 
 def test_http_port_factory_retains_literal_template_path():
@@ -206,7 +206,7 @@ def test_url_helpers_reject_multiple_positional_paths(factory):
 def test_url_helpers_single_path_contract(factory, path, expected):
     from linktools.core import DictSource
     config = Config(None, ConfigSchema(), [DictSource({
-        "HOST": "app.test", "PATH": "ui", "PATHS": ["ui", "settings"],
+        "CNTR_HOST": "app.test", "PATH": "ui", "PATHS": ["ui", "settings"],
     })])
     site = ResolvedSite(SimpleNamespace(name="app"), Nginx.site("app.test"), 0)
     site.get_url = lambda default="": "https://app.test"

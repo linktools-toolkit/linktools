@@ -173,24 +173,17 @@ class ConfigStore(object):
                 self._touch()
         return removed
 
-    def rename_keys(self, names: "dict[str, str]") -> "list[str]":
-        """Atomically move stored keys without overwriting conflicting values."""
+    @contextlib.contextmanager
+    def edit_values(self) -> "Iterator[dict[str, Any]]":
+        """Stage a multi-key edit and commit it once under the existing lock."""
         with self._locked():
-            data = dict(self._data)
-            moved = []
-            for old, new in names.items():
-                if old == new or old not in data:
-                    continue
-                if new in data and data[new] != data[old]:
-                    raise ConfigError("conflicting config keys %r and %r" % (old, new))
-                data[new] = data.pop(old)
-                moved.append(old)
-            if moved:
+            values = copy.deepcopy(self._data)
+            yield values
+            if values != self._data:
                 previous = self._data
-                self._data = data
+                self._data = values
                 self._flush_or_recover(previous)
                 self._touch()
-            return moved
 
     def _flush_or_recover(self, previous: "dict[str, Any]") -> None:
         """Write ``self._data`` to disk; on failure, synchronise memory to

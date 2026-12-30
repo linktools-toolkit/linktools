@@ -195,9 +195,7 @@ from linktools.core import ConfigRef
 extensions=[
     Flare.public("Mihomo", "server", "Dashboard", url=load_nginx_url(
         path="/ui/metacubexd/#/setup",
-        queries={"hostname": ConfigRef("MIHOMO_DOMAIN"),
-                 "port": ConfigRef("NGINX_DEFAULT_PORT"),
-                 "secret": ConfigRef("MIHOMO_SECRET")},
+        queries={"secret": ConfigRef("MIHOMO_SECRET")},
     )),
     Authelia.oidc(("{base_url}", "{base_url}/callback",
                    "http://portainer.local:9000")),
@@ -220,10 +218,9 @@ configuration fields are not formatted by this URL step.
 
 Values remain lazy until consumed. Use `load_nginx_url` for site-dependent URLs
 with query values: it checks the site's URL before resolving `queries`, so a
-disabled site leaves those values unread. For a site inheriting the global HTTPS
-setting, NGINX_DEFAULT_PORT already selects the corresponding HTTP/HTTPS port;
-an explicit override of that configuration key is honored. Here the omitted
-reference binds to this endpoint's site, even when the producer declares multiple
+disabled site leaves those values unread. Derive any hostname, scheme or port
+from the actual resolved public URL rather than a separate global default.
+Here the omitted reference binds to this endpoint's site, even when the producer declares multiple
 endpoints. Each copied Flare declaration keeps its own binding. Outside endpoint
 Flare URLs, pass an explicit ResolvedSite.find reference; an unbound omitted
 reference raises ConfigError without reading paths or queries. A custom `ConfigLazy`
@@ -425,7 +422,7 @@ remain whole components. There is no variadic-path compatibility. Only
 Config and port values resolve through the consuming Config without binding a
 container or caching across Config contexts. Empty bases and invalid ports return
 an empty URL before resolving paths or queries. Ports must satisfy
-`0 < port <= 65535`; HOST and https are read only after the port is valid.
+`0 < port <= 65535`; CNTR_HOST and https are read only after the port is valid.
 Query encoding and path joining remain owned by the URL utilities.
 
 Nginx URL factories return ConfigValue declarations. An explicit reference is a

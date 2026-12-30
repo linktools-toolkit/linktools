@@ -45,7 +45,7 @@ def load_port_url(port: "int | ConfigValue",
         if 0 < resolved_port <= 65535:
             return utils.make_url(
                 "https" if config.resolve(https) else "http",
-                config.get("HOST", type=str),
+                config.get("CNTR_HOST", type=str),
                 resolved_port,
                 *_resolve_path(config, path),
                 queries=config.resolve(queries))

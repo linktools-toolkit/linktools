@@ -27,13 +27,13 @@ class ConfigCommand(BaseCommandGroup):
         _shared.manager.load_installed_config_metadata()
         config = _shared.manager.config
         # Validate the entire batch before the single atomic store write.
-        for key, value in configs.items():
-            config.validate_value(key, value)
+        with Config.read_only_resolution():
+            values = {key: config.validate_value(key, value) for key, value in configs.items()}
         config.persist_many(configs)
 
         for key in sorted(configs):
-            shown = redact_config_value(config.schema.get(key), config.get(key))
-            self.logger.info(f"{key}: {shown}")
+            shown = redact_config_value(config.schema.get(key), values[key])
+            self.logger.info(f"{key}: {config.cast(shown, type=str)}")
 
     @subcommand("unset", order=CONFIG_COMMAND_ORDER["unset"], help="remove container configs")
     @subcommand_argument("configs", action=KeyValueAction, metavar="KEY", nargs="+", help="container config keys")
@@ -73,10 +73,10 @@ class ConfigCommand(BaseCommandGroup):
             except ConfigNotFoundError:
                 continue
             if show_secret:
-                print(f"{key}={value}")
+                print(f"{key}={config.cast(value, type=str)}")
             else:
                 shown = redact_config_value(config.schema.get(key), value)
-                self.logger.info(f"{key}={shown}")
+                self.logger.info(f"{key}={config.cast(shown, type=str)}")
 
     @subcommand("get", order=CONFIG_COMMAND_ORDER["get"], help="read one or more resolved config values")
     @subcommand_argument("keys", metavar="KEY", nargs="+", help="config key(s)")
@@ -88,10 +88,10 @@ class ConfigCommand(BaseCommandGroup):
         for key in keys:
             value = config.get(key)
             if show_secret:
-                print(f"{key}={value}")
+                print(f"{key}={config.cast(value, type=str)}")
             else:
                 shown = redact_config_value(config.schema.get(key), value)
-                self.logger.info(f"{key}={shown}")
+                self.logger.info(f"{key}={config.cast(shown, type=str)}")
 
     @subcommand("explain", order=CONFIG_COMMAND_ORDER["explain"],
                help="show a value's resolved source, default, persisted state and sensitivity")
@@ -136,11 +136,10 @@ class ConfigCommand(BaseCommandGroup):
 
     @subcommand("migrate", order=CONFIG_COMMAND_ORDER["migrate"], help="migrate renamed persisted config keys")
     def on_command_migrate(self) -> None:
-        from .._migrate import CONFIG_KEY_RENAMES
-        config = _shared.manager.config
-        moved = config.rename_persisted_keys(CONFIG_KEY_RENAMES)
-        for key in moved:
-            self.logger.info("%s -> %s", key, CONFIG_KEY_RENAMES[key])
+        from .._migrate import migrate_config_values
+        moved = migrate_config_values(_shared.manager.config)
+        for old, new in moved.items():
+            self.logger.info("%s -> %s", old, new)
         if not moved:
             self.logger.info("No renamed persisted keys.")
 

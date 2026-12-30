@@ -45,11 +45,11 @@ def fail(config: Config) -> None:
 
 def test_config_values_site_uses_producer_config_without_binding_the_declaration() -> None:
     domain = ConfigRef("DOMAIN")
-    declaration = Nginx.site(domain, proxy=ConfigFormat("http://{host}:8080", host=ConfigRef("HOST")),
+    declaration = Nginx.site(domain, proxy=ConfigFormat("http://{host}:8080", host=ConfigRef("CNTR_HOST")),
                              https=False, auth=False, waf=False,
                              cert_domains=(ConfigFormat("*.{domain}", domain=domain),))
-    first = make_site(make_config(DOMAIN="one.test", HOST="one", NGINX_HTTP_PORT=80), declaration)
-    second = make_site(make_config(DOMAIN="two.test", HOST="two", NGINX_HTTP_PORT=8080), declaration)
+    first = make_site(make_config(DOMAIN="one.test", CNTR_HOST="one", NGINX_HTTP_PORT=80), declaration)
+    second = make_site(make_config(DOMAIN="two.test", CNTR_HOST="two", NGINX_HTTP_PORT=8080), declaration)
     assert first.resolve().public_url == "http://one.test"
     assert second.resolve().public_url == "http://two.test:8080"
     assert first.proxy == "http://one:8080" and second.proxy == "http://two:8080"
@@ -132,7 +132,7 @@ def test_config_values_endpoint_keeps_original_reference_and_resolves_current_qu
 @pytest.mark.parametrize("factory,key,disabled", [(load_config_url, "URL", ""), (load_port_url, "PORT", 0),
                                                   (load_port_url, "PORT", 65536)])
 def test_config_values_url_helpers_skip_query_for_empty_or_invalid_base(factory: object, key: str, disabled: object) -> None:
-    config = make_config(HOST=ConfigLazy(fail), **{key: disabled})
+    config = make_config(CNTR_HOST=ConfigLazy(fail), **{key: disabled})
     value = factory(ConfigRef(key, type=str if factory is load_config_url else int,
                               default=None if factory is load_config_url else 0), queries={"secret": ConfigLazy(fail)})
     assert type(value) is ConfigLazy and config.resolve(value) == ""
@@ -144,7 +144,7 @@ def test_config_values_url_helpers_skip_query_for_empty_or_invalid_base(factory:
 ])
 def test_config_values_url_helpers_encode_nested_query_in_current_config(factory: object, key: str,
                                                                         value: object, expected: str) -> None:
-    config = make_config(HOST="host.test", SECRET="a+b &c", **{key: value})
+    config = make_config(CNTR_HOST="host.test", SECRET="a+b &c", **{key: value})
     url = factory(ConfigRef(key, type=str if factory is load_config_url else int,
                               default=None if factory is load_config_url else 0), queries={"secret": ConfigRef("SECRET")})
     assert config.resolve(url) == expected
@@ -312,8 +312,8 @@ def test_url_helpers_reuse_inline_fields_and_query_refs_across_configs(
     query = ConfigRef(ConfigField("QUERY", default="first"))
     value = factory(ConfigRef(field, type=str if factory is load_config_url else int,
                                    default=None if factory is load_config_url else 0), "ui", queries={"q": query})
-    one = make_config(HOST="one.test")
-    two = make_config(HOST="two.test", QUERY="second", **{key: second})
+    one = make_config(CNTR_HOST="one.test")
+    two = make_config(CNTR_HOST="two.test", QUERY="second", **{key: second})
     first_result = one.resolve(value)
     assert "one.test" in first_result and first_result.endswith("?q=first")
     assert two.resolve(value) == expected
@@ -324,7 +324,7 @@ def test_url_helpers_reuse_inline_fields_and_query_refs_across_configs(
 
 @pytest.mark.parametrize("deferred", [False, True])
 def test_url_helpers_accept_values_and_resolve_path_https_and_query(deferred: bool) -> None:
-    config = make_config(HOST="host.test", PATH="ui", HTTPS=False, QUERY="a b")
+    config = make_config(CNTR_HOST="host.test", PATH="ui", HTTPS=False, QUERY="a b")
     url = ConfigLazy(lambda config: "https://literal.test/base") if deferred else "https://literal.test/base"
     port = ConfigLazy(lambda config: 8080) if deferred else 8080
     path = ConfigRef("PATH")
@@ -340,7 +340,7 @@ def test_url_helpers_accept_values_and_resolve_path_https_and_query(deferred: bo
 @pytest.mark.parametrize("factory,value", [(load_config_url, None), (load_config_url, ""),
                                            (load_port_url, 0), (load_port_url, -1), (load_port_url, 65536)])
 def test_disabled_url_values_skip_all_dependent_values(factory: object, value: object) -> None:
-    config = make_config(HOST=ConfigLazy(fail))
+    config = make_config(CNTR_HOST=ConfigLazy(fail))
     kwargs = {"https": ConfigLazy(fail)} if factory is load_port_url else {}
     helper = factory(value, ConfigLazy(fail), queries=ConfigLazy(fail), **kwargs)
     assert config.resolve(helper) == ""
@@ -348,7 +348,7 @@ def test_disabled_url_values_skip_all_dependent_values(factory: object, value: o
 
 @pytest.mark.parametrize("raw,expected", [("8080", "https://host.test:8080/ui"), ("bad", ""), (0, "")])
 def test_port_url_explicit_reference_owns_cast_and_default(raw: object, expected: str) -> None:
-    config = make_config(HOST="host.test", PORT=raw)
+    config = make_config(CNTR_HOST="host.test", PORT=raw)
     value = load_port_url(ConfigRef("PORT", type=int, default=0), "ui")
     assert config.resolve(value) == expected
     assert make_config().resolve(load_port_url(ConfigRef("ABSENT", type=int, default=0), ConfigLazy(fail))) == ""
@@ -373,7 +373,7 @@ def test_builtin_port_fields_own_reference_cast_and_default(
         fresh_manager: "ContainerManager", name: str, key: str, default: int) -> None:
     field = ConfigField.coerce(key, fresh_manager.containers[name].fields[key])
     assert field.cast is int and field.default == default
-    config = make_config(HOST="host.test")
+    config = make_config(CNTR_HOST="host.test")
     config.define(field)
     concise = load_port_url(ConfigRef(key), https=False)
     explicit = load_port_url(ConfigRef(key, type=int, default=0), https=False)

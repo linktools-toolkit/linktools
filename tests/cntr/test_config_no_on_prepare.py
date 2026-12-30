@@ -31,8 +31,8 @@ def test_config_set_works_on_fresh_install_with_nothing_installed(tmp_path, monk
     monkeypatch.setattr(cntr_shared, "manager", manager)
 
     # Must not raise "No container installed".
-    ConfigCommand().on_command_set(configs={"HOST": "example.com"})
-    assert manager.config.get("HOST") == "example.com"
+    ConfigCommand().on_command_set(configs={"CNTR_HOST": "example.com"})
+    assert manager.config.get("CNTR_HOST") == "example.com"
 
 
 def test_config_list_works_on_fresh_install_with_nothing_installed(tmp_path, monkeypatch):

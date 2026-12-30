@@ -37,7 +37,7 @@ class _FakeEnviron:
     def shared_config_sources(self, namespace, env_prefix=""):
         return (None, None, None)
 
-    def build_config(self, schema, shared_sources, extra_sources=()):
+    def build_config(self, schema, shared_sources, extra_sources=(), **kwargs):
         schema = ConfigSchema()
         return Config(self, schema, [DefaultSource(schema)])
 
@@ -87,7 +87,7 @@ MANAGER_API = (
     "debug", "prepare_installed_containers",
     "project_name", "hooks",
     "user", "uid", "gid", "system", "machine", "host",
-    "container_type", "container_host",
+    "docker_sudo_enabled", "container_host",
     "docker_container_name", "docker_compose_names",
     "root_path", "app_path", "app_data_path",
     "data_path", "temp_path", "settings",
@@ -125,7 +125,7 @@ _DESCRIPTOR_TYPES = {
     # would let a set_config/persist/reload within the same process keep
     # returning a stale value forever, since nothing ever invalidates a
     # manager-level cached_property.
-    "container_type": property,
+    "docker_sudo_enabled": property,
     "container_host": property,
     "host": property,
     "project_name": property,
