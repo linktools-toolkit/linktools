@@ -126,16 +126,17 @@ Migrate callers and templates together; there is no compatibility wrapper.
 
 Container and manager `fields` declare configuration fields and defaults;
 `config` is the shared Config instance that resolves their values.
-`environ.config` retains its existing meaning. `register_fields()` registers a
-container's normal fields at the existing loader/preparation boundaries.
-`extra_fields` describes additional fields computed on demand, such as selected
-DNS-provider credentials. Reading or registering normal fields does not evaluate
-these extras; their existing consumers still control evaluation and registration.
+`environ.config` retains its existing meaning. `register_fields()` registers
+both `fields` and `extra_fields` as pure metadata at the existing loader and
+preparation boundaries. For example, nginx declares all DNS-provider credential
+fields but resolves credentials only for the selected provider. Metadata
+inspection never prompts, selects a provider, or generates a secret.
 
 Migrate `configs` to `fields`, `env_config` to `config`, `extend_configs` to
 `extra_fields`, and `register_configs()` to `register_fields()`. No old aliases
-remain. Configuration keys, namespaces, ConfigField/ConfigRef semantics and
-persistent values are unchanged.
+remain. Namespaces and ConfigField/ConfigRef semantics are unchanged; for renamed
+configuration keys and persisted values, see the migration instructions in
+[the README](../README.md).
 
 ## Primary endpoints and explicit extensions
 
